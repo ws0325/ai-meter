@@ -1,0 +1,452 @@
+import { Worker, isMainThread, parentPort } from 'node:worker_threads'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { readFileSync, existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, dirname, extname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import http from 'node:http'
+import { gzipSync } from 'node:zlib'
+import { z } from 'zod'
+import { defaults, openStore } from './store'
+import { watchSources } from './watch'
+import { scanAll } from './scan'
+import { expense, price, quota, fx, prefs, mergeBackup, importFile } from './import'
+import { directoryKeys, readIssue, type Adapter, type State } from '../shared/types'
+import { query } from './cloud'
+import { launch, readBody } from './gateway'
+import { official, fxToday } from './publicRates'
+import { hash } from './parse'
+import { statusProvider } from './status'
+import { accountManager, visibleWindows, migrateAccounts } from './accounts'
+import { checkClaude } from './claude'
+type ScanResult = ReturnType<typeof scanAll> | null
+if (!isMainThread) {
+  const store = openStore()
+  parentPort!.on('message', ({ verify, keys }: { verify: boolean; keys?: Set<Adapter> }) => {
+    try {
+      parentPort!.postMessage(scanAll(store, verify, keys))
+    } catch {
+      parentPort!.postMessage(null)
+    }
+  })
+} else {
+  process.umask(0o077)
+  const store = openStore(),
+    secret = randomBytes(32).toString('hex')
+  const base = dirname(fileURLToPath(import.meta.url))
+  let busy = false,
+    failed = false,
+    host = '',
+    worker: Worker | undefined,
+    gateway: Awaited<ReturnType<typeof launch>> | undefined
+  const status = statusProvider(store)
+  migrateAccounts(store)
+  const accounts = accountManager(store)
+  function changed() {
+    if (host && process.env.AIMETER_PARENT) process.stdout.write('changed\n')
+  }
+  // Independent of the local log scan. A manual check bypasses this cadence.
+  const pollAccounts = () => {
+    void accounts
+      .refresh(true)
+      .then((checks) => {
+        if (checks.length) changed()
+      })
+      .catch(() => {})
+  }
+  pollAccounts()
+  setInterval(pollAccounts, 30000).unref()
+  const preferences = () => store.get('prefs', defaults)
+  type Resolve = (result: ScanResult) => void
+  let current: Resolve[] = [],
+    queued: Resolve[] = [],
+    verifyNext = false
+  let nextKeys: Set<Adapter> | undefined, idle: NodeJS.Timeout | undefined
+  function finished(result: ScanResult) {
+    busy = false
+    failed = !result
+    for (const complete of current) complete(result)
+    current = []
+    changed()
+    if (queued.length) startScan()
+    else if (worker)
+      idle = setTimeout(() => {
+        const previous = worker
+        worker = undefined
+        void previous?.terminate()
+      }, 55000)
+  }
+  function startScan() {
+    clearTimeout(idle)
+    if (!worker) {
+      const w = new Worker(new URL(import.meta.url))
+      worker = w
+      w.on('message', finished)
+      const stop = () => {
+        if (worker !== w) return
+        worker = undefined
+        if (busy) finished(null)
+        else failed = true
+      }
+      w.once('error', stop)
+      w.once('exit', stop)
+    }
+    current = queued
+    queued = []
+    busy = true
+    worker.postMessage({ verify: verifyNext, keys: nextKeys })
+    nextKeys = undefined
+    verifyNext = false
+  }
+  // A button press during an automatic pass waits for a fresh pass starting after the click.
+  function sync(verify = false, keys?: Set<Adapter>) {
+    return new Promise<ScanResult>((resolve) => {
+      // A manual pass always supersedes any queued partial passes.
+      if (!queued.length || !keys) nextKeys = keys
+      else for (const key of keys) nextKeys?.add(key)
+      queued.push(resolve)
+      verifyNext ||= verify
+      if (!busy) startScan()
+    })
+  }
+  async function manualScan() {
+    const [results, checks] = await Promise.all([sync(true), accounts.refresh()])
+    if (!results) throw Error('检查未完成，请重试')
+    if (!results.length && !checks.length) return { message: '尚未授权本地日志，请在平台管理中连接' }
+    const added = results.reduce((n, x) => n + x.added, 0)
+    const sources = store.sources().filter((s) => s.enabled)
+    const errors = sources.filter(readIssue)
+    const missing = sources.filter((s) => s.status === '未找到目录')
+    const claudeMissing = missing.some((s) => s.key === 'claude')
+    const claude = results.find((x) => x.key === 'claude')
+    const claudeAdded = results
+      .filter((r) => r.key === 'claude' || r.key === 'orcaClaude')
+      .reduce((n, r) => n + r.added, 0)
+    const last = store.lastClaude()
+    const time = last
+      ? new Intl.DateTimeFormat('zh-CN', {
+          timeZone: preferences().zone,
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+        }).format(last)
+      : '暂无'
+    const message = [
+      '本机新增 ' + added + ' 条',
+      claudeMissing ? '未找到 Claude 日志目录' : claude && 'Claude 新增 ' + claudeAdded + ' 条',
+      claude && '最近用量 ' + time,
+      errors.length ? errors.length + ' 个来源读取异常' : '',
+      checks.length ? '账号额度核实 ' + checks.filter((a) => a.verified).length + '/' + checks.length : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    return {
+      message,
+      added,
+      claudeAdded: claude ? claudeAdded : undefined,
+      latest: last,
+      issues: errors.length,
+      claudeMissing,
+    }
+  }
+  let stopWatching: (() => void) | undefined
+  function schedule() {
+    stopWatching?.()
+    stopWatching = watchSources(store.sources(), preferences().interval, (keys) => {
+      void sync(false, keys)
+    })
+  }
+  schedule()
+  sync()
+  const list = (k: string) => store.get<any[]>(k, [])
+  function put(k: string, x: any) {
+    const prev = store.data(store.version())[k as 'prices']
+    store.set(k, [x, ...prev.filter((p) => p.id !== x.id)])
+  }
+  async function action(op: string, b: any) {
+    switch (op) {
+      case 'status':
+        return { ...status(), busy, failed, checking: accounts.busy().length > 0 }
+      case 'state': {
+        if (failed) throw Error('同步进程出错，请重新同步')
+        store.db.exec('BEGIN')
+        try {
+          const epoch = store.get('epoch', ''),
+            version = store.version(),
+            full = b.epoch !== epoch || b.version > version || !Number.isSafeInteger(b.version)
+          const data = store.data(full ? 0 : b.version),
+            links = accounts.links()
+          return {
+            ...data,
+            windows: visibleWindows(data.windows, links),
+            accounts: links,
+            quotaMinutes: accounts.interval(),
+            quotaDisplay: store.quotaDisplay(),
+            checking: accounts.busy(),
+            previousClaude: data.windows.filter((w) => w.origin === 'Orca'),
+            version,
+            epoch,
+            full,
+            busy,
+            prefs: preferences(),
+            device: store.device,
+            lastSync: store.get('lastSync', 0),
+            claudeAuth: store.get('claudeAuth', undefined),
+            sources: store.sources(),
+            gateway: gateway?.info(),
+          } satisfies State
+        } finally {
+          store.db.exec('COMMIT')
+        }
+      }
+      case 'prefs': {
+        const oldInterval = preferences().interval
+        store.set('prefs', prefs.parse(b))
+        if (preferences().interval !== oldInterval) {
+          schedule()
+          void sync()
+        }
+        break
+      }
+      case 'sync':
+        return manualScan()
+      case 'quota-display': {
+        const display = z.enum(['used', 'remaining']).parse(b.display)
+        store.set('quotaDisplay', display)
+        return { display, message: display === 'used' ? '已切换为已用额度' : '已切换为剩余额度' }
+      }
+      case 'quota-interval': {
+        const value = z.union([z.literal(0), z.literal(5), z.literal(15), z.literal(30)]).parse(b.minutes)
+        store.set('quotaMinutes', value)
+        if (value) pollAccounts()
+        return { message: value ? '已开启账号自动刷新' : '账号已改为手动刷新' }
+      }
+      case 'account-check': {
+        const provider = z.enum(['claude', 'codex']).parse(b.provider)
+        if (b.disconnect === true) {
+          accounts.disconnect(provider)
+          return { message: '已停止核实，不会退出原账号' }
+        }
+        const result = await accounts.check(provider)
+        return { message: result.message }
+      }
+      case 'refresh-linked': {
+        const results = await accounts.refresh(true)
+        return { updated: results.length }
+      }
+      case 'claude-status': {
+        const result = await checkClaude(store.sources().find((s) => s.key === 'claude')!.dir)
+        store.set('claudeAuth', result)
+        return {
+          message:
+            'Claude Code 终端 · ' +
+            { signedIn: '已登录', signedOut: '未登录', missing: '未找到程序', unknown: '暂时无法确认' }[
+              result.state
+            ],
+        }
+      }
+      case 'source': {
+        const key = z.enum(directoryKeys).parse(b.key)
+        const dir = resolve(
+          z
+            .string()
+            .min(1)
+            .max(1200)
+            .parse(b.dir)
+            .replace(/^~\//, homedir() + '/'),
+        )
+        if ([homedir(), '/'].includes(dir)) throw Error('请选择具体日志目录')
+        const enabled = z.boolean().parse(b.enabled)
+        store.set('src:' + key, { dir, enabled })
+        store.set('sync:' + key, {})
+        if (key === 'orcaClaude') store.set('orcaChecks', {})
+        schedule()
+        if (enabled) {
+          const result = await sync()
+          if (!result) throw Error('读取中断，请重新检查')
+        }
+        break
+      }
+      case 'forget': {
+        const key = z.enum(directoryKeys).parse(b.key)
+        if (busy) throw Error('正在同步，请在结束后移除')
+        store.tx(() => {
+          store.set('src:' + key, { enabled: false })
+          store.set('sync:' + key, {})
+          if (key === 'orcaClaude') store.set('orcaChecks', {})
+          store.db.prepare('DELETE FROM events WHERE source=?').run(key)
+          store.db.exec('DELETE FROM cursors')
+          if (key === 'orcaClaude')
+            store.set(
+              'windows',
+              list('windows').filter((x) => x.origin !== 'Orca'),
+            )
+          if (key === 'codex' || key === 'archive')
+            store.set(
+              'windows',
+              list('windows').filter((x) => x.origin !== '日志'),
+            )
+          store.set('epoch', randomUUID())
+        })
+        schedule()
+        sync()
+        break
+      }
+      case 'rename': {
+        const id = z.string().min(1).max(180).parse(b.id),
+          name = z.string().trim().max(60).parse(b.name)
+        const names = store.get<Record<string, string>>('names', {})
+        if (name) names[id] = name
+        else delete names[id]
+        store.set('names', names)
+        break
+      }
+      case 'expense':
+        put('expenses', expense.parse({ ...b, id: b.id || randomUUID() }))
+        break
+      case 'price':
+        put(
+          'prices',
+          price.parse({ ...b, id: hash('custom', b.model?.toLowerCase(), b.from), reference: false }),
+        )
+        break
+      case 'quota':
+        store.saveWindow(
+          quota.parse({
+            ...b,
+            id: hash('manual', b.platform, b.name, b.minutes),
+            origin: '手动',
+            at: Date.now(),
+          }),
+        )
+        break
+      case 'fx':
+        put('fx', fx.parse({ ...b, id: b.day, source: '手动' }))
+        break
+      case 'update-fx': {
+        const entry = await fxToday()
+        if (!store.data(store.version()).fx.some((x) => x.day === entry.day)) put('fx', entry)
+        return { message: '汇率日期 ' + entry.day }
+      }
+      case 'update-prices': {
+        const fresh = await official(),
+          old = store.data(store.version()).prices
+        const next = fresh.filter(
+          (p) => !old.some((o) => o.model.toLowerCase() === p.model && o.from === p.from),
+        )
+        store.set('prices', [...next, ...old])
+        return { message: '核验 ' + fresh.length + ' 个型号，新增 ' + next.length + ' 条报价' }
+      }
+      case 'remove': {
+        const k = z.enum(['expenses', 'windows', 'prices', 'cloud', 'fx']).parse(b.kind)
+        const records = store.data(store.version())[k]
+        store.set(
+          k,
+          records.filter((x) => x.id !== b.id),
+        )
+        break
+      }
+      case 'cloud': {
+        const entry = await query(b)
+        put('cloud', entry)
+        break
+      }
+      case 'gateway': {
+        if (!b.target) {
+          gateway?.stop()
+          gateway = undefined
+        } else if (!gateway)
+          gateway = await launch(b.target, store.device, (usage) => {
+            if (store.write(usage)) changed()
+          })
+        break
+      }
+      case 'import':
+        return importFile(store, z.string().parse(b.content), b.format, b.commit === true)
+      case 'backup':
+        return { format: 'ai-meter-v1', prefs: preferences(), ...store.data() }
+      case 'restore':
+        return { message: '合并完成，新增 ' + mergeBackup(store, b) + ' 条用量' }
+      default:
+        throw Error('操作不存在')
+    }
+    return { ok: true }
+  }
+  const server = http.createServer(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; object-src 'none'; base-uri 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'",
+    )
+    if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== 'http://' + host)) {
+      res.writeHead(403).end()
+      return
+    }
+    const path = req.url || ''
+    if (req.method === 'GET') {
+      if (path !== '/' && !/^\/(assets\/[a-zA-Z0-9_\-]+\.(js|css|svg|woff2)|mark\.svg)$/.test(path)) {
+        res.writeHead(404).end()
+        return
+      }
+      const file = join(base, path === '/' ? 'index.html' : path)
+      if (!existsSync(file)) {
+        res.writeHead(404).end()
+        return
+      }
+      const mime: Record<string, string> = {
+        '.html': 'text/html; charset=utf-8',
+        '.js': 'text/javascript',
+        '.css': 'text/css',
+        '.svg': 'image/svg+xml',
+        '.woff2': 'font/woff2',
+      }
+      res.setHeader('Content-Type', mime[extname(file)])
+      res.end(readFileSync(file))
+      return
+    }
+    if (
+      req.method !== 'POST' ||
+      !path.startsWith('/api/') ||
+      req.headers.authorization !== 'Bearer ' + secret
+    ) {
+      res.writeHead(403).end()
+      return
+    }
+    res.setHeader('Content-Type', 'application/json')
+    try {
+      const result = await action(path.slice(5), JSON.parse(await readBody(req)))
+      if (!['/api/state', '/api/status', '/api/refresh-linked', '/api/sync'].includes(path)) changed()
+      const out = JSON.stringify(result)
+      if (out.length > 2048 && req.headers['accept-encoding']?.includes('gzip')) {
+        res.setHeader('Content-Encoding', 'gzip')
+        res.end(gzipSync(out, { level: 1 }))
+      } else res.end(out)
+    } catch (e) {
+      res.statusCode = 400
+      const msg =
+        e instanceof z.ZodError
+          ? '请检查字段 · ' +
+            e.issues
+              .slice(0, 3)
+              .map((x) => x.path.join('.'))
+              .join('、')
+          : e instanceof Error && /^[\u4e00-\u9fff]|^CSV/.test(e.message)
+            ? e.message
+            : '操作失败，请检查数据格式或网络连接'
+      res.end(JSON.stringify({ error: msg }))
+    }
+  })
+  server.listen(0, '127.0.0.1', () => {
+    host = '127.0.0.1:' + (server.address() as { port: number }).port
+    console.log('http://' + host + '/#' + secret)
+  })
+  if (process.env.AIMETER_PARENT) {
+    // The native owner holds the write end of this pipe for its lifetime.
+    process.stdin.once('end', () => process.exit(0))
+    process.stdin.resume()
+  }
+}

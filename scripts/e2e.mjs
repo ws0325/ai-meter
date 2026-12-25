@@ -1,0 +1,374 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, appendFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+const home = mkdtempSync(join(tmpdir(), 'ai-meter-e2e-'))
+// Even a failed login test must never query the developer's actual accounts.
+const tools = join(home, '.local', 'bin')
+mkdirSync(tools, { recursive: true })
+writeFileSync(
+  join(tools, 'claude'),
+  `#!/bin/sh
+if [ "$1" = auth ]; then
+ echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro"}'
+ exit 0
+fi
+test "$TZ" = "UTC" && test "$USER" != "" && test "$1" = "--safe-mode" && test "$PWD" -ef "$HOME/Quota" || exit 1
+for arg; do last="$arg"; done
+test "$last" = "/usage" || exit 1
+echo "Current session: 71% used · resets $(/bin/date -u -v+1d '+%b %d') at 12pm (UTC)"
+`,
+  { mode: 0o700 },
+)
+const child = spawn(process.execPath, ['dist/server.mjs'], {
+  env: { ...process.env, HOME: home, AI_METER_HOME: home },
+  stdio: ['ignore', 'pipe', 'inherit'],
+})
+const url = String((await once(child.stdout, 'data'))[0]).trim(),
+  root = new URL(url).origin
+const auth = { Authorization: 'Bearer ' + new URL(url).hash.slice(1) }
+const post = async (op, b = {}) => {
+  const r = await fetch(root + '/api/' + op, { method: 'POST', headers: auth, body: JSON.stringify(b) })
+  const val = await r.json()
+  if (!r.ok) throw Error(JSON.stringify(val))
+  return val
+}
+let browser, page
+const errors = []
+try {
+  assert.equal((await fetch(root + '/api/state', { method: 'POST' })).status, 403)
+  assert.equal(
+    (
+      await fetch(root + '/api/state', {
+        method: 'POST',
+        headers: { ...auth, Origin: 'https://example.com' },
+      })
+    ).status,
+    403,
+  )
+  assert.equal((await fetch(root + '/server.mjs')).status, 404)
+  assert.equal((await post('state')).events.length, 0)
+  console.log('✓ loopback auth, no cross-origin, fresh database empty')
+  browser = await chromium.launch({ channel: 'chrome' })
+  page = await browser.newPage({ viewport: { width: 1410, height: 960 } })
+  page.setDefaultTimeout(6500)
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text().slice(0, 200))
+  })
+  const nav = async (i) => {
+    await page.locator('aside .nav').nth(i).click()
+  }
+  const click = async (name) => page.getByRole('button', { name, exact: true }).last().click()
+  const modal = () => page.locator('dialog[open]')
+  const close = () => modal().getByLabel('关闭', { exact: true }).click()
+  const field = (name) => modal().locator('[name="' + name + '"]')
+  const wait = async (s) => page.getByText(s, { exact: true }).first().waitFor()
+  const file = async (f, body) =>
+    page
+      .locator('input[type=file]')
+      .last()
+      .setInputFiles({
+        name: f,
+        mimeType: f.endsWith('csv') ? 'text/csv' : 'application/json',
+        buffer: Buffer.from(body),
+      })
+  const download = async (name) => {
+    const promise = page.waitForEvent('download')
+    await click(name)
+    const download = await promise
+    return readFileSync(await (await download).path(), 'utf8')
+  }
+  await page.goto(url)
+  await page.locator('.content').waitFor()
+  assert.equal(await page.locator('.kpi.actual .kvalue').innerText(), '—')
+  const today = new Intl.DateTimeFormat('sv-SE').format(Date.now())
+  const stamp = new Date().toISOString()
+  await nav(1)
+  await click('导入文件')
+  const csv =
+    'timestamp,model,platform,client,request_id,input_tokens,output_tokens,cache_read_tokens,project,currency\n' +
+    stamp +
+    ',claude-opus-5-5,Claude Code,Claude Code,r1,5000000,21500000,0,p1,USD'
+  await file('use.csv', csv)
+  await click('导入有效记录')
+  await modal().waitFor({ state: 'hidden' })
+  await nav(0)
+  await wait('$450.00')
+  await wait('2650万')
+  await page.getByLabel('筛选平台').selectOption('Claude Code')
+  await wait('$450.00')
+  await page.locator('.click').first().click()
+  await wait('用量详情')
+  await close()
+  await click('最近 14 天')
+  await click('自定义')
+  await field('a').fill(today)
+  await field('b').fill(today)
+  await click('应用日期')
+  await wait('$450.00')
+  await page.getByLabel('显示币种').selectOption('MYR')
+  await page.getByText(/^RM /).first().waitFor()
+  await page.getByLabel('显示币种').selectOption('USD')
+  await wait('$450.00')
+  await nav(4)
+  await click('添加订阅')
+  await field('platform').fill('Claude Code')
+  await field('amount').fill('20')
+  await field('plan').fill('Pro')
+  await click('保存账单')
+  await wait('22.5×')
+  assert.equal(await page.locator('.kpi.equivalent .kvalue').innerText(), '$450.00')
+  assert.equal(await page.locator('.kpi.paid .kvalue').innerText(), '$20.00')
+  await click('记一笔')
+  await field('kind').selectOption('充值')
+  await field('platform').fill('DeepSeek')
+  await field('amount').fill('100')
+  await click('保存账单')
+  await wait('$100.00')
+  assert.equal(await page.locator('.kpi.paid .kvalue').innerText(), '$20.00')
+  await click('记录额度')
+  await field('platform').fill('Claude Code')
+  await field('name').fill('手动')
+  await field('percent').fill('90')
+  await field('reset').fill('2027-01-03T03:30')
+  await click('保存快照')
+  await wait('已用 90%')
+  await click('提醒')
+  await wait('用量与续费提醒')
+  await close()
+  console.log('✓ CSV, dates, currencies, $450 equivalent / $20 paid = 22.5×, top-up excluded, limits')
+  await nav(2)
+  await page.getByLabel('全部客户端').selectOption('Claude Code')
+  await page.locator('tr.click').first().click()
+  await close()
+  await nav(3)
+  await click('归类')
+  await field('name').fill('QA project')
+  await click('保存归类')
+  await wait('QA project')
+  await nav(5)
+  await click('暂停列表')
+  await click('继续更新')
+  await nav(6)
+  await page.getByLabel('报告维度').selectOption('用量明细')
+  const json = await download('JSON'),
+    outcsv = await download('CSV')
+  assert.equal(JSON.parse(json)[0].apiEquivalent, 450)
+  assert.match(outcsv, /apiEquivalent/)
+  for (const [format, content] of [
+    ['json', json],
+    ['csv', outcsv],
+  ]) {
+    const check = await post('import', { format, content, commit: false })
+    assert.equal(check.invalid, 0)
+    assert.equal(check.duplicates, 1)
+  }
+  await page.getByLabel('报告维度').selectOption('账单明细')
+  for (const [format, btn] of [
+    ['json', 'JSON'],
+    ['csv', 'CSV'],
+  ]) {
+    const check = await post('import', { format, content: await download(btn), commit: false })
+    assert.equal(check.invalid, 0)
+    assert.equal(check.duplicates, 2)
+  }
+  console.log('✓ usage and invoice CSV/JSON re-import preserve stable IDs')
+  await nav(7)
+  await click('模型价格')
+  await click('新增版本')
+  await field('model').fill('custom-model')
+  await field('input').fill('1')
+  await field('output').fill('2')
+  await click('保存版本')
+  await wait('custom-model')
+  await click('备份与恢复')
+  const backup = await download('导出备份')
+  const b = JSON.parse(backup)
+  assert.equal(b.events.length, 1)
+  assert.equal(b.expenses.length, 2)
+  assert.equal(b.format, 'ai-meter-v1')
+  assert.doesNotMatch(backup, /Bearer|sessions\/|\.codex\//)
+  await file('backup.json', backup)
+  await click('确认合并')
+  await modal().waitFor({ state: 'hidden' })
+  assert.equal((await post('state')).events.length, 1)
+  await click('本地网关')
+  await page.locator('.check input').check()
+  await click('启用本次转发')
+  await click('停止转发')
+  await wait('已关闭')
+  console.log(
+    '✓ drilldowns, project rename, monitor pause, JSON/CSV, backup restore, price version, opt-in gateway',
+  )
+  const dir = join(home, 'logs')
+  mkdirSync(dir)
+  const filename = join(dir, 'data.jsonl')
+  const msg = (id) =>
+    JSON.stringify({
+      type: 'assistant',
+      timestamp: new Date().toISOString(),
+      requestId: id,
+      sessionId: 'session',
+      message: { id, model: 'claude-sonnet-5-5', usage: { input_tokens: 23, output_tokens: 32 } },
+    }) + '\n'
+  writeFileSync(filename, msg('a'))
+  await click('数据源')
+  await page.locator('tr').filter({ hasText: 'Claude Code' }).getByRole('button').click()
+  await field('dir').fill(dir)
+  await click('授权读取并导入历史')
+  await post('prefs', { ...b.prefs, interval: 5 })
+  await page.waitForTimeout(450)
+  assert.equal((await post('state')).events.length, 2)
+  appendFileSync(filename, msg('b') + msg('a'))
+  await page.waitForTimeout(5500)
+  assert.equal((await post('state')).events.length, 3)
+  console.log('✓ automatic incremental scan, duplicate replay')
+  await post('prefs', { ...b.prefs, interval: 3600 })
+  await post('source', { key: 'qwen', dir: join(home, 'tool-not-installed'), enabled: true })
+  appendFileSync(filename, msg('c') + msg('c'))
+  const forced = await post('sync')
+  assert.equal(forced.claudeAdded, 1)
+  assert.equal(forced.issues, 0)
+  assert.equal((await post('state')).events.length, 4)
+  assert.equal((await post('sync')).claudeAdded, 0)
+  const [one, two] = await Promise.all([post('sync'), post('sync')])
+  assert.equal(one.added + two.added, 0)
+  await nav(0)
+  await click('账号额度')
+  assert.equal(await modal().getByRole('button', { name: '连接并核实' }).count(), 2)
+  await close()
+  await click('登录与同步')
+  assert.equal(
+    await modal().getByRole('link', { name: '登录 Claude 云端' }).getAttribute('href'),
+    'https://claude.ai/code',
+  )
+  await modal()
+    .locator('input[type=file]')
+    .setInputFiles({
+      name: 'usage.jsonl',
+      mimeType: 'application/json',
+      buffer: Buffer.from(msg('c') + msg('d')),
+    })
+  await wait('新增 1 条 · 重复 1 条 · 无效 0 条')
+  await click('确认导入用量')
+  await wait('已添加 1 条用量，跳过 1 条重复记录')
+  await click('粘贴 JSONL')
+  await modal()
+    .getByLabel('云端用量 JSONL')
+    .fill(msg('d') + msg('c'))
+  await click('预览用量')
+  await wait('新增 0 条 · 重复 2 条 · 无效 0 条')
+  assert.equal(await modal().getByRole('button', { name: '确认导入用量' }).isDisabled(), true)
+  console.log('✓ cloud JSONL paste deduplicated against both log and file')
+  const previous = await post('state')
+  const previousDay = (await post('status')).periods[0]
+  const corrected = JSON.parse(msg('d'))
+  corrected.message.usage.output_tokens += 1000000
+  await click('粘贴 JSONL')
+  await modal().getByLabel('云端用量 JSONL').fill(JSON.stringify(corrected))
+  await click('预览用量')
+  await wait('新增 0 条 · 更新 1 条 · 重复 0 条 · 无效 0 条')
+  assert.equal((await post('state')).epoch, previous.epoch)
+  await click('确认导入用量')
+  await wait('已添加 0 条用量，更新 1 条并重新计价，跳过 0 条重复记录')
+  const correctedState = await post('state', { epoch: previous.epoch, version: previous.version })
+  assert.equal(correctedState.full, true)
+  assert.equal(correctedState.events.length, 5)
+  assert.ok(correctedState.events.some((item) => item.output === 1000032))
+  const updatedDay = (await post('status')).periods[0]
+  assert.equal(updatedDay.tokens, previousDay.tokens + 1000000)
+  assert.ok(updatedDay.amount > previousDay.amount)
+  console.log('✓ token-only correction updates menu and dashboard totals without adding requests')
+  await close()
+  await page.locator('button.claude-note').click()
+  assert.equal(await page.getByLabel('筛选平台').inputValue(), 'Claude Code')
+  assert.equal((await post('state')).events.length, 5)
+  await page.evaluate(() => {
+    window.__fakeActions = []
+    window.webkit = {
+      messageHandlers: {
+        locateMeter: { postMessage: () => window.__fakeActions.push('locate') },
+        claudeDesktop: { postMessage: () => window.__fakeActions.push('desktop') },
+        claudeCLI: { postMessage: (op) => window.__fakeActions.push(op) },
+      },
+    }
+  })
+  await nav(1)
+  await click('定位菜单栏图标')
+  await click('登录与同步')
+  await click('打开 Claude 桌面版')
+  await click('登录 Claude Code')
+  await click('接回云端会话…')
+  assert.equal(await modal().getByRole('button', { name: '选择仓库并打开终端' }).count(), 0)
+  assert.deepEqual(await page.evaluate(() => window.__fakeActions), ['locate', 'desktop', 'login'])
+  await page.evaluate(() => window.dispatchEvent(new Event('meter-active')))
+  const quotaMeter = () => modal().locator('[data-provider="claude"] [role="meter"]').first()
+  await quotaMeter().waitFor()
+  assert.equal(await quotaMeter().getAttribute('aria-valuenow'), '71')
+  assert.equal((await post('status')).quotaDisplay, 'used')
+  const before = (await post('state')).accounts.claude
+  await click('剩余')
+  await modal().locator('button[aria-pressed="true"]').filter({ hasText: '剩余' }).waitFor()
+  assert.equal(await quotaMeter().getAttribute('aria-valuenow'), '29')
+  assert.equal(
+    await quotaMeter()
+      .locator('i')
+      .evaluate((x) => x.style.width),
+    '29%',
+  )
+  assert.equal((await post('status')).quotaDisplay, 'remaining')
+  assert.deepEqual((await post('state')).accounts.claude, before)
+  await assert.rejects(post('quota-display', { display: 'invalid' }))
+  assert.equal((await post('state')).quotaDisplay, 'remaining')
+  assert.equal((await post('state')).accounts.claude.windows[0].origin, '账号')
+  await close()
+  await click('账号额度')
+  assert.equal(await quotaMeter().getAttribute('aria-valuenow'), '29')
+  await click('已用')
+  await modal().locator('button[aria-pressed="true"]').filter({ hasText: '已用' }).waitFor()
+  assert.equal(await quotaMeter().getAttribute('aria-valuenow'), '71')
+  assert.equal((await post('status')).quotaDisplay, 'used')
+  console.log('✓ account view and menu bar share used/remaining mode, no quota data mutation')
+  await modal().getByLabel('后台刷新').selectOption('0')
+  await page.waitForFunction(() => document.querySelector('dialog select').value === '0')
+  await wait('账号已改为手动刷新')
+  assert.equal((await post('state')).quotaMinutes, 0)
+  await click('登录 Codex')
+  assert.deepEqual(await page.evaluate(() => window.__fakeActions), [
+    'locate',
+    'desktop',
+    'login',
+    'codex-login',
+  ])
+  await click('断开')
+  await wait('已停止核实，不会退出原账号')
+  assert.equal((await post('state')).accounts.claude, undefined)
+  await close()
+  console.log('✓ login return, native Codex command, authenticated CLI reading, manual cadence, disconnect')
+  console.log(
+    '✓ Claude metadata-only import, native commands via test doubles, completed sync, concurrent refresh, duplicate replay',
+  )
+  for (const size of [1440, 1100, 860, 390]) {
+    await page.setViewportSize({ width: size, height: 880 })
+    for (let i = 0; i < 8; i++) {
+      if (size < 821) await click('切换侧栏')
+      await nav(i)
+      const diff = await page.locator('main').evaluate((el) => el.scrollWidth - el.clientWidth)
+      assert.ok(diff <= 2, 'page ' + i + ' overflow at ' + size + ' by ' + diff)
+    }
+  }
+  assert.deepEqual(errors, [])
+  console.log('✓ 8 pages × 4 widths, no page errors')
+} catch (e) {
+  console.error('UI errors', errors)
+  if (page) await page.screenshot({ path: '.build/failed.png' })
+  throw e
+} finally {
+  await browser?.close()
+  child.kill()
+  rmSync(home, { recursive: true, force: true })
+}

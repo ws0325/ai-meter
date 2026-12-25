@@ -1,0 +1,518 @@
+import { useState } from 'react'
+import {
+  Download,
+  Upload,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Server,
+  Trash2,
+  Copy,
+  Pencil,
+  Power,
+  ArrowUpRight,
+} from 'lucide-react'
+import { type Price, currencies } from '../shared/types'
+import { type View, api, download, unique, full } from './core'
+import { Panel, Tabs, Field, form, Modal, Table, Brand, Facts } from './ui'
+import { LocalSources, CloudSources, ImportDialog } from './connections'
+export { Platforms } from './connections'
+export { Billing } from './billing'
+function General({ v }: { v: View }) {
+  const p = v.state.prefs
+  const zones = unique([
+    p.zone,
+    Intl.DateTimeFormat().resolvedOptions().timeZone,
+    'UTC',
+    ...Intl.supportedValuesOf('timeZone'),
+  ])
+  return (
+    <div className="grid2">
+      <Panel title="显示与同步">
+        <form
+          key={JSON.stringify(p)}
+          className="pad stack"
+          onSubmit={form((x) => v.act('prefs', { ...x, threshold: +x.threshold, interval: +x.interval }))}
+        >
+          <div className="pair">
+            <Field title="外观">
+              <select name="theme" defaultValue={p.theme}>
+                <option value="auto">跟随系统</option>
+                <option value="light">浅色</option>
+                <option value="dark">深色</option>
+              </select>
+            </Field>
+            <Field title="显示币种">
+              <select name="currency" defaultValue={p.currency}>
+                {currencies.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <Field title="统计时区">
+            <select name="zone" defaultValue={p.zone}>
+              {zones.map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </select>
+          </Field>
+          <div className="pair">
+            <Field title="扫描间隔（秒）">
+              <input required type="number" name="interval" min="5" max="3600" defaultValue={p.interval} />
+            </Field>
+            <Field title="额度提醒阈值（%）">
+              <input required name="threshold" type="number" min="1" max="100" defaultValue={p.threshold} />
+            </Field>
+          </div>
+          <p>授权目录每 5 至 3600 秒增量检查一次。额度提醒显示在右上角铃铛。</p>
+          <button className="primary">保存偏好</button>
+        </form>
+      </Panel>
+      <Panel title="隐私与安全" tools={<ShieldCheck size={19} className="blue" />}>
+        <div className="pad stack">
+          <Facts
+            list={[
+              ['设备标识', v.state.device],
+              ['存储位置', '~/Library/Application Support/AI Meter'],
+              ['元数据记录', full(v.all.length)],
+              ['本地网关', v.state.gateway ? '已启用' : '已关闭'],
+              ['远程遥测', '关闭'],
+            ]}
+          />
+          <p>
+            本地数据库保存用量和匿名标识。项目名、平台别名及账单由你管理。仅在主动查询官方接口、更新公开价格或汇率、启用转发时访问相应服务。密钥不落盘。
+          </p>
+          <p>macOS 关闭窗口后仍可同步，使用 ⌘Q 退出。快捷键 ⌘1 至 ⌘8 切换页面。</p>
+        </div>
+      </Panel>
+    </div>
+  )
+}
+function PriceForm({ v, item, close }: { v: View; item: Partial<Price>; close: () => void }) {
+  return (
+    <Modal title="添加价格版本" close={close}>
+      <form
+        className="pad stack"
+        onSubmit={form(async (o) => {
+          const data: any = { ...o }
+          for (const k of [
+            'input',
+            'output',
+            'read',
+            'write',
+            'writeLong',
+            'longAt',
+            'longFactor',
+            'outFactor',
+          ])
+            data[k] = o[k] ? +o[k] : undefined
+          if (await v.act('price', data, '价格版本已保存')) close()
+        })}
+      >
+        <p>每百万 Token 单价。相同型号、同一生效日的手动报价会覆盖上一份手动版。价格按 UTC 日期匹配。</p>
+        <Field title="准确模型 ID">
+          <input name="model" required list="models" defaultValue={item.model} />
+        </Field>
+        <datalist id="models">
+          {unique(v.all.map((r) => r.model)).map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </datalist>
+        <div className="pair">
+          <Field title="生效日">
+            <input
+              required
+              name="from"
+              type="date"
+              defaultValue={item.from || new Date().toISOString().slice(0, 10)}
+            />
+          </Field>
+          <Field title="币种">
+            <select name="currency" defaultValue={item.currency || 'USD'}>
+              {currencies.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
+        <div className="pair">
+          {(
+            ['input', 'output', 'read', 'write', 'writeLong', 'longAt', 'longFactor', 'outFactor'] as const
+          ).map((k, i) => (
+            <Field
+              key={k}
+              title={
+                [
+                  '未缓存输入',
+                  '输出',
+                  '缓存读取',
+                  '短期写入',
+                  '长期写入',
+                  '长上下文阈值（Token）',
+                  '超阈值输入倍率',
+                  '超阈值输出倍率',
+                ][i]
+              }
+            >
+              <input
+                name={k}
+                type="number"
+                min="0"
+                step={k === 'longAt' ? '1' : 'any'}
+                required={i < 2}
+                defaultValue={item[k]}
+              />
+            </Field>
+          ))}
+        </div>
+        <Field title="来源">
+          <input name="source" required maxLength={500} defaultValue={item.source || '手动报价'} />
+        </Field>
+        <button className="primary">保存版本</button>
+      </form>
+    </Modal>
+  )
+}
+function Prices({ v }: { v: View }) {
+  const [price, set] = useState<Partial<Price>>(),
+    [busy, wait] = useState(false)
+  const [search, find] = useState('')
+  const missing = unique(v.all.filter((r) => !v.ctx.quote(r)).map((r) => r.model))
+  return (
+    <>
+      <Panel
+        title="模型价格 · 每百万 Token"
+        tools={
+          <div className="tools">
+            <button
+              className="btn"
+              disabled={busy}
+              onClick={async () => {
+                wait(true)
+                await v.act('update-prices')
+                wait(false)
+              }}
+            >
+              <RefreshCw />
+              {busy ? '正在查询…' : '获取官网价格'}
+            </button>
+            <button className="primary" onClick={() => set({})}>
+              <Plus />
+              新增版本
+            </button>
+          </div>
+        }
+      >
+        <div className="pad stack">
+          <p>
+            内置价取自官方标准文本 API。早于首份报价的用量按内置参考价回算。获取更新时只访问
+            OpenAI、Anthropic、Z.AI 公开文档，不发送本机用量，保留历史版本。
+          </p>
+          {missing.length > 0 && <p>未完全计价 · {missing.join('、')}</p>}
+          <input
+            placeholder="搜索价格表"
+            type="search"
+            value={search}
+            onChange={(e) => find(e.target.value)}
+          />
+        </div>
+        <Table cols={['模型', '版本日期', '币种', '输入', '缓存读', '短写 / 长写', '输出', '来源', '']}>
+          {v.state.prices
+            .filter((x) => x.model.toLowerCase().includes(search.toLowerCase()))
+            .map((p) => (
+              <tr key={p.id}>
+                <td>
+                  <Brand name={p.model} />
+                  {p.longAt && (
+                    <small>
+                      &gt; {full(p.longAt)} 输入 ×{p.longFactor} / 输出 ×{p.outFactor}
+                    </small>
+                  )}
+                  {p.peak && <small>工作日高峰 ×2（近似）</small>}
+                </td>
+                <td>
+                  {p.from}
+                  {p.reference && <small> · 参考</small>}
+                </td>
+                <td>{p.currency}</td>
+                <td>{p.input}</td>
+                <td>{p.read ?? '—'}</td>
+                <td>
+                  {p.write ?? '—'} / {p.writeLong ?? '—'}
+                </td>
+                <td>{p.output}</td>
+                <td>
+                  {/^https:\/\//.test(p.source) ? (
+                    <a target="_blank" rel="noreferrer" href={p.source} title={p.source}>
+                      定价页 <ArrowUpRight size={13} />
+                    </a>
+                  ) : (
+                    <span className="ell">{p.source}</span>
+                  )}
+                </td>
+                <td>
+                  <button
+                    className="icon"
+                    title="以此为基础新建价格版本"
+                    onClick={() => set({ ...p, from: undefined })}
+                  >
+                    <Pencil />
+                  </button>
+                  {!p.reference && (
+                    <button
+                      className="icon"
+                      title="删除价格版本"
+                      onClick={() => v.act('remove', { kind: 'prices', id: p.id }, '版本已移除')}
+                    >
+                      <Trash2 />
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+        </Table>
+      </Panel>
+      {price && <PriceForm v={v} item={price} close={() => set(undefined)} />}
+    </>
+  )
+}
+function Rates({ v }: { v: View }) {
+  const [day, set] = useState(v.today),
+    [count, more] = useState(18),
+    entry = v.ctx.rate(day)
+  return (
+    <Panel
+      title="历史汇率"
+      tools={
+        <button className="btn" onClick={() => v.act('update-fx')}>
+          <RefreshCw />
+          获取最新汇率
+        </button>
+      }
+    >
+      <form
+        key={entry?.id}
+        className="pad stack"
+        onSubmit={form((o) => v.act('fx', { day, CNY: +o.CNY, MYR: +o.MYR }, '已保存当日汇率'))}
+      >
+        <p>
+          按原币和日期换算，1 USD 对应以下金额。缺少当天报价时沿用最近此前报价，首份报价前不换算。最新汇率取自
+          Frankfurter。手动修改会重新折算对应时段。
+        </p>
+        <div className="tools">
+          <Field title="日期">
+            <input required type="date" value={day} onChange={(e) => set(e.target.value)} />
+          </Field>
+          {(['CNY', 'MYR'] as const).map((c) => (
+            <Field title={c} key={c}>
+              <input name={c} type="number" defaultValue={entry?.[c]} min=".000001" step="any" required />
+            </Field>
+          ))}
+          <button className="primary" style={{ alignSelf: 'end' }}>
+            保存当日汇率
+          </button>
+        </div>
+      </form>
+      <Table cols={['日期', 'CNY', 'MYR', '来源']}>
+        {v.state.fx
+          .slice()
+          .sort((a, b) => b.day.localeCompare(a.day))
+          .slice(0, count)
+          .map((x) => (
+            <tr key={x.day}>
+              <td>{x.day}</td>
+              <td>{x.CNY}</td>
+              <td>{x.MYR}</td>
+              <td>{x.source}</td>
+            </tr>
+          ))}
+      </Table>
+      {count < v.state.fx.length && (
+        <div className="pad">
+          <button className="link" onClick={() => more(count + 60)}>
+            显示更多
+          </button>
+        </div>
+      )}
+    </Panel>
+  )
+}
+function Backups({ v }: { v: View }) {
+  const [show, open] = useState(false),
+    [data, restore] = useState<any>(),
+    [busy, wait] = useState(false)
+  return (
+    <>
+      <Panel title="备份与恢复">
+        <div className="pad stack">
+          <p>
+            JSON 备份包含用量元数据、账单、额度、官方对账结果、价格、汇率、项目别名和偏好。没有 API
+            Key、原始日志、扫描路径或目录授权。文件未加密，请妥善保管。
+          </p>
+          <div className="tools">
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={async () => {
+                try {
+                  wait(true)
+                  download('AI-Meter-backup-' + v.today + '.json', JSON.stringify(await api('backup')))
+                } catch {
+                  v.notify('备份生成失败')
+                } finally {
+                  wait(false)
+                }
+              }}
+            >
+              <Download />
+              导出备份
+            </button>
+            <button className="btn" onClick={() => open(true)}>
+              <Upload />
+              导入用量与账单
+            </button>
+          </div>
+          <Field title="选择要合并的 AI Meter 备份">
+            <input
+              type="file"
+              accept=".json"
+              onChange={async (e) => {
+                const f = e.target.files?.[0]
+                if (!f) return
+                try {
+                  if (f.size > 38 * 1024 * 1024) throw Error()
+                  const json = JSON.parse(await f.text())
+                  if (json.format !== 'ai-meter-v1' || !Array.isArray(json.events)) throw Error()
+                  restore(json)
+                } catch {
+                  v.notify('请提供 38 MB 以内的 AI Meter 备份')
+                } finally {
+                  e.target.value = ''
+                }
+              }}
+            />
+          </Field>
+        </div>
+      </Panel>
+      {show && <ImportDialog v={v} close={() => open(false)} />}
+      {data && (
+        <Modal title="合并备份？" close={() => restore(undefined)}>
+          <div className="pad stack">
+            <p>
+              准备核对 {full(data.events.length)} 条用量，并合并账单、价格、额度和项目名称。相同 ID
+              保留现有记录，外观、时区和扫描间隔按备份恢复。不会授权新目录。
+            </p>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={async () => {
+                wait(true)
+                if (await v.act('restore', data)) restore(undefined)
+                wait(false)
+              }}
+            >
+              确认合并
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
+  )
+}
+function Gateway({ v }: { v: View }) {
+  const g = v.state.gateway
+  const [target, choose] = useState('OpenAI'),
+    [accept, agree] = useState(false)
+  return (
+    <Panel
+      title="可选本地 API 网关"
+      tools={<span className={'tag ' + (g ? 'good' : 'neutral')}>{g ? '运行中' : '已关闭'}</span>}
+    >
+      <div className="pad stack">
+        <p>
+          仅转发主动指向以下本地地址的客户端请求。支持 OpenAI 格式的 /chat/completions 和
+          /responses。只有上游返回 usage 才能计入，流式请求请在客户端开启
+          include_usage。网关无法恢复之前的请求。
+        </p>
+        {g ? (
+          <>
+            <Facts
+              list={[
+                ['目标服务', g.target],
+                ['进行中', g.active],
+              ]}
+            />
+            <Field title="客户端 Base URL · 仅本次有效，请勿分享">
+              <input value={g.url} readOnly onFocus={(e) => e.target.select()} />
+            </Field>
+            <div className="tools">
+              <button
+                className="btn"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(g.url)
+                    v.notify('地址已复制')
+                  } catch {
+                    v.notify('请选择地址后按 ⌘C')
+                  }
+                }}
+              >
+                <Copy />
+                复制地址
+              </button>
+              <button className="btn danger" onClick={() => v.act('gateway', {}, '已关闭网关')}>
+                <Power />
+                停止转发
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <Field title="指定上游服务">
+              <select
+                value={target}
+                onChange={(e) => {
+                  choose(e.target.value)
+                  agree(false)
+                }}
+              >
+                {['OpenAI', 'DeepSeek', 'OpenRouter', 'SiliconFlow', '百炼', 'Kimi'].map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+              </select>
+            </Field>
+            <p>请避免让同一个客户端同时通过本地日志和网关计量。不同来源缺少共同请求编号时无法自动核销。</p>
+            <label className="check">
+              <input type="checkbox" checked={accept} onChange={(e) => agree(e.target.checked)} />
+              我确认将客户端提交的请求正文和 Bearer 密钥转发至 {target}。本机仅保存用量元数据，退出时停止。
+            </label>
+            <button
+              className="primary"
+              disabled={!accept}
+              onClick={async () => {
+                if (await v.act('gateway', { target }, '网关已启用')) agree(false)
+              }}
+            >
+              <Server />
+              启用本次转发
+            </button>
+          </>
+        )}
+      </div>
+    </Panel>
+  )
+}
+export function SettingsPage({ v }: { v: View }) {
+  const items = ['通用', '数据源', 'API 授权', '模型价格', '汇率', '备份与恢复', '本地网关']
+  const [tab, set] = useState(items[0])
+  const Component = [General, LocalSources, CloudSources, Prices, Rates, Backups, Gateway][items.indexOf(tab)]
+  return (
+    <>
+      <div className="settings">
+        <Tabs items={items} value={tab} set={set} />
+      </div>
+      <Component v={v} />
+    </>
+  )
+}

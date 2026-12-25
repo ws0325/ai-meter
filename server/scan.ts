@@ -1,0 +1,374 @@
+import {
+  readdirSync,
+  lstatSync,
+  openSync,
+  readSync,
+  closeSync,
+  existsSync,
+  readFileSync,
+  constants,
+} from 'node:fs'
+import { join, relative, basename } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { type Adapter, type Source, type Usage, type WindowInfo } from '../shared/types'
+import { scanOrca } from './orca'
+import { type Store } from './store'
+import { hash, normalize, anon, stamp, type Cursor } from './parse'
+type Checkpoint = {
+  offset: number
+  mtime: number
+  inode: number
+  state: Cursor
+  signature: string
+  skipped: number
+  until?: number
+}
+export function files(key: Adapter, dir: string) {
+  const found: string[] = []
+  const walk = (p: string, depth: number) => {
+    if (depth > (key === 'claudeDesktop' ? 2 : 14)) return
+    for (const f of readdirSync(p, { withFileTypes: true })) {
+      if (f.name.startsWith('.') || f.isSymbolicLink()) continue
+      const path = join(p, f.name)
+      if (f.isDirectory()) {
+        if (!['node_modules', '.git'].includes(f.name)) walk(path, depth + 1)
+        continue
+      }
+      if (!f.isFile()) continue
+      const match =
+        key === 'claudeDesktop'
+          ? /^local_[a-zA-Z0-9_-]+\.json$/.test(f.name)
+          : key === 'gemini'
+            ? /\/chats\/[^/]+\.jsonl?$/.test(path)
+            : key === 'qwen'
+              ? /\/chats\/(archive\/)?[^/]+\.jsonl$/.test(path)
+              : key === 'kimi'
+                ? f.name === 'wire.jsonl'
+                : f.name.endsWith('.jsonl')
+      if (match) found.push(path)
+    }
+  }
+  if (key === 'zcode') {
+    const db = join(dir, 'db/db.sqlite'),
+      roll = join(dir, 'rollout')
+    if (existsSync(db) && lstatSync(db).isFile() && !lstatSync(join(dir, 'db')).isSymbolicLink())
+      found.push(db)
+    if (existsSync(roll) && lstatSync(roll).isDirectory())
+      for (const name of readdirSync(roll))
+        if (/^model-io-.+\.jsonl$/.test(name) && lstatSync(join(roll, name)).isFile())
+          found.push(join(roll, name))
+  } else if (key === 'opencode') {
+    const db = join(dir, 'opencode.db')
+    if (existsSync(db) && lstatSync(db).isFile()) found.push(db)
+  } else walk(dir, 0)
+  return found
+}
+function signature(fd: number, offset: number) {
+  const buf = Buffer.alloc(Math.min(offset, 256))
+  readSync(fd, buf, 0, buf.length, offset - buf.length)
+  return hash(buf.toString('base64'))
+}
+function scanDatabase(file: string, key: Adapter, from: number, emit: (d: any) => void) {
+  const db = new DatabaseSync(file, { readOnly: true })
+  let until = from
+  try {
+    db.exec('pragma query_only=on; pragma trusted_schema=off; pragma busy_timeout=2000')
+    if (key === 'opencode') {
+      const q =
+        db.prepare(`select m.id,m.session_id as sessionID,s.directory,m.time_created as created,m.time_updated as updated,
+    json_extract(m.data,'$.modelID') as modelID,json_extract(m.data,'$.providerID') as providerID,
+    json_extract(m.data,'$.tokens') as tokens,json_extract(m.data,'$.time.completed') as completed
+    from message m left join session s on s.id=m.session_id where m.time_updated>=? and json_extract(m.data,'$.role')='assistant'`)
+      for (const r of q.iterate(Math.max(0, from - 60000))) {
+        if (r.tokens && r.completed) emit({ ...r, role: 'assistant', tokens: JSON.parse(String(r.tokens)) })
+        until = Math.max(until, Number(r.updated))
+      }
+    } else {
+      const cols = db
+        .prepare('pragma table_info(model_usage)')
+        .all()
+        .map((r) => r.name)
+      const fields = [
+        'provider_id',
+        'duration_ms',
+        'cache_read_input_tokens',
+        'cache_creation_input_tokens',
+        'reasoning_tokens',
+        'computed_total_tokens',
+        'trace_id',
+      ]
+        .filter((k) => cols.includes(k))
+        .map((k) => 'm.' + k)
+      const date = cols.includes('completed_at') ? 'coalesce(m.completed_at,m.started_at)' : 'm.started_at'
+      const q =
+        db.prepare(`select m.id,m.session_id,s.directory,m.model_id,m.started_at,m.input_tokens,m.output_tokens,${date} as updated ${fields.length ? ',' + fields.join(',') : ''}
+   from model_usage m left join session s on m.session_id=s.id where m.status='completed' and ${date}>=?`)
+      for (const r of q.iterate(Math.max(0, from - 60000))) {
+        emit({
+          type: 'model_io',
+          requestId: r.id,
+          traceId: r.trace_id,
+          directory: r.directory,
+          model: { modelId: r.model_id, providerId: r.provider_id },
+          startedAt: r.started_at,
+          durationMs: r.duration_ms,
+          sessionId: r.session_id,
+          response: {
+            usage: {
+              inputTokens: r.input_tokens,
+              outputTokens: r.output_tokens,
+              cacheReadTokens: r.cache_read_input_tokens,
+              cacheWriteTokens: r.cache_creation_input_tokens,
+              reasoningTokens: r.reasoning_tokens,
+              totalTokens: r.computed_total_tokens,
+            },
+          },
+        })
+        until = Math.max(until, Number(r.updated))
+      }
+    }
+  } finally {
+    db.close()
+  }
+  return until
+}
+// The desktop index has activity and session identifiers only. Never infer tokens from it.
+type IndexMeta = { ids: string[]; latest: number }
+const indexCache = new WeakMap<Store, Map<string, IndexMeta>>()
+function readIndex(path: string): IndexMeta {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  try {
+    const d = JSON.parse(readFileSync(fd, 'utf8'))
+    const ids = [
+      d.cliSessionId,
+      d.lastAssistantCliSessionId,
+      ...(Array.isArray(d.priorCliSessionIds) ? d.priorCliSessionIds : []),
+    ]
+      .filter((x) => typeof x === 'string' && x)
+      .map((id) => hash(id))
+    return { ids, latest: Math.max(stamp(d.lastActivityAt) || 0, stamp(d.lastTurnEdgeAt) || 0) }
+  } finally {
+    closeSync(fd)
+  }
+}
+function desktopIndex(store: Store, list: string[], sessions?: Set<string>, force = false) {
+  // Retain only hashed identifiers and timestamps, even for a cached hit.
+  const prior = force ? undefined : indexCache.get(store)
+  const next = new Map<string, IndexMeta>()
+  const desktopIds = new Set<string>()
+  let matches = 0,
+    indexSize = 0,
+    latest = 0,
+    errors = 0
+  for (const path of list) {
+    try {
+      const stat = lstatSync(path)
+      if (!stat.isFile() || stat.size > 16 * 1024 * 1024) throw Error()
+      const key = hash(path, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs)
+      const entry = prior?.get(key) ?? readIndex(path)
+      next.set(key, entry)
+      if (!entry.ids.length) continue
+      indexSize++
+      for (const id of entry.ids) desktopIds.add(id)
+      if (entry.ids.some((id) => sessions?.has(id))) matches++
+      latest = Math.max(latest, entry.latest)
+    } catch {
+      errors++
+    }
+  }
+  indexCache.set(store, next)
+  return {
+    desktopIds: Array.from(desktopIds),
+    matches: sessions ? matches : undefined,
+    indexSize,
+    latest: latest || undefined,
+    errors,
+  }
+}
+export function scanSource(store: Store, src: Source, force = false, sessions?: Set<string>) {
+  const { key, dir } = src
+  let added = 0,
+    skipped = 0,
+    errors = 0,
+    count = 0,
+    bytes = 0
+  const get = store.db.prepare('SELECT value FROM cursors WHERE file=?'),
+    save = store.db.prepare('INSERT OR REPLACE INTO cursors VALUES(?,?)')
+  const report = (status: string, details: Partial<Source> = {}) =>
+    store.set('sync:' + key, { status, checked: Date.now(), files: count, skipped, added, ...details })
+  if (!existsSync(dir)) {
+    report('未找到目录')
+    return { added, bytes }
+  }
+  try {
+    if (!lstatSync(dir).isDirectory()) throw Error()
+    if (key === 'orcaClaude') return scanOrca(store, src, force)
+    const list = files(key, dir)
+    count = list.length
+    if (key === 'claudeDesktop') {
+      const { errors: invalid, ...info } = desktopIndex(store, list, sessions, force)
+      skipped = invalid
+      report(invalid ? '部分索引无法读取' : count ? '已检查' : '暂无会话', info)
+      return { added, bytes }
+    }
+    if (key === 'claude' && sessions) for (const file of list) sessions.add(hash(basename(file, '.jsonl')))
+    for (const file of list)
+      try {
+        const stat = lstatSync(file)
+        if (!stat.isFile()) continue
+        const db = /\.(db|sqlite)$/.test(file),
+          doc = file.endsWith('.json')
+        const cid = hash(key, file),
+          raw = force ? undefined : get.get(cid)
+        const prev: Checkpoint | undefined = raw ? JSON.parse(String(raw.value)) : undefined
+        const mtime = stat.mtimeMs + (db && existsSync(file + '-wal') ? lstatSync(file + '-wal').mtimeMs : 0)
+        const same = prev && prev.inode === stat.ino
+        if (same && mtime === prev.mtime && stat.size === prev.offset) {
+          skipped += prev.skipped
+          continue
+        }
+        const parts = relative(dir, file).split('/')
+        const cp: Checkpoint = {
+          offset: 0,
+          mtime,
+          inode: stat.ino,
+          signature: '',
+          skipped: 0,
+          state: {
+            session: anon(
+              key === 'kimi' ? parts[1] : key === 'claude' ? basename(file, '.jsonl') : basename(file),
+            ),
+            project: ['gemini', 'qwen', 'kimi'].includes(key) ? anon(parts[0]) : undefined,
+          },
+        }
+        const rows: Usage[] = [],
+          limits = new Map<string, WindowInfo>()
+        function emit(d: any) {
+          if (!d || typeof d !== 'object') {
+            cp.skipped++
+            return
+          }
+          if (key === 'gemini' && Array.isArray(d.messages)) {
+            cp.state.session = anon(d.sessionId) ?? cp.state.session
+            cp.state.project = anon(d.projectHash) ?? cp.state.project
+            for (const m of d.messages) emit(m)
+            return
+          }
+          const { row, windows, invalid } = normalize(key, d, cp.state, store.device)
+          if (row) rows.push(row)
+          if (invalid) cp.skipped++
+          if (windows)
+            for (const w of windows) {
+              const old = limits.get(w.id)
+              if (!old || w.at > old.at) {
+                if (old && old.reset === w.reset && old.percent <= w.percent)
+                  w.previous = old.percent === w.percent ? old.previous : { at: old.at, percent: old.percent }
+                limits.set(w.id, w)
+              }
+            }
+        }
+        if (db) {
+          cp.until = scanDatabase(file, key, same ? (prev.until ?? 0) : 0, emit)
+          cp.offset = stat.size
+        } else if (doc) {
+          if (stat.size > 256 * 1024 * 1024) throw Error()
+          const d = JSON.parse(readFileSync(file, 'utf8'))
+          if (Array.isArray(d)) d.forEach(emit)
+          else emit(d)
+          bytes += stat.size
+          cp.offset = stat.size
+        } else {
+          const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
+          try {
+            if (same && stat.size > prev.offset && prev.signature === signature(fd, prev.offset)) {
+              cp.offset = prev.offset
+              cp.state = prev.state
+              cp.skipped = prev.skipped
+            }
+            let position = cp.offset,
+              tail: Buffer = Buffer.alloc(0)
+            const parse = (line: Buffer, partial = false) => {
+              if (!line.length) return true
+              const prefix = line.subarray(0, 240).toString()
+              if (
+                !partial &&
+                (((key === 'codex' || key === 'archive') &&
+                  !/token_count|session_meta|turn_context/.test(prefix)) ||
+                  (key === 'claude' && !line.includes('"usage"')))
+              )
+                return true
+              try {
+                emit(JSON.parse(line.toString()))
+                return true
+              } catch {
+                if (!partial) cp.skipped++
+                return !partial
+              }
+            }
+            while (position < stat.size) {
+              const chunk = Buffer.allocUnsafe(Math.min(2 ** 20, stat.size - position))
+              const n = readSync(fd, chunk, 0, chunk.length, position)
+              if (n === 0) break
+              bytes += n
+              position += n
+              const block: Buffer = tail.length
+                ? Buffer.concat([tail, chunk.subarray(0, n)])
+                : chunk.subarray(0, n)
+              let start = 0,
+                end
+              while ((end = block.indexOf(10, start)) !== -1) {
+                parse(block.subarray(start, end))
+                start = end + 1
+              }
+              tail = block.subarray(start)
+              if (tail.length > 64 * 1024 * 1024) {
+                cp.skipped++
+                tail = Buffer.alloc(0)
+              }
+            }
+            cp.offset = position - (tail.length && !parse(tail, true) ? tail.length : 0)
+            cp.signature = signature(fd, cp.offset)
+          } finally {
+            closeSync(fd)
+          }
+        }
+        skipped += cp.skipped
+        store.tx(() => {
+          for (const u of rows) added += store.write(u)
+          for (const w of limits.values()) store.saveWindow(w)
+          save.run(cid, JSON.stringify(cp))
+        })
+      } catch {
+        errors++
+      }
+    report(
+      errors ? '部分读取失败 · ' + errors : count ? '已检查' : '暂无日志',
+      key === 'claude' ? { latest: store.lastClaude() || undefined } : {},
+    )
+  } catch {
+    report('无法读取目录')
+  }
+  return { added, bytes }
+}
+export function scanAll(store: Store, verifyClaude = false, keys?: Set<Adapter>) {
+  // Desktop index coverage depends on the session IDs from the local Claude scan.
+  if (keys?.has('claude') || keys?.has('claudeDesktop')) {
+    keys.add('claude')
+    keys.add('claudeDesktop')
+  }
+  const results = [],
+    sources = store.sources().filter((src) => src.enabled && (!keys || keys.has(src.key)))
+  const sessions = sources.some((s) => s.key === 'claude') ? new Set<string>() : undefined
+  for (const src of sources)
+    results.push({
+      key: src.key,
+      ...scanSource(
+        store,
+        src,
+        verifyClaude && (src.key === 'claude' || src.key === 'claudeDesktop' || src.key === 'orcaClaude'),
+        sessions,
+      ),
+    })
+  store.set('lastSync', Date.now())
+  return results
+}

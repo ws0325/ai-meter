@@ -1,0 +1,357 @@
+import AppKit
+import UniformTypeIdentifiers
+import WebKit
+
+@MainActor
+final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate,
+  WKScriptMessageHandler, NSWindowDelegate
+{
+  private var bar: MeterBar?
+  private var window: NSWindow!
+  private var web: WKWebView!
+  private var ready = false
+  private var pendingTarget = ""
+  private var channel = Data()
+  private var service: Process?
+  private var address: URL?
+  private let smoke = CommandLine.arguments.contains("--smoke-test")
+  private var closing = false
+  private var verifiedDownload = false
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    let main = NSMenu()
+    let app = NSMenu()
+    app.addItem(
+      withTitle: "关于 AI Meter", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+      keyEquivalent: "")
+    app.addItem(.separator())
+    app.addItem(
+      withTitle: "隐藏 AI Meter", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    app.addItem(
+      withTitle: "退出 AI Meter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    main.addItem(withTitle: "AI Meter", action: nil, keyEquivalent: "").submenu = app
+    let edit = NSMenu(title: "编辑")
+    for (name, selector, key) in [
+      ("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"),
+      ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a"),
+    ] {
+      edit.addItem(withTitle: name, action: Selector(selector), keyEquivalent: key)
+    }
+    main.addItem(withTitle: edit.title, action: nil, keyEquivalent: "").submenu = edit
+    let windows = NSMenu(title: "窗口")
+    windows.addItem(withTitle: "显示 AI Meter", action: #selector(reopen), keyEquivalent: "0")
+      .target = self
+    windows.addItem(withTitle: "定位菜单栏图标", action: #selector(locateBar), keyEquivalent: "M").target =
+      self
+    windows.addItem(
+      withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    windows.addItem(
+      withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    main.addItem(withTitle: windows.title, action: nil, keyEquivalent: "").submenu = windows
+    NSApp.mainMenu = main
+    let bounds = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 960)
+    window = NSWindow(
+      contentRect: NSRect(
+        x: 0, y: 0, width: min(1440, bounds.width * 0.93), height: min(980, bounds.height * 0.91)),
+      styleMask: [.closable, .miniaturizable, .titled, .resizable], backing: .buffered, defer: false
+    )
+    window.title = "AI Meter"
+    window.isReleasedWhenClosed = false
+    window.delegate = self
+    window.minSize = NSSize(width: 760, height: 560)
+    window.center()
+    if !smoke { window.setFrameAutosaveName("AI Meter main") }
+    if !smoke && !UserDefaults.standard.bool(forKey: "menuOnly") { reopen() }
+    start()
+  }
+  private func loadDashboard() {
+    guard web == nil, let url = address else { return }
+    ready = false
+    let config = WKWebViewConfiguration()
+    config.userContentController.add(self, name: "dashboardReady")
+    config.websiteDataStore = .nonPersistent()
+    config.userContentController.add(self, name: "download")
+    config.userContentController.add(self, name: "locateMeter")
+    config.userContentController.add(self, name: "quotaChanged")
+    config.userContentController.add(self, name: "claudeDesktop")
+    config.userContentController.add(self, name: "claudeCLI")
+    web = WKWebView(frame: .zero, configuration: config)
+    web.uiDelegate = self
+    web.navigationDelegate = self
+    window.contentView = web
+    web.load(URLRequest(url: url))
+  }
+  private func deliverTarget() {
+    guard ready, let web, ["accounts", "claude"].contains(pendingTarget) else { return }
+    let event = pendingTarget == "accounts" ? "meter-accounts" : "meter-claude"
+    pendingTarget = ""
+    web.evaluateJavaScript("window.dispatchEvent(new Event('\(event)'))")
+  }
+  private func releaseDashboard() {
+    guard let page = web else { return }
+    // Keep in-progress edits and import previews alive if a window is reopened.
+    page.evaluateJavaScript(
+      "!!document.querySelector('dialog[open] form, dialog[open] input[type=file]:not([hidden]), [data-draft]')"
+    ) { [weak self, weak page] editing, error in
+      guard let self, let page, self.web === page, !self.window.isVisible,
+        error == nil, editing as? Bool == false
+      else { return }
+      page.navigationDelegate = nil
+      page.uiDelegate = nil
+      page.configuration.userContentController.removeAllScriptMessageHandlers()
+      page.stopLoading()
+      self.window.contentView = nil
+      self.web = nil
+      self.ready = false
+      self.pendingTarget = ""
+    }
+  }
+  @objc func locateBar() { bar?.locate() }
+  func applicationDidBecomeActive(_ notification: Notification) {
+    guard !smoke, web != nil else { return }
+    web.evaluateJavaScript("window.dispatchEvent(new Event('meter-active'))")
+  }
+  func windowWillClose(_ notification: Notification) {
+    bar?.ensureVisible()
+    guard !closing, !smoke else { return }
+    if bar?.visibleOnScreen == true { NSApp.setActivationPolicy(.accessory) }
+    releaseDashboard()
+  }
+  @objc func reopen() {
+    NSApp.setActivationPolicy(.regular)
+    bar?.poll()
+    loadDashboard()
+    deliverTarget()
+    window.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  }
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  {
+    reopen()
+    return true
+  }
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+  func applicationWillTerminate(_ notification: Notification) {
+    closing = true
+    if let child = service, child.isRunning { child.terminate() }
+  }
+  private func error(_ text: String) {
+    if smoke {
+      print("FAILED: " + text)
+      NSApp.terminate(nil)
+      return
+    }
+    let alert = NSAlert()
+    alert.messageText = "AI Meter"
+    alert.informativeText = text
+    alert.runModal()
+  }
+  private func start() {
+    guard let resources = Bundle.main.resourceURL, let executable = Bundle.main.executableURL else {
+      return
+    }
+    let proc = Process()
+    let pipe = Pipe()
+    proc.executableURL = executable.deletingLastPathComponent().appendingPathComponent("node")
+    proc.currentDirectoryURL = resources
+    proc.arguments = [
+      "--optimize-for-size", resources.appendingPathComponent("dist/server.mjs").path,
+    ]
+    var env = [
+      "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+      "AIMETER_PARENT": String(ProcessInfo.processInfo.processIdentifier),
+    ]
+    if smoke, let dir = ProcessInfo.processInfo.environment["AI_METER_HOME"] {
+      env["AI_METER_HOME"] = dir
+    }
+    proc.environment = env
+    proc.standardOutput = pipe
+    proc.standardInput = Pipe()
+    proc.standardError = FileHandle.nullDevice
+    proc.terminationHandler = { _ in
+      DispatchQueue.main.async {
+        if !self.closing { self.error("本地服务已停止，请退出后重新打开应用。") }
+      }
+    }
+    service = proc
+    do { try proc.run() } catch {
+      self.error("无法启动随附的本地服务。")
+      return
+    }
+    pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+      let bytes = handle.availableData
+      if bytes.isEmpty {
+        handle.readabilityHandler = nil
+        return
+      }
+      DispatchQueue.main.async { self?.receive(bytes) }
+    }
+  }
+  // The first line carries the private loopback URL. Subsequent lines only invalidate the status.
+  private func receive(_ bytes: Data) {
+    channel.append(bytes)
+    while let end = channel.firstIndex(of: 10) {
+      let raw = String(decoding: channel[..<end], as: UTF8.self)
+      channel.removeSubrange(...end)
+      if address != nil {
+        if raw == "changed" { bar?.poll(afterChange: true) }
+        continue
+      }
+      guard let url = URL(string: raw), url.host == "127.0.0.1", url.fragment?.count == 64 else {
+        self.error("本地地址不可用")
+        return
+      }
+      self.address = url
+      self.bar = MeterBar(
+        server: url, test: self.smoke,
+        quotaChanged: { [weak self] in
+          self?.web?.evaluateJavaScript("window.dispatchEvent(new Event('meter-quota'))")
+        },
+        reveal: { [weak self] target in
+          self?.pendingTarget = target
+          self?.reopen()
+        })
+      if self.smoke || self.window.isVisible { self.loadDashboard() }
+    }
+  }
+  private func local(_ url: URL?) -> Bool {
+    guard let u = url, let server = address else { return false }
+    return u.scheme == "http" && u.host == "127.0.0.1" && u.port == server.port
+  }
+  func webView(
+    _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    let u = action.request.url
+    if local(u) {
+      decisionHandler(.allow)
+      return
+    }
+    if action.navigationType == .linkActivated, let u = u, u.scheme == "https" {
+      NSWorkspace.shared.open(u)
+    }
+    decisionHandler(.cancel)
+  }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    if let url = address, webView === web {
+      ready = false
+      webView.load(URLRequest(url: url))
+    }
+  }
+  func webView(
+    _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+    initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void
+  ) {
+    guard local(frame.request.url) else {
+      completionHandler(nil)
+      return
+    }
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
+    panel.allowedContentTypes = [
+      .json, .commaSeparatedText, UTType(filenameExtension: "jsonl") ?? .plainText,
+    ]
+    panel.beginSheetModal(for: window) { result in
+      completionHandler(result == .OK ? panel.urls : nil)
+    }
+  }
+  func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    guard message.frameInfo.isMainFrame, local(message.frameInfo.request.url) else { return }
+    if message.name == "dashboardReady", message.webView === web {
+      ready = true
+      deliverTarget()
+      return
+    }
+    if message.name == "quotaChanged" {
+      bar?.poll(afterChange: true)
+      return
+    }
+    if message.name == "locateMeter" {
+      locateBar()
+      return
+    }
+    if message.name == "claudeCLI" {
+      guard !smoke, let op = message.body as? String,
+        ["login", "teleport", "codex-login"].contains(op)
+      else {
+        return
+      }
+      let task =
+        op == "codex-login" ? "CodexLogin" : op == "login" ? "ClaudeLogin" : "ClaudeTeleport"
+      guard let command = Bundle.main.url(forResource: task, withExtension: "command"),
+        let terminal = NSWorkspace.shared.urlForApplication(
+          withBundleIdentifier: "com.apple.Terminal")
+      else {
+        error("未找到终端或登录脚本。")
+        return
+      }
+      NSWorkspace.shared.open(
+        [command], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()
+      ) { _, err in
+        if err != nil { DispatchQueue.main.async { self.error("未能打开终端，请检查客户端安装。") } }
+      }
+      return
+    }
+    if message.name == "claudeDesktop" {
+      if !smoke {
+        if let app = NSWorkspace.shared.urlForApplication(
+          withBundleIdentifier: "com.anthropic.claudefordesktop")
+        {
+          NSWorkspace.shared.openApplication(
+            at: app, configuration: NSWorkspace.OpenConfiguration())
+        } else if let url = URL(string: "https://claude.com/download") {
+          NSWorkspace.shared.open(url)
+        }
+      }
+      return
+    }
+    guard message.name == "download",
+      let obj = message.body as? [String: String], let filename = obj["filename"],
+      let body = obj["body"]
+    else { return }
+    if smoke {
+      verifiedDownload = filename == "probe.csv" && body == "test"
+      return
+    }
+    let save = NSSavePanel()
+    save.nameFieldStringValue = (filename as NSString).lastPathComponent
+    save.allowedContentTypes = filename.hasSuffix(".csv") ? [.commaSeparatedText] : [.json]
+    save.beginSheetModal(for: window) { res in
+      guard res == .OK, let url = save.url else { return }
+      do { try body.write(to: url, atomically: true, encoding: .utf8) } catch {
+        self.error("写入失败，请选择其他位置。")
+      }
+    }
+  }
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    guard smoke else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+      webView.evaluateJavaScript(
+        "window.webkit.messageHandlers.download.postMessage({filename:'probe.csv',body:'test'});JSON.stringify({pages:document.querySelectorAll('aside .nav').length,cards:document.querySelectorAll('.kpi').length,chart:!!document.querySelector('.plot svg'),rows:document.querySelectorAll('tbody tr').length,bridge:!!window.webkit.messageHandlers.download,claudeBridge:!!window.webkit.messageHandlers.claudeCLI && !!window.webkit.messageHandlers.claudeDesktop,locator:!!window.webkit.messageHandlers.locateMeter})"
+      ) { out, err in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+          self.bar?.testPanel()
+          print(
+            self.verifiedDownload && self.bar?.rendered == true
+              ? (out as? String ?? "FAILED: WebKit") : "FAILED: native integration")
+          NSApp.terminate(nil)
+        }
+      }
+    }
+  }
+}
+@main struct Entry {
+  @MainActor static func main() {
+    UserDefaults.standard.register(defaults: ["menuOnly": true])
+    let app = NSApplication.shared
+    let delegate = MeterApp()
+    app.setActivationPolicy(
+      CommandLine.arguments.contains("--smoke-test")
+        || UserDefaults.standard.bool(forKey: "menuOnly") ? .accessory : .regular)
+    app.delegate = delegate
+    app.run()
+  }
+}

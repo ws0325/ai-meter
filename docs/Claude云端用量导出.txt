@@ -1,0 +1,7 @@
+请帮我导出当前这个 Claude Code 会话中能核实的历史 Token 用量，供 AI Meter 导入。
+
+只读检查当前会话有权访问的原始用量记录，包含 compact 前仍保留的记录。不要打开其他会话、访问凭证、改动项目、切换分支、提交 Git 或上传第三方服务。若找不到当前会话逐请求的原始 message.usage，直接说明缺失原因并停止。不要从上下文、额度百分比、账单或对话长度估算，不生成示例或补造数据。
+
+用程序逐行提取 type 为 assistant 且有真实用量的记录，排除 <synthetic>。每条一行 JSON，保留原有嵌套结构与原始值。字段仅限 type、timestamp、sessionId、requestId、uuid、message.id、message.model，以及 message.usage 下的 input_tokens、output_tokens、cache_read_input_tokens、cache_creation_input_tokens、cache_creation.ephemeral_1h_input_tokens 和 output_tokens_details.thinking_tokens。原记录缺失的可选字段直接省略。不要包含对话正文、提示词、工具参数、文件路径、账号信息或密钥。保留原始请求和消息 ID 以便去重，不合并请求。
+
+若支持附件，请在项目目录外临时生成可下载的 ai-meter-claude.jsonl。若不能发送附件，请把用量 JSONL 放进代码块，过长就按完整行分批给出，不要截断或只给云端路径。另行报告实际导出的行数、首末时间和能确认的缺口。

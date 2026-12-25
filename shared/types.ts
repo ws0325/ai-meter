@@ -1,0 +1,237 @@
+export const currencies = ['USD', 'CNY', 'MYR'] as const
+export type Currency = (typeof currencies)[number]
+export const adapters = {
+  codex: { name: 'Codex', path: '.codex/sessions', format: 'JSONL' },
+  archive: { name: 'Codex', path: '.codex/archived_sessions', format: 'JSONL · 归档' },
+  claude: { name: 'Claude Code', path: '.claude/projects', format: 'JSONL' },
+  claudeDesktop: {
+    name: 'Claude 桌面版',
+    path: 'Library/Application Support/Claude/claude-code-sessions',
+    format: 'Code · 本机会话索引',
+  },
+  orcaClaude: { name: 'Orca', path: 'Library/Application Support/orca', format: 'Claude · 历史补录' },
+  gemini: { name: 'Gemini CLI', path: '.gemini/tmp', format: 'JSON / JSONL' },
+  qwen: { name: 'Qwen Code', path: '.qwen/projects', format: 'JSONL' },
+  kimi: { name: 'Kimi Code', path: '.kimi/sessions', format: 'wire.jsonl' },
+  zcode: { name: 'ZCode', path: '.zcode/cli', format: 'SQLite + JSONL' },
+  opencode: { name: 'OpenCode', path: '.local/share/opencode', format: 'SQLite' },
+} as const
+export type Adapter = keyof typeof adapters
+export const directoryKeys = Object.keys(adapters) as Adapter[]
+export type Source = {
+  key: Adapter
+  dir: string
+  enabled: boolean
+  installed?: boolean
+  exists: boolean
+  status: string
+  checked?: number
+  files?: number
+  skipped?: number
+  added?: number
+  latest?: number
+  matches?: number
+  indexSize?: number
+  desktopIds?: string[]
+}
+// A missing optional tool is reported on its own row, not as a read failure.
+export const readIssue = (s: Source) => s.enabled && /无法|失败/.test(s.status)
+export type ClaudeAuth = {
+  state: 'signedIn' | 'signedOut' | 'missing' | 'unknown'
+  method?: 'claude.ai' | 'other'
+  plan?: string
+  checked: number
+  differentDir?: boolean
+}
+export type Usage = {
+  id: string
+  timestamp: number
+  recordedDay?: string
+  platform: string
+  provider?: string
+  client: string
+  model?: string
+  vendor?: string
+  account?: string
+  device: string
+  project?: string
+  session?: string
+  request?: string
+  source: string
+  input?: number
+  output?: number
+  cached?: number
+  read?: number
+  write?: number
+  writeLong?: number
+  reasoning?: number
+  total: number
+  duration?: number
+  actual?: number
+  currency?: Currency
+  estimate?: number
+  confidence: '记录' | '导入' | '推算'
+  requests?: number
+}
+export type Price = {
+  id: string
+  model: string
+  from: string
+  currency: Currency
+  source: string
+  input: number
+  output: number
+  read?: number
+  write?: number
+  writeLong?: number
+  longAt?: number
+  longFactor?: number
+  outFactor?: number
+  peak?: boolean
+  reference?: boolean
+}
+export type FX = { id: string; day: string; CNY: number; MYR: number; source: string }
+export const kinds = ['订阅', 'API 消费', '额度购买', '充值', '抵扣', '赠送'] as const
+export type Expense = {
+  id: string
+  platform: string
+  day: string
+  currency: Currency
+  amount: number
+  kind: (typeof kinds)[number]
+  plan?: string
+  renew?: string
+  account?: string
+  client?: string
+  end?: string
+}
+export type QuotaDisplay = 'used' | 'remaining'
+// Account reports and alert thresholds always use the original percentage consumed.
+export function quotaView(percent: number, display: QuotaDisplay = 'used') {
+  const remaining = display === 'remaining'
+  const left = Number((100 - percent).toFixed(2))
+  const value = remaining ? left : percent
+  const other = remaining ? percent : left
+  const label = remaining ? '剩余' : '已用'
+  return {
+    label,
+    value,
+    other,
+    text: label + ' ' + value + '%',
+    alternate: (remaining ? '已用' : '剩余') + ' ' + other + '%',
+  }
+}
+export type WindowInfo = {
+  id: string
+  platform: string
+  name: string
+  percent: number
+  minutes: number
+  reset: number
+  at: number
+  plan?: string
+  origin: '日志' | '手动' | 'Orca' | '账号'
+  account?: string
+  capacity?: number
+  previous?: { percent: number; at: number }
+}
+export type Cloud = {
+  id: string
+  platform: string
+  account: string
+  at: number
+  from: string
+  to: string
+  balances: { currency: string; value: number }[]
+  costs: { currency: string; value: number; day: string }[]
+  usage: {
+    day: string
+    model?: string
+    input?: number
+    output?: number
+    read?: number
+    requests?: number
+    project?: string
+  }[]
+}
+export type Prefs = {
+  theme: 'light' | 'dark' | 'auto'
+  currency: Currency
+  zone: string
+  interval: number
+  threshold: number
+}
+export type Data = {
+  events: Usage[]
+  expenses: Expense[]
+  prices: Price[]
+  fx: FX[]
+  windows: WindowInfo[]
+  names: Record<string, string>
+  cloud: Cloud[]
+}
+export type State = Data & {
+  sources: Source[]
+  prefs: Prefs
+  version: number
+  epoch: string
+  busy: boolean
+  device: string
+  gateway?: { url: string; target: string; active: number }
+  lastSync?: number
+  claudeAuth?: ClaudeAuth
+  accounts?: AccountLinks
+  previousClaude?: WindowInfo[]
+  quotaMinutes?: number
+  quotaDisplay: QuotaDisplay
+  checking?: QuotaProvider[]
+  full: boolean
+}
+export function vendorOf(model = '') {
+  const m = model.split('/').at(-1)!.toLowerCase()
+  return [
+    /^(gpt-|o[134]-|chatgpt)/,
+    /^claude/,
+    /^gemini/,
+    /^deepseek/,
+    /^glm-/,
+    /^qwen/,
+    /^kimi/,
+    /^grok/,
+    /^mistral/,
+    /^mimo/,
+    /^minimax/,
+    /^doubao/,
+    /^hy[0-9]|^hunyuan/,
+  ]
+    .map((r, i) =>
+      r.test(m)
+        ? [
+            'OpenAI',
+            'Anthropic',
+            'Google',
+            'DeepSeek',
+            '智谱',
+            '阿里云',
+            '月之暗面',
+            'xAI',
+            'Mistral',
+            '小米',
+            'MiniMax',
+            '火山引擎',
+            '腾讯',
+          ][i]
+        : undefined,
+    )
+    .find(Boolean)
+}
+
+export type QuotaProvider = 'claude' | 'codex'
+export type AccountReading = {
+  checked: number
+  message: string
+  windows: WindowInfo[]
+  linked: boolean
+  verified: boolean
+}
+export type AccountLinks = Partial<Record<QuotaProvider, AccountReading>>

@@ -1,0 +1,164 @@
+import { DatabaseSync } from 'node:sqlite'
+import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { existsSync, mkdirSync } from 'node:fs'
+import {
+  adapters,
+  directoryKeys,
+  type Usage,
+  type Source,
+  type Prefs,
+  type QuotaDisplay,
+  type Data,
+  type WindowInfo,
+} from '../shared/types'
+import { builtPrices, builtFX } from '../shared/pricing'
+export const root =
+  process.env.AI_METER_HOME ||
+  join(homedir(), process.platform === 'darwin' ? 'Library/Application Support/AI Meter' : '.ai-meter')
+export const defaults: Prefs = {
+  theme: 'auto',
+  zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  currency: 'USD',
+  interval: 15,
+  threshold: 85,
+}
+export function openStore(dir = root) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const db = new DatabaseSync(join(dir, 'usage.sqlite'))
+  db.exec(`PRAGMA busy_timeout=5000;PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+ CREATE TABLE IF NOT EXISTS events(rev INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS bytime ON events(at);
+ CREATE INDEX IF NOT EXISTS byClaudeRequest ON events(json_extract(body,'$.request'))
+   WHERE source IN ('claude','claude-import','orcaClaude');
+ CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS cursors(file TEXT PRIMARY KEY, value TEXT NOT NULL);`)
+  const getKV = db.prepare('SELECT v FROM kv WHERE k=?'),
+    setKV = db.prepare('INSERT OR REPLACE INTO kv VALUES(?,?)')
+  const get = <T>(key: string, def: T): T => {
+    const r = getKV.get(key)
+    return r ? JSON.parse(r.v as string) : def
+  }
+  const set = (key: string, value: unknown) => setKV.run(key, JSON.stringify(value))
+  const tx = <T>(fn: () => T) => {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = fn()
+      db.exec('COMMIT')
+      return result
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
+  }
+  if (!get('device', '')) {
+    set('device', randomUUID().slice(0, 12))
+    set('epoch', randomUUID())
+  }
+  const device = get('device', '')
+  const sources = (): Source[] =>
+    directoryKeys.map((key) => {
+      const cfg = get<Partial<Source>>('src:' + key, {})
+      const dir = cfg.dir || join(homedir(), adapters[key].path)
+      const cli = key === 'archive' ? 'codex' : key
+      const name = key === 'claude' || key === 'claudeDesktop' ? 'Claude' : adapters[key].name
+      const installed =
+        ['/Applications', join(homedir(), 'Applications')].some((p) => existsSync(join(p, name + '.app'))) ||
+        [
+          '/opt/homebrew/bin',
+          '/usr/local/bin',
+          '/usr/bin',
+          join(homedir(), '.local/bin'),
+          join(homedir(), '.opencode/bin'),
+          join(homedir(), '.bun/bin'),
+        ].some((p) => existsSync(join(p, cli)))
+      return {
+        key,
+        dir,
+        installed,
+        enabled: !!cfg.enabled,
+        exists: existsSync(dir),
+        status: cfg.enabled ? '待扫描' : '未授权',
+        ...get<Partial<Source>>('sync:' + key, {}),
+      }
+    })
+  const quotaDisplay = () => get<QuotaDisplay>('quotaDisplay', 'used')
+  const windows = () => get<WindowInfo[]>('windows', [])
+  const saveWindow = (w: WindowInfo) => {
+    const rows = windows(),
+      old = rows.find((x) => x.id === w.id)
+    if (old && old.at >= w.at) return
+    if (old && old.reset === w.reset && old.percent <= w.percent)
+      w.previous = old.percent === w.percent ? old.previous : { at: old.at, percent: old.percent }
+    set('windows', [w, ...rows.filter((x) => x.id !== w.id)])
+  }
+  // Claude exports may omit or regenerate a message ID. Reuse the stored key
+  // when a request unambiguously identifies one of our Claude records.
+  const byClaudeRequest = db.prepare(`SELECT id FROM events
+    WHERE source IN ('claude','claude-import','orcaClaude') AND json_extract(body,'$.request')=? LIMIT 2`)
+  function resolveId(u: Usage) {
+    if (
+      !u.request ||
+      u.platform !== 'Claude Code' ||
+      !['claude', 'claude-import', 'orcaClaude'].includes(u.source)
+    )
+      return u.id
+    const hits = byClaudeRequest.all(u.request)
+    return hits.length === 1 ? String(hits[0].id) : u.id
+  }
+  const put = db.prepare('INSERT OR IGNORE INTO events(id,source,at,body) VALUES(?,?,?,?)')
+  const refine = db.prepare("UPDATE events SET source=?,at=?,body=? WHERE id=? AND source='orcaClaude'")
+  const write = (u: Usage) => {
+    const key = resolveId(u)
+    if (key !== u.id) u = { ...u, id: key }
+    const body = JSON.stringify(u)
+    const added = Number(put.run(u.id, u.source, u.timestamp, body).changes)
+    // Prefer precise timestamps from a later local log over a day-only cached entry.
+    if (
+      !added &&
+      !u.recordedDay &&
+      u.source === 'claude' &&
+      refine.run(u.source, u.timestamp, body, u.id).changes
+    )
+      set('epoch', randomUUID())
+    return added
+  }
+  const all = (after = 0): Usage[] =>
+    db
+      .prepare('SELECT body FROM events WHERE rev>? ORDER BY rev')
+      .all(after)
+      .map((x) => JSON.parse(String(x.body)))
+  const data = (after = 0): Data => ({
+    events: all(after),
+    prices: get('prices', builtPrices),
+    fx: get('fx', builtFX),
+    expenses: get('expenses', []),
+    cloud: get('cloud', []),
+    windows: windows(),
+    names: get('names', {}),
+  })
+  const lastClaudeStmt = db.prepare(
+    `SELECT max(at) AS latest FROM events WHERE source IN ('claude','claude-import')`,
+  )
+  const lastClaude = () => Number(lastClaudeStmt.get()?.latest || 0)
+  const version = () => Number(db.prepare('SELECT max(rev) as n FROM events').get()?.n || 0)
+  return {
+    dir,
+    quotaDisplay,
+    db,
+    lastClaude,
+    get,
+    set,
+    tx,
+    write,
+    resolveId,
+    version,
+    saveWindow,
+    sources,
+    device,
+    data,
+    all,
+  }
+}
+export type Store = ReturnType<typeof openStore>

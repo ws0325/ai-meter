@@ -1,0 +1,60 @@
+import { chromium } from 'playwright'
+import { DatabaseSync, backup } from 'node:sqlite'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir, homedir } from 'node:os'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+const dir = mkdtempSync(join(tmpdir(), 'ai-meter-preview-'))
+const db = new DatabaseSync(join(homedir(), 'Library/Application Support/AI Meter/usage.sqlite'), {
+  readOnly: true,
+})
+await backup(db, join(dir, 'usage.sqlite'))
+db.close()
+const clone = new DatabaseSync(join(dir, 'usage.sqlite'))
+clone.exec("DELETE FROM kv WHERE k LIKE 'src:%'")
+clone.close()
+const child = spawn(process.execPath, ['dist/server.mjs'], {
+  env: { ...process.env, AI_METER_HOME: dir },
+  stdio: ['ignore', 'pipe', 'inherit'],
+})
+const url = String((await once(child.stdout, 'data'))[0]).trim()
+let browser
+try {
+  browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const page = await browser.newPage()
+  page.on('pageerror', (e) => console.log('error', e.message))
+  page.on('console', (m) => {
+    if (m.type() === 'error') console.log(m.text().slice(0, 130))
+  })
+  await page.goto(url)
+  await page.locator('.content').waitFor({ timeout: 8000 })
+  for (const pageID of (process.argv[2] || '0').split(',')) {
+    await page.setViewportSize({ width: 1400, height: 940 })
+    if (pageID === 'claude') {
+      await page.locator('aside .nav').first().click()
+      await page.getByLabel('筛选平台').selectOption('Claude Code')
+      await page.locator('.anchor button').first().click()
+      await page.locator('.popover').getByText('本月', { exact: true }).click()
+      console.log('Claude monthly equivalent', await page.locator('.kpi.equivalent .kvalue').innerText())
+    } else if (pageID.startsWith('dark')) await page.getByLabel('切换主题').click()
+    else await page.locator('aside .nav').nth(+pageID).click()
+    for (const w of (process.argv[3] || '1400').split(',')) {
+      await page.setViewportSize({ width: +w, height: w === '1400' ? 960 : 900 })
+      await page.waitForTimeout(350)
+      console.log(
+        pageID,
+        w,
+        await page.evaluate(() => ({
+          overflow: document.querySelector('main').scrollWidth - document.querySelector('main').clientWidth,
+          logos: document.images.length,
+        })),
+      )
+      await page.screenshot({ path: '.build/p' + pageID + '-' + w + '.png' })
+    }
+  }
+} finally {
+  child.kill()
+  await browser?.close()
+  rmSync(dir, { recursive: true, force: true })
+}

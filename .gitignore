@@ -1,0 +1,46 @@
+# Dependencies, local builds and diagnostics
+node_modules/
+dist/
+release/
+.build/
+*.app/
+*.dmg
+*.dSYM/
+*.log
+test-results/
+playwright-report/
+coverage/
+.DS_Store
+*.xcuserstate
+xcuserdata/
+
+# Secrets and machine-specific preferences
+.env*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+auth.json
+credentials*.json
+secrets*.json
+*.local
+
+# User logs, databases, imported sessions and exported reports
+*.sqlite*
+*.db
+*.db-shm
+*.db-wal
+*.jsonl
+*.ndjson
+*.csv
+AI-Meter-*.json
+ai-meter-*.json
+/usage*.json
+/backup*.json
+/.ai-meter/
+/backups/
+/exports/
+/screenshots/

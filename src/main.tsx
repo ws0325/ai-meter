@@ -1,0 +1,535 @@
+import { createRoot } from 'react-dom/client'
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
+import {
+  Activity,
+  LayoutGrid,
+  Blocks,
+  Boxes,
+  FolderKanban,
+  CreditCard,
+  ChartNoAxesCombined,
+  Settings,
+  PanelLeft,
+  PanelTop,
+  RefreshCw,
+  CalendarDays,
+  Check,
+  ChevronDown,
+  Database,
+  Sun,
+  Moon,
+  Bell,
+  ChevronRight,
+  X,
+  Clock3,
+} from 'lucide-react'
+import {
+  api,
+  names,
+  dateRange,
+  context,
+  enrich,
+  type Row,
+  type View,
+  dayAdd,
+  monday,
+  sum,
+  compact,
+  full,
+  unique,
+} from './core'
+import { quotaView, readIssue, type State, type Usage } from '../shared/types'
+import { Detail, Select, Modal, Field, form } from './ui'
+import { AccountPanel, AccountOverview } from './accounts'
+import { ClaudeConnect } from './claude'
+import { Overview } from './dashboard'
+import { Models, Projects, Live, Reports } from './analysis'
+import { Billing, Platforms, SettingsPage } from './manage'
+import './style.css'
+const icons = [LayoutGrid, Blocks, Boxes, FolderKanban, CreditCard, Activity, ChartNoAxesCombined, Settings]
+const pages = [Overview, Platforms, Models, Projects, Billing, Live, Reports, SettingsPage]
+const periods = [
+  '今天',
+  '昨天',
+  '本周',
+  '最近 7 天',
+  '最近 14 天',
+  '最近 30 天',
+  '本月',
+  '全部历史',
+  '自定义',
+]
+function App() {
+  const [scope, filter] = useState('全部平台')
+  const [state, update] = useState<State>(),
+    [error, fail] = useState(''),
+    [toast, notify] = useState('')
+  const [page, setPage] = useState(0),
+    [small, collapse] = useState(false),
+    [menu, showMenu] = useState('')
+  const [now, tick] = useState(Date.now()),
+    [chosen, detail] = useState<Row>(),
+    [preset, setPreset] = useState('最近 14 天'),
+    [custom, range] = useState(['', ''])
+  const data = useRef<State | undefined>(undefined),
+    loading = useRef<Promise<void> | undefined>(undefined)
+  const refresh = useCallback(async () => {
+    if (loading.current) return loading.current
+    const prev = data.current
+    const task = (async () => {
+      try {
+        const s = await api<State>('state', { epoch: prev?.epoch, version: prev?.version })
+        if (!s.full && prev) {
+          s.events = s.events.length ? s.events.concat(prev.events) : prev.events
+          for (const k of ['prices', 'fx', 'names', 'prefs', 'expenses', 'windows', 'cloud'] as const)
+            if (JSON.stringify(prev[k]) === JSON.stringify(s[k])) (s as any)[k] = prev[k]
+        }
+        // Keep the current tree if an incremental poll changed neither rows nor metadata.
+        if (prev && prev.events === s.events) {
+          const { events: _before, ...before } = prev
+          const { events: _after, ...after } = s
+          if (JSON.stringify(before) === JSON.stringify(after)) {
+            fail('')
+            return
+          }
+        }
+        data.current = s
+        update(s)
+        fail('')
+      } catch (e) {
+        fail((e as Error).message)
+      } finally {
+        loading.current = undefined
+      }
+    })()
+    loading.current = task
+    return task
+  }, [])
+  const refreshAfterChange = useCallback(async () => {
+    if (loading.current) await loading.current
+    await refresh()
+  }, [refresh])
+  useEffect(() => {
+    refresh()
+    const onVisible = () => {
+      if (!document.hidden) void refresh()
+    }
+    const quotaChanged = refreshAfterChange
+    window.addEventListener('meter-quota', quotaChanged)
+    document.addEventListener('visibilitychange', onVisible)
+    const id = setInterval(onVisible, 4000),
+      timer = setInterval(
+        () => {
+          if (!document.hidden) tick(Date.now())
+        },
+        page === 5 ? 5000 : 30000,
+      )
+    return () => {
+      clearInterval(id)
+      window.removeEventListener('meter-quota', quotaChanged)
+      document.removeEventListener('visibilitychange', onVisible)
+      clearInterval(timer)
+    }
+  }, [refresh, page, refreshAfterChange])
+  useEffect(() => {
+    if (!toast) return
+    const id = setTimeout(() => notify(''), 4200)
+    return () => clearTimeout(id)
+  }, [toast])
+  useEffect(() => {
+    document.documentElement.dataset.theme = state?.prefs.theme || 'auto'
+  }, [state?.prefs.theme])
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') showMenu('')
+      if ((e.metaKey || e.ctrlKey) && /^[1-8]$/.test(e.key) && !document.querySelector('dialog'))
+        go(+e.key - 1)
+    }
+    const claude = () => showMenu('claude')
+    const accounts = () => showMenu('accounts')
+    const markDraft = (event: Event) => {
+      if (!(event.target instanceof HTMLElement)) return
+      const form = event.target.closest('form')
+      if (form) form.dataset.draft = '1'
+    }
+    document.addEventListener('input', markDraft)
+    window.addEventListener('meter-accounts', accounts)
+    window.addEventListener('meter-claude', claude)
+    window.addEventListener('keydown', key)
+    ;(window as any).webkit?.messageHandlers?.dashboardReady?.postMessage(true)
+    return () => {
+      document.removeEventListener('input', markDraft)
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('meter-accounts', accounts)
+      window.removeEventListener('meter-claude', claude)
+    }
+  }, [])
+  const ctx = useMemo(() => state && context(state), [state?.prices, state?.fx, state?.names, state?.prefs])
+  const cache = useMemo(() => new WeakMap<Usage, Row>(), [ctx])
+  const all = useMemo(
+    () =>
+      ctx && state
+        ? state.events
+            .map((r) => {
+              let x = cache.get(r)
+              if (!x) {
+                x = enrich(r, ctx)
+                cache.set(r, x)
+              }
+              return x
+            })
+            .sort((a, b) => b.timestamp - a.timestamp)
+        : [],
+    [state?.events, ctx],
+  )
+  const today = ctx?.day(now) ?? new Date(now).toISOString().slice(0, 10)
+  const available = useMemo(() => unique(all.map((x) => x.platform)), [all])
+  useEffect(() => {
+    if (scope !== '全部平台' && !available.includes(scope)) filter('全部平台')
+  }, [available, scope])
+  const [from, to] =
+    preset === '全部历史'
+      ? [[all.at(-1)?.day ?? today, ...(state?.expenses.map((x) => x.day) ?? [])].sort()[0], today]
+      : dateRange(preset, today, custom[0], custom[1])
+  const platform = page === 0 ? scope : '全部平台'
+  const scoped = useMemo(
+    () => (platform === '全部平台' ? all : all.filter((r) => r.platform === platform)),
+    [platform, all],
+  )
+  const rows = useMemo(() => scoped.filter((r) => r.day >= from && r.day <= to), [scoped, from, to])
+  const expenses = useMemo(
+    () =>
+      state?.expenses.filter(
+        (x) =>
+          x.day >= from &&
+          x.day <= to &&
+          (platform === '全部平台' || x.platform === platform || x.client === platform),
+      ) ?? [],
+    [state?.expenses, from, to, platform],
+  )
+  function go(i: number) {
+    if (i !== 0) filter('全部平台')
+    setPage(i)
+    showMenu('')
+    document.querySelector('main')?.scrollTo(0, 0)
+    if (innerWidth < 820) collapse(false)
+  }
+  async function act(op: string, b?: any, message?: string) {
+    try {
+      const result = await api(op, b)
+      await refreshAfterChange()
+      notify(result.message || message || '已保存')
+      return true
+    } catch (e) {
+      notify((e as Error).message)
+      return false
+    }
+  }
+  if (!ctx || !state)
+    return (
+      <div className="splash">
+        <img src="/mark.svg" />
+        <strong>AI Meter</strong>
+        <p>{error || '正在连接本地数据库…'}</p>
+        {error && <button onClick={refresh}>重试</button>}
+      </div>
+    )
+  const checkIssues = state.sources.filter(readIssue)
+  const prefs = state.prefs,
+    Page = pages[page],
+    v: View = {
+      state:
+        platform === '全部平台'
+          ? state
+          : { ...state, windows: state.windows.filter((w) => w.platform === platform) },
+      ctx,
+      all: scoped,
+      rows,
+      expenses,
+      today,
+      from,
+      to,
+      now,
+      notify,
+      refresh: refreshAfterChange,
+      go,
+      act,
+      detail,
+    }
+  const setPref = (p: object) => act('prefs', { ...prefs, ...p }, '偏好已更新')
+  const active = state.windows.filter(
+    (w) => w.reset > now && (w.percent >= prefs.threshold || w.reset - now < 36e5),
+  )
+  const renew = state.expenses.filter(
+    (x) => x.renew && x.renew >= today && x.renew <= dayAdd(today, 3) && !x.end,
+  )
+  const dark =
+    prefs.theme === 'dark' || (prefs.theme === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches)
+  const isRange = [0, 2, 3, 4, 6].includes(page)
+  const nav = (i: number) => {
+    const Icon = icons[i]
+    return (
+      <button
+        key={i}
+        className={'nav ' + (i === page ? 'selected' : '')}
+        aria-current={i === page ? 'page' : undefined}
+        onClick={() => go(i)}
+        title={names[i] + '  ⌘' + (i + 1)}
+      >
+        <Icon />
+        <span>{names[i]}</span>
+        {i === 5 && state.gateway?.active ? <i className="green" /> : null}
+      </button>
+    )
+  }
+  return (
+    <div className={'app ' + (small ? 'collapsed' : '')}>
+      <aside>
+        <div className="word">
+          <img src="/mark.svg" />
+          <span>AI Meter</span>
+        </div>
+        <nav>
+          <small>工作空间</small>
+          {[0, 1, 2, 3].map(nav)}
+          <small>用量管理</small>
+          {[4, 5, 6].map(nav)}
+        </nav>
+        <div className="railbottom">
+          <div className="quick">
+            <span>
+              <Clock3 size={14} />
+              {platform === '全部平台' ? 'Token 速览' : platform}
+            </span>
+            {[
+              [today, '今日'],
+              [monday(today), '本周'],
+              [today.slice(0, 8) + '01', '本月'],
+            ].map(([since, label]) => {
+              const n = sum(
+                scoped.filter((x) => x.day >= since && x.day <= today),
+                (x) => x.total,
+              )
+              return (
+                <button
+                  key={label}
+                  onClick={() => {
+                    setPreset(label === '今日' ? '今天' : label)
+                    go(0)
+                  }}
+                  title={full(n)}
+                >
+                  {label}
+                  <strong>{compact(n)}</strong>
+                </button>
+              )
+            })}
+          </div>
+          {nav(7)}
+          <button className="storage" title="查看隐私和本地存储" onClick={() => go(7)}>
+            <span className="db">
+              <Database size={18} />
+              <i className="green" />
+            </span>
+            <span>
+              本地存储<small>仅保存在此设备</small>
+            </span>
+            <ChevronRight size={15} />
+          </button>
+        </div>
+      </aside>
+      {small && <button aria-label="收起侧栏" className="shade mobile" onClick={() => collapse(false)} />}
+      <main key={'content'}>
+        <header>
+          <div className="left">
+            <button className="icon" aria-label="切换侧栏" onClick={() => collapse(!small)}>
+              <PanelLeft />
+            </button>
+            <b className="divider" />
+            <span>工作空间</span>
+            <ChevronRight size={14} />
+            <strong>{names[page]}</strong>
+          </div>
+          <div className="right">
+            {(window as any).webkit?.messageHandlers?.locateMeter && (
+              <button
+                className="link bar-locator"
+                title="定位菜单栏图标并打开用量面板 · ⇧⌘M"
+                onClick={() => (window as any).webkit.messageHandlers.locateMeter.postMessage(true)}
+              >
+                <PanelTop size={15} />
+                定位菜单栏图标
+              </button>
+            )}
+            <button className="link account-link" onClick={() => showMenu('accounts')}>
+              账号额度
+            </button>
+            <span
+              className="sync"
+              title={
+                checkIssues.length
+                  ? checkIssues.map((s) => s.key + ' · ' + s.status).join(' / ')
+                  : state.lastSync
+                    ? ctx.when(state.lastSync)
+                    : ''
+              }
+            >
+              <i className={error || checkIssues.length ? 'bad' : 'green'} />
+              {error
+                ? '已断开'
+                : state.busy
+                  ? '检查中'
+                  : state.sources.some((x) => x.enabled)
+                    ? '上次检查 ' + (state.lastSync ? ctx.clock(state.lastSync) : '—')
+                    : '手动模式'}
+            </span>
+            <button
+              className={'icon ' + (state.busy ? 'spin' : '')}
+              onClick={() => act('sync')}
+              title="立即同步"
+              aria-label="立即同步"
+            >
+              <RefreshCw />
+            </button>
+            <b className="divider" />
+            <button
+              className="icon"
+              title="切换主题"
+              aria-label="切换主题"
+              onClick={() => setPref({ theme: dark ? 'light' : 'dark' })}
+            >
+              {dark ? <Sun /> : <Moon />}
+            </button>
+            <button className="icon" title="提醒" aria-label="提醒" onClick={() => showMenu('alerts')}>
+              <Bell />
+              {active.length + renew.length > 0 && <i />}
+            </button>
+          </div>
+        </header>
+        <div className="content">
+          <div className="title">
+            <h1>{names[page]}</h1>
+            <div className="tools">
+              {page === 0 && all.length > 0 && (
+                <Select label="筛选平台" items={['全部平台', ...available]} value={scope} set={filter} />
+              )}
+              <Select
+                label="显示币种"
+                value={prefs.currency}
+                set={(currency) => setPref({ currency })}
+                items={['USD', 'CNY', 'MYR']}
+              />
+              {isRange && (
+                <div className="anchor">
+                  <button className="btn" onClick={() => showMenu('date')} aria-expanded={menu === 'date'}>
+                    <CalendarDays />
+                    {preset === '自定义' ? from + ' – ' + to : preset}
+                    <ChevronDown size={14} />
+                  </button>
+                  {menu === 'date' && (
+                    <>
+                      <div className="shade" onClick={() => showMenu('')} />
+                      <div className="popover">
+                        {periods.map((p) => (
+                          <button
+                            key={p}
+                            onClick={() => {
+                              if (p !== '自定义') setPreset(p)
+                              showMenu(p === '自定义' ? 'custom' : '')
+                            }}
+                          >
+                            {p}
+                            {preset === p && <Check size={15} />}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+          {error && <div className="error">{error}</div>}
+          {(page === 0 || page === 1) && (
+            <AccountOverview
+              v={v}
+              platform={platform}
+              open={(p) => showMenu(p === 'claude' ? 'claude' : 'accounts')}
+              today={(name) => {
+                go(0)
+                filter(name)
+                setPreset('今天')
+              }}
+            />
+          )}
+          <Page v={v} />
+        </div>
+      </main>
+      {menu === 'accounts' && <AccountPanel v={v} close={() => showMenu('')} />}
+      {menu === 'claude' && <ClaudeConnect v={v} close={() => showMenu('')} />}
+      {menu === 'custom' && (
+        <Modal title="自定义日期" close={() => showMenu('')}>
+          <form
+            className="pad stack"
+            onSubmit={form(({ a, b }) => {
+              if (a > b || Date.parse(b) - Date.parse(a) > 3659 * 864e5) {
+                notify('请选择先后顺序正确、十年以内的日期')
+                return
+              }
+              range([a, b])
+              setPreset('自定义')
+              showMenu('')
+            })}
+          >
+            <Field title="开始日期">
+              <input type="date" name="a" defaultValue={from} required />
+            </Field>
+            <Field title="结束日期">
+              <input type="date" name="b" defaultValue={to} required />
+            </Field>
+            <button className="primary">应用日期</button>
+          </form>
+        </Modal>
+      )}
+      {menu === 'alerts' && (
+        <Modal title="用量与续费提醒" close={() => showMenu('')}>
+          <div className="pad stack">
+            {active.map((x) => (
+              <p key={x.id}>
+                {x.platform} · {quotaView(x.percent, state.quotaDisplay).text} · {ctx.when(x.reset)} 重置
+              </p>
+            ))}
+            {renew.map((x) => (
+              <p key={x.id}>
+                {x.plan || x.platform} 将在 {x.renew} 续费
+              </p>
+            ))}
+            {!active.length && !renew.length && (
+              <p>当前没有达到 {prefs.threshold}% 的有效额度快照、1 小时内的重置或 3 天内的续费。</p>
+            )}
+            <button className="btn" onClick={() => go(4)}>
+              查看订阅与账单
+            </button>
+          </div>
+        </Modal>
+      )}
+      {chosen && <Detail close={() => detail(undefined)} row={chosen} v={v} />}
+      {toast && (
+        <div
+          className="toast"
+          role="status"
+          popover="manual"
+          ref={(el) => {
+            if (el && !el.matches(':popover-open')) el.showPopover()
+          }}
+        >
+          {toast}
+          <button aria-label="关闭提示" onClick={() => notify('')}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)

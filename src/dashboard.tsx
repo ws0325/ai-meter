@@ -1,0 +1,464 @@
+import { useState, useRef, useEffect, type ReactNode } from 'react'
+import {
+  Coins,
+  Layers,
+  ArrowUpRight,
+  ArrowDownRight,
+  Activity as Pulse,
+  Wallet,
+  Info,
+  Plus,
+  ShieldCheck,
+} from 'lucide-react'
+import {
+  type View,
+  compact,
+  compactAmount,
+  dates,
+  dayAdd,
+  ranked,
+  group,
+  sum,
+  pct,
+  full,
+  summarize,
+  costKind,
+  paidValue,
+} from './core'
+import { Panel, Empty, Activity, Arrow, Limits, Tabs, Logo } from './ui'
+export const palette = ['#4265f6', '#20bfa0', '#9766f6', '#ffad4b', '#56aeef', '#ef7596']
+export function points(
+  values: number[],
+  width: number,
+  height: number,
+  margin = 3,
+  max = Math.max(...values, 1),
+) {
+  const pts = values.map((v, i) => [
+    margin + (width - 2 * margin) * (i / Math.max(1, values.length - 1)),
+    height - margin - (v / max) * (height - 2 * margin),
+  ])
+  let path = ''
+  pts.forEach(([x, y], i) => {
+    if (!i) path = 'M' + x + ',' + y
+    else {
+      const [a, b] = pts[i - 1],
+        k = (x - a) * 0.38
+      path += ' C' + (a + k) + ',' + b + ' ' + (x - k) + ',' + y + ' ' + x + ',' + y
+    }
+  })
+  return { pts, path, fill: path + ' L' + (width - margin) + ',' + (height - margin) + ' H' + margin + 'Z' }
+}
+export function Spark({ values, color, id }: { values: number[]; color: string; id: string }) {
+  if (values.length < 2 || !values.some((x) => x > 0)) return null
+  const p = points(values, 94, 36, 2)
+  return (
+    <svg className="spark" viewBox="0 0 94 36" aria-hidden>
+      <defs>
+        <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
+          <stop stopColor={color} stopOpacity=".22" />
+          <stop offset="1" stopColor={color} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path d={p.fill} fill={'url(#' + id + ')'} />
+      <path d={p.path} fill="none" strokeWidth="1.8" stroke={color} strokeLinecap="round" />
+    </svg>
+  )
+}
+export function KPI({
+  title,
+  value,
+  color,
+  icon,
+  caption,
+  values,
+  id,
+  hint,
+  onClick,
+}: {
+  title: string
+  value: ReactNode
+  color: string
+  icon: ReactNode
+  caption: ReactNode
+  values?: number[]
+  id: string
+  hint?: string
+  onClick?: () => void
+}) {
+  return (
+    <section className={'panel kpi ' + id}>
+      <div className="khead">
+        <span className="kicon" style={{ color }}>
+          {icon}
+        </span>
+        {title}
+        {hint && (
+          <span className="hint" title={hint} aria-label={hint} tabIndex={0}>
+            <Info size={14} />
+          </span>
+        )}
+      </div>
+      <div className="kvalue">{value}</div>
+      <div className="cap">{caption}</div>
+      {values && <Spark id={id} color={color} values={values} />}
+      {onClick && (
+        <button className="icon" aria-label="添加账单" onClick={onClick}>
+          <Plus />
+        </button>
+      )}
+    </section>
+  )
+}
+function Trend({ v }: { v: View }) {
+  const [metric, set] = useState('等效费用'),
+    [focus, hover] = useState<number>(),
+    [width, resize] = useState(540)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const obs = new ResizeObserver(([e]) => resize(Math.max(240, e.contentRect.width)))
+    obs.observe(ref.current!)
+    return () => obs.disconnect()
+  }, [])
+  const single = v.from === v.to
+  const days = single ? Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')) : dates(v.from, v.to)
+  const step = Math.ceil(days.length / 90)
+  const labels = days.filter((_, i) => i % step === 0)
+  const groups = ranked(single ? v.rows.filter((r) => !r.recordedDay) : v.rows, (x) => x.platform)
+  const series = (
+    groups.length <= 5
+      ? groups
+      : [...groups.slice(0, 4), { name: '其他', items: groups.slice(4).flatMap((x) => x.items) }]
+  ).map(({ name, items }, i) => {
+    const lookup = new Map(group(items, (r) => (single ? v.ctx.clock(r.timestamp).slice(0, 2) : r.day)))
+    const vals = labels.map((l, j) =>
+      sum(
+        step === 1
+          ? lookup.get(l) || []
+          : days.slice(j * step, (j + 1) * step).flatMap((x) => lookup.get(x) || []),
+        (r) => (metric === 'Token' ? r.total : r.equiv),
+      ),
+    )
+    return { name, values: vals, color: palette[i] }
+  })
+  const max = Math.max(0.000001, ...series.flatMap((s) => s.values.map((x) => x ?? 0)))
+  const factor = 10 ** Math.floor(Math.log10(max / 4)),
+    tick = ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((n) => n * factor * 4 >= max) ?? 10) * factor
+  const height = 196,
+    left = 54,
+    right = 16,
+    h = height - 18,
+    w = Math.max(width - left - right, 100),
+    axis = Array.from({ length: 5 }, (_, i) => i * tick)
+  const lines = series.map((s) => ({
+    ...s,
+    ...points(
+      s.values.map((n) => n ?? 0),
+      w,
+      h,
+      0,
+      4 * tick,
+    ),
+  }))
+  const label = (s: string) => (single ? s + ':00' : s.slice(5).replace('-', '/'))
+  const index = focus !== undefined && focus < labels.length ? focus : undefined
+  const x = index == null ? 0 : left + (index * w) / (labels.length - 1)
+  const every = Math.ceil(labels.length / Math.max(3, Math.floor(w / 55)))
+  return (
+    <Panel
+      cls="trend"
+      title={
+        <>
+          用量趋势{single && v.rows.some((r) => r.recordedDay) && <small> · 按日记录仅计入总量</small>}
+          {step > 1 && <small> · 每 {step} 天</small>}
+        </>
+      }
+      tools={<Tabs items={['等效费用', 'Token']} value={metric} set={set} />}
+    >
+      <div className="legend">
+        {series.map((s) => (
+          <span key={s.name}>
+            <i style={{ background: s.color }} />
+            {s.name}
+          </span>
+        ))}
+      </div>
+      <div className="plot" ref={ref}>
+        {!series.length || !series.some((s) => s.values.some((v) => v != null)) ? (
+          <Empty>暂无可用的{metric}数据</Empty>
+        ) : (
+          <svg
+            width="100%"
+            height={height + 32}
+            role="img"
+            tabIndex={0}
+            aria-label="用量趋势，按方向键逐日查看"
+            onBlur={() => hover(undefined)}
+            onKeyDown={(e) => {
+              if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                e.preventDefault()
+                hover(
+                  Math.max(0, Math.min(labels.length - 1, (index ?? 0) + (e.key === 'ArrowRight' ? 1 : -1))),
+                )
+              }
+            }}
+            onMouseMove={(e) =>
+              hover(
+                Math.max(
+                  0,
+                  Math.min(
+                    labels.length - 1,
+                    Math.round(
+                      ((e.clientX - e.currentTarget.getBoundingClientRect().left - left) / w) *
+                        (labels.length - 1),
+                    ),
+                  ),
+                ),
+              )
+            }
+            onMouseLeave={() => hover(undefined)}
+          >
+            <defs>
+              {lines.map(({ color }, i) => (
+                <linearGradient id={'grad' + i} key={i} x1="0" x2="0" y1="0" y2="1">
+                  <stop stopColor={color} stopOpacity=".19" />
+                  <stop offset="1" stopColor={color} stopOpacity=".012" />
+                </linearGradient>
+              ))}
+            </defs>
+            {axis.map((v0, i) => (
+              <g key={i} transform={'translate(0 ' + (height - (i * h) / 4) + ')'}>
+                <text x={left - 12} y="4" textAnchor="end">
+                  {metric === 'Token'
+                    ? compact(v0, 1)
+                    : { USD: '$', CNY: '¥', MYR: 'RM' }[v.state.prefs.currency] +
+                      compactAmount(+v0.toFixed(4), 1)}
+                </text>
+                <line x1={left} x2={width - right} stroke="var(--border)" strokeDasharray={i ? '4 4' : ''} />
+              </g>
+            ))}
+            {labels.map((s, i) =>
+              (i % every === 0 && i < labels.length - 1 - every * 0.6) || i === labels.length - 1 ? (
+                <text key={s} x={left + (w * i) / (labels.length - 1)} y={height + 25} textAnchor="middle">
+                  {label(s)}
+                </text>
+              ) : null,
+            )}
+            <g transform={'translate(' + left + ' 18)'}>
+              {lines.map(({ path, fill, color, pts, values }, i) => (
+                <g key={i}>
+                  <path d={fill} fill={'url(#grad' + i + ')'} />
+                  <path d={path} stroke={color} fill="none" strokeWidth="2.55" strokeLinejoin="round" />
+                  {pts.map(([cx, cy], j) =>
+                    values[j] != null && (index === j || labels.length <= 16) ? (
+                      <circle
+                        key={j}
+                        cx={cx}
+                        cy={cy}
+                        r={index === j ? 5 : 3.3}
+                        stroke="var(--panel)"
+                        strokeWidth="1.7"
+                        fill={color}
+                      />
+                    ) : null,
+                  )}
+                </g>
+              ))}
+            </g>
+            {index != null && (
+              <line x1={x} x2={x} y1={14} y2={height} stroke="var(--dim)" strokeDasharray="4 4" />
+            )}
+          </svg>
+        )}
+        {index != null && (
+          <div className="tooltip" style={x > width / 2 ? { right: width - x + 8 } : { left: x + 8 }}>
+            <strong>{single ? v.from + ' ' + labels[index] + ':00' : labels[index]}</strong>
+            {series.map((s) => (
+              <div key={s.name}>
+                <i style={{ background: s.color }} />
+                {s.name}
+                <b>{metric === 'Token' ? full(s.values[index]) : v.ctx.fmt(s.values[index])}</b>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </Panel>
+  )
+}
+function Donut({ v }: { v: View }) {
+  const platforms = ranked(v.rows, (x) => x.platform)
+  const models = platforms.length === 1
+  const groups = models ? ranked(v.rows, (x) => x.model || '未知型号') : platforms,
+    total = sum(v.rows, (x) => x.total) ?? 0
+  const [active, set] = useState<number>()
+  let offset = 0
+  const current = active != null ? groups[active] : null
+  return (
+    <Panel
+      cls="share"
+      title={models ? '模型用量占比' : '平台用量占比'}
+      tools={<span className="sub">Token</span>}
+    >
+      {total ? (
+        <>
+          <div className="donut">
+            <svg viewBox="0 0 130 130">
+              {groups.map((g, i) => {
+                const percent = ((g.total ?? 0) / total) * 100,
+                  start = offset
+                offset += percent
+                const gap = groups.length > 1 ? Math.min(percent * 0.12, 0.8) : 0
+                return (
+                  <circle
+                    key={g.name}
+                    cx="65"
+                    cy="65"
+                    r="53"
+                    fill="none"
+                    stroke={palette[i % palette.length]}
+                    strokeWidth={i === active ? 18 : 15}
+                    transform="rotate(-90 65 65)"
+                    pathLength={100}
+                    strokeDasharray={percent - gap + ' ' + (100 - percent + gap)}
+                    strokeDashoffset={-start}
+                    onMouseEnter={() => set(i)}
+                    onMouseLeave={() => set(undefined)}
+                  />
+                )
+              })}
+            </svg>
+            <div>
+              <strong>{current ? pct((current.total ?? 0) / total) : groups.length}</strong>
+              <small>{current?.name || (models ? '活跃模型' : '活跃平台')}</small>
+            </div>
+          </div>
+          <div className="breakdown">
+            {groups.map((g, i) => (
+              <div
+                key={g.name}
+                onMouseEnter={() => set(i)}
+                onMouseLeave={() => set(undefined)}
+                tabIndex={0}
+                onFocus={() => set(i)}
+                onBlur={() => set(undefined)}
+              >
+                <i style={{ background: palette[i % palette.length] }} />
+                <Logo name={g.name} size={18} />
+                <span title={g.name}>{g.name}</span>
+                <span title={full(g.total)}>{compact(g.total)}</span>
+                <strong>{pct((g.total ?? 0) / total)}</strong>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : (
+        <Empty />
+      )}
+    </Panel>
+  )
+}
+function Delta({ curr, prev }: { curr?: number; prev?: number }) {
+  if (curr == null || !prev) return <span>暂无可比记录</span>
+  return (
+    <>
+      <span className={curr >= prev ? 'up' : 'down'}>
+        {curr >= prev ? <ArrowUpRight /> : <ArrowDownRight />}
+        {pct(Math.abs(curr / prev - 1))}
+      </span>
+      较上期
+    </>
+  )
+}
+export function Overview({ v }: { v: View }) {
+  const s = summarize(v.rows),
+    ds = dates(v.from, v.to)
+  const last = dayAdd(v.from, -ds.length),
+    prior = summarize(v.all.filter((r) => r.day >= last && r.day < v.from))
+  const days = new Map(group(v.rows, (x) => x.day))
+  const data = ds.map((d) => summarize(days.get(d) ?? []))
+  const expenses = v.expenses.filter(costKind),
+    ledger = sum(expenses, (x) => paidValue(x, v.ctx))
+  const actual = s.paid == null && ledger == null ? undefined : (s.paid ?? 0) + (ledger ?? 0)
+  const map = (k: 'total' | 'count' | 'equiv') => data.map((d) => d[k] || 0)
+  const hint =
+    '按匹配的标准 API 价估算，含缓存折价，不扣减订阅费。覆盖 ' +
+    (s.coverage == null ? '—' : pct(s.coverage, 2)) +
+    ' 的 Token。'
+  return (
+    <>
+      {!v.all.length && (
+        <div className="notice">
+          <ShieldCheck />
+          <span>
+            {v.state.busy ? '正在本机读取已授权的用量记录…' : '授权本地日志目录，或从文件导入历史账单。'}
+          </span>
+          <Arrow label="管理数据源" onClick={() => v.go(1)} />
+        </div>
+      )}
+      <div className="kpis">
+        <KPI
+          id="equivalent"
+          title="API 等效费用"
+          hint={hint}
+          icon={<Coins />}
+          color={palette[0]}
+          value={v.ctx.fmt(s.equiv)}
+          values={map('equiv')}
+          caption={<Delta prev={prior.equiv} curr={s.equiv} />}
+        />
+        <KPI
+          id="total"
+          title="Token 总量"
+          icon={<Layers />}
+          color={palette[2]}
+          value={<span title={full(s.total)}>{compact(s.total)}</span>}
+          values={map('total')}
+          caption={<Delta prev={prior.total} curr={s.total} />}
+        />
+        <KPI
+          id="calls"
+          title="请求次数"
+          hint="按去重用量事件统计。日志未记录的请求不会计入。"
+          icon={<Pulse />}
+          color="#0ba98a"
+          value={full(s.count)}
+          values={map('count')}
+          caption={<Delta prev={prior.count} curr={s.count} />}
+        />
+        <KPI
+          id="actual"
+          title="实际支出"
+          hint="仅统计已录入的订阅、按量付费和额度购买，扣除抵扣。充值单列。"
+          icon={<Wallet />}
+          color="#e58a27"
+          value={v.ctx.fmt(actual)}
+          caption={
+            <button className="link" onClick={() => v.go(4)}>
+              {actual == null ? '添加订阅或账单' : '查看支出明细'}
+              <ArrowUpRight size={14} />
+            </button>
+          }
+          onClick={() => v.go(4)}
+        />
+      </div>
+      <div className="split">
+        <Trend v={v} />
+        <Donut v={v} />
+      </div>
+      <div className="split lower">
+        <Panel title="最新活动" tools={<Arrow onClick={() => v.go(5)} />}>
+          <Activity v={v} rows={v.rows.slice(0, 6)} small />
+        </Panel>
+        <Panel title="订阅额度" tools={<Arrow label="管理" onClick={() => v.go(4)} />}>
+          <Limits v={v} mini />
+        </Panel>
+      </div>
+      <div className="note">
+        <Info size={14} />
+        {hint} {v.rows.some((x) => x.reference) && '早于首份报价的用量按参考价回算。'}{' '}
+        {v.rows.some((x) => x.approx) && '部分记录采用近似计价。'}
+      </div>
+    </>
+  )
+}

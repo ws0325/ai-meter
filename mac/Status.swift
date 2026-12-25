@@ -1,0 +1,740 @@
+import AppKit
+import SwiftUI
+
+enum QuotaDisplay: String, Decodable, CaseIterable {
+  case used, remaining
+  var title: String { self == .used ? "已用" : "剩余" }
+  func amount(_ percent: Double) -> Double {
+    self == .used ? percent : 100 - percent
+  }
+  func label(_ percent: Double) -> String { title + " " + String(format: "%g%%", amount(percent)) }
+}
+struct MeterSummary: Decodable {
+  var quotaDisplay: QuotaDisplay
+  struct Platform: Decodable {
+    let platform: String
+    let model: String?
+    let rows: Int
+    let priced: Int
+    let tokens: Double
+    let amount: Double?
+  }
+  struct Period: Decodable {
+    let name: String
+    let amount: Double?
+    let tokens: Double
+    let rows: Int
+    let priced: Int
+    let groups: [Platform]
+    let models: [Platform]
+  }
+  struct Account: Decodable {
+    let platform: String
+    let linked: Bool
+    let checked: Double?
+    let verified: Bool
+    let message: String?
+  }
+  struct Limit: Decodable {
+    let name: String
+    let plan: String?
+    var label: String {
+      let kind = [300: "5 小时", 1440: "每日", 10080: "每周", 43200: "每月"][minutes] ?? "\(minutes) 分钟"
+      return name == platform ? kind : name + " · " + kind
+    }
+    func until(_ now: Date) -> String {
+      let delta = reset / 1000 - now.timeIntervalSince1970
+      if delta <= 0 { return "待核实" }
+      let min = Int(ceil(delta / 60))
+      let days = min / 1440
+      let hours = (min / 60) % 24
+      return (days > 0 ? "\(days) 天 " : "") + (hours > 0 ? "\(hours) 小时 " : "") + "\(min%60) 分后"
+    }
+
+    let platform: String
+    let minutes: Int
+    let percent: Double
+    let origin: String?
+    let reset: Double
+    let at: Double
+  }
+  let busy: Bool
+  let failed: Bool
+  let currency: String
+  let zone: String
+  let at: Double
+  let lastClaude: Double?
+  let claudeEnabled: Bool?
+  let threshold: Double
+  let periods: [Period]
+  let windows: [Limit]
+  let checking: Bool
+  let accounts: [Account]
+  func quota(_ platform: String) -> [Limit] {
+    windows.filter { $0.platform == platform && $0.origin == "账号" }
+  }
+  func money(_ n: Double?) -> String {
+    guard let value = n else { return "—" }
+    let unit = currency == "CNY" ? "¥" : currency == "MYR" ? "RM " : "$"
+    return unit + String(format: value > 0 && value < 0.01 ? "%.4f" : "%.2f", value)
+  }
+  func clock(_ ms: Double, date: Bool = false) -> String {
+    if ms == 0 { return "待同步" }
+    let f = DateFormatter()
+    f.timeZone = TimeZone(identifier: zone)
+    f.dateFormat = date ? "MM/dd HH:mm" : "HH:mm:ss"
+    return f.string(from: Date(timeIntervalSince1970: ms / 1000))
+  }
+  static func compact(_ n: Double) -> String {
+    let locale = Locale(identifier: "zh_CN")
+    if n < 10000 { return n.formatted(.number.locale(locale).precision(.fractionLength(0))) }
+    let units = ["", "万", "亿", "万亿"]
+    var scale = n >= 1e12 ? 3 : n >= 1e8 ? 2 : 1
+    var amount = ((n / pow(10000.0, Double(scale))) * 100).rounded() / 100
+    if amount >= 10000 && scale < 3 {
+      scale += 1
+      amount = 1
+    }
+    return amount.formatted(
+      .number.locale(locale).grouping(.never).precision(.fractionLength(0...2))) + units[scale]
+  }
+}
+
+@MainActor
+final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
+  @Published var summary: MeterSummary?
+  @Published var failed = false
+  @Published var refreshing = false
+  @Published var feedback = ""
+  @Published var period = 0
+  @Published var browsing = false
+  @Published var modelFilter = ""
+  @Published var mode: Int {
+    didSet {
+      compacted = false
+      UserDefaults.standard.set(mode, forKey: "barMode")
+      render()
+    }
+  }
+  @Published var menuOnly: Bool {
+    didSet { UserDefaults.standard.set(menuOnly, forKey: "menuOnly") }
+  }
+  private let item: NSStatusItem?
+  // A smoke test must never register, hide or change a real menu bar item.
+  private let isolatedButton = NSButton()
+  private var button: NSButton? { test ? isolatedButton : item?.button }
+  let popover = NSPopover()
+  private let server: URL
+  private var timer: Timer?
+  private var previous: Data?
+  private var polling = false
+  private var pollAgain = false
+  @Published private(set) var savingDisplay = false
+  private let quotaChanged: () -> Void
+  private let reveal: (String) -> Void
+  private let net = URLSession(configuration: .ephemeral)
+  private let test: Bool
+  var rendered: Bool { summary?.periods.count == 3 && button?.image != nil && !failed }
+  init(
+    server: URL, test: Bool, quotaChanged: @escaping () -> Void, reveal: @escaping (String) -> Void
+  ) {
+    self.server = server
+    self.test = test
+    self.reveal = reveal
+    self.quotaChanged = quotaChanged
+    self.mode = UserDefaults.standard.integer(forKey: "barMode")
+    self.menuOnly = UserDefaults.standard.bool(forKey: "menuOnly")
+    if !test {
+      // Pre-1.1 smoke tests inadvertently persisted the hidden state for the default item.
+      let legacy = "NSStatusItem VisibleCC Item-0"
+      if UserDefaults.standard.object(forKey: legacy) as? Bool == false {
+        UserDefaults.standard.removeObject(forKey: legacy)
+      }
+    }
+    self.item = test ? nil : NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    super.init()
+    if let item {
+      item.autosaveName = "AIMeterMain"
+      item.isVisible = true
+    }
+    if let button = self.button {
+      let mark = NSImage(size: NSSize(width: 19, height: 18), flipped: false) { _ in
+        let path = NSBezierPath()
+        path.lineWidth = 3.3
+        path.lineCapStyle = .round
+        for (x, y) in [(2.6, 11.8), (8.0, 15.3), (13.4, 9.3)] {
+          path.move(to: NSPoint(x: x, y: 3.2))
+          path.line(to: NSPoint(x: x + (y - 3.2) * 0.4, y: y))
+        }
+        NSColor.black.setStroke()
+        path.stroke()
+        return true
+      }
+      mark.isTemplate = true
+      button.image = mark
+      button.imagePosition = .imageLeading
+      button.target = self
+      button.action = #selector(toggle)
+      button.setAccessibilityLabel("AI Meter 用量")
+    }
+    popover.behavior = .transient
+    popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    popover.delegate = self
+    if test {
+      browsing = ProcessInfo.processInfo.environment["AI_METER_MODEL_TEST"] == "1"
+      mountPanel()
+    }
+    render()
+    if !test {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.ensureVisible() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+        guard let self, self.menuOnly, !self.visibleOnScreen else { return }
+        self.reveal("")
+      }
+    }
+    poll()
+    // Changes are pushed by the local service. This timer also covers midnight and expiry.
+    let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+      DispatchQueue.main.async { self?.poll() }
+    }
+    t.tolerance = 6
+    RunLoop.main.add(t, forMode: .common)
+    timer = t
+  }
+  private func mountPanel() {
+    guard popover.contentViewController == nil else { return }
+    let host = NSHostingController(rootView: MeterPanel(model: self))
+    host.sizingOptions = [.preferredContentSize, .intrinsicContentSize]
+    popover.contentViewController = host
+  }
+  func popoverDidClose(_ notification: Notification) {
+    guard !popover.isShown, !test else { return }
+    popover.contentViewController = nil
+  }
+  func testPanel() {
+    guard test, let path = ProcessInfo.processInfo.environment["AI_METER_PANEL_TEST"],
+      let view = popover.contentViewController?.view
+    else { return }
+    let temp = NSWindow(
+      contentRect: NSRect(origin: .zero, size: view.fittingSize), styleMask: [.borderless],
+      backing: .buffered, defer: false)
+    temp.contentView = view
+    view.layoutSubtreeIfNeeded()
+    if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+      view.cacheDisplay(in: view.bounds, to: bitmap)
+      try? bitmap.representation(using: .png, properties: [:])?.write(
+        to: URL(fileURLWithPath: path))
+    }
+  }
+  private var compacted = false
+  var visibleOnScreen: Bool {
+    guard let item, item.isVisible, let win = item.button?.window, win.isVisible,
+      let screen = win.screen
+    else { return false }
+    let frame = win.frame
+    guard frame.width > 1, frame.height > 1, screen.frame.intersects(frame),
+      frame.minX >= screen.frame.minX, frame.maxX <= screen.frame.maxX + 1
+    else { return false }
+    if let right = screen.auxiliaryTopRightArea, frame.maxY > right.minY && frame.minX < right.minX
+    {
+      return false
+    }
+    return true
+  }
+  func ensureVisible() {
+    guard !test, let item else { return }
+    if !item.isVisible { item.isVisible = true }
+    if !visibleOnScreen && mode != 3 && !compacted {
+      compacted = true
+      render()
+    }
+  }
+  @objc func locate() {
+    guard !test, let item else { return }
+    item.isVisible = true
+    if popover.isShown { popover.performClose(nil) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+      guard let self else { return }
+      self.ensureVisible()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+        guard let self else { return }
+        if self.visibleOnScreen {
+          self.toggle()
+        } else {
+          let alert = NSAlert()
+          alert.messageText = "菜单栏暂时没有可用位置"
+          alert.informativeText = "已请求系统显示 AI Meter。请在系统设置的「菜单栏」中打开 AI Meter，并检查屏幕顶部是否有足够空间。"
+          alert.runModal()
+        }
+      }
+    }
+  }
+  @objc func toggle() {
+    guard let button = self.button else { return }
+    if popover.isShown {
+      popover.performClose(nil)
+      return
+    }
+    browsing = false
+    modelFilter = ""
+    mountPanel()
+    feedback = ""
+    if !test {
+      net.dataTask(with: request("refresh-linked")) { [weak self] _, _, _ in
+        DispatchQueue.main.async { self?.poll() }
+      }.resume()
+    }
+    poll()
+    if let v = popover.contentViewController?.view { popover.contentSize = v.fittingSize }
+    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    popover.contentViewController?.view.window?.makeKey()
+  }
+  func openWindow(_ target: String = "") {
+    popover.performClose(nil)
+    reveal(target)
+  }
+  private func request(_ op: String) -> URLRequest {
+    var r = URLRequest(url: URL(string: "/api/" + op, relativeTo: server)!.absoluteURL)
+    r.httpMethod = "POST"
+    r.timeoutInterval = op == "status" ? 10 : 120
+    r.httpBody = Data("{}".utf8)
+    r.setValue("Bearer " + (server.fragment ?? ""), forHTTPHeaderField: "Authorization")
+    r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    return r
+  }
+  func sync() {
+    guard !refreshing else { return }
+    refreshing = true
+    feedback = ""
+    net.dataTask(with: request("sync")) { [weak self] data, response, _ in
+      let stats = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+      let count = stats?["added"] as? Int
+      let claude = stats?["claudeAdded"] as? Int
+      let bad = (stats?["issues"] as? Int ?? 0) > 0
+      let missing = stats?["claudeMissing"] as? Bool == true
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.refreshing = false
+        self.feedback =
+          missing
+          ? "未找到 Claude 日志目录"
+          : count.map {
+            "新增 \($0) 条" + (claude.map { " · Claude \($0) 条" } ?? "") + (bad ? " · 部分来源异常" : "")
+          } ?? "未完成，请在主窗口检查来源"
+        self.poll()
+      }
+    }.resume()
+  }
+  func setQuotaDisplay(_ display: QuotaDisplay) {
+    guard !savingDisplay, display != summary?.quotaDisplay else { return }
+    savingDisplay = true
+    var req = request("quota-display")
+    req.timeoutInterval = 8
+    req.httpBody = try? JSONSerialization.data(withJSONObject: ["display": display.rawValue])
+    net.dataTask(with: req) { [weak self] _, response, _ in
+      let saved = (response as? HTTPURLResponse)?.statusCode == 200
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.savingDisplay = false
+        if saved {
+          self.summary?.quotaDisplay = display
+          self.feedback = ""
+          self.render()
+          self.quotaChanged()
+        } else {
+          self.feedback = "未能保存额度显示设置，请重试"
+        }
+        self.poll(afterChange: true)
+      }
+    }.resume()
+  }
+  func poll(afterChange: Bool = false) {
+    if polling {
+      pollAgain = pollAgain || afterChange
+      return
+    }
+    polling = true
+    net.dataTask(with: request("status")) { [weak self] data, _, _ in
+      let value = data.flatMap { try? JSONDecoder().decode(MeterSummary.self, from: $0) }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.polling = false
+        if self.pollAgain {
+          self.pollAgain = false
+          self.poll()
+          return
+        }
+        if data == self.previous, value != nil, !self.failed { return }
+        self.previous = data
+        self.failed = value == nil || value?.failed == true
+        if let value { self.summary = value }
+        self.render()
+      }
+    }.resume()
+  }
+  func render() {
+    guard let b = self.button else { return }
+    var label = ""
+    if let s = summary, let day = s.periods.first {
+      switch mode {
+      case 0: label = s.money(day.amount)
+      case 1: label = day.rows > 0 ? MeterSummary.compact(day.tokens) : "—"
+      case 2: label = s.money(s.periods.last?.amount)
+      case 4, 5:
+        let minutes = mode == 4 ? 300 : 10080
+        let w = s.quota("Claude Code").first { $0.minutes == minutes && $0.name == "Claude Code" }
+        label = (mode == 4 ? "C·5h " : "C·周 ") + (w.map { s.quotaDisplay.label($0.percent) } ?? "—")
+      case 6:
+        label = "Codex " + (s.quota("Codex").first.map { s.quotaDisplay.label($0.percent) } ?? "—")
+      default: break
+      }
+      let alert = s.windows.contains { $0.percent >= s.threshold }
+      if alert && mode < 3 { label += " •" }
+      b.toolTip =
+        "AI Meter · 今日 API 等效 " + s.money(day.amount) + " · "
+        + (day.rows > 0 ? MeterSummary.compact(day.tokens) : "—") + " Token"
+        + (alert ? " · 额度提醒" : "")
+      for w in s.windows.filter({ $0.origin == "账号" }).prefix(4) {
+        b.toolTip =
+          (b.toolTip ?? "") + "\n" + w.platform + " · " + w.label + " "
+          + s.quotaDisplay.label(w.percent) + " · "
+          + s.clock(w.reset, date: true) + " 重置"
+      }
+    }
+    if failed {
+      label = "!"
+      b.toolTip = "AI Meter · 同步异常"
+    }
+    if compacted { label = "" }
+    b.attributedTitle = NSAttributedString(
+      string: label.isEmpty ? "" : " " + label,
+      attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)])
+  }
+}
+
+private struct MenuLimit: View {
+  let summary: MeterSummary
+  let w: MeterSummary.Limit
+  let tint: Color
+  let relative: Bool
+  let now: Date
+  var body: some View {
+    let due = w.reset <= now.timeIntervalSince1970 * 1000
+    let ink = w.percent >= summary.threshold ? Color.orange : tint
+    VStack(spacing: 6) {
+      HStack(alignment: .firstTextBaseline, spacing: 5) {
+        Text(w.label).font(.callout).lineLimit(1)
+        Text(due ? "待核实" : summary.quotaDisplay.label(w.percent)).font(
+          .callout.weight(.semibold)
+        )
+        .foregroundStyle(w.percent >= summary.threshold ? ink : .primary)
+        Spacer(minLength: 2)
+        Text(
+          due
+            ? "已到重置时间" : (relative ? w.until(now) : summary.clock(w.reset, date: true) + " ") + "重置"
+        )
+        .font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
+      }
+      GeometryReader { box in
+        ZStack(alignment: .leading) {
+          Capsule().fill(Color.secondary.opacity(0.14))
+          Capsule().fill(ink).frame(
+            width: due ? 0 : box.size.width * summary.quotaDisplay.amount(w.percent) / 100)
+        }
+      }.frame(height: 5)
+    }.monospacedDigit().help(
+      summary.quotaDisplay.label(w.percent) + " · " + summary.clock(w.reset, date: true) + " 重置"
+    )
+  }
+}
+
+private struct ProviderBlock: View {
+  let summary: MeterSummary
+  let account: MeterSummary.Account
+  let period: MeterSummary.Period
+  let relative: Bool
+  let details: () -> Void
+  let open: () -> Void
+  var body: some View {
+    let claude = account.platform == "Claude Code"
+    let rows = summary.quota(account.platform)
+    let group = period.groups.first { $0.platform == account.platform }
+    let color =
+      claude ? Color(red: 0.81, green: 0.42, blue: 0.29) : Color(red: 0.21, green: 0.47, blue: 0.96)
+    VStack(alignment: .leading, spacing: 11) {
+      Button(action: open) {
+        HStack(spacing: 7) {
+          if let icon = NSImage(named: claude ? "claude" : "codex") {
+            Image(nsImage: icon).resizable().frame(width: 21, height: 21)
+          }
+          Text(account.platform).font(.system(size: 13, weight: .semibold))
+          if let plan = rows.first?.plan {
+            Text(plan.lowercased() == "prolite" ? "Pro Lite" : plan.capitalized).font(
+              .system(size: 10, weight: .medium)
+            ).foregroundStyle(
+              .secondary
+            )
+            .padding(.horizontal, 5).padding(.vertical, 2).background(
+              .quaternary, in: RoundedRectangle(cornerRadius: 4))
+          }
+          Spacer(minLength: 2)
+          if let last = account.checked, !rows.isEmpty {
+            Text(summary.clock(last) + " 核实").font(.caption).foregroundStyle(.secondary)
+              .monospacedDigit()
+          } else {
+            Text(account.linked ? "检查连接" : "登录与连接").font(.caption).foregroundStyle(.blue)
+          }
+          Image(systemName: "chevron.right").font(.caption2.weight(.medium)).foregroundStyle(
+            .secondary)
+        }.contentShape(Rectangle())
+      }.buttonStyle(.plain).help(claude ? "Claude Code 登录与同步" : "管理 Codex 账号")
+      if rows.isEmpty {
+        if account.linked {
+          Text(account.verified ? "已到重置时间，等待核实" : (account.message ?? "暂时无法核实")).font(.caption)
+            .foregroundStyle(.secondary).lineLimit(2)
+        }
+      } else {
+        TimelineView(.periodic(from: .now, by: 15)) { date in
+          VStack(spacing: 10) {
+            ForEach(Array(rows.prefix(2).enumerated()), id: \.offset) { _, w in
+              MenuLimit(summary: summary, w: w, tint: color, relative: relative, now: date.date)
+            }
+          }
+        }
+      }
+      if let group {
+        Button(action: details) {
+          HStack(spacing: 5) {
+            Text(
+              period.name + " · " + String(group.rows) + " 次 · "
+                + MeterSummary.compact(group.tokens) + " Token")
+            Spacer(minLength: 2)
+            Text("等效 " + summary.money(group.amount))
+            Image(systemName: "chevron.right").font(.caption2)
+          }.lineLimit(1).minimumScaleFactor(0.87).font(.caption).foregroundStyle(.secondary)
+            .monospacedDigit().contentShape(Rectangle())
+        }.buttonStyle(.plain).help("查看" + account.platform + "的模型明细")
+      }
+    }.padding(13).background(
+      Color(nsColor: .controlBackgroundColor).opacity(0.68), in: RoundedRectangle(cornerRadius: 13)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 13).stroke(Color.secondary.opacity(0.14), lineWidth: 0.6))
+  }
+}
+
+private struct ModelBreakdown: View {
+  let summary: MeterSummary
+  let period: MeterSummary.Period
+  @Binding var platform: String
+  let back: () -> Void
+  var body: some View {
+    let rows = period.models.filter { platform.isEmpty || $0.platform == platform }
+    let total = rows.reduce(0) { $0 + $1.tokens }
+    let count = rows.reduce(0) { $0 + $1.rows }
+    let priced = rows.reduce(0) { $0 + $1.priced }
+    let amount = rows.reduce(0.0) { $0 + ($1.amount ?? 0) }
+    VStack(alignment: .leading, spacing: 11) {
+      HStack {
+        Button(action: back) { Label("概览", systemImage: "chevron.left") }.buttonStyle(.borderless)
+        Spacer()
+        Text("模型明细").font(.headline)
+        Spacer()
+        Text(String(count) + " 次").font(.caption).foregroundStyle(.secondary)
+      }
+      HStack(alignment: .firstTextBaseline) {
+        Text(MeterSummary.compact(total) + " Token").fontWeight(.medium)
+        Spacer()
+        Text("API 等效 " + summary.money(priced > 0 ? amount : nil)).fontWeight(.semibold)
+      }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+      if rows.isEmpty {
+        Text("这段时间没有用量记录").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 115)
+      } else {
+        ScrollView {
+          LazyVStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, item in
+              let name = item.model?.isEmpty == false ? item.model! : "未标明模型"
+              VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                  Text(name).font(.callout.weight(.semibold)).truncationMode(.middle).help(name)
+                  Spacer(minLength: 3)
+                  Text(summary.money(item.amount)).font(.callout.weight(.medium)).fixedSize()
+                }
+                HStack {
+                  Text(item.platform).truncationMode(.tail)
+                  Spacer(minLength: 2)
+                  Text(String(item.rows) + " 次 · " + MeterSummary.compact(item.tokens) + " Token")
+                    .fixedSize()
+                }.font(.caption).foregroundStyle(.secondary)
+                GeometryReader { bounds in
+                  Capsule().fill(Color.secondary.opacity(0.12)).overlay(alignment: .leading) {
+                    Capsule().fill(item.platform == "Claude Code" ? Color.orange : Color.blue)
+                      .frame(width: total > 0 ? bounds.size.width * item.tokens / total : 0)
+                  }
+                }.frame(height: 3)
+              }.monospacedDigit().lineLimit(1).frame(height: 58)
+            }
+          }.padding(.horizontal, 11)
+        }.frame(height: CGFloat(min(rows.count, 5) * 58))
+          .background(
+            Color(nsColor: .controlBackgroundColor).opacity(0.68),
+            in: RoundedRectangle(cornerRadius: 12))
+      }
+      if count > priced {
+        Text(String(count - priced) + " 条记录缺少价格，未计入费用").font(.caption).foregroundStyle(.secondary)
+      }
+    }
+  }
+}
+
+struct MeterPanel: View {
+  @ObservedObject var model: MeterBar
+  @AppStorage("relativeReset") var relative = true
+  let labels = [
+    "今日等效费用", "今日 Token", "本月等效费用", "仅图标", "Claude 5 小时额度", "Claude 每周额度", "Codex 首个窗口额度",
+  ]
+  var body: some View {
+    VStack(alignment: .leading, spacing: 13) {
+      HStack(spacing: 9) {
+        Image(systemName: "chart.bar.fill").foregroundStyle(.blue)
+        Text("AI Meter").font(.headline)
+        Spacer()
+        let updating = model.refreshing || model.summary?.checking == true
+        if updating { ProgressView().controlSize(.small) }
+        if model.failed { Text("同步异常").font(.caption).foregroundStyle(.orange) }
+        Button {
+          model.sync()
+        } label: {
+          Image(systemName: "arrow.clockwise")
+        }
+        .buttonStyle(.borderless).help("立即同步用量和账号").accessibilityLabel("立即同步用量和账号").disabled(
+          updating)
+        Menu {
+          Picker("菜单栏显示", selection: $model.mode) {
+            ForEach(0..<labels.count, id: \.self) { i in Text(labels[i]).tag(i) }
+          }
+          Toggle("显示重置倒计时", isOn: $relative)
+          Toggle("启动时仅显示菜单栏", isOn: $model.menuOnly)
+        } label: {
+          Image(systemName: "slider.horizontal.3")
+        }
+        .menuStyle(.borderlessButton).fixedSize().help("菜单栏偏好").accessibilityLabel("菜单栏偏好")
+      }
+      if let s = model.summary, s.periods.count == 3 {
+        HStack(spacing: 10) {
+          Picker("时间", selection: $model.period) {
+            ForEach(0..<3, id: \.self) { i in Text(s.periods[i].name).tag(i) }
+          }.labelsHidden().pickerStyle(.segmented)
+          Spacer(minLength: 0)
+          if model.browsing {
+            let names = Set(s.periods.flatMap { $0.groups.map(\.platform) }).sorted()
+            Picker("平台", selection: $model.modelFilter) {
+              Text("全部平台").tag("")
+              ForEach(names, id: \.self) { name in Text(name).tag(name) }
+            }.labelsHidden().frame(width: 123)
+          } else {
+            Picker(
+              "额度显示",
+              selection: Binding(
+                get: { model.summary?.quotaDisplay ?? .used }, set: { model.setQuotaDisplay($0) })
+            ) {
+              ForEach(QuotaDisplay.allCases, id: \.self) { choice in Text(choice.title).tag(choice)
+              }
+            }.labelsHidden().pickerStyle(.segmented).disabled(model.savingDisplay)
+              .accessibilityLabel("额度显示").help("切换全部账号的已用或剩余额度")
+          }
+        }
+        let p = s.periods[model.period]
+        if model.browsing {
+          ModelBreakdown(summary: s, period: p, platform: $model.modelFilter) {
+            model.browsing = false
+          }
+        } else {
+          HStack(alignment: .bottom, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
+              Text("API 等效费用 · " + s.currency).font(.caption).foregroundStyle(.secondary)
+              Text(s.money(p.amount)).font(.system(size: 26, weight: .semibold, design: .rounded))
+                .minimumScaleFactor(0.6)
+            }
+            Spacer(minLength: 2)
+            VStack(alignment: .trailing, spacing: 5) {
+              Text("已记录 Token").font(.caption).foregroundStyle(.secondary)
+              Text(p.rows > 0 ? MeterSummary.compact(p.tokens) : "—").font(
+                .system(size: 22, weight: .medium, design: .rounded)
+              )
+              .minimumScaleFactor(0.72)
+              .help(
+                p.rows > 0
+                  ? p.tokens.formatted(.number.precision(.fractionLength(0))) + " Token" : "暂无记录")
+            }
+          }.lineLimit(1).monospacedDigit().padding(.horizontal, 3)
+          VStack(spacing: 9) {
+            ForEach(s.accounts, id: \.platform) { a in
+              ProviderBlock(
+                summary: s, account: a, period: p, relative: relative,
+                details: {
+                  model.modelFilter = a.platform
+                  model.browsing = true
+                }
+              ) {
+                model.openWindow(a.platform == "Claude Code" ? "claude" : "accounts")
+              }
+            }
+          }
+          let others = p.groups.filter { group in
+            !s.accounts.contains { $0.platform == group.platform }
+          }
+          if !others.isEmpty {
+            HStack {
+              Text(others.count == 1 ? others[0].platform : "其他 " + String(others.count) + " 个平台")
+                .lineLimit(1)
+              Spacer()
+              Text(MeterSummary.compact(others.reduce(0) { $0 + $1.tokens }) + " Token")
+              Text(
+                s.money(
+                  others.allSatisfy { $0.amount == nil }
+                    ? nil : others.reduce(0) { $0 + ($1.amount ?? 0) }))
+            }.font(.caption).foregroundStyle(.secondary).monospacedDigit()
+          }
+          if let w = s.windows.first(where: { $0.origin != "账号" }) {
+            Text(
+              w.platform + " · " + w.label + " " + s.quotaDisplay.label(w.percent) + " · "
+                + (w.origin ?? "快照")
+            )
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+          }
+          if p.priced < p.rows {
+            Text("其中 " + String(p.rows - p.priced) + " 条记录缺少价格").font(.caption).foregroundStyle(
+              .secondary)
+          }
+        }
+        if !model.feedback.isEmpty {
+          Text(model.feedback).font(.caption).foregroundStyle(.secondary)
+        }
+      } else {
+        Text("正在读取用量…").foregroundStyle(.secondary)
+      }
+      Divider()
+      HStack(spacing: 13) {
+        Button("打开主窗口") { model.openWindow() }.buttonStyle(.borderedProminent)
+        if !model.browsing, let s = model.summary, s.periods.indices.contains(model.period) {
+          Button {
+            model.modelFilter = ""
+            model.browsing = true
+          } label: {
+            HStack(spacing: 4) {
+              Text("模型明细 · " + String(s.periods[model.period].rows) + " 次")
+              Image(systemName: "chevron.right").font(.caption2)
+            }
+          }.buttonStyle(.borderless)
+        }
+        Spacer()
+        Button {
+          NSApp.terminate(nil)
+        } label: {
+          Image(systemName: "power")
+        }.buttonStyle(.borderless).help("退出 AI Meter").accessibilityLabel("退出 AI Meter")
+      }
+    }.padding(16).frame(width: 356).fixedSize(horizontal: true, vertical: true)
+  }
+}

@@ -1,0 +1,531 @@
+import { useState } from 'react'
+import { CloudDownload, Upload, RefreshCw, ChevronRight, Trash2, Download } from 'lucide-react'
+import { adapters, type Source, type Adapter, type Cloud } from '../shared/types'
+import { api, type View, full, sum, summarize, compact, group, dayAdd, download, pct } from './core'
+import { Panel, Tabs, Table, Modal, form, Field, Brand, Facts, Logo, Arrow } from './ui'
+const apiOptions: Record<string, string> = {
+  DeepSeek: '余额查询 · 普通 API Key',
+  OpenAI: '组织用量和费用 · Admin API Key',
+  Anthropic: '组织用量和费用 · Console Admin Key',
+  OpenRouter: '总购入积分减累计使用 · 需要 credits 权限',
+}
+export const manual = [
+  'ChatGPT',
+  'Claude',
+  'Gemini',
+  'Google AI Studio',
+  'Grok / xAI',
+  'Mistral',
+  '智谱 GLM',
+  '阿里云百炼',
+  'Kimi',
+  'MiniMax',
+  '豆包 / 火山方舟',
+  '小米 MiMo',
+  '腾讯混元',
+  '百度千帆',
+  'StepFun',
+  '讯飞星火',
+  'SiliconFlow',
+  'LiteLLM',
+  'New API / One API',
+  'Cursor',
+  'Cline',
+  'GitHub Copilot',
+  'Antigravity',
+]
+export function ImportDialog({ v, close }: { v: View; close: () => void }) {
+  const [file, set] = useState<File>(),
+    [busy, wait] = useState(false),
+    [summary, show] = useState<any>(),
+    [error, fail] = useState('')
+  async function parse(f: File, commit = false) {
+    try {
+      wait(true)
+      fail('')
+      if (f.size > 32 * 1024 * 1024) throw Error('单个文件上限 32 MB，请按月拆分')
+      const result = await api('import', {
+        content: await f.text(),
+        format: f.name.split('.').pop()?.toLowerCase(),
+        commit,
+      })
+      if (commit) {
+        close()
+        await v.refresh()
+        v.notify(
+          '已导入 ' +
+            result.events +
+            ' 条用量、' +
+            result.expenses +
+            ' 笔账单' +
+            (result.updated ? '，更新 ' + result.updated + ' 条用量并重算费用' : ''),
+        )
+      } else show(result)
+    } catch (e) {
+      fail((e as Error).message)
+    } finally {
+      wait(false)
+    }
+  }
+  return (
+    <Modal title="导入用量或账单" close={close}>
+      <div className="pad stack">
+        <p>
+          仅在本机解析结构化元数据。支持 AI Meter 明细、带 amount_value 和 amount_currency 的 OpenAI 费用
+          CSV、含 Cache Read 的 Cursor 用量 CSV，以及下方模板。请勿导入聊天记录、密钥或重复来源的账单。
+        </p>
+        <div className="tools">
+          <button
+            className="link"
+            onClick={() =>
+              download(
+                'usage.csv',
+                'timestamp,platform,provider,client,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,total_tokens,request_id,session_id,project,actual_cost,currency,device\n',
+              )
+            }
+          >
+            <Download size={14} />
+            用量模板
+          </button>
+          <button
+            className="link"
+            onClick={() =>
+              download(
+                'invoice.csv',
+                'date,platform,kind,amount,currency,plan,account,bill_id,renew,client\n',
+              )
+            }
+          >
+            <Download size={14} />
+            账单模板
+          </button>
+        </div>
+        <p>
+          输入含缓存，输出含推理。账单类型填「订阅、API 消费、充值、额度购买、抵扣、赠送」之一。日期
+          YYYY-MM-DD，币种 USD / CNY / MYR。
+        </p>
+        <Field title="JSON、JSONL 或 CSV">
+          <input
+            disabled={busy}
+            type="file"
+            accept=".json,.jsonl,.csv"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              set(f)
+              show(undefined)
+              if (f) parse(f)
+            }}
+          />
+        </Field>
+        {summary && (
+          <>
+            <Facts
+              list={[
+                ['新用量', summary.events],
+                ['更新用量', summary.updated],
+                ['新账单', summary.expenses],
+                ['已有 / 重复', summary.duplicates],
+                ['无效行', summary.invalid],
+              ]}
+            />
+            {summary.updated > 0 && (
+              <p>
+                确认后按本次文件覆盖这 {full(summary.updated)} 条请求的旧用量，重算 API
+                等效费用。实付账单保持原样。
+              </p>
+            )}
+            {summary.invalid > 0 && (
+              <p className="danger">跳过数据行 {summary.lines.join('、')} 等，请检查日期和字段。</p>
+            )}
+          </>
+        )}
+        {error && <p className="danger">{error}</p>}
+        <button
+          className="primary"
+          disabled={busy || !file || !summary || (!summary.events && !summary.updated && !summary.expenses)}
+          onClick={() => parse(file!, true)}
+        >
+          {busy ? '处理中…' : '导入有效记录'}
+        </button>
+      </div>
+    </Modal>
+  )
+}
+function Local({ src, v, close }: { src: Source; v: View; close: () => void }) {
+  const [forget, confirm] = useState(false)
+  const d = adapters[src.key],
+    rows = v.all.filter((e) => e.source === src.key)
+  const desc =
+    src.key === 'orcaClaude'
+      ? 'Orca 的 orca-claude-usage-sources.json 请求列及 orca-usage-readings.json 中的 Claude 额度，只按明确的请求 ID 补缺，不扫描账户配置'
+      : src.key === 'claudeDesktop'
+        ? '桌面版 Code 的 local_*.json 索引，仅统计会话匹配数和活动时间，不计作 Token'
+        : src.key === 'zcode'
+          ? 'db/db.sqlite 的 model_usage 和 rollout/model-io-*.jsonl'
+          : src.key === 'opencode'
+            ? 'opencode.db 中的用量和会话标识'
+            : src.key === 'kimi'
+              ? '子目录中的 wire.jsonl'
+              : src.key === 'gemini' || src.key === 'qwen'
+                ? 'chats 目录内的会话文件'
+                : '目录及子目录中的 JSONL 会话文件'
+  return (
+    <Modal title={d.name + ' · ' + d.format} close={close}>
+      <form
+        className="pad stack"
+        onSubmit={form(async ({ dir }) => {
+          if (await v.act('source', { key: src.key, dir, enabled: true }, '已授权并完成检查')) close()
+        })}
+      >
+        <Facts
+          list={[
+            ['状态', src.enabled ? src.status : '未授权'],
+            src.key === 'claudeDesktop' ? ['桌面会话', src.indexSize ?? '—'] : ['记录', full(rows.length)],
+            ['覆盖起点', rows.length ? rows.at(-1)!.recordedDay || v.ctx.when(rows.at(-1)!.timestamp) : '—'],
+            src.key === 'claudeDesktop'
+              ? ['最近活动', src.latest ? v.ctx.when(src.latest) : '—']
+              : ['最近用量', rows.length ? rows[0].recordedDay || v.ctx.when(rows[0].timestamp) : '—'],
+            ['上次扫描', src.checked ? v.ctx.when(src.checked) : '—'],
+            ['已检测文件', src.files ?? '—'],
+            ['跳过无效 / 缺用量记录', src.skipped ?? '—'],
+          ]}
+        />
+        <Field title="日志目录">
+          <input required name="dir" defaultValue={src.dir} />
+        </Field>
+        <p>
+          授权后只读扫描{desc}
+          。保存时间、模型、Token、额度及匿名标识，不保存消息正文、源代码或登录凭证。更换目录会保留已导入的记录。
+        </p>
+        <button className="primary">{src.enabled ? '保存并重新连接' : '授权读取并导入历史'}</button>
+        {src.enabled && (
+          <button
+            type="button"
+            className="btn"
+            onClick={async () => {
+              if (await v.act('source', { key: src.key, dir: src.dir, enabled: false }, '已停止后续同步'))
+                close()
+            }}
+          >
+            断开并保留历史
+          </button>
+        )}
+        {rows.length > 0 &&
+          (forget ? (
+            <>
+              <p className="danger">
+                移除本机已导入的这批记录并断开目录。不会修改原始日志。仍连接的其他来源会重新核对。
+              </p>
+              <button
+                className="btn danger"
+                type="button"
+                onClick={async () => {
+                  if (await v.act('forget', { key: src.key }, '已移除本地副本')) close()
+                }}
+              >
+                确认移除 {rows.length} 条记录
+              </button>
+            </>
+          ) : (
+            <button className="link danger" type="button" onClick={() => confirm(true)}>
+              移除数据源及本地副本
+            </button>
+          ))}
+      </form>
+    </Modal>
+  )
+}
+export function LocalSources({ v }: { v: View }) {
+  const [picked, set] = useState<Adapter>()
+  const src = v.state.sources.find((s) => s.key === picked)
+  return (
+    <Panel
+      title="本地日志"
+      tools={
+        <button className="btn" onClick={() => v.act('sync')}>
+          <RefreshCw />
+          立即同步
+        </button>
+      }
+    >
+      <Table cols={['工具', '格式', '程序检测', '状态', '记录数', '历史范围', '上次扫描', '']}>
+        {v.state.sources.map((s) => {
+          const d = adapters[s.key],
+            rows = v.all.filter((r) => r.source === s.key)
+          return (
+            <tr key={s.key} className="click" onClick={() => set(s.key)}>
+              <td>
+                <Brand name={d.name} />
+              </td>
+              <td>{d.format}</td>
+              <td>{s.installed ? '已发现' : '未发现'}</td>
+              <td>
+                <span className={'tag ' + (s.enabled && s.status === '已检查' ? 'good' : 'neutral')}>
+                  {s.enabled ? s.status : s.exists ? '待授权' : '未发现目录'}
+                </span>
+              </td>
+              <td>
+                {s.key === 'claudeDesktop' && s.indexSize != null
+                  ? s.indexSize + ' 个会话'
+                  : rows.length
+                    ? full(rows.length)
+                    : '—'}
+              </td>
+              <td>
+                {s.key === 'claudeDesktop' && s.latest
+                  ? '最近活动 ' + v.ctx.when(s.latest).slice(0, 16)
+                  : rows.length
+                    ? rows.at(-1)!.day +
+                      ' – ' +
+                      (rows[0].recordedDay || v.ctx.when(rows[0].timestamp).slice(0, 16))
+                    : '—'}
+              </td>
+              <td>{s.checked ? v.ctx.clock(s.checked) : '—'}</td>
+              <td>
+                <button className="link">
+                  {s.enabled ? '管理' : '配置'}
+                  <ChevronRight size={14} />
+                </button>
+              </td>
+            </tr>
+          )
+        })}
+      </Table>
+      {src && <Local src={src} v={v} close={() => set(undefined)} />}
+    </Panel>
+  )
+}
+function AuthDialog({ v, initial, close }: { v: View; initial: Partial<Cloud>; close: () => void }) {
+  const [platform, set] = useState(initial.platform || 'DeepSeek'),
+    [busy, wait] = useState(false)
+  const utc = new Date().toISOString().slice(0, 10)
+  const balance = ['DeepSeek', 'OpenRouter'].includes(platform)
+  return (
+    <Modal title="查询官方 API" close={close}>
+      <form
+        className="pad stack"
+        autoComplete="off"
+        onSubmit={form(async (o) => {
+          wait(true)
+          const ok = await v.act(
+            'cloud',
+            { ...o, from: o.from || v.today, to: o.to || v.today },
+            '已更新官方快照',
+          )
+          wait(false)
+          if (ok) close()
+        })}
+      >
+        <Field title="服务商">
+          <select name="platform" value={platform} onChange={(e) => set(e.target.value)}>
+            {Object.keys(apiOptions).map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+        </Field>
+        <Field title="本地账户别名">
+          <input
+            name="account"
+            required
+            maxLength={60}
+            placeholder="个人 / 工作室"
+            defaultValue={initial.account}
+          />
+        </Field>
+        <Field title={apiOptions[platform]}>
+          <input name="key" type="password" autoComplete="new-password" minLength={6} required />
+        </Field>
+        {!balance && (
+          <div className="pair">
+            <Field title="起始日期 · UTC">
+              <input name="from" required type="date" defaultValue={initial.from || dayAdd(utc, -6)} />
+            </Field>
+            <Field title="结束日期 · UTC">
+              <input type="date" name="to" defaultValue={initial.to || utc} required />
+            </Field>
+          </div>
+        )}
+        <p>
+          只将密钥发送给所选服务商的官方接口。密钥仅本次使用。结果按服务商和账户覆盖上次快照，单独用于对账，不与本地日志重复合计。
+          {balance ? '不查询历史明细。' : '每次最多 31 天，不含个人聊天订阅。'}
+        </p>
+        <button className="primary" disabled={busy}>
+          {busy ? '查询中…' : '授权本次查询'}
+        </button>
+      </form>
+    </Modal>
+  )
+}
+export function CloudSources({ v }: { v: View }) {
+  const [pick, choose] = useState<Partial<Cloud>>(),
+    [detail, open] = useState<Cloud>()
+  return (
+    <Panel
+      title="官方 API 对账"
+      tools={
+        <button className="btn" onClick={() => choose({})}>
+          <CloudDownload />
+          查询账户
+        </button>
+      }
+    >
+      <div className="pad stack">
+        <p>
+          OpenAI、Anthropic 支持组织用量与费用。DeepSeek、OpenRouter 支持余额查询。仅按需获取，不保存 API
+          Key。未连接账户时，无法验证其接口权限。
+        </p>
+        {v.state.cloud.map((x) => (
+          <div key={x.id} className="between line">
+            <Brand name={x.platform} />
+            <span>{x.account}</span>
+            <span>
+              {x.balances.map((b) => full(b.value) + ' ' + b.currency).join(' ') ||
+                '费用 ' + full(sum(x.costs, (c) => c.value)) + ' ' + (x.costs[0]?.currency || '')}
+            </span>
+            <small>{v.ctx.when(x.at)}</small>
+            <div className="tools">
+              <button className="link" onClick={() => open(x)}>
+                详情
+              </button>
+              <button className="link" onClick={() => choose(x)}>
+                更新
+              </button>
+              <button
+                className="icon"
+                title="移除快照"
+                onClick={() => v.act('remove', { kind: 'cloud', id: x.id }, '已移除账户快照')}
+              >
+                <Trash2 />
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+      {pick && <AuthDialog initial={pick} v={v} close={() => choose(undefined)} />}
+      {detail && (
+        <Modal title={detail.platform + ' · ' + detail.account} close={() => open(undefined)} wide>
+          <div className="pad stack">
+            <p>
+              查询于 {v.ctx.when(detail.at)} · {detail.from} 至 {detail.to} UTC
+            </p>
+            {detail.balances.map((b) => (
+              <strong key={b.currency}>
+                余额 {full(b.value)} {b.currency}
+              </strong>
+            ))}
+            {detail.costs.length > 0 && (
+              <Table cols={['日期', '费用']}>
+                {detail.costs.map((c, i) => (
+                  <tr key={i}>
+                    <td>{c.day}</td>
+                    <td>
+                      {full(c.value)} {c.currency}
+                    </td>
+                  </tr>
+                ))}
+              </Table>
+            )}
+            {detail.usage.length > 0 && (
+              <Table cols={['日期', '模型', '项目', '输入', '缓存读取', '输出', '请求']}>
+                {detail.usage.map((r, i) => (
+                  <tr key={i}>
+                    <td>{r.day}</td>
+                    <td>{r.model || '—'}</td>
+                    <td>{r.project?.slice(0, 6) || '—'}</td>
+                    <td>{full(r.input)}</td>
+                    <td>{full(r.read)}</td>
+                    <td>{full(r.output)}</td>
+                    <td>{full(r.requests)}</td>
+                  </tr>
+                ))}
+              </Table>
+            )}
+          </div>
+        </Modal>
+      )}
+    </Panel>
+  )
+}
+export function Platforms({ v }: { v: View }) {
+  const [tab, set] = useState('全部来源'),
+    [show, open] = useState(false)
+  const groups = group(v.all, (x) => x.platform).sort((a, b) => b[1].length - a[1].length)
+  return (
+    <>
+      <div className="between">
+        <Tabs items={['全部来源', '本地日志', '官方 API', '其他平台']} value={tab} set={set} />
+        <button className="primary" onClick={() => open(true)}>
+          <Upload />
+          导入文件
+        </button>
+      </div>
+      {tab === '全部来源' && groups.length > 0 && (
+        <div className="platforms">
+          {groups.map(([name, items]) => {
+            const s = summarize(items),
+              sub = v.state.expenses.find(
+                (e) =>
+                  e.kind === '订阅' &&
+                  (e.platform === name || e.client === name) &&
+                  e.day <= v.today &&
+                  (!e.renew || e.renew > v.today) &&
+                  (!e.end || e.end > v.today),
+              )
+            const source = v.state.sources.filter((x) => adapters[x.key].name === name)
+            return (
+              <Panel
+                key={name}
+                title={<Brand name={name} />}
+                tools={
+                  <i
+                    title={source.some((x) => x.enabled) ? '已授权' : '已有历史'}
+                    className={
+                      source.some((x) => x.enabled && x.status === '已检查') && items[0].day === v.today
+                        ? 'green'
+                        : 'historydot'
+                    }
+                  />
+                }
+              >
+                <div className="pad">
+                  <strong className="big blue">{v.ctx.fmt(s.equiv)}</strong>
+                  <p>
+                    {compact(s.total)} Token · {full(items.length)} 条
+                  </p>
+                  <small>最近记录 {items[0].recordedDay || v.ctx.when(items[0].timestamp).slice(5)}</small>
+                  <br />
+                  <small>历史等效 · 计价 {s.coverage == null ? '—' : pct(s.coverage, 2)}</small>
+                  <p>
+                    {sub?.plan ||
+                      sub?.kind ||
+                      v.state.windows.find((w) => w.platform === name && w.reset > v.now)?.plan ||
+                      '未登记订阅'}
+                  </p>
+                </div>
+              </Panel>
+            )
+          })}
+        </div>
+      )}
+      {['全部来源', '本地日志'].includes(tab) && <LocalSources v={v} />}
+      {['全部来源', '官方 API'].includes(tab) && <CloudSources v={v} />}
+      {['全部来源', '其他平台'].includes(tab) && (
+        <Panel title="其他平台" tools={<small>未接入自动查询</small>}>
+          <div className="pad stack">
+            <p>以下平台可手动记账或按统一模板导入。OpenAI 兼容接口不代表可以读取历史账单。</p>
+            <div className="manual">
+              {manual.map((n) => (
+                <span key={n}>
+                  <Logo name={n} size={18} />
+                  {n}
+                </span>
+              ))}
+            </div>
+            <Arrow label="手动记账" onClick={() => v.go(4)} />
+          </div>
+        </Panel>
+      )}
+      {show && <ImportDialog v={v} close={() => open(false)} />}
+    </>
+  )
+}
