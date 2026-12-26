@@ -50,7 +50,8 @@ export function codexLimits(data: any, now = Date.now()): WindowInfo[] {
 }
 export function readCodex(): Promise<WindowInfo[]> {
   const bin = cliTool('codex')
-  if (!bin) throw Error('未安装 Codex 命令行')
+  if (!bin)
+    throw Error(process.platform === 'win32' ? 'Codex 额度核实需要可用的官方命令行' : '未安装 Codex 命令行')
   return new Promise((resolve, reject) => {
     const p = spawn(bin.file, [...bin.args, 'app-server', '--stdio', '-c', 'analytics.enabled=false'], {
       cwd: home,
@@ -95,7 +96,7 @@ export function readCodex(): Promise<WindowInfo[]> {
       method: 'initialize',
       id: 1,
       params: {
-        clientInfo: { name: 'argus_ai_usage', title: 'Argus AI Usage', version: '1.5.1' },
+        clientInfo: { name: 'argus_ai_usage', title: 'Argus AI Usage', version: '1.5.2' },
         capabilities: {},
       },
     })

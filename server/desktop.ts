@@ -1,4 +1,5 @@
 import { existsSync, lstatSync } from 'node:fs'
+import { claudeRoots, windowsTool } from './windowsTools'
 import { homedir } from 'node:os'
 import { delimiter, join, win32 } from 'node:path'
 import { adapters, type Adapter } from '../shared/types'
@@ -7,7 +8,10 @@ import type { Store } from './store'
 export function sourceDir(key: Adapter, platform = process.platform, home = homedir(), env = process.env) {
   if (platform === 'win32') {
     const root = env.APPDATA || win32.join(home, 'AppData', 'Roaming')
-    if (key === 'claudeDesktop') return win32.join(root, 'Claude', 'claude-code-sessions')
+    if (key === 'claudeDesktop') {
+      const choices = claudeRoots(home, env).map((p) => win32.join(p, 'claude-code-sessions'))
+      return choices.find((p) => existsSync(p)) ?? win32.join(root, 'Claude', 'claude-code-sessions')
+    }
     if (key === 'orcaClaude') return win32.join(root, 'orca')
     return win32.join(home, adapters[key].path)
   }
@@ -75,11 +79,7 @@ if (win)
   ])
     if (process.env[k]) cliEnv[k] = process.env[k]
 export function cliTool(name: 'codex' | 'claude') {
-  const binary = dirs.map((dir) => join(dir, win ? name + '.exe' : name)).find((f) => existsSync(f))
+  if (win) return windowsTool(name).tool
+  const binary = dirs.map((dir) => join(dir, name)).find((f) => existsSync(f))
   if (binary) return { file: binary, args: [] as string[] }
-  if (win) {
-    const entry = name === 'codex' ? '@openai/codex/bin/codex.js' : '@anthropic-ai/claude-code/cli.js'
-    const path = join(process.env.APPDATA || join(home, 'AppData', 'Roaming'), 'npm/node_modules', entry)
-    if (existsSync(path)) return { file: process.execPath, args: [path] }
-  }
 }

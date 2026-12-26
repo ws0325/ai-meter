@@ -151,10 +151,23 @@ func getRelease(ctx context.Context, c *http.Client, url string, max int64) (io.
 	return resp.Body, nil
 }
 func checkRelease(ctx context.Context, c *http.Client, publicKey ed25519.PublicKey, current, variant, dir string) (*upgrade, error) {
+	return fetchInstaller(ctx, c, publicKey, current, variant, dir, false)
+}
+
+// A user-requested change of location uses the signed manifest for the
+// installed version, never a downgrade or an arbitrary local executable.
+func fetchInstaller(ctx context.Context, c *http.Client, publicKey ed25519.PublicKey, current, variant, dir string, relocate bool) (*upgrade, error) {
 	const limit = 16 << 10
+	feed := releaseBase + "latest/download/windows.json"
+	if relocate {
+		if !stableVersion.MatchString(current) {
+			return nil, invalidUpdate
+		}
+		feed = releaseBase + "download/v" + current + "/windows.json"
+	}
 	feedCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	body, err := getRelease(feedCtx, c, releaseBase+"latest/download/windows.json", limit)
+	body, err := getRelease(feedCtx, c, feed, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +176,14 @@ func checkRelease(ctx context.Context, c *http.Client, publicKey ed25519.PublicK
 	if err != nil || len(data) > limit {
 		return nil, invalidUpdate
 	}
-	u, err := selectUpgrade(data, publicKey, current, variant)
+	minVersion := current
+	if relocate {
+		minVersion = "0.0.0"
+	}
+	u, err := selectUpgrade(data, publicKey, minVersion, variant)
+	if relocate && (u == nil || u.Version != current) {
+		return nil, invalidUpdate
+	}
 	if u == nil {
 		return nil, err
 	}

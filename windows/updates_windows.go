@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"io"
 	"os"
 	"os/exec"
@@ -144,6 +145,9 @@ func (u *desktopUpdates) installOnQuit() error {
 	if v == nil {
 		return nil
 	}
+	return v.launch("/S", "/ARGUSUPDATE")
+}
+func (v *upgrade) launch(args ...string) error {
 	handle, err := windows.CreateFile(wide(v.Path), windows.GENERIC_READ, windows.FILE_SHARE_READ,
 		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
@@ -155,12 +159,20 @@ func (u *desktopUpdates) installOnQuit() error {
 	if err != nil || !info.Mode().IsRegular() || !v.matches(f, io.Discard) {
 		return invalidUpdate
 	}
-	setup := exec.Command(v.Path, "/S", "/ARGUSUPDATE")
-	setup.Dir = u.dir
+	setup := exec.Command(v.Path, args...)
+	setup.Dir = filepath.Dir(v.Path)
 	if err := setup.Start(); err != nil {
 		return err
 	}
 	return setup.Process.Release()
+}
+
+func (u *desktopUpdates) locationSetup() (*upgrade, error) {
+	key, err := base64.StdEncoding.DecodeString(releaseKey)
+	if err != nil {
+		return nil, err
+	}
+	return fetchInstaller(context.Background(), releaseClient(), key, releaseVersion, u.variant, u.dir, true)
 }
 
 // Explorer can reject the tray. Keep automatic downloads working in that mode.

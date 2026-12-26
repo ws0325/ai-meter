@@ -241,6 +241,12 @@ func (d *desktopWindow) handle(hwnd, msg, wp, lp uintptr) uintptr {
 		if d.ready {
 			_ = d.view.NotifyParentWindowPositionChanged()
 		}
+	case 6: // WM_ACTIVATE after interactive account sign-in
+		if d.ready && d.visible && wp&0xffff != 0 {
+			d.send("active")
+		}
+		ret, _, _ := defaultWindowProc.Call(hwnd, msg, wp, lp)
+		return ret
 	case 7: // WM_SETFOCUS
 		if d.ready && d.visible {
 			d.view.Focus()
@@ -307,13 +313,15 @@ func (d *desktopWindow) resource(req *edge.ICoreWebView2WebResourceRequest, args
 	}
 	mime := map[string]string{".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}[filepath.Ext(name)]
 	headers := "Content-Type: " + mime + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; form-action 'none'; connect-src 'none'\r\n"
-	res, err := d.view.Environment().CreateWebResourceResponse(body, status, reason, headers)
+	res, err := d.view.Environment().CreateWebResourceResponse(nil, status, reason, headers)
 	if err != nil {
 		d.notify(wmFailed)
 		return
 	}
 	defer res.Release()
-	if args.PutResponse(res) != nil {
+	// v1.0.23 shadows the content stream in CreateWebResourceResponse.
+	// Attach the bytes explicitly so WebView2 receives the actual page.
+	if res.PutByteContent(body) != nil || args.PutResponse(res) != nil {
 		d.notify(wmFailed)
 	}
 }

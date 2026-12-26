@@ -2,7 +2,7 @@ import { quotaView, tr, systemText } from './i18n'
 import { useEffect, useState } from 'react'
 import { RefreshCw, Unplug, ArrowUpRight, LogIn, Plus, ChevronRight, CircleCheck, Clock3 } from 'lucide-react'
 import { type QuotaProvider, type WindowInfo, type QuotaDisplay } from '../shared/types'
-import { type View, compact, full, countdown, summarize } from './core'
+import { api, type View, compact, full, countdown, summarize } from './core'
 import { Logo, windowLabel, Limits, Panel, Modal, form, Field } from './ui'
 import { suggestions } from './billing'
 import { ClaudeConnect } from './claude'
@@ -195,7 +195,21 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
   const checking = busy || v.state.checking?.includes(provider)
   const windows = v.state.os === 'Windows'
   const native = !!handlers()?.claudeCLI || windows
-  const missing = claude && v.state.claudeAuth?.state === 'missing'
+  const [tool, setTool] = useState<{ desktop: boolean; source: string }>()
+  const [probe, recheck] = useState(0)
+  useEffect(() => {
+    if (!windows) return
+    let current = true
+    void api<Record<QuotaProvider, { desktop: boolean; source: string }>>('windows-tools')
+      .then((data) => {
+        if (current) setTool(data[provider])
+      })
+      .catch(() => {})
+    return () => {
+      current = false
+    }
+  }, [windows, provider, probe])
+  const missing = windows ? tool?.source === 'none' : claude && v.state.claudeAuth?.state === 'missing'
   const signed =
     valid || (claude && v.state.claudeAuth?.state === 'signedIn' && v.state.claudeAuth.method === 'claude.ai')
   async function check(disconnect = false) {
@@ -281,12 +295,45 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
           ))}
         </details>
       )}
+      {windows && tool && (
+        <>
+          <small className="check-date" role="status">
+            {tool.desktop ? tr('已检测到桌面应用') + ' · ' : ''}
+            {missing
+              ? tr('未找到可用的命令行')
+              : tool.source === 'bundled'
+                ? tr('使用桌面应用内置命令行')
+                : tr('已检测到官方命令行')}
+          </small>
+          {missing && <p>{tr('本机用量仍可统计。核实账号额度需要官方命令行，安装后可重新检测。')}</p>}
+        </>
+      )}
       {loginPending && <p role="status">{tr('请在终端和官方页面完成登录，返回后自动核实。')}</p>}
       <div className="tools">
         {missing ? (
-          <a href="https://code.claude.com/docs/en/setup" target="_blank" className="btn" rel="noreferrer">
-            {tr('安装 Claude Code')} <ArrowUpRight />
-          </a>
+          <>
+            <a
+              href={
+                claude ? 'https://code.claude.com/docs/en/setup' : 'https://developers.openai.com/codex/cli/'
+              }
+              target="_blank"
+              className="btn"
+              rel="noreferrer"
+            >
+              {windows ? tr('安装官方命令行') : tr('安装 Claude Code')} <ArrowUpRight />
+            </a>
+            {windows && (
+              <button
+                className="btn"
+                onClick={() => {
+                  setTool(undefined)
+                  recheck((n) => n + 1)
+                }}
+              >
+                {tr('重新检测')}
+              </button>
+            )}
+          </>
         ) : (
           native && (
             <button
@@ -294,7 +341,10 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
               disabled={checking}
               onClick={() => {
                 if (windows) {
-                  void v.act('windows-login', { provider })
+                  void v.act('windows-login', { provider }).then((ok) => {
+                    if (ok) pending(true)
+                    else recheck((n) => n + 1)
+                  })
                   return
                 }
                 pending(true)
@@ -309,7 +359,7 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
         <button
           className={(valid || native ? 'btn' : 'primary') + (checking ? ' spin' : '')}
           onClick={() => check()}
-          disabled={checking}
+          disabled={checking || !!(windows && missing)}
         >
           <RefreshCw />
           {checking ? tr('核实中…') : a?.linked ? tr('刷新额度') : tr('连接并核实')}

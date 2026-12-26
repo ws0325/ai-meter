@@ -3,8 +3,13 @@ Name "Argus AI Usage"
 OutFile "ArgusAIUsage-${VARIANT}.exe"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\Argus AI Usage"
-SetCompressor /SOLID lzma
-ShowInstDetails nevershow
+!ifdef QUICK
+  SetCompressor zlib
+!else
+  SetCompressor /SOLID lzma
+!endif
+ShowInstDetails show
+BrandingText "Argus AI Usage ${VERSION} · ${VARIANT}"
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
@@ -15,6 +20,8 @@ ShowInstDetails nevershow
 !define MUI_WELCOMEPAGE_TITLE "$(WelcomeTitle)"
 !define MUI_WELCOMEPAGE_TEXT "$(WelcomeBody)"
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckDirectory
+!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Argus AI Usage.exe"
 !insertmacro MUI_PAGE_FINISH
@@ -29,10 +36,18 @@ LangString WelcomeTitle ${LANG_ENGLISH} "Install Argus AI Usage ${VERSION} · ${
 LangString WelcomeTitle ${LANG_SIMPCHINESE} "安装 Argus AI Usage ${VERSION} · ${VARIANT}"
 LangString WelcomeTitle ${LANG_JAPANESE} "Argus AI Usage ${VERSION} · ${VARIANT} のセットアップ"
 LangString WelcomeTitle ${LANG_KOREAN} "Argus AI Usage ${VERSION} · ${VARIANT} 설치"
-LangString WelcomeBody ${LANG_ENGLISH} "Argus AI Usage will read local usage logs from supported AI tools on first launch. Manage sources in Settings. Device sync is off by default.$\r$\n$\r$\nQuit the previous version from the tray before updating."
-LangString WelcomeBody ${LANG_SIMPCHINESE} "Argus AI Usage 会在首次启动时读取支持的 AI 工具的本机用量日志。可在设置中断开数据源。跨设备同步默认关闭。$\r$\n$\r$\n更新前请先从系统托盘退出旧版。"
-LangString WelcomeBody ${LANG_JAPANESE} "初回起動時に対応する AI ツールのローカル使用記録を読み取ります。データソースは設定から解除できます。デバイス間同期は初期状態でオフです。$\r$\n$\r$\n更新前にタスクトレイから旧バージョンを終了してください。"
-LangString WelcomeBody ${LANG_KOREAN} "처음 실행할 때 지원하는 AI 도구의 로컬 사용 기록을 읽습니다. 설정에서 데이터 소스를 해제할 수 있습니다. 기기 동기화는 기본적으로 꺼져 있습니다.$\r$\n$\r$\n업데이트 전에 트레이에서 이전 버전을 종료하세요."
+LangString WelcomeBody ${LANG_ENGLISH} "Choose an installation drive and folder on the next page. Your usage data stays in your Windows profile.$\r$\n$\r$\nThe desktop app uses Microsoft WebView2. If missing, setup will install it online. First launch scans local AI usage logs. Device sync is off by default."
+LangString WelcomeBody ${LANG_SIMPCHINESE} "下一步可选择盘符和安装文件夹。账本保留在当前 Windows 用户目录中，升级不会清空记录。$\r$\n$\r$\n应用使用独立窗口。若缺少 Microsoft WebView2，安装程序会联网安装。首次启动会扫描本机 AI 用量日志，跨设备同步默认关闭。"
+LangString WelcomeBody ${LANG_JAPANESE} "次の画面でドライブとフォルダーを選択します。利用記録は Windows ユーザーフォルダーに保存されます。$\r$\n$\r$\nMicrosoft WebView2 がなければオンラインでインストールします。初回起動時に利用ログを読み取ります。端末同期は既定でオフです。"
+LangString WelcomeBody ${LANG_KOREAN} "다음 화면에서 설치 드라이브와 폴더를 선택하세요. 기록은 Windows 사용자 폴더에 보관됩니다.$\r$\n$\r$\nMicrosoft WebView2가 없으면 온라인으로 설치합니다. 처음 실행할 때 사용량 로그를 읽습니다. 기기 동기화는 기본적으로 꺼져 있습니다."
+LangString BadFolder ${LANG_ENGLISH} "Choose a writable, dedicated application folder on a local drive."
+LangString BadFolder ${LANG_SIMPCHINESE} "请在本机磁盘选择可写的应用专用文件夹，例如 D:\Apps\Argus AI Usage。"
+LangString BadFolder ${LANG_JAPANESE} "ローカルドライブ上の書き込み可能な専用フォルダーを選択してください。"
+LangString BadFolder ${LANG_KOREAN} "로컬 드라이브에서 쓰기 가능한 앱 전용 폴더를 선택하세요."
+LangString RuntimeError ${LANG_ENGLISH} "Microsoft WebView2 is required. Connect to the internet, install WebView2 and try again."
+LangString RuntimeError ${LANG_SIMPCHINESE} "未能安装 Microsoft WebView2。请联网安装 WebView2 运行时后重试。"
+LangString RuntimeError ${LANG_JAPANESE} "Microsoft WebView2 ランタイムをインストールして再試行してください。"
+LangString RuntimeError ${LANG_KOREAN} "Microsoft WebView2 런타임을 설치하고 다시 시도하세요."
 LangString StopFirst ${LANG_ENGLISH} "Quit the running version from the tray and try again."
 LangString StopFirst ${LANG_SIMPCHINESE} "请先从系统托盘退出正在运行的版本，然后重试。"
 LangString StopFirst ${LANG_JAPANESE} "タスクトレイから使用中のバージョンを終了してから、再試行してください。"
@@ -66,6 +81,61 @@ Var AutoUpdate
 Var Staged
 Var Previous
 Var GuardEvent
+Var Original
+
+Function CheckDirectory
+  ${GetRoot} "$INSTDIR" $1
+  ${If} $1 == ""
+  ${OrIf} $1 == "$INSTDIR"
+  ${OrIf} "$1\" == "$INSTDIR"
+    Goto invalid
+  ${EndIf}
+  ${If} $Original != "$INSTDIR"
+    FindFirst $0 $2 "$INSTDIR\*.*"
+    checkEntry:
+    StrCmp $2 "" doneEntries
+    StrCmp $2 "." nextEntry
+    StrCmp $2 ".." nextEntry
+    FindClose $0
+    Goto invalid
+    nextEntry:
+    FindNext $0 $2
+    Goto checkEntry
+    doneEntries:
+    FindClose $0
+  ${EndIf}
+  ClearErrors
+  CreateDirectory "$INSTDIR"
+  GetTempFileName $0 "$INSTDIR"
+  IfErrors invalid
+  Delete "$0"
+  Return
+  invalid:
+  MessageBox MB_OK|MB_ICONEXCLAMATION "$(BadFolder)" /SD IDOK
+  Abort
+FunctionEnd
+
+Function EnsureWebView
+  !define RUNTIME "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+  ReadRegStr $0 HKLM "${RUNTIME}" "pv"
+  ${If} $0 == ""
+  ${OrIf} $0 == "0.0.0.0"
+    ReadRegStr $0 HKCU "${RUNTIME}" "pv"
+  ${EndIf}
+  ${If} $0 == ""
+  ${OrIf} $0 == "0.0.0.0"
+    InitPluginsDir
+    File /oname=$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe "MicrosoftEdgeWebview2Setup.exe"
+    DetailPrint "Microsoft Edge WebView2 Runtime"
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install' $1
+    ${If} ${Errors}
+    ${OrIf} $1 != 0
+      MessageBox MB_OK|MB_ICONSTOP "$(RuntimeError)" /SD IDOK
+      Abort
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
 
 Function .onInit
   ; Use the registered, known old directory when updating across the rename.
@@ -73,6 +143,13 @@ Function .onInit
   ${If} $0 == '"$LOCALAPPDATA\Programs\AI Meter\Uninstall.exe"'
     StrCpy $INSTDIR "$LOCALAPPDATA\Programs\AI Meter"
   ${EndIf}
+  ReadRegStr $1 HKCU "${KEY}" "InstallLocation"
+  ${If} $1 != ""
+  ${AndIf} $0 == '"$1\Uninstall.exe"'
+    IfFileExists "$1\Argus AI Usage.exe" 0 +2
+    StrCpy $INSTDIR "$1"
+  ${EndIf}
+  StrCpy $Original "$INSTDIR"
   ; This bootstrap runs as x86. Select by native OS architecture even under emulation.
   ${If} ${IsNativeARM64}
     StrCpy $NativeTarget "arm64"
@@ -97,6 +174,14 @@ Function .onInit
   ${GetOptions} $0 "/ARGUSUPDATE" $1
   ${IfNot} ${Errors}
     StrCpy $AutoUpdate "yes"
+  ${Else}
+    ClearErrors
+    ${GetOptions} $0 "/ARGUSMOVE" $1
+    ${IfNot} ${Errors}
+      StrCpy $AutoUpdate "move"
+    ${EndIf}
+  ${EndIf}
+  ${If} $AutoUpdate != ""
     ; Only the signed, staged auto-update waits. Manual installs keep the running-app guard.
     StrCpy $1 120
     waitForTray:
@@ -142,6 +227,7 @@ FunctionEnd
 Section
   !insertmacro RequireStopped
   SetShellVarContext current
+  Call EnsureWebView
   StrCpy $Staged "$INSTDIR"
   ${If} $AutoUpdate == "yes"
     ; Hold the single-instance event until the swap and registry update finish.
@@ -165,8 +251,9 @@ Section
     IfFileExists "$INSTDIR\Argus AI Usage.exe" +2
     Abort
     ClearErrors
-    GetTempFileName $Staged "$LOCALAPPDATA\Programs"
-    GetTempFileName $Previous "$LOCALAPPDATA\Programs"
+    ${GetParent} "$INSTDIR" $3
+    GetTempFileName $Staged "$3"
+    GetTempFileName $Previous "$3"
     IfErrors 0 +2
     Abort
     Delete "$Staged"
@@ -215,6 +302,7 @@ Section
     Delete "$SMPROGRAMS\AI Meter.lnk"
   ${EndIf}
   CreateShortcut "$SMPROGRAMS\Argus AI Usage.lnk" "$INSTDIR\Argus AI Usage.exe" "" "$INSTDIR\app.ico"
+  WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${KEY}" "DisplayName" "Argus AI Usage"
   WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\app.ico"
@@ -224,7 +312,10 @@ Section
 SectionEnd
 Section "Uninstall"
   SetShellVarContext current
-  Delete "$SMPROGRAMS\Argus AI Usage.lnk"
+  ReadRegStr $0 HKCU "${KEY}" "UninstallString"
+  ${If} $0 == '"$INSTDIR\Uninstall.exe"'
+    Delete "$SMPROGRAMS\Argus AI Usage.lnk"
+    DeleteRegKey HKCU "${KEY}"
+  ${EndIf}
   !insertmacro RemoveProgram "$INSTDIR"
-  DeleteRegKey HKCU "${KEY}"
 SectionEnd

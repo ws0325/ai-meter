@@ -130,7 +130,12 @@ export function configure(s: Store, b: unknown) {
     .parse(b)
   let config: DeviceSync = { enabled: false, peers: [] }
   if (op.enabled) {
-    let folder = op.service === 'custom' || op.service === 'gdrive' ? op.folder : presets()[op.service]
+    let folder =
+      op.service === 'custom' ||
+      op.service === 'gdrive' ||
+      (op.service === 'icloud' && process.platform === 'win32' && op.folder)
+        ? op.folder
+        : presets()[op.service]
     if (!folder || !isAbsolute(folder)) throw Error('请填写已存在的绝对路径')
     if (op.service === 'onedrive' && process.platform === 'darwin' && !existsSync(folder))
       folder = join(homedir(), 'Library/CloudStorage/OneDrive-Personal')

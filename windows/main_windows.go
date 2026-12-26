@@ -293,7 +293,9 @@ func run(smoke bool) error {
 	systray.AddSeparator()
 	check := systray.AddMenuItem(releases.title(), "")
 	automatic := systray.AddMenuItemCheckbox(tr("自动下载并在退出时安装更新"), "", releases.automatic)
+	move := systray.AddMenuItem(tr("更改安装位置…"), "")
 	if releases.timer == nil {
+		move.Disable()
 		check.Disable()
 		automatic.Disable()
 	}
@@ -309,6 +311,7 @@ func run(smoke bool) error {
 			return
 		}
 		open()
+		location := make(chan *upgrade, 1)
 		updates := make(chan *summary, 1)
 		syncing := make(chan error, 1)
 		busy, pending := false, false
@@ -334,6 +337,26 @@ func run(smoke bool) error {
 			select {
 			case <-show.ClickedCh:
 				open()
+			case <-move.ClickedCh:
+				move.Disable()
+				move.SetTitle(tr("正在准备安装向导…"))
+				go func() { setup, _ := releases.locationSetup(); location <- setup }()
+			case setup := <-location:
+				move.SetTitle(tr("更改安装位置…"))
+				move.Enable()
+				if setup == nil {
+					alert(tr("更新未安装，已保留当前版本。"))
+					continue
+				}
+				ok, _ := windows.MessageBox(0, wide(tr("即将退出 Argus AI Usage 并打开安装向导。请先保存编辑内容，账本将保留在原位置。")), wide("Argus AI Usage"), windows.MB_OKCANCEL|windows.MB_ICONINFORMATION)
+				if ok == 1 {
+					if setup.launch("/ARGUSMOVE") != nil {
+						alert(tr("更新未安装，已保留当前版本。"))
+						continue
+					}
+					systray.Quit()
+					return
+				}
 			case <-check.ClickedCh:
 				releases.check()
 				check.SetTitle(releases.title())
@@ -389,6 +412,7 @@ func run(smoke bool) error {
 					exit.SetTitle(tr("退出 Argus AI Usage"))
 					check.SetTitle(releases.title())
 					automatic.SetTitle(tr("自动下载并在退出时安装更新"))
+					move.SetTitle(tr("更改安装位置…"))
 					refresh.SetTitle(tr("立即同步"))
 				}
 				text := s.today()

@@ -32,6 +32,7 @@ import {
 import { githubAccess, githubCLI, verifyGithub } from './githubSync'
 import { cliTool, firstScan, systemName } from './desktop'
 import { checkClaude } from './claude'
+import { windowsTool } from './windowsTools'
 type ScanResult = ReturnType<typeof scanAll> | null
 if (!isMainThread) {
   const store = openStore()
@@ -337,6 +338,14 @@ if (!isMainThread) {
         scheduleAccounts()
         return { message: value ? '已开启账号自动刷新' : '账号已改为手动刷新' }
       }
+      case 'windows-tools': {
+        if (process.platform !== 'win32') return {}
+        const detect = (provider: 'codex' | 'claude') => {
+          const { desktop, source } = windowsTool(provider)
+          return { desktop, source }
+        }
+        return { codex: detect('codex'), claude: detect('claude') }
+      }
       case 'windows-login': {
         if (
           process.platform !== 'win32' ||
@@ -352,7 +361,12 @@ if (!isMainThread) {
         }
         const provider = z.enum(['claude', 'codex']).parse(b.provider)
         const tool = cliTool(provider)
-        if (!tool) throw Error('请先安装 ' + (provider === 'codex' ? 'Codex' : 'Claude Code') + ' 官方命令行')
+        if (!tool)
+          throw Error(
+            provider === 'codex'
+              ? 'Codex 额度核实需要可用的官方命令行'
+              : 'Claude 额度核实需要可用的官方命令行',
+          )
         // File and arguments come solely from local discovery and a fixed command per provider.
         process.stdout.write('login ' + JSON.stringify({ ...tool, provider }) + '\n')
         return { message: '请在官方页面完成登录，然后点击「连接并核实」或「刷新额度」' }

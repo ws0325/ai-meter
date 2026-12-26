@@ -71,6 +71,7 @@ jobs:
         run: |
           $env:MAKENSIS = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path $env:MAKENSIS)) { choco install nsis -y --no-progress }
+          $env:ARGUS_QUICK_PACK = '1'
           npm run windows
       - uses: actions/upload-artifact@v7
         with:

@@ -1,5 +1,6 @@
 import { tr, systemText } from './i18n'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+import { windowsDesktop, windowsRequest } from './windows'
 import { Cloud, Laptop, Monitor, RefreshCw } from 'lucide-react'
 import type { DeviceSync, State, GitHubIdentity } from '../shared/types'
 import { api, full, compact, sum, group, type View } from './core'
@@ -28,7 +29,9 @@ export function Devices({ v }: { v: View }) {
   const cfg = state.deviceSync ?? ({ enabled: false, peers: [] } as DeviceSync)
   const [service, pick] = useState((!cfg.enabled && preview) || cfg.service || 'onedrive')
   const [folder, change] = useState(
-    cfg.service === 'custom' || cfg.service === 'gdrive' ? cfg.folder || '' : '',
+    cfg.service === 'custom' || cfg.service === 'gdrive' || (windowsDesktop && cfg.service === 'icloud')
+      ? cfg.folder || ''
+      : '',
   )
   const [candidates, setCandidates] = useState<string[]>([])
   const [repository, setRepo] = useState(cfg.github?.repository || '')
@@ -38,6 +41,57 @@ export function Devices({ v }: { v: View }) {
   const [error, problem] = useState('')
   const github = service === 'github'
   const drive = service === 'gdrive'
+  const icloud = windowsDesktop && service === 'icloud'
+  const [scan, again] = useState(0)
+  const [icloudStatus, showICloud] = useState('')
+  useEffect(() => {
+    if (!icloud || cfg.enabled) return
+    let active = true
+    busy(true)
+    problem('')
+    showICloud(tr('正在查找 iCloud Drive…'))
+    void windowsRequest<{ installed: boolean; folders: string[]; unavailable: boolean }>('icloud-folders')
+      .then((result) => {
+        if (!active) return
+        setCandidates(result.folders)
+        change(result.folders.length === 1 ? result.folders[0] : '')
+        showICloud(
+          result.folders.length === 1
+            ? tr('已找到 iCloud Drive。请确认下方路径。')
+            : result.folders.length > 1
+              ? tr('找到多个候选目录，请选择 iCloud Drive 所在位置。')
+              : result.unavailable
+                ? tr('iCloud Drive 目录暂时无法访问，请检查磁盘或重新选择。')
+                : result.installed
+                  ? tr('已检测到 iCloud，请在 iCloud 中打开云盘或手动选择文件夹。')
+                  : tr('未找到 iCloud Drive。可从资源管理器选择已同步的文件夹。'),
+        )
+      })
+      .catch(() => {
+        if (active) showICloud(tr('未找到 iCloud Drive。可从资源管理器选择已同步的文件夹。'))
+      })
+      .finally(() => {
+        if (active) busy(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [icloud, cfg.enabled, scan])
+  async function browse() {
+    busy(true)
+    try {
+      const path = await windowsRequest<string>('pick-folder')
+      if (path) {
+        change(path)
+        problem('')
+        showICloud(tr('已选择文件夹，请确认它位于 iCloud Drive 中。'))
+      }
+    } catch (e) {
+      problem((e as Error).message)
+    } finally {
+      busy(false)
+    }
+  }
   const target = cfg.github || verified
   async function check() {
     busy(true)
@@ -73,7 +127,7 @@ export function Devices({ v }: { v: View }) {
     ? cfg.folder
     : service === 'github'
       ? undefined
-      : service === 'custom' || drive
+      : service === 'custom' || drive || icloud
         ? folder
         : state.deviceFolders?.[service]
   const records = new Map(group(v.all, (r) => r.device))
@@ -152,6 +206,31 @@ export function Devices({ v }: { v: View }) {
                 ))}
               </select>
             </Field>
+          )}
+          {icloud && !cfg.enabled && (
+            <>
+              <p role="status">{icloudStatus}</p>
+              {candidates.length > 1 && (
+                <Field title={tr('选择同步文件夹')}>
+                  <select value={folder} onChange={(e) => change(e.target.value)}>
+                    <option value="">{tr('选择账号目录')}</option>
+                    {candidates.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              <div className="tools">
+                <button type="button" className="btn" disabled={waiting} onClick={browse}>
+                  {tr('选择同步文件夹')}
+                </button>
+                <button type="button" className="btn" disabled={waiting} onClick={() => again((n) => n + 1)}>
+                  {tr('重新检测')}
+                </button>
+              </div>
+            </>
           )}
           {drive && !cfg.enabled && (
             <>
@@ -244,13 +323,15 @@ export function Devices({ v }: { v: View }) {
               {systemText(error)}
             </div>
           )}
-          {!cfg.enabled && (service === 'custom' || drive) && (
+          {!cfg.enabled && (service === 'custom' || drive || icloud) && (
             <Field title={tr('已有文件夹的完整路径')}>
               <input
                 aria-label={tr('文件夹路径')}
                 value={folder}
                 onChange={(e) => change(e.target.value)}
-                placeholder={state.os === 'Windows' ? 'D:\\OneDrive' : '/Users/…/OneDrive'}
+                placeholder={
+                  icloud ? 'D:\\iCloudDrive' : state.os === 'Windows' ? 'D:\\OneDrive' : '/Users/…/OneDrive'
+                }
                 required
               />
             </Field>
@@ -275,7 +356,11 @@ export function Devices({ v }: { v: View }) {
           <div className="sync-actions">
             <button
               className="primary"
-              disabled={waiting || (github && !cfg.enabled && (!verified || !accepted))}
+              disabled={
+                waiting ||
+                (icloud && !cfg.enabled && !folder.trim()) ||
+                (github && !cfg.enabled && (!verified || !accepted))
+              }
             >
               {cfg.enabled && <RefreshCw size={15} />}
               {waiting ? tr('处理中…') : cfg.enabled ? tr('立即同步设备') : tr('开启设备同步')}

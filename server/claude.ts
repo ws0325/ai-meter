@@ -109,7 +109,10 @@ export function claudeLimits(stdout: string, at = Date.now(), plan?: string): Wi
 // This is the CLI's built-in local command, with closed stdin and no interactive fallback.
 export async function readClaude(auth: ClaudeAuth, root: string): Promise<WindowInfo[]> {
   const path = cli()
-  if (!path || auth.state === 'missing') throw Error('未安装 Claude Code 客户端')
+  if (!path || auth.state === 'missing')
+    throw Error(
+      process.platform === 'win32' ? 'Claude 额度核实需要可用的官方命令行' : '未安装 Claude Code 客户端',
+    )
   if (auth.state === 'unknown') throw Error('无法确认 Claude Code 登录状态')
   if (auth.state !== 'signedIn' || auth.method !== 'claude.ai')
     throw Error('请用 Claude 订阅账号登录官方客户端')

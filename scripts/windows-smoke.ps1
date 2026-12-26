@@ -11,9 +11,10 @@ function Test-Executable([string]$file, [string]$arch) {
   $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 60) + 4)
   if ($machine -ne $machines[$arch]) { throw "$file is not $arch" }
 }
-function Invoke-Setup([string]$variant, [bool]$expectSuccess) {
+function Invoke-Setup([string]$variant, [bool]$expectSuccess, [string]$destination = '') {
   $file = Resolve-Path "release/Argus-AI-Usage-$version-Windows-$variant.exe"
-  $setup = Start-Process -FilePath $file.Path -ArgumentList '/S' -PassThru -Wait
+  $switches = if ($destination) { "/S /D=$destination" } else { '/S' }
+  $setup = Start-Process -FilePath $file.Path -ArgumentList $switches -PassThru -Wait
   if (($setup.ExitCode -eq 0) -ne $expectSuccess) {
     throw "Unexpected $variant installer result ($($setup.ExitCode)) on $native"
   }
@@ -68,7 +69,8 @@ if ($native -eq 'x64') {
   Test-Installed 'x86'
   Uninstall-Meter
 }
-Invoke-Setup 'Universal' $true
+$app = Join-Path $env:RUNNER_TEMP 'Argus Custom\Argus AI Usage'
+Invoke-Setup 'Universal' $true $app
 Test-Installed $native
 # Alter only this throwaway runner's version marker. A normal auto-update
 # must wait for the tray event, replace the installation, and reject replays.
@@ -85,6 +87,7 @@ try {
 if (!$upgrade.WaitForExit(90000) -or $upgrade.ExitCode -ne 0) { throw "On-quit installation failed" }
 if ((Get-ItemProperty $reg).DisplayVersion -ne $version) { throw "Update did not finish" }
 $replay = Start-Process $installer -ArgumentList '/S /ARGUSUPDATE' -PassThru -Wait
+if ((Get-ItemProperty $reg).InstallLocation -ne $app) { throw "Custom install location was lost" }
 if ($replay.ExitCode -eq 0) { throw "Update replay was accepted" }
 Test-Installed $native
 Write-Host 'Verified on-quit installation and replay protection'

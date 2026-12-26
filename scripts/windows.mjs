@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process'
+import { promisify } from 'node:util'
+import { execFile, execFileSync } from 'node:child_process'
 import {
   readFileSync,
   existsSync,
@@ -127,16 +128,24 @@ try {
   go('x64', 'mod', 'verify')
   for (const arch of outputs.includes('Universal') ? architectures : outputs) payload(arch)
   const flag = win ? '/' : '-'
-  for (const variant of outputs) {
-    execFileSync(
-      process.env.MAKENSIS || 'makensis',
-      [flag + 'V2', flag + 'DVERSION=' + version, flag + 'DVARIANT=' + variant, 'setup.nsi'],
-      { cwd: stage, stdio: 'inherit' },
-    )
-    const out = resolve('release', 'Argus-AI-Usage-' + version + '-Windows-' + variant + '.exe')
-    renameSync(join(stage, 'ArgusAIUsage-' + variant + '.exe'), out)
-    console.log('Windows ' + variant + ' SHA256', digest(out))
-  }
+  await Promise.all(
+    outputs.map(async (variant) => {
+      await promisify(execFile)(
+        process.env.MAKENSIS || 'makensis',
+        [
+          flag + 'V2',
+          ...(process.env.ARGUS_QUICK_PACK === '1' ? [flag + 'DQUICK=1'] : []),
+          flag + 'DVERSION=' + version,
+          flag + 'DVARIANT=' + variant,
+          'setup.nsi',
+        ],
+        { cwd: stage },
+      )
+      const out = resolve('release', 'Argus-AI-Usage-' + version + '-Windows-' + variant + '.exe')
+      renameSync(join(stage, 'ArgusAIUsage-' + variant + '.exe'), out)
+      console.log('Windows ' + variant + ' SHA256', digest(out))
+    }),
+  )
 } finally {
   rmSync(stage, { recursive: true, force: true })
 }
