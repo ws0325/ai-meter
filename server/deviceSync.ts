@@ -75,7 +75,7 @@ function directory(folder: string, db: string) {
   if (!lstatSync(root).isDirectory() || root === dirname(root) || root === realpathSync(db))
     throw Error('请选择单独的同步目录')
   const path = join(root, 'AI Meter Sync')
-  if (!existsSync(path)) mkdirSync(path, { mode: 0o700 })
+  if (!existsSync(path)) mkdirSync(path, { recursive: true, mode: 0o700 })
   if (!lstatSync(path).isDirectory() || realpathSync(path) !== path)
     throw Error('同步子目录不可用，请检查路径')
   return path

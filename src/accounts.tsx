@@ -170,7 +170,8 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
   const valid = active.length > 0
   const older = a?.windows.filter((w) => !active.includes(w)) ?? []
   const checking = busy || v.state.checking?.includes(provider)
-  const native = !!handlers()?.claudeCLI
+  const windows = v.state.os === 'Windows'
+  const native = !!handlers()?.claudeCLI || windows
   const missing = claude && v.state.claudeAuth?.state === 'missing'
   const signed =
     valid || (claude && v.state.claudeAuth?.state === 'signedIn' && v.state.claudeAuth.method === 'claude.ai')
@@ -265,6 +266,10 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
               className={signed ? 'btn' : 'primary'}
               disabled={checking}
               onClick={() => {
+                if (windows) {
+                  void v.act('windows-login', { provider })
+                  return
+                }
                 pending(true)
                 handlers().claudeCLI.postMessage(claude ? 'login' : 'codex-login')
               }}

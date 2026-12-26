@@ -19,7 +19,7 @@ import { hash } from './parse'
 import { statusProvider } from './status'
 import { accountManager, visibleWindows, migrateAccounts } from './accounts'
 import { configure, exchange, syncState, presets } from './deviceSync'
-import { firstScan, systemName } from './desktop'
+import { cliTool, firstScan, systemName } from './desktop'
 import { checkClaude } from './claude'
 type ScanResult = ReturnType<typeof scanAll> | null
 if (!isMainThread) {
@@ -255,6 +255,20 @@ if (!isMainThread) {
         store.set('quotaMinutes', value)
         if (value) pollAccounts()
         return { message: value ? '已开启账号自动刷新' : '账号已改为手动刷新' }
+      }
+      case 'windows-login': {
+        if (
+          process.platform !== 'win32' ||
+          !process.env.AIMETER_PARENT ||
+          process.env.AIMETER_DESKTOP !== '1'
+        )
+          throw Error('请在终端登录')
+        const provider = z.enum(['claude', 'codex']).parse(b.provider)
+        const tool = cliTool(provider)
+        if (!tool) throw Error('请先安装 ' + (provider === 'codex' ? 'Codex' : 'Claude Code') + ' 官方命令行')
+        // File and arguments come solely from local discovery and a fixed command per provider.
+        process.stdout.write('login ' + JSON.stringify({ ...tool, provider }) + '\n')
+        return { message: '请在官方页面完成登录，然后点击「连接并核实」或「刷新额度」' }
       }
       case 'account-check': {
         const provider = z.enum(['claude', 'codex']).parse(b.provider)

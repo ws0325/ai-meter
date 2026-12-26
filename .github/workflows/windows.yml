@@ -24,17 +24,19 @@ jobs:
           cache-dependency-path: windows/go.sum
       - run: npm ci
       - name: Check first launch and cross-device accounting
-        run: npx tsx --test tests/desktop.test.ts tests/deviceSync.test.ts tests/reimport.test.ts
+        run: npx tsx --test tests/desktop.test.ts tests/deviceSync.test.ts tests/reimport.test.ts tests/budgets.test.ts
       - name: Build Windows installer
         shell: pwsh
         run: |
           $env:MAKENSIS = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path $env:MAKENSIS)) { choco install nsis -y --no-progress }
           npm run windows
+      - name: Verify two isolated desktop services
+        run: node scripts/device-pair.mjs
       - name: Verify installation, tray, local API, history scan and uninstall
         shell: pwsh
         run: |
-          $setup = Get-ChildItem release/*-Setup.exe | Select-Object -First 1
+          $setup = Get-ChildItem release/*-Windows-x64.exe | Select-Object -First 1
           $app = Join-Path $env:LOCALAPPDATA 'Programs\AI Meter'
           $install = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -PassThru -Wait
           if ($install.ExitCode -ne 0) { throw 'Installation failed' }

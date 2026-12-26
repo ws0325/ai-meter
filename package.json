@@ -16,7 +16,8 @@
     "check": "tsc --noEmit",
     "test:ui": "npm run build && node scripts/e2e.mjs",
     "format": "prettier --write src server shared/*.ts tests scripts/*.mjs scripts/*.ts index.html tsconfig.json package.json",
-    "windows": "npm run build && node scripts/windows.mjs"
+    "windows": "npm run build && node scripts/windows.mjs",
+    "test:pair": "npm run build && node scripts/device-pair.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.96.0",

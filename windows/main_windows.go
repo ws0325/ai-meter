@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -99,6 +100,39 @@ func (s summary) quota(name string) string {
 	return name + " · 暂无已核实额度"
 }
 
+// Only launch the discovered client with its provider's fixed interactive login verb.
+func login(line, root string) {
+	var tool struct {
+		File, Provider string
+		Args           []string
+	}
+	if json.Unmarshal([]byte(line), &tool) != nil || !filepath.IsAbs(tool.File) {
+		return
+	}
+	command := "login"
+	entry := `@openai\codex\bin\codex.js`
+	switch tool.Provider {
+	case "claude":
+		command = "auth login --claudeai"
+		entry = `@anthropic-ai\claude-code\cli.js`
+	case "codex":
+	default:
+		return
+	}
+	if len(tool.Args) == 1 {
+		expected := filepath.Join(os.Getenv("APPDATA"), "npm", "node_modules", entry)
+		if !strings.EqualFold(tool.File, filepath.Join(root, "node.exe")) || !strings.EqualFold(tool.Args[0], expected) {
+			return
+		}
+		command = syscall.EscapeArg(expected) + " " + command
+	} else if len(tool.Args) != 0 || !strings.EqualFold(filepath.Base(tool.File), tool.Provider+".exe") {
+		return
+	}
+	if windows.ShellExecute(0, wide("open"), wide(tool.File), wide(command), wide(os.Getenv("USERPROFILE")), 1) != nil {
+		alert("无法启动官方登录，请检查命令行安装。")
+	}
+}
+
 func run(smoke bool) error {
 	event, err := windows.CreateEvent(nil, 0, 0, wide(`Local\AI-Meter-Open-v1`))
 	if event != 0 {
@@ -170,6 +204,9 @@ func run(smoke bool) error {
 	go func() {
 		defer close(stopped)
 		for lines.Scan() {
+			if !smoke && strings.HasPrefix(lines.Text(), "login ") {
+				login(strings.TrimPrefix(lines.Text(), "login "), root)
+			}
 			if lines.Text() == "changed" {
 				select {
 				case changes <- struct{}{}:
@@ -195,10 +232,10 @@ func run(smoke bool) error {
 			}
 		}()
 	}
-	var failed bool
+	var failed atomic.Bool
 	systray.Run(func() {
 		if err := systray.SetIconFromFilePath(filepath.Join(root, "app.ico")); err != nil {
-			failed = true
+			failed.Store(true)
 			systray.Quit()
 			return
 		}
@@ -222,16 +259,17 @@ func run(smoke bool) error {
 					OS         string
 				}
 				var s summary
-				failed = post(url, "sync", nil) != nil || post(url, "state", &state) != nil || post(url, "status", &s) != nil || state.OS != "Windows" || state.DeviceSync.Enabled || len(state.Events) != 1 || state.Events[0].Total != 12 || len(s.Periods) != 3
+				failed.Store(post(url, "sync", nil) != nil || post(url, "state", &state) != nil || post(url, "status", &s) != nil || state.OS != "Windows" || state.DeviceSync.Enabled || len(state.Events) != 1 || state.Events[0].Total != 12 || len(s.Periods) != 3)
 				systray.Quit()
 				return
 			}
 			open()
 			updates := make(chan *summary, 1)
 			syncing := make(chan error, 1)
-			busy := false
+			busy, pending := false, false
 			update := func() {
 				if busy {
+					pending = true
 					return
 				}
 				busy = true
@@ -269,6 +307,10 @@ func run(smoke bool) error {
 					update()
 				case s := <-updates:
 					busy = false
+					if pending {
+						pending = false
+						update()
+					}
 					if s == nil {
 						today.SetTitle("暂时无法读取用量")
 						continue
@@ -290,14 +332,14 @@ func run(smoke bool) error {
 					systray.Quit()
 					return
 				case <-stopped:
-					failed = true
+					failed.Store(true)
 					systray.Quit()
 					return
 				}
 			}
 		}()
 	}, func() { in.Close() })
-	if failed {
+	if failed.Load() {
 		return errors.New("tray or server unavailable")
 	}
 	return nil

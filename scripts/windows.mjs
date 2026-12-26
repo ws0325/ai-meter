@@ -74,8 +74,8 @@ try {
     [prefix + 'V2', prefix + 'DVERSION=' + version, 'setup.nsi'],
     { cwd: stage, stdio: 'inherit' },
   )
-  const out = resolve('release', 'AI-Meter-' + version + '-Windows-x64-Setup.exe')
-  copyFileSync(join(stage, 'Setup.exe'), out)
+  const out = resolve('release', 'AI-Meter-' + version + '-Windows-x64.exe')
+  copyFileSync(join(stage, 'AIMeter-x64.exe'), out)
   console.log('Windows x64', out, 'SHA256', digest(out))
 } finally {
   rmSync(stage, { recursive: true, force: true })

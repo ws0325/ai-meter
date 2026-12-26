@@ -1,6 +1,6 @@
 Unicode True
 Name "AI Meter"
-OutFile "Setup.exe"
+OutFile "AIMeter-x64.exe"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\AI Meter"
 SetCompressor /SOLID lzma
