@@ -299,26 +299,29 @@ test('Windows 在网盘读取中关闭同步，旧任务不能恢复开关或写
   add(a, 'later', 30)
   exchange(a, true, 'Mac')
   const main = openStore(b.dir)
-  t.after(() => main.db.close())
-  let interrupted = false
-  const worker = {
-    ...b,
-    tx<T>(fn: () => T) {
-      if (!interrupted) {
-        interrupted = true
-        configure(main, { enabled: false })
-      }
-      return b.tx(fn)
-    },
+  try {
+    let interrupted = false
+    const worker = {
+      ...b,
+      tx<T>(fn: () => T) {
+        if (!interrupted) {
+          interrupted = true
+          configure(main, { enabled: false })
+        }
+        return b.tx(fn)
+      },
+    }
+    exchange(worker, true, 'Windows')
+    assert.ok(interrupted)
+    assert.deepEqual(syncState(main), { enabled: false, peers: [] })
+    assert.deepEqual(
+      main.data(0, true).events.map((e) => e.total),
+      [23],
+    )
+    assert.deepEqual(readdirSync(shared), files)
+  } finally {
+    main.db.close()
   }
-  exchange(worker, true, 'Windows')
-  assert.ok(interrupted)
-  assert.deepEqual(syncState(main), { enabled: false, peers: [] })
-  assert.deepEqual(
-    main.data(0, true).events.map((e) => e.total),
-    [23],
-  )
-  assert.deepEqual(readdirSync(shared), files)
   const reopened = openStore(b.dir)
   try {
     exchange(reopened, true, 'Windows')
