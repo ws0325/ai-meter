@@ -1,22 +1,24 @@
-# AI Meter
+# Argus AI Usage
 
-AI Meter 将本机 AI 编程工具的历史用量、API 参考价格、实际账单和额度快照保存在 SQLite。总览主数字是按真实 Token 折算的 **API 等效费用**。付款记录独立核算，订阅价格对用量计价没有上限、抵扣或分摊作用。
+原名 AI Meter。当前发布的 1.4.1 安装包仍使用原名称。
+
+Argus AI Usage 将本机 AI 编程工具的历史用量、API 参考价格、实际账单和额度快照保存在 SQLite。总览主数字是按真实 Token 折算的 **API 等效费用**。付款记录独立核算，订阅价格对用量计价没有上限、抵扣或分摊作用。
 
 ## 下载 AI Meter 1.4.1
 
-不确定处理器型号时，直接选 [Windows 通用安装包](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-Universal.exe) 或 [Mac 通用安装盘](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-Universal.dmg)。两者都自带运行环境，安装时无需再下载组件。
+不确定处理器型号时，直接选 [Windows 通用安装包](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-Universal.exe) 或 [Mac 通用安装盘](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-Universal.dmg)。两者都自带运行环境，安装时无需再下载组件。
 
 | 电脑 | 推荐下载 | 适用范围 |
 | --- | --- | --- |
-| Windows 通用 | [Universal EXE](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-Universal.exe) | 安装时自动选择 x64、ARM64 或 x86 |
-| Windows 64 位 | [x64 EXE](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-x64.exe) | Intel 或 AMD 的 64 位系统 |
-| Windows on Arm | [ARM64 EXE](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-arm64.exe) | 骁龙等 ARM64 电脑 |
-| Windows 32 位 | [x86 EXE](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-x86.exe) | 兼容版，验证环境为 64 位 Windows 的 32 位兼容模式 |
-| Mac 通用 | [DMG](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-Universal.dmg) · [ZIP](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-Universal.zip) | Apple 芯片和 Intel，macOS 14 及以上 |
-| Apple 芯片 Mac | [ARM64 ZIP](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-arm64.zip) | M 系列，macOS 14 及以上 |
-| Intel Mac | [x64 ZIP](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-x64.zip) | Intel，macOS 14 及以上 |
+| Windows 通用 | [Universal EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-Universal.exe) | 安装时自动选择 x64、ARM64 或 x86 |
+| Windows 64 位 | [x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-x64.exe) | Intel 或 AMD 的 64 位系统 |
+| Windows on Arm | [ARM64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-arm64.exe) | 骁龙等 ARM64 电脑 |
+| Windows 32 位 | [x86 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-x86.exe) | 兼容版，验证环境为 64 位 Windows 的 32 位兼容模式 |
+| Mac 通用 | [DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-Universal.dmg) · [ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-Universal.zip) | Apple 芯片和 Intel，macOS 14 及以上 |
+| Apple 芯片 Mac | [ARM64 ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-arm64.zip) | M 系列，macOS 14 及以上 |
+| Intel Mac | [x64 ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-x64.zip) | Intel，macOS 14 及以上 |
 
-[查看发布说明与全部文件](https://github.com/ws0325/ai-meter/releases/tag/v1.4.1) · [SHA-256 校验值](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/SHA256SUMS-1.4.1.txt)
+[查看发布说明与全部文件](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.4.1) · [SHA-256 校验值](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/SHA256SUMS-1.4.1.txt)
 
 Windows 安装包未做 Authenticode 签名，Mac 应用采用本地签名，未经过 Apple 公证。系统可能会显示安全提示。更新前先从菜单栏或系统托盘退出旧版，保留原来的账本目录。
 
@@ -46,8 +48,8 @@ Windows 安装包未做 Authenticode 签名，Mac 应用采用本地签名，未
 使用 macOS 14 或更高版本、Xcode Command Line Tools 和 Node.js 24.24 或兼容的较新版本。Apple 芯片与 Intel Mac 均可构建。
 
 ```sh
-git clone https://github.com/ws0325/ai-meter.git
-cd ai-meter
+git clone https://github.com/ws0325/argus-ai-usage.git
+cd argus-ai-usage
 npm ci
 npm test
 npm run mac
@@ -127,3 +129,7 @@ UI 测试使用本机 Chrome 和临时数据库。打包脚本只更新项目发
 `node scripts/smoke.mjs` 在有本机账本时复制一份临时数据库，撤销临时副本的扫描配置，启动隐藏 WebKit 窗口验证应用，无需打开其他用户应用。仅在已同意读取本机账本时运行。详见[架构与测试](docs/ARCHITECTURE.md)和[第三方许可](docs/THIRD_PARTY.md)。
 
 界面层级、快捷键和辅助功能检查见[桌面设计约定](docs/DESIGN.md)。
+
+## 开源许可
+
+[MIT](LICENSE) · Copyright © 2026 ws0325。第三方组件和品牌标识遵循各自的许可。
