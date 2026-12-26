@@ -5,7 +5,7 @@
 - [mac/App.swift](../mac/App.swift) 负责 AppKit 窗口、非持久化 WKWebView、原生打开与保存对话框、启动和回收 Node 子进程。应用只接受本次本机服务地址，外部定价链接交给默认浏览器。命令行运行时没有 AppKit 外壳。
 - [mac/Status.swift](../mac/Status.swift) 将 NSStatusItem 的点击交给同一个 MeterIsland。右键菜单提供导航、显示偏好、更新和退出。用量及账号变化由本机服务推送，每分钟补查跨日与过期窗口。无活动时释放面板内容。显示偏好保存在 UserDefaults。
 - Mac 使用 [Sparkle](https://sparkle-project.org/documentation/) 验证绑定应用标识的更新源和 Universal ZIP。Windows 在 [updates.go](../windows/updates.go) 验证签名、版本、架构、长度及 SHA-256，退出时再次锁定并核对文件。[setup.nsi](../windows/setup.nsi) 等待旧进程释放服务，先解包再替换。发布步骤见[更新指南](UPDATES.md)。
-- [server/index.ts](../server/index.ts) 在回环地址提供本地 HTTP 服务，打包后只依赖 Node 标准库和内嵌依赖。React 客户端按版本增量拉取新事件，页面不可见时停止定时拉取。目录扫描由 worker thread 串行执行，重复触发合并。Mac 启动扫描完成后空闲 12 秒即释放扫描线程，后续扫描及其他平台的等待时间为 55 秒。服务通过标准输入管道感知父进程退出。WebKit 按需加载，关闭主窗口时释放，编辑中的表单除外。
+- [server/index.ts](../server/index.ts) 在 Windows 桌面应用内使用管道，在 Mac 和命令行 Web 模式下通过回环地址提供本地 HTTP 服务。打包后只依赖 Node 标准库和内嵌依赖。React 客户端按版本增量拉取新事件，页面不可见时停止定时拉取。目录扫描由 worker thread 串行执行，重复触发合并。Mac 启动扫描完成后空闲 12 秒即释放扫描线程，后续扫描及其他平台的等待时间为 55 秒。服务通过标准输入管道感知父进程退出。WebKit 按需加载，关闭主窗口时释放，编辑中的表单除外。
 - [server/watch.ts](../server/watch.ts) 监听已启用的目录。对长时间保持打开的活动日志，另按设置的间隔核对文件编号、大小和修改时间。只有发生变化的来源才会触发增量读取。Claude 日志与桌面索引一起检查。索引文件未变时复用内存中的匿名标识和活动时间，每次重新匹配当前日志。手动刷新会跳过该缓存。不支持监听的目录按原间隔重试。默认每 5 分钟重建监听并补查，若设置的扫描间隔更长则按该间隔补查。Mac 对有系统监听且静置满 5 分钟的目录将备用检查间隔延至至少 45 秒，文件事件会提前触发检查。未变更且无待重试任务的受监测来源跳过重复扫描。
 - [server/store.ts](../server/store.ts) 使用 SQLite WAL。events 存放单调修订号、稳定主键、来源、事件时间和结构化 JSON。kv 存放应用配置、费用、汇率、价格、快照与用户命名。cursors 按来源和文件路径摘要保存检查点。数据和游标按文件事务写入，失败可重试。删除或修正用量后在同一事务内更新 epoch，前端重新装载全量数据。
 - [server/scan.ts](../server/scan.ts) 按目录策略发现文件，不跟随扫描树中的符号链接。JSONL 按字节分块读取，用 inode、修改时间、读取位置和末尾摘要识别追加与替换。未完成的尾行延迟，合法末行即使没有换行也可读取。被截断或替换的文件重新解析，稳定主键防重。SQLite 上游使用只读连接、白名单列、更新时间和回看窗口。
@@ -22,7 +22,7 @@
 
 ## 桌面启动与设备同步
 
-[desktop.ts](../server/desktop.ts) 只在桌面端的空白配置中执行一次目录发现。已存在事件或数据源选择时保留原配置。[Windows 托盘](../windows/main_windows.go) 使用命名事件转发重复启动，校验本机服务地址后打开系统浏览器。标准输入管道关闭后子进程退出。安装器只写当前用户的程序目录、开始菜单及卸载注册信息。
+[desktop.ts](../server/desktop.ts) 只在桌面端的空白配置中执行一次目录发现。已存在事件或数据源选择时保留原配置。[Windows 托盘](../windows/main_windows.go) 使用命名事件转发重复启动，唤起同一个 [Win32 窗口](../windows/dashboard_windows.go)。WebView2 的静态资源由宿主按白名单提供，界面和托盘通过[私有管道](../windows/pipe.go)与 Node 子进程交换数据，桌面总览不启动 HTTP 监听器。关闭管道会结束子进程。安装向导可选择程序目录，更新沿用已注册的路径，账本独立保存。
 
 ### 桌面安装包
 

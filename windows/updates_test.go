@@ -58,7 +58,7 @@ func TestSignedUpdates(t *testing.T) {
 			calls++
 			body := data
 			switch r.URL.String() {
-			case releaseBase + "latest/download/windows.json":
+			case releaseBase + "latest/download/windows.json", releaseBase + "download/v1.5.2/windows.json":
 			case releaseBase + "download/v1.5.2/Argus-AI-Usage-1.5.2-Windows-" + variant + ".exe":
 				body = payload
 			default:
@@ -94,6 +94,14 @@ func TestSignedUpdates(t *testing.T) {
 		if _, err := selectUpgrade(data, key, "1.5.1", "bad"); err == nil {
 			t.Fatal("unexpected architecture")
 		}
+		if u, err := fetchInstaller(context.Background(), c, key, "1.5.2", variant, dir, true); err != nil || u == nil || calls != 5 {
+			t.Fatal("relocation must reuse verified installer", err)
+		}
+		data = sign("1.5.1", variant)
+		if u, err := fetchInstaller(context.Background(), c, key, "1.5.2", variant, dir, true); u != nil || err == nil {
+			t.Fatal("relocation allowed a different version")
+		}
+		data = sign("1.5.2", variant)
 		data[len(data)-10] ^= 1
 		if _, err := selectUpgrade(data, key, "1.5.1", variant); err == nil {
 			t.Fatal("bad signature")
