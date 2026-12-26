@@ -1,0 +1,26 @@
+name: Live Windows dashboard restart (1.5.4 to 1.5.5)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    if: github.repository == 'ws0325/argus-ai-usage'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install published 1.5.4 and use the actual dashboard to update, restart and quit
+        # Windows PowerShell loads the desktop .NET Framework UI Automation assemblies.
+        shell: powershell
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/live-restart.ps1
