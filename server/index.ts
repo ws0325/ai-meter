@@ -12,6 +12,7 @@ import { z } from 'zod'
 import { defaults, openStore } from './store'
 import { LocalActivity, type ToolEdge } from './activity'
 import { watchSources } from './watch'
+import { watchExchange } from './driveWatch'
 import { scanAll } from './scan'
 import { budget, expense, price, quota, fx, prefs, mergeBackup, importFile } from './import'
 import { directoryKeys, readIssue, type Adapter, type State } from '../shared/types'
@@ -39,11 +40,21 @@ if (!isMainThread) {
   const store = openStore()
   parentPort!.on(
     'message',
-    async ({ verify, keys, since }: { verify: boolean; keys?: Set<Adapter>; since?: number }) => {
+    async ({
+      verify,
+      keys,
+      since,
+      exchange,
+    }: {
+      verify: boolean
+      keys?: Set<Adapter>
+      since?: number
+      exchange: boolean
+    }) => {
       try {
         const activity = since ? new LocalActivity(since) : undefined
         const result = keys?.size === 0 ? [] : scanAll(store, verify, keys, activity)
-        if (verify || !keys || !keys.size) await exchangeDesktop(store, verify)
+        if (exchange) await exchangeDesktop(store, verify)
         parentPort!.postMessage({ result, edges: activity?.events() })
       } catch {
         parentPort!.postMessage({ result: null })
@@ -67,7 +78,10 @@ if (!isMainThread) {
   const fresh = process.env.AIMETER_DESKTOP === '1' && firstScan(store)
   migrateAccounts(store)
   const accounts = accountManager(store)
+  let connectionChange = 0
+  let drive: ReturnType<typeof watchExchange>
   function changed() {
+    drive?.changed()
     if (host && process.env.AIMETER_PARENT) process.stdout.write('changed\n')
   }
   let accountTimer: NodeJS.Timeout | undefined
@@ -96,7 +110,8 @@ if (!isMainThread) {
   type Resolve = (result: ScanResult) => void
   let current: Resolve[] = [],
     queued: Resolve[] = [],
-    verifyNext = false
+    verifyNext = false,
+    exchangeNext = false
   let nextKeys: Set<Adapter> | undefined, idle: NodeJS.Timeout | undefined
   let startupScan = true
   function finished(result: ScanResult) {
@@ -138,7 +153,8 @@ if (!isMainThread) {
     current = queued
     queued = []
     busy = true
-    worker.postMessage({ verify: verifyNext, keys: nextKeys, since: activity?.since })
+    worker.postMessage({ verify: verifyNext, keys: nextKeys, since: activity?.since, exchange: exchangeNext })
+    exchangeNext = false
     nextKeys = undefined
     verifyNext = false
   }
@@ -150,6 +166,8 @@ if (!isMainThread) {
       else for (const key of keys) nextKeys?.add(key)
       queued.push(resolve)
       verifyNext ||= verify
+      // Merging a log scan into a queued exchange must not drop the exchange.
+      exchangeNext ||= verify || !keys?.size
       if (!busy) startScan()
     })
   }
@@ -216,13 +234,9 @@ if (!isMainThread) {
   }
   schedule()
   sync()
-  let deviceTimer: NodeJS.Timeout | undefined
   function scheduleDevices() {
-    clearInterval(deviceTimer)
-    if (syncState(store).enabled)
-      deviceTimer = setInterval(() => {
-        if (!busy && syncState(store).enabled) void sync(false, new Set())
-      }, 90000).unref()
+    drive?.stop()
+    drive = watchExchange(store, () => sync(false, new Set()))
   }
   scheduleDevices()
   const list = (k: string) => store.get<any[]>(k, [])
@@ -242,7 +256,8 @@ if (!isMainThread) {
           checking: accounts.busy().length > 0,
         }
       case 'state': {
-        if (failed) throw Error('同步进程出错，请重新同步')
+        // A failed scanner must never lock users out of settings. The last
+        // committed ledger is still readable, and status() exposes the failure.
         store.db.exec('BEGIN')
         try {
           const epoch = store.viewEpoch(),
@@ -294,19 +309,30 @@ if (!isMainThread) {
         return githubAccess(b.repository)
       case 'device-configure':
       case 'device-refresh': {
+        // A disconnect must not queue behind an offline file provider or a busy log scan.
+        const change = op === 'device-configure' ? ++connectionChange : connectionChange
+        const stopped = { message: '已停止同步，只显示本机记录。网盘文件已保留。' }
+        if (op === 'device-configure' && b.enabled === false) {
+          configure(store, { enabled: false })
+          scheduleDevices()
+          return stopped
+        }
         if (busy) await new Promise<ScanResult>((resolve) => current.push(resolve))
+        if (change !== connectionChange) return stopped
         if (busy) throw Error('正在读取日志，稍后重试')
         if (op === 'device-configure') {
           if (b.enabled === true && b.service === 'github') {
             if (b.confirmed !== true) throw Error('请确认私人仓库及协作者可见范围')
             const github = await verifyGithub(b.github)
+            if (change !== connectionChange) return stopped
             if (busy) throw Error('正在读取日志，稍后重试')
             configureGithub(store, github)
           } else configure(store, b)
           scheduleDevices()
         }
-        if (!syncState(store).enabled) return { message: '已停止同步，只显示本机记录。网盘文件已保留。' }
+        if (!syncState(store).enabled) return stopped
         const done = await sync(true, new Set())
+        if (change !== connectionChange) return stopped
         if (!done) throw Error('设备同步未完成，请重试')
         const config = syncState(store)
         return { message: syncMessage(config) }

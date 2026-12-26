@@ -91,7 +91,10 @@ function repository() {
       }
       assert.ok(put)
       assert.equal(config.public, false)
-      assert.match(path, /^repos\/team\/argus-ai-usage-private\/contents\/argus-ai-usage-sync\/[0-9a-f-]+\.\d+\.aim\.gz$/)
+      assert.match(
+        path,
+        /^repos\/team\/argus-ai-usage-private\/contents\/argus-ai-usage-sync\/[0-9a-f-]+\.\d+\.aim\.gz$/,
+      )
       const name = path.split('/').at(-1)!
       assert.equal(put.sha, files.get(name))
       const bytes = Buffer.from(put.content, 'base64')
@@ -199,4 +202,20 @@ test('拒绝公开与只读仓库，账号或仓库切换后停止上传', async
   await exchangeDesktop(devices[0], true, 'Mac', as(2))
   assert.equal(config.writes, 0)
   assert.ok(syncState(devices[0]).error)
+})
+
+test('停用后，迟到的 GitHub 响应不能写入远端或恢复连接', async (t) => {
+  const {
+    devices: [s],
+  } = fixture(t)
+  const { as, config } = repository()
+  const request = as(1)
+  configureGithub(s, await githubAccess(repo, request))
+  await exchangeDesktop(s, true, 'Windows', async (path, put) => {
+    const result = await request(path, put)
+    if (path.endsWith('/contents/argus-ai-usage-sync')) configure(s, { enabled: false })
+    return result
+  })
+  assert.equal(config.writes, 0)
+  assert.deepEqual(syncState(s), { enabled: false, peers: [] })
 })

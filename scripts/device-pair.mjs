@@ -94,9 +94,45 @@ try {
   assert.equal(update.updated, 1)
   await pair[1]('device-refresh')
   assert.ok((await check(66)) < initial)
+  // No refresh or manual scan below. Exercise the real worker, publisher,
+  // filesystem watcher and both dashboard/status caches in opposite directions.
+  for (const [writer, expected] of [
+    [0, 78],
+    [1, 100],
+  ]) {
+    const start = Date.now()
+    await pair[writer]('import', {
+      content: log('live-' + writer, (writer + 1) * 10),
+      format: 'claude-jsonl',
+      commit: true,
+    })
+    while (true) {
+      const bars = await Promise.all(pair.map((post) => post('status')))
+      if (bars.every((b) => b.periods[0].tokens === expected)) break
+      if (Date.now() - start > 24000) throw Error('Automatic peer update timed out')
+      await new Promise((r) => setTimeout(r, 150))
+    }
+    for (const post of pair) {
+      const s = await post('state')
+      assert.equal(
+        s.events.reduce((n, r) => n + r.total, 0),
+        expected,
+      )
+    }
+    console.log(
+      'Automatic delivery',
+      writer,
+      '→',
+      1 - writer,
+      expected,
+      'tokens in',
+      Date.now() - start,
+      'ms',
+    )
+  }
   await pair[0]('device-configure', { enabled: false })
-  assert.equal((await pair[0]('status')).periods[0].tokens, 114)
-  assert.equal((await pair[0]('state')).events.length, 2)
+  assert.equal((await pair[0]('status')).periods[0].tokens, 126)
+  assert.equal((await pair[0]('state')).events.length, 3)
   console.log('Disconnect restores local-only totals.')
 } finally {
   await Promise.all(

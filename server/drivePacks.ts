@@ -1,0 +1,218 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { lstatSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { gzipSync, gunzipSync } from 'node:zlib'
+import { z } from 'zod'
+import type { Store } from './store'
+import { row, exportRow, peerUsage, atomicPublish, type Session } from './syncRows'
+
+// OneDrive can deliver files in any order. The live file is both a small
+// rolling batch and the commit record for the immutable history it references.
+const capacity = 25_000,
+  tailLimit = 2_000
+const maxPage = 40 * 1024 * 1024,
+  maxHead = 4 * 1024 * 1024
+const headPattern = /^([a-f0-9]{8}-[a-f0-9]{3})\.live\.aim2\.gz$/
+const head = z.strictObject({
+  format: z.literal(2),
+  device: z.string(),
+  os: z.enum(['Mac', 'Windows', 'Linux']),
+  seq: z.int().positive(),
+  history: z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(4096),
+  rows: z.array(row).max(tailLimit),
+})
+const page = z.array(row).min(1).max(capacity)
+type Entry = { stamp: string; seq: number; device: string; os: string; digest?: string }
+export type Files = Record<string, Entry>
+type Published = {
+  epoch: string
+  version: number
+  through: number
+  history: string[]
+  seq: number
+  live: string
+}
+const nameOf = (id: string, i: number | 'live') => id + '.' + i + '.aim2.gz'
+const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+const encode = (data: unknown) => gzipSync(JSON.stringify(data), { level: 4 })
+function stamp(path: string, limit: number) {
+  const st = lstatSync(path)
+  if (!st.isFile() || st.size > limit || !st.size) throw Error('Invalid pack')
+  return [st.size, st.mtimeMs, st.ctimeMs, st.ino].join('/')
+}
+function decode(bytes: Buffer, limit: number) {
+  return JSON.parse(gunzipSync(bytes, { maxOutputLength: limit }).toString())
+}
+export function publishPacks(
+  s: Store,
+  dir: string,
+  files: string[],
+  os: string,
+  run: Session,
+  force: boolean,
+) {
+  const prior = s.get<Published | null>('drivePack', null)
+  const epoch = s.get('epoch', ''),
+    version = s.version()
+  const path = (i: number | 'live') => join(dir, nameOf(s.device, i))
+  const present = new Set(files)
+  const intact = (i: number | 'live', digest: string) => {
+    if (!present.has(nameOf(s.device, i))) return false
+    const file = path(i)
+    try {
+      stamp(file, i === 'live' ? maxHead : maxPage)
+      return !force || hash(readFileSync(file)) === digest
+    } catch {
+      return false
+    }
+  }
+  const canAppend =
+    prior &&
+    prior.epoch === epoch &&
+    version >= prior.version &&
+    prior.history.every((digest, i) => intact(i, digest))
+  if (canAppend && version === prior.version && intact('live', prior.live))
+    return { parts: [...prior.history, prior.live], seq: prior.seq }
+  const query = s.db.prepare(
+    'SELECT e.rev,e.body,c.edited FROM events e LEFT JOIN sync_edits c ON e.id=c.id WHERE e.rev>? AND e.rev<=? ORDER BY e.rev LIMIT ?',
+  )
+  function batch(after: number, limit: number) {
+    run.check()
+    return query
+      .all(after, version, limit)
+      .map((x) => ({ rev: Number(x.rev), usage: JSON.parse(String(x.body)), edited: Number(x.edited ?? 0) }))
+  }
+  let through = canAppend ? prior.through : 0
+  let tail = batch(through, tailLimit + 1)
+  const history = canAppend ? prior.history.slice() : []
+  // Repack only on rollover or corrections. Stable history bytes are never
+  // rewritten on an ordinary append. Gaps in SQLite revisions cost no files.
+  if (tail.length > tailLimit) {
+    through = 0
+    history.length = 0
+    while (through < version) {
+      const rows = batch(through, capacity)
+      if (!rows.length) break
+      through = rows.at(-1)!.rev
+      const body = rows.filter((x) => x.usage.total > 0).map((x) => exportRow(x.usage, x.edited))
+      if (!body.length) continue
+      const bytes = encode(body),
+        digest = hash(bytes),
+        i = history.length
+      if (i >= 4096 || bytes.length > maxPage) throw Error('History too large')
+      if (prior?.history[i] !== digest || !intact(i, digest)) atomicPublish(path(i), bytes, run)
+      history.push(digest)
+    }
+    tail = []
+  }
+  const seq = Math.max(Date.now(), s.get('deviceSequence', 0) + 1)
+  const bytes = encode({
+    format: 2,
+    device: s.device,
+    os,
+    seq,
+    history,
+    rows: tail.filter((x) => x.usage.total > 0).map((x) => exportRow(x.usage, x.edited)),
+  })
+  const live = hash(bytes)
+  run.commit(() => s.set('deviceSequence', seq))
+  atomicPublish(path('live'), bytes, run)
+  run.commit(() => s.set('drivePack', { epoch, version, through, history, seq, live }))
+  return { parts: [...history, live], seq }
+}
+
+// Validate changed pages in a connection-local staging table. Never hold a
+// write lock on the ledger while OneDrive hydrates an online-only file.
+export function receivePacks(
+  s: Store,
+  dir: string,
+  files: string[],
+  cache: Files,
+  run: Session,
+  force: boolean,
+) {
+  const devices = new Set<string>()
+  let invalid = 0
+  for (const key of Object.keys(cache)) {
+    const m = headPattern.exec(key)
+    if (m) devices.add(m[1])
+  }
+  for (const name of files) {
+    const id = headPattern.exec(name)?.[1]
+    if (!id || id === s.device) continue
+    run.check()
+    const old = cache[name]
+    try {
+      const path = join(dir, name),
+        mark = stamp(path, maxHead)
+      const entries = Object.entries(cache).filter(([, v]) => v.device === id)
+      if (
+        !force &&
+        old?.stamp === mark &&
+        entries.every(([k, v]) => stamp(join(dir, k), maxPage) === v.stamp)
+      )
+        continue
+      const raw = readFileSync(path),
+        digest = hash(raw)
+      const data = head.parse(decode(raw, maxHead))
+      if (
+        data.device !== id ||
+        data.seq > Date.now() + 864e5 ||
+        entries.some(([, v]) => v.seq > data.seq) ||
+        (old?.seq === data.seq && old.digest !== digest)
+      )
+        throw Error('Stale or inconsistent head')
+      const next = { ...cache }
+      const obsolete = new Set(entries.map(([k]) => k))
+      const changed: string[] = []
+      s.db.exec(
+        'CREATE TEMP TABLE IF NOT EXISTS pack_stage(part TEXT,id TEXT,at INTEGER,edited INTEGER,body TEXT,PRIMARY KEY(part,id)); DELETE FROM pack_stage',
+      )
+      const put = s.db.prepare('INSERT INTO pack_stage VALUES(?,?,?,?,?)')
+      function stage(key: string, signature: string, sum: string, rows: z.infer<typeof row>[]) {
+        obsolete.delete(key)
+        next[key] = { device: id!, os: data.os, seq: data.seq, stamp: signature, digest: sum }
+        if (cache[key]?.digest === sum && cache[key].os === data.os) return
+        changed.push(key)
+        for (const r of rows) {
+          if (r.edited > data.seq) throw Error('Invalid revision')
+          put.run(key, r.id, r.timestamp, r.edited, peerUsage(r, id!))
+        }
+      }
+      for (const [i, sum] of data.history.entries()) {
+        run.check()
+        const key = nameOf(id, i),
+          file = join(dir, key),
+          signature = stamp(file, maxPage)
+        const saved = cache[key]
+        if (!force && saved?.digest === sum && saved.stamp === signature && saved.os === data.os) {
+          obsolete.delete(key)
+          continue
+        }
+        const bytes = readFileSync(file)
+        if (hash(bytes) !== sum) throw Error('Waiting for history')
+        stage(key, signature, sum, page.parse(decode(bytes, maxPage)))
+      }
+      stage(name, mark, digest, data.rows)
+      for (const k of obsolete) delete next[k]
+      run.commit(() => {
+        const clear = s.db.prepare('DELETE FROM peer_events WHERE part=?')
+        for (const key of [...obsolete, ...changed]) clear.run(key)
+        s.db.exec(
+          'INSERT INTO peer_events(part,id,at,edited,body) SELECT part,id,at,edited,body FROM pack_stage',
+        )
+        if (obsolete.size || changed.length) s.set('peerEpoch', randomUUID())
+        s.set('peerFiles', next)
+      })
+      for (const key of obsolete) delete cache[key]
+      Object.assign(cache, next)
+      devices.add(id)
+    } catch {
+      invalid++
+    } finally {
+      // Release the staged peer content on errors and after a disconnect.
+      s.db.exec('DROP TABLE IF EXISTS temp.pack_stage')
+    }
+  }
+  return { devices, invalid }
+}

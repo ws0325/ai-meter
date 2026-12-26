@@ -132,14 +132,17 @@ export async function transferGithub(
   ownFiles: string[],
   namePattern: RegExp,
   request: GitHubAPI = api,
+  check = () => {},
 ) {
   const target = await verifyGithub(account, request)
+  check()
   const prefix = 'repos/' + target.repository
   const files = listing.parse(await request(prefix + '/contents/' + remotePath))
   if (files.length >= 1000) throw new SyncIssue('仓库同步文件过多，请改用网盘目录')
   const remote = new Map<string, string>()
   const received: string[] = []
   for (const item of files) {
+    check()
     const match = namePattern.exec(item.name)
     if (!match) continue
     if (item.type !== 'file' || item.size > maxFile) throw new SyncIssue('仓库包含无效的同步文件')
@@ -151,6 +154,7 @@ export async function transferGithub(
       const blob = z
         .object({ sha, encoding: z.literal('base64'), content: z.string() })
         .parse(await request(prefix + '/git/blobs/' + item.sha))
+      check()
       const bytes = Buffer.from(blob.content, 'base64')
       if (blob.sha !== item.sha || bytes.length !== item.size || blobSHA(bytes) !== item.sha)
         throw new SyncIssue('GitHub 文件校验失败，已保留旧记录')
@@ -168,6 +172,7 @@ export async function transferGithub(
   // replace someone else's files, or move the reference after a failed write.
   let changes = 0
   for (const name of ownFiles) {
+    check()
     if (namePattern.exec(name)?.[1] !== device) throw new SyncIssue('无效设备文件')
     const bytes = readLocal(join(dir, name))
     if (!bytes) throw new SyncIssue('同步缓存异常，请重新连接')
@@ -175,6 +180,7 @@ export async function transferGithub(
     if (old === blobSHA(bytes)) continue
     if (++changes > 36) throw new SyncIssue('已分批上传部分文件，下次同步将继续')
     await verifyGithub(target, request)
+    check()
     const saved = z.object({ content: z.object({ sha }) }).parse(
       await request(prefix + '/contents/' + remotePath + '/' + name, {
         message: 'Sync Argus AI Usage records [skip ci]',

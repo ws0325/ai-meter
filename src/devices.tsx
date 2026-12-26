@@ -1,5 +1,5 @@
 import { tr, systemText } from './i18n'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { windowsDesktop, windowsRequest } from './windows'
 import { Cloud, Laptop, Monitor, RefreshCw } from 'lucide-react'
 import type { DeviceSync, State, GitHubIdentity } from '../shared/types'
@@ -202,7 +202,11 @@ export function Devices({ v }: { v: View }) {
         : state.deviceFolders?.[service]
   const records = new Map(group(v.all, (r) => r.device))
   const ids = Array.from(new Set([state.device, ...cfg.peers.map((p) => p.device), ...records.keys()]))
+  const actionId = useRef(0)
+  const [stopping, stop] = useState(false)
   async function save(on: boolean, refresh = false) {
+    const id = ++actionId.current
+    stop(!on)
     busy(true)
     try {
       if (on && !refresh && github && (!verified || !accepted)) return
@@ -213,6 +217,7 @@ export function Devices({ v }: { v: View }) {
         github: verified,
         confirmed: accepted,
       })
+      if (id !== actionId.current) return
       if (ok) remember({ folder, repository })
       if (ok && !on) {
         setCandidates([])
@@ -221,7 +226,10 @@ export function Devices({ v }: { v: View }) {
         problem('')
       }
     } finally {
-      busy(false)
+      if (id === actionId.current) {
+        stop(false)
+        busy(false)
+      }
     }
   }
   return (
@@ -418,6 +426,11 @@ export function Devices({ v }: { v: View }) {
               '只交换时间、平台、模型、Token 分项和匿名标识。文件经过压缩，未另外加密。对话、代码、登录凭证、账单和账号额度都留在本机。',
             )}
           </p>
+          {service === 'onedrive' && (
+            <p className="sub">
+              {tr('OneDrive 使用压缩历史包和增量文件。请将所有设备升级到 1.5.4 或更高版本。')}
+            </p>
+          )}
           {cfg.enabled && !github && <SyncProgress cfg={cfg} device={state.device} />}
           {cfg.error && (
             <div className="error" role="alert">
@@ -437,7 +450,7 @@ export function Devices({ v }: { v: View }) {
               {waiting ? tr('处理中…') : cfg.enabled ? tr('立即同步设备') : tr('开启设备同步')}
             </button>
             {cfg.enabled && (
-              <button type="button" className="btn" disabled={waiting} onClick={() => save(false)}>
+              <button type="button" className="btn" disabled={stopping} onClick={() => void save(false)}>
                 {tr('关闭同步')}
               </button>
             )}
@@ -511,7 +524,7 @@ export function Devices({ v }: { v: View }) {
           {cfg.checked && (
             <p className="sub">
               {github ? tr('上次成功检查') : tr('上次检查本机目录')} {v.ctx.when(cfg.checked)} ·{' '}
-              {github ? tr('每 5 分钟检查一次') : tr('每 90 秒检查一次')}
+              {github ? tr('每 5 分钟检查一次') : tr('检测到文件变化时同步，每分钟复查一次')}
             </p>
           )}
         </div>
