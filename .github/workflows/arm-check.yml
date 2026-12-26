@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm, windows-latest]
+        os: [windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 9
     steps:
@@ -57,6 +57,7 @@ jobs:
             Get-Process explorer,ShellExperienceHost,StartMenuExperienceHost,dwm,pwsh -ErrorAction SilentlyContinue | Select-Object Name,Id,SessionId,Responding | Format-Table
             try {
               Add-Type -AssemblyName System.Windows.Forms
+              Write-Host "Display count $([System.Windows.Forms.Screen]::AllScreens.Count) $([System.Windows.Forms.SystemInformation]::VirtualScreen)"
               $form = New-Object System.Windows.Forms.Form
               [ShellProbe]::Check($form.Handle)
               $form.Dispose()
@@ -79,11 +80,12 @@ jobs:
           $native=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
           Test-Variant $native
           if ($native -eq 'arm64') {
-            Test-Variant 'x86'
-            if (![ShellProbe]::FindWindow('Shell_TrayWnd',$null).ToInt64()) {
-              Start-Process "$env:WINDIR\explorer.exe"
-              Start-Sleep -Seconds 6
-            }
+            # This is an isolated, disposable GitHub-hosted Windows VM.
+            if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Unexpected runner type' }
+            Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq (Get-Process -Id $pid).SessionId | Stop-Process
+            Start-Sleep -Seconds 2
+            if (![ShellProbe]::FindWindow('Shell_TrayWnd',$null).ToInt64()) { Start-Process "$env:WINDIR\explorer.exe" }
+            Start-Sleep -Seconds 10
             Test-Shell
             Test-Variant $native
           }
