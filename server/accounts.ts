@@ -94,7 +94,7 @@ export function readCodex(): Promise<WindowInfo[]> {
     send({
       method: 'initialize',
       id: 1,
-      params: { clientInfo: { name: 'ai_meter', title: 'AI Meter', version: '1.4.0' }, capabilities: {} },
+      params: { clientInfo: { name: 'ai_meter', title: 'AI Meter', version: '1.4.1' }, capabilities: {} },
     })
   })
 }

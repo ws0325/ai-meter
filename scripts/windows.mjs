@@ -1,82 +1,108 @@
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import {
   readFileSync,
   writeFileSync,
   copyFileSync,
   cpSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
+  renameSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { digest, runtime } from './runtimes.mjs'
+
 const win = process.platform === 'win32'
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version
-const base = 'node-v24.24.0-win-x64'
-const expected = '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc'
-const digest = (path) => createHash('sha256').update(readFileSync(path)).digest('hex')
-const cache = resolve('.build/win14'),
-  archive = join(cache, 'node.zip')
-mkdirSync(cache, { recursive: true })
-mkdirSync('release', { recursive: true })
-if (!existsSync(archive)) {
-  execFileSync(win ? 'curl.exe' : 'curl', [
-    '-fsSL',
-    'https://nodejs.org/dist/v24.24.0/' + base + '.zip',
-    '-o',
-    archive,
-  ])
+const targets = {
+  x64: { go: 'amd64', machine: 0x8664 },
+  arm64: { go: 'arm64', machine: 0xaa64 },
+  x86: { go: '386', machine: 0x014c },
 }
-if (digest(archive) !== expected) throw Error('Windows Node.js 压缩包校验失败')
-const stage = mkdtempSync(join(cache, 'stage-')),
-  payload = join(stage, 'payload')
-const env = { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' }
-const go = (...args) => execFileSync('go', args, { cwd: 'windows', env, encoding: 'utf8' }).trim()
-try {
-  cpSync('dist', join(payload, 'dist'), { recursive: true })
-  for (const [source, target] of [
+const architectures = Object.keys(targets)
+const variants = [...architectures, 'Universal']
+const requested = process.argv.slice(2)
+const outputs = requested.length ? [...new Set(requested)] : variants
+for (const v of outputs) if (!variants.includes(v)) throw Error('Expected ' + variants.join(', '))
+
+// makensis itself emits a 32-bit bootstrap. Verify BOTH installed executables,
+// not the PE header of the installer, to prevent shipping mixed architectures.
+function checkMachine(path, arch) {
+  const bytes = readFileSync(path)
+  const offset = bytes.readUInt32LE(0x3c)
+  if (
+    bytes.toString('ascii', 0, 2) !== 'MZ' ||
+    bytes.readUInt32LE(offset) !== 0x4550 ||
+    bytes.readUInt16LE(offset + 4) !== targets[arch].machine
+  )
+    throw Error('Wrong machine type: ' + path)
+}
+
+mkdirSync('.build', { recursive: true })
+mkdirSync('release', { recursive: true })
+const stage = mkdtempSync(resolve('.build', 'win-stage-'))
+const common = join(stage, 'common')
+function go(arch, ...args) {
+  const env = { ...process.env, GOOS: 'windows', GOARCH: targets[arch].go, CGO_ENABLED: '0' }
+  return execFileSync('go', args, { cwd: 'windows', env, encoding: 'utf8' }).trim()
+}
+function payload(arch) {
+  const dir = join(stage, arch)
+  mkdirSync(dir)
+  const { base, archive, version: node } = runtime('win-' + arch)
+  for (const [src, dest] of [
     ['node.exe', 'node.exe'],
     ['LICENSE', 'Node-LICENSE.txt'],
   ]) {
     const buf = execFileSync(
       win ? 'tar.exe' : 'unzip',
-      win ? ['-xOf', archive, base + '/' + source] : ['-p', archive, base + '/' + source],
+      win ? ['-xOf', archive, base + '/' + src] : ['-p', archive, base + '/' + src],
       { maxBuffer: 160 * 1024 * 1024 },
     )
-    writeFileSync(join(payload, target), buf)
+    writeFileSync(join(dir, dest), buf)
   }
-  copyFileSync('windows/app.ico', join(payload, 'app.ico'))
-  copyFileSync('windows/setup.nsi', join(stage, 'setup.nsi'))
-  go('mod', 'verify')
-  go('vet', './...')
+  go(arch, 'vet', './...')
   go(
+    arch,
     'build',
     '-mod=readonly',
     '-trimpath',
     '-buildvcs=false',
     '-ldflags=-H windowsgui -s -w',
     '-o',
-    join(payload, 'AI Meter.exe'),
+    join(dir, 'AI Meter.exe'),
     '.',
   )
+  for (const exe of ['AI Meter.exe', 'node.exe']) checkMachine(join(dir, exe), arch)
   let notices = readFileSync('docs/THIRD_PARTY.md', 'utf8')
-    .replace('macOS', 'Windows')
+    .replace(/macOS 应用内含 Node\.js [\d.]+，/, 'Windows ' + arch + ' 应用内含 Node.js ' + node + '，')
     .replace('Contents/Resources/', '')
   for (const mod of ['fyne.io/systray', 'golang.org/x/sys']) {
-    const dir = go('list', '-m', '-f', '{{.Dir}}', mod)
-    notices += '\n\n## ' + go('list', '-m', mod) + '\n\n' + readFileSync(join(dir, 'LICENSE'), 'utf8')
+    const moduleDir = go(arch, 'list', '-m', '-f', '{{.Dir}}', mod)
+    notices +=
+      '\n\n## ' + go(arch, 'list', '-m', mod) + '\n\n' + readFileSync(join(moduleDir, 'LICENSE'), 'utf8')
   }
-  writeFileSync(join(payload, 'THIRD_PARTY.md'), notices)
-  const prefix = win ? '/' : '-'
-  execFileSync(
-    process.env.MAKENSIS || 'makensis',
-    [prefix + 'V2', prefix + 'DVERSION=' + version, 'setup.nsi'],
-    { cwd: stage, stdio: 'inherit' },
-  )
-  const out = resolve('release', 'AI-Meter-' + version + '-Windows-x64.exe')
-  copyFileSync(join(stage, 'AIMeter-x64.exe'), out)
-  console.log('Windows x64', out, 'SHA256', digest(out))
+  writeFileSync(join(dir, 'THIRD_PARTY.md'), notices)
+  console.log('Verified Windows ' + arch + ' tray and Node.js ' + node)
+}
+try {
+  cpSync('dist', join(common, 'dist'), { recursive: true })
+  copyFileSync('windows/app.ico', join(common, 'app.ico'))
+  copyFileSync('windows/setup.nsi', join(stage, 'setup.nsi'))
+  go('x64', 'mod', 'download')
+  go('x64', 'mod', 'verify')
+  for (const arch of outputs.includes('Universal') ? architectures : outputs) payload(arch)
+  const flag = win ? '/' : '-'
+  for (const variant of outputs) {
+    execFileSync(
+      process.env.MAKENSIS || 'makensis',
+      [flag + 'V2', flag + 'DVERSION=' + version, flag + 'DVARIANT=' + variant, 'setup.nsi'],
+      { cwd: stage, stdio: 'inherit' },
+    )
+    const out = resolve('release', 'AI-Meter-' + version + '-Windows-' + variant + '.exe')
+    renameSync(join(stage, 'AIMeter-' + variant + '.exe'), out)
+    console.log('Windows ' + variant + ' SHA256', digest(out))
+  }
 } finally {
   rmSync(stage, { recursive: true, force: true })
 }

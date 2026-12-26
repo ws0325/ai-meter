@@ -24,7 +24,7 @@ async function device(id, amount) {
   mkdirSync(path, { recursive: true })
   if (process.platform !== 'win32') symlinkSync(folder, join(home, 'OneDrive'))
   writeFileSync(join(path, 'history.jsonl'), [log('same', 100), log(id, amount)].join('\n'))
-  const p = spawn(process.execPath, ['dist/server.mjs'], {
+  const p = spawn(process.execPath, [process.argv[2] || 'dist/server.mjs'], {
     env: {
       ...process.env,
       USERPROFILE: home,

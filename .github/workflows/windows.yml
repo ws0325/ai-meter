@@ -1,46 +1,59 @@
 name: Windows desktop
 on:
   push:
-    branches: [main]
+    branches: [main, feature/native-installers]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  desktop:
+  build:
     runs-on: windows-latest
-    timeout-minutes: 14
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24.24.0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.25.x'
           cache-dependency-path: windows/go.sum
       - run: npm ci
       - name: Check first launch and cross-device accounting
         run: npx tsx --test tests/desktop.test.ts tests/deviceSync.test.ts tests/reimport.test.ts tests/budgets.test.ts
-      - name: Build Windows installer
+      - name: Build native and Universal installers
         shell: pwsh
         run: |
           $env:MAKENSIS = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path $env:MAKENSIS)) { choco install nsis -y --no-progress }
           npm run windows
-      - name: Verify two isolated desktop services
-        run: node scripts/device-pair.mjs
-      - name: Verify installation, tray, local API, history scan and uninstall
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installers
+          path: release/*-Windows-*.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-installers
+          path: release
+      - name: Verify architecture, tray, history scan, sync, update guard and uninstall
         shell: pwsh
-        run: |
-          $setup = Get-ChildItem release/*-Windows-x64.exe | Select-Object -First 1
-          $app = Join-Path $env:LOCALAPPDATA 'Programs\AI Meter'
-          $install = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -PassThru -Wait
-          if ($install.ExitCode -ne 0) { throw 'Installation failed' }
-          $test = Start-Process -FilePath "$app\AI Meter.exe" -ArgumentList '--smoke-test' -PassThru
-          if (!$test.WaitForExit(90000) -or $test.ExitCode -ne 0) { throw 'Native startup check failed' }
-          $remove = Start-Process -FilePath "$app\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
-          if ($remove.ExitCode -ne 0 -or (Test-Path "$app\AI Meter.exe")) { throw 'Uninstall failed' }
+        run: ./scripts/windows-smoke.ps1
