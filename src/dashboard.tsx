@@ -1,3 +1,4 @@
+import { Board } from './board'
 import { tr } from './i18n'
 import { useState, useRef, useEffect, type ReactNode } from 'react'
 import {
@@ -8,7 +9,6 @@ import {
   Activity as Pulse,
   Wallet,
   Info,
-  Plus,
   ShieldCheck,
 } from 'lucide-react'
 import {
@@ -27,7 +27,14 @@ import {
   paidValue,
 } from './core'
 import { Panel, Empty, Activity, Arrow, Tabs, Logo, Modal, Table } from './ui'
-export const palette = ['#2997ff', 'var(--series-secondary)', '#91caff', '#888b93', '#0066cc', '#c8c9cc']
+export const palette = [
+  'var(--series-1)',
+  'var(--series-2)',
+  'var(--series-3)',
+  'var(--series-4)',
+  'var(--series-5)',
+  'var(--series-6)',
+]
 export function points(
   values: number[],
   width: number,
@@ -51,7 +58,7 @@ export function points(
   return { pts, path, fill: path + ' L' + (width - margin) + ',' + (height - margin) + ' H' + margin + 'Z' }
 }
 export function Spark({ values, color, id }: { values: number[]; color: string; id: string }) {
-  if (values.length < 2 || !values.some((x) => x > 0)) return null
+  if (values.length < 2 || values.every((x) => x === values[0])) return null
   const p = points(values, 94, 36, 2)
   return (
     <svg className="spark" viewBox="0 0 94 36" aria-hidden>
@@ -75,7 +82,6 @@ export function KPI({
   values,
   id,
   hint,
-  onClick,
 }: {
   title: string
   value: ReactNode
@@ -85,7 +91,6 @@ export function KPI({
   values?: number[]
   id: string
   hint?: string
-  onClick?: () => void
 }) {
   return (
     <section className={'panel kpi ' + id}>
@@ -103,11 +108,6 @@ export function KPI({
       <div className="kvalue">{value}</div>
       <div className="cap">{caption}</div>
       {values && <Spark id={id} color={color} values={values} />}
-      {onClick && (
-        <button className="icon" aria-label={tr('添加账单')} onClick={onClick}>
-          <Plus />
-        </button>
-      )}
     </section>
   )
 }
@@ -122,6 +122,8 @@ function Trend({ v }: { v: View }) {
     return () => obs.disconnect()
   }, [])
   const single = v.from === v.to
+  const isCost = metric === '等效费用'
+  const isRequests = metric === '请求次数'
   const days = single ? Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')) : dates(v.from, v.to)
   const step = Math.ceil(days.length / 90)
   const labels = days.filter((_, i) => i % step === 0)
@@ -137,14 +139,15 @@ function Trend({ v }: { v: View }) {
         step === 1
           ? lookup.get(l) || []
           : days.slice(j * step, (j + 1) * step).flatMap((x) => lookup.get(x) || []),
-        (r) => (metric === 'Token' ? r.total : r.equiv),
+        (r) => (isCost ? r.equiv : isRequests ? r.requests : r.total),
       ),
     )
     return { name, values: vals, color: palette[i] }
   })
-  const max = Math.max(0.000001, ...series.flatMap((s) => s.values.map((x) => x ?? 0)))
+  const max = Math.max(isCost ? 0.000001 : 1, ...series.flatMap((s) => s.values.map((x) => x ?? 0)))
   const factor = 10 ** Math.floor(Math.log10(max / 4)),
-    tick = ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((n) => n * factor * 4 >= max) ?? 10) * factor
+    stepSize = ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((n) => n * factor * 4 >= max) ?? 10) * factor,
+    tick = isCost ? stepSize : Math.ceil(stepSize)
   const height = 196,
     left = 54,
     right = 16,
@@ -161,6 +164,12 @@ function Trend({ v }: { v: View }) {
       4 * tick,
     ),
   }))
+  const rangeTitle = (i: number) =>
+    single
+      ? v.from + ' ' + labels[i] + ':00'
+      : step === 1
+        ? labels[i]
+        : labels[i] + ' – ' + days[Math.min(days.length - 1, (i + 1) * step - 1)]
   const label = (s: string) => (single ? s + ':00' : s.slice(5).replace('-', '/'))
   const index = focus !== undefined && focus < labels.length ? focus : undefined
   const x = index == null ? 0 : left + (index * w) / (labels.length - 1)
@@ -180,7 +189,7 @@ function Trend({ v }: { v: View }) {
           )}
         </>
       }
-      tools={<Tabs items={['Token', '等效费用']} value={metric} set={set} />}
+      tools={<Tabs items={['Token', '请求次数', '等效费用']} value={metric} set={set} />}
     >
       <div className="legend">
         {series.map((s) => (
@@ -199,7 +208,8 @@ function Trend({ v }: { v: View }) {
             height={height + 32}
             role="img"
             tabIndex={0}
-            aria-label={tr('用量趋势，按方向键逐日查看')}
+            aria-label={tr('{0}趋势，{1} 至 {2}。使用左右方向键查看数值。', tr(metric), v.from, v.to)}
+            onFocus={() => hover(0)}
             onBlur={() => hover(undefined)}
             onKeyDown={(e) => {
               if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
@@ -236,7 +246,7 @@ function Trend({ v }: { v: View }) {
             {axis.map((v0, i) => (
               <g key={i} transform={'translate(0 ' + (height - (i * h) / 4) + ')'}>
                 <text x={left - 12} y="4" textAnchor="end">
-                  {metric === 'Token'
+                  {!isCost
                     ? compact(v0, 1)
                     : { USD: '$', CNY: '¥', MYR: 'RM' }[v.state.prefs.currency] +
                       compactAmount(+v0.toFixed(4), 1)}
@@ -278,13 +288,18 @@ function Trend({ v }: { v: View }) {
           </svg>
         )}
         {index != null && (
-          <div className="tooltip" style={x > width / 2 ? { right: width - x + 8 } : { left: x + 8 }}>
-            <strong>{single ? v.from + ' ' + labels[index] + ':00' : labels[index]}</strong>
+          <div
+            role="status"
+            aria-live="polite"
+            className="tooltip"
+            style={x > width / 2 ? { right: width - x + 8 } : { left: x + 8 }}
+          >
+            <strong>{rangeTitle(index)}</strong>
             {series.map((s) => (
               <div key={s.name}>
                 <i style={{ background: s.color }} />
                 {s.name}
-                <b>{metric === 'Token' ? full(s.values[index]) : v.ctx.fmt(s.values[index])}</b>
+                <b>{isCost ? v.ctx.fmt(s.values[index]) : full(s.values[index])}</b>
               </div>
             ))}
           </div>
@@ -367,6 +382,7 @@ function Donut({ v }: { v: View }) {
 }
 function Delta({ curr, prev }: { curr?: number; prev?: number }) {
   if (curr == null || !prev) return <span>{tr('暂无可比记录')}</span>
+  if (curr === prev) return <span>{tr('与上期持平')}</span>
   return (
     <>
       <span className={curr >= prev ? 'up' : 'down'}>
@@ -477,7 +493,7 @@ export function Overview({ v }: { v: View }) {
   )
   return (
     <>
-      {!v.all.length && (
+      {!v.all.length && !v.state.firstScan && (
         <div className="notice">
           <ShieldCheck />
           <span>
@@ -488,62 +504,66 @@ export function Overview({ v }: { v: View }) {
           <Arrow label={tr('管理数据源')} onClick={() => v.go(7, 'sources')} />
         </div>
       )}
-      <div className="kpis summary-band">
-        <KPI
-          id="total"
-          title={tr('Token 总量')}
-          icon={<Layers />}
-          color={palette[2]}
-          value={<span title={full(s.total)}>{compact(s.total)}</span>}
-          values={map('total')}
-          caption={<Delta prev={prior.total} curr={s.total} />}
-        />
-        <KPI
-          id="calls"
-          title={tr('请求次数')}
-          hint={tr('按去重用量事件统计。日志未记录的请求不会计入。')}
-          icon={<Pulse />}
-          color="#707070"
-          value={full(s.count)}
-          values={map('count')}
-          caption={<Delta prev={prior.count} curr={s.count} />}
-        />
-        <KPI
-          id="equivalent"
-          title={tr('API 等效费用')}
-          hint={hint}
-          icon={<Coins />}
-          color={palette[0]}
-          value={v.ctx.fmt(s.equiv)}
-          values={map('equiv')}
-          caption={<Delta prev={prior.equiv} curr={s.equiv} />}
-        />
-        <KPI
-          id="actual"
-          title={tr('实际支出')}
-          hint={tr('仅统计已录入的订阅、按量付费和额度购买，扣除抵扣。充值单列。')}
-          icon={<Wallet />}
-          color="#707070"
-          value={v.ctx.fmt(actual)}
-          caption={
-            <button className="link" onClick={() => v.go(4)}>
-              {actual == null ? tr('添加订阅或账单') : tr('查看支出明细')}
-              <ArrowUpRight size={14} />
-            </button>
-          }
-          onClick={() => v.go(4)}
-        />
-      </div>
-      <div className="split">
-        <Trend v={v} />
-        <Donut v={v} />
-      </div>
-      <div className="split lower">
-        <Panel title={tr('最新活动')} tools={<Arrow onClick={() => v.go(5)} />}>
-          <Activity v={v} rows={v.rows.slice(0, 6)} small />
-        </Panel>
-        <PriceCoverage v={v} />
-      </div>
+      <Board
+        page="overview"
+        cells={{
+          totals: (
+            <div className="kpis summary-band">
+              <KPI
+                id="total"
+                title={tr('Token 总量')}
+                icon={<Layers />}
+                color={palette[2]}
+                value={<span title={full(s.total)}>{compact(s.total)}</span>}
+                values={map('total')}
+                caption={<Delta prev={prior.total} curr={s.total} />}
+              />
+              <KPI
+                id="calls"
+                title={tr('请求次数')}
+                hint={tr('按去重用量事件统计。日志未记录的请求不会计入。')}
+                icon={<Pulse />}
+                color="#707070"
+                value={full(s.count)}
+                values={map('count')}
+                caption={<Delta prev={prior.count} curr={s.count} />}
+              />
+              <KPI
+                id="equivalent"
+                title={tr('API 等效费用')}
+                hint={hint}
+                icon={<Coins />}
+                color={palette[0]}
+                value={v.ctx.fmt(s.equiv)}
+                values={map('equiv')}
+                caption={<Delta prev={prior.equiv} curr={s.equiv} />}
+              />
+              <KPI
+                id="actual"
+                title={tr('实际支出')}
+                hint={tr('仅统计已录入的订阅、按量付费和额度购买，扣除抵扣。充值单列。')}
+                icon={<Wallet />}
+                color="#707070"
+                value={v.ctx.fmt(actual)}
+                caption={
+                  <button className="link" onClick={() => v.go(4)}>
+                    {actual == null ? tr('添加订阅或账单') : tr('查看支出明细')}
+                    <ArrowUpRight size={14} />
+                  </button>
+                }
+              />
+            </div>
+          ),
+          trend: <Trend v={v} />,
+          share: <Donut v={v} />,
+          activity: (
+            <Panel title={tr('最新活动')} tools={<Arrow onClick={() => v.go(5)} />}>
+              <Activity v={v} rows={v.rows.slice(0, 6)} small />
+            </Panel>
+          ),
+          coverage: <PriceCoverage v={v} />,
+        }}
+      />
       <div className="note">
         <Info size={14} />
         {hint} {v.rows.some((x) => x.reference) && tr('早于首份报价的用量按参考价回算。')}{' '}

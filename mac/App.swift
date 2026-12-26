@@ -438,9 +438,45 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard smoke else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-      webView.evaluateJavaScript(
-        "window.webkit.messageHandlers.download.postMessage({filename:'probe.csv',body:'test'});JSON.stringify({pages:document.querySelectorAll('aside .nav[data-page]').length,links:document.querySelectorAll('aside .nav').length,search:!!document.querySelector('aside input[type=search]'),cards:document.querySelectorAll('.kpi').length,chart:!!document.querySelector('.plot svg'),rows:document.querySelectorAll('tbody tr').length,bridge:!!window.webkit.messageHandlers.download,claudeBridge:!!window.webkit.messageHandlers.claudeCLI && !!window.webkit.messageHandlers.claudeDesktop,locator:!!window.webkit.messageHandlers.locateMeter})"
-      ) { out, err in
+      webView.callAsyncJavaScript(
+        """
+        const all = (s) => [...document.querySelectorAll(s)]
+        const one = (s) => document.querySelector(s)
+        window.webkit.messageHandlers.download.postMessage({filename:'probe.csv',body:'test'})
+        const sections = all('aside .nav[data-section]')
+        const result = {
+          sections: sections.map(s => s.dataset.section),
+          pages: [],
+          search: !!one('aside input[type=search]'),
+          cards: all('.kpi').length, chart: !!one('.plot svg'), rows: all('tbody tr').length,
+          bridge: !!window.webkit.messageHandlers.download,
+          claudeBridge: !!window.webkit.messageHandlers.claudeCLI && !!window.webkit.messageHandlers.claudeDesktop,
+          locator: !!window.webkit.messageHandlers.locateMeter
+        }
+        const current = () => one('main').dataset.settings || one('main').dataset.page
+        // Exercise the actual React routes in WebKit without changing preferences or authorizing a source.
+        const activate = async (button, check) => {
+          button.click()
+          for (let i=0; i<20; i++) {
+            if (check()) return
+            await new Promise(r=>setTimeout(r,10))
+          }
+          throw Error('Dashboard navigation failed')
+        }
+        for (const section of sections) {
+          await activate(section, () => section.matches('[aria-current=page]'))
+          const choices=all('main .page-choice')
+          if (!choices.length) result.pages.push(current())
+          for (const button of choices) {
+            const id=button.dataset.pane || button.dataset.page
+            await activate(button, () => current()===id && button.matches('[aria-pressed=true]'))
+            result.pages.push(current())
+          }
+        }
+        return JSON.stringify(result)
+        """, arguments: [:], in: nil, in: .page
+      ) { result in
+        let out = try? result.get()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
           self.bar?.testPanel()
           print(

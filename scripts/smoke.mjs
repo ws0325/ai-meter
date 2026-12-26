@@ -39,8 +39,26 @@ try {
   if (out.status !== 0) throw Error(out.error?.message || out.stderr || 'smoke process failed')
   if (out.stdout.includes('FAILED:')) throw Error(out.stdout)
   const result = JSON.parse(out.stdout.trim())
-  assert.equal(result.pages, 8)
-  assert.equal(result.links, 16)
+  assert.deepEqual(result.sections, ['overview', 'platforms', 'billing', 'accounts', 'sources', 'general'])
+  assert.deepEqual(result.pages, [
+    '0',
+    '5',
+    '1',
+    '2',
+    '3',
+    '6',
+    '4',
+    'api',
+    'prices',
+    'rates',
+    'accounts',
+    'sources',
+    'sync',
+    'backup',
+    'general',
+    'monitoring',
+    'privacy',
+  ])
   assert.equal(result.search, true)
   assert.equal(result.cards, 4)
   assert.equal(result.bridge, true)

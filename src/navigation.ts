@@ -1,4 +1,6 @@
-import { tr } from './i18n'
+import { tr, locale } from './i18n'
+import layout from './dashboard.oui'
+import { pages } from './layout'
 
 // Page ids remain stable for ⌘1–8 and links from reports, even when the
 // sidebar is rearranged by task.
@@ -17,7 +19,20 @@ const aliases = [
   ['平台管理', '其他平台', '平台比较', 'platforms', 'providers'],
   ['模型', '缓存', '按模型', '输入', '输出', 'models', 'cache'],
   ['项目分析', '项目重命名', '别名', '月预算', '会话', 'projects', 'budget', 'rename', 'sessions'],
-  ['实际支出', '实付', '充值', '续费', '手动记账', '添加账单', '费用', 'invoice', 'subscription', 'payment'],
+  [
+    '实际支出',
+    '实付',
+    '充值',
+    '续费',
+    '手动记账',
+    '添加账单',
+    '记一笔',
+    '添加订阅',
+    '费用',
+    'invoice',
+    'subscription',
+    'payment',
+  ],
   ['实时', '请求', '明细', '最近活动', '监控', 'live', 'activity', 'monitor'],
   ['报告中心', '报表', '导出', 'CSV', 'JSON', '月度', 'export', 'reports'],
 ]
@@ -54,6 +69,10 @@ export const panes = {
       'Codex',
       '账号额度',
       '登录与同步',
+      'Claude Code 历史用量与云端会话',
+      'JSONL',
+      '云端调用',
+      'claude history',
       '手动记录',
       '记录额度',
       '快照',
@@ -154,22 +173,44 @@ export type Pane = keyof typeof panes
 export type Route = { page: number; pane?: Pane }
 export type Destination = 0 | 1 | 2 | 3 | 4 | 5 | 6 | Pane
 
-// The order here is the common source of truth for navigation, search and
-// breadcrumbs. Detail-only panes have one visible parent in the sidebar.
-export const groups: { title: string; items: Destination[] }[] = [
-  { title: '', items: [0, 'accounts', 5] },
-  { title: '用量分析', items: [1, 2, 3, 6] },
-  { title: '费用', items: [4, 'api', 'prices', 'rates'] },
-  { title: '数据管理', items: ['sources', 'sync', 'backup'] },
-  { title: '偏好设置', items: ['general', 'monitoring'] },
-]
-export const parentPane: Partial<Record<Pane, Pane>> = { privacy: 'general', gateway: 'sources' }
+// Each page is owned by one section. Stable section IDs keep history and
+// test hooks independent of the selected language.
+export const groups = layout.groups.map(({ title, items }) => ({
+  id: items[0],
+  title,
+  items: items.map((id) => {
+    if (isPane(id)) return id
+    return pages.indexOf(id) as Destination
+  }),
+}))
+export const parentPane: Partial<Record<Pane, Pane>> = { gateway: 'sources' }
 export const destination = (route: Route) => (route.pane ? parentPane[route.pane] || route.pane : route.page)
 export const routeOf = (id: Destination): Route =>
   typeof id === 'number' ? { page: id } : { page: 7, pane: id }
 export const titleOf = (id: Destination) => tr(typeof id === 'number' ? names[id] : panes[id].title)
 export const groupOf = (route: Route) =>
-  groups.find((g) => g.items.some((i) => i === destination(route)))?.title || ''
+  groups.find((g) => g.items.includes(destination(route) as Destination)) ?? groups[0]
+
+const shortLabels: Partial<Record<Destination, string>> = {
+  1: '平台',
+  2: '模型',
+  6: '报告',
+  general: '通用',
+}
+const compactLabels: Partial<Record<Destination, string>> = {
+  3: '项目',
+  4: '账单',
+  api: 'API',
+  prices: '价格',
+  privacy: '隐私',
+  sources: '来源',
+  sync: '同步',
+}
+export const tabTitle = (id: Destination, narrow: boolean) => {
+  if (id === 1 && narrow && locale === 'ja') return tr('服务')
+  const label = (narrow && compactLabels[id]) || shortLabels[id]
+  return label ? tr(label) : titleOf(id)
+}
 export function isPane(value: unknown): value is Pane {
   return typeof value === 'string' && Object.hasOwn(panes, value)
 }
@@ -191,12 +232,12 @@ export function searchNavigation(query: string, mac: boolean): Result[] {
     const title = typeof id === 'number' ? names[id] : panes[id].title
     const terms = typeof id === 'number' ? aliases[id] : panes[id].terms
     const extra = mac && id === 'general' ? ['定位菜单栏图标', '顶栏', '状态栏', 'menu bar'] : []
-    const term = [...terms, ...extra].find(matches)
+    const term = [...terms, ...extra, tabTitle(id, false), tabTitle(id, true)].find(matches)
     const direct = matches(title)
     if (!direct && !term && !matches(heading)) return
     results.push({
       ...routeOf(id),
-      detail: direct || !term ? tr(heading || '工作空间') : tr(term),
+      detail: direct || !term ? (heading === title ? '' : tr(heading)) : tr(term),
       score: direct ? 0 : term ? 1 : 2,
     })
   }

@@ -1,3 +1,4 @@
+import { Board } from './board'
 import { tr } from './i18n'
 import { Budgets } from './budgets'
 import { useState, useMemo, useEffect } from 'react'
@@ -230,67 +231,73 @@ export function Models({ v }: { v: View }) {
   const target = data.find((x) => x.name === focus)
   return (
     <>
-      {toolbar}
-      <div className="grid2">
-        <Distribution rows={rows} v={v} />
-        <Breakdown rows={rows} v={v} />
-      </div>
-      <Panel
-        title={tr('用量对比 · ') + data.length}
-        tools={<Tabs items={['模型', '厂商', '服务商', '客户端']} value={metric} set={set} />}
-      >
-        {!data.length ? (
-          <Empty />
-        ) : (
-          <Table
-            cols={[
-              metric,
-              tr('Token 总量'),
-              tr('API 等效'),
-              tr('输入 / 输出'),
-              tr('缓存读占比'),
-              tr('请求次数'),
-              tr('每次 Token'),
-              tr('平均耗时'),
-              '',
-            ]}
-          >
-            {data.map((g) => {
-              const timed = g.items.filter((x) => x.duration != null),
-                avg = timed.length ? sum(timed, (x) => x.duration)! / timed.length : undefined
-              const reads = g.items.filter((r) => r.read != null && r.input != null),
-                cacheBase = sum(reads, (r) => r.input)
-              return (
-                <tr key={g.name} className="click" onClick={() => choose(g.name)}>
-                  <td>
-                    <Brand name={g.name} />
-                  </td>
-                  <td title={full(g.total)}>
-                    <strong>{compact(g.total)}</strong>
-                  </td>
-                  <td>{v.ctx.fmt(g.equiv)}</td>
-                  <td>
-                    {compact(g.input)} / {compact(g.output)}
-                  </td>
-                  <td>{cacheBase ? pct(sum(reads, (x) => x.read)! / cacheBase) : '—'}</td>
-                  <td>{full(g.count)}</td>
-                  <td>
-                    {g.total && g.count && g.items.every((x) => x.requests != null)
-                      ? compact(g.total / g.count)
-                      : '—'}
-                  </td>
-                  <td>{avg == null ? '—' : (avg / 1000).toFixed(2) + ' s'}</td>
-                  <td>
-                    <button className="icon tiny" aria-label={tr('查看 ') + g.name}>
-                      <ChevronRight />
-                    </button>
-                  </td>
-                </tr>
-              )
-            })}
-          </Table>
-        )}
-      </Panel>
+      <Board
+        page="models"
+        cells={{
+          filters: toolbar,
+          ranking: <Distribution rows={rows} v={v} />,
+          breakdown: <Breakdown rows={rows} v={v} />,
+          comparison: (
+            <Panel
+              title={tr('用量对比 · ') + data.length}
+              tools={<Tabs items={['模型', '厂商', '服务商', '客户端']} value={metric} set={set} />}
+            >
+              {!data.length ? (
+                <Empty />
+              ) : (
+                <Table
+                  cols={[
+                    metric,
+                    tr('Token 总量'),
+                    tr('API 等效'),
+                    tr('输入 / 输出'),
+                    tr('缓存读占比'),
+                    tr('请求次数'),
+                    tr('每次 Token'),
+                    tr('平均耗时'),
+                    '',
+                  ]}
+                >
+                  {data.map((g) => {
+                    const timed = g.items.filter((x) => x.duration != null),
+                      avg = timed.length ? sum(timed, (x) => x.duration)! / timed.length : undefined
+                    const reads = g.items.filter((r) => r.read != null && r.input != null),
+                      cacheBase = sum(reads, (r) => r.input)
+                    return (
+                      <tr key={g.name} className="click" onClick={() => choose(g.name)}>
+                        <td>
+                          <Brand name={g.name} />
+                        </td>
+                        <td title={full(g.total)}>
+                          <strong>{compact(g.total)}</strong>
+                        </td>
+                        <td>{v.ctx.fmt(g.equiv)}</td>
+                        <td>
+                          {compact(g.input)} / {compact(g.output)}
+                        </td>
+                        <td>{cacheBase ? pct(sum(reads, (x) => x.read)! / cacheBase) : '—'}</td>
+                        <td>{full(g.count)}</td>
+                        <td>
+                          {g.total && g.count && g.items.every((x) => x.requests != null)
+                            ? compact(g.total / g.count)
+                            : '—'}
+                        </td>
+                        <td>{avg == null ? '—' : (avg / 1000).toFixed(2) + ' s'}</td>
+                        <td>
+                          <button className="icon tiny" aria-label={tr('查看 ') + g.name}>
+                            <ChevronRight />
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </Table>
+              )}
+            </Panel>
+          ),
+        }}
+      />
+
       {target && (
         <Modal title={target.name} close={() => choose('')} wide>
           <Paging list={target.items} v={v} />
@@ -308,78 +315,88 @@ export function Projects({ v }: { v: View }) {
   const target = data.find((x) => x.name === focus)
   return (
     <>
-      <Budgets v={v} />
-      {toolbar}
-      <div className="grid2">
-        <Distribution rows={rows} v={v} model={false} />
-        <Breakdown v={v} rows={rows} />
-      </div>
-      <Panel
-        title={tr(mode) + tr('列表 · ') + data.length}
-        tools={<Tabs items={['项目', '会话']} value={mode} set={set} />}
-      >
-        <p className="explain">
-          {tr('原始路径用匿名标识代替。将多个项目或会话命名为同一个名称即可合并统计。单独的会话归类优先。')}
-        </p>
-        {!data.length ? (
-          <Empty />
-        ) : (
-          <Table cols={[mode, tr('工具'), tr('模型'), tr('会话数'), 'Token', tr('API 等效'), '']}>
-            {data.map((x) => {
-              const r = x.items[0],
-                ids = unique(
-                  x.items.map((r) =>
-                    r.session && v.state.names['s:' + r.session] ? 's:' + r.session : r.project,
-                  ),
-                )
-              const keys = mode === '会话' ? (r.session ? ['s:' + r.session] : []) : ids
-              return (
-                <tr className="click" key={x.name} onClick={() => choose(x.name)}>
-                  <td>
-                    <button
-                      className="project-detail"
-                      aria-label={tr('查看') + tr(mode) + tr('明细 ') + x.name}
-                    >
-                      <strong>{mode === '会话' ? r.projectName + ' · ' + x.name.slice(0, 8) : x.name}</strong>
-                    </button>
-                  </td>
-                  <td>
-                    <div className="row">
-                      {unique(x.items.map(byClient)).map((n) => (
-                        <span key={n} title={n}>
-                          <Logo name={n} />
-                        </span>
-                      ))}
-                    </div>
-                  </td>
-                  <td>
-                    <div className="models-used">{unique(x.items.map(byModel)).join(', ')}</div>
-                  </td>
-                  <td>{x.sessions || '—'}</td>
-                  <td>{compact(x.total)}</td>
-                  <td className="blue">{v.ctx.fmt(x.equiv)}</td>
-                  <td>
-                    {keys.length === 1 ? (
-                      <button
-                        className="link"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          edit({ id: keys[0], name: r.projectName })
-                        }}
-                      >
-                        <Pencil size={13} />
-                        {tr('归类')}
-                      </button>
-                    ) : (
-                      <button className="link">{tr('明细')}</button>
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
-          </Table>
-        )}
-      </Panel>
+      <Board
+        page="projects"
+        cells={{
+          budgets: <Budgets v={v} />,
+          filters: toolbar,
+          ranking: <Distribution rows={rows} v={v} model={false} />,
+          breakdown: <Breakdown rows={rows} v={v} />,
+          projects: (
+            <Panel
+              title={tr(mode) + tr('列表 · ') + data.length}
+              tools={<Tabs items={['项目', '会话']} value={mode} set={set} />}
+            >
+              <p className="explain">
+                {tr(
+                  '原始路径用匿名标识代替。将多个项目或会话命名为同一个名称即可合并统计。单独的会话归类优先。',
+                )}
+              </p>
+              {!data.length ? (
+                <Empty />
+              ) : (
+                <Table cols={[mode, tr('工具'), tr('模型'), tr('会话数'), 'Token', tr('API 等效'), '']}>
+                  {data.map((x) => {
+                    const r = x.items[0],
+                      ids = unique(
+                        x.items.map((r) =>
+                          r.session && v.state.names['s:' + r.session] ? 's:' + r.session : r.project,
+                        ),
+                      )
+                    const keys = mode === '会话' ? (r.session ? ['s:' + r.session] : []) : ids
+                    return (
+                      <tr className="click" key={x.name} onClick={() => choose(x.name)}>
+                        <td>
+                          <button
+                            className="project-detail"
+                            aria-label={tr('查看') + tr(mode) + tr('明细 ') + x.name}
+                          >
+                            <strong>
+                              {mode === '会话' ? r.projectName + ' · ' + x.name.slice(0, 8) : x.name}
+                            </strong>
+                          </button>
+                        </td>
+                        <td>
+                          <div className="row">
+                            {unique(x.items.map(byClient)).map((n) => (
+                              <span key={n} title={n}>
+                                <Logo name={n} />
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td>
+                          <div className="models-used">{unique(x.items.map(byModel)).join(', ')}</div>
+                        </td>
+                        <td>{x.sessions || '—'}</td>
+                        <td>{compact(x.total)}</td>
+                        <td className="blue">{v.ctx.fmt(x.equiv)}</td>
+                        <td>
+                          {keys.length === 1 ? (
+                            <button
+                              className="link"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                edit({ id: keys[0], name: r.projectName })
+                              }}
+                            >
+                              <Pencil size={13} />
+                              {tr('归类')}
+                            </button>
+                          ) : (
+                            <button className="link">{tr('明细')}</button>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </Table>
+              )}
+            </Panel>
+          ),
+        }}
+      />
+
       {target && (
         <Modal title={target.name} close={() => choose('')} wide>
           <div className="pad stack">
@@ -443,7 +460,6 @@ export function Live({ v }: { v: View }) {
     <>
       <div className="between live-state">
         <div>
-          <h2>{tr('实时监控')}</h2>
           <span className="row" role="status">
             <i className={paused ? 'bad' : watched ? 'green' : 'historydot'} />
             {paused ? tr('列表已暂停') : watched ? tr('监听已授权的日志目录') : tr('当前没有启用的数据来源')}
@@ -453,6 +469,12 @@ export function Live({ v }: { v: View }) {
           </span>
         </div>
         <div className="tools">
+          <Select
+            label={tr('显示币种')}
+            items={['USD', 'CNY', 'MYR']}
+            value={v.state.prefs.currency}
+            set={(currency) => void v.act('prefs', { ...v.state.prefs, currency }, tr('偏好已更新'))}
+          />
           <Select
             items={['全部客户端', ...unique(v.all.map(byClient))]}
             value={client}

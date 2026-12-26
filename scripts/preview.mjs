@@ -38,13 +38,17 @@ try {
   for (const pageID of (process.argv[2] || '0').split(',')) {
     await page.setViewportSize({ width: 1400, height: 940 })
     if (pageID === 'claude') {
-      await page.locator('aside .nav').first().click()
+      await page.keyboard.press('Control+1')
       await page.getByLabel('筛选平台').selectOption('Claude Code')
       await page.locator('.anchor button').first().click()
       await page.locator('.popover').getByText('本月', { exact: true }).click()
       console.log('Claude monthly equivalent', await page.locator('.kpi.equivalent .kvalue').innerText())
-    } else if (pageID.startsWith('dark')) await page.getByLabel('切换主题').click()
-    else await page.locator('aside [data-page="' + Number(pageID) + '"]').click()
+    } else if (pageID.startsWith('dark')) {
+      await page.keyboard.press('Control+8')
+      await page.locator('.theme-choice.dark').click()
+      await page.locator('html[data-theme="dark"]').waitFor()
+      await page.keyboard.press('Control+[')
+    } else await page.keyboard.press('Control+' + (Number(pageID) + 1))
     for (const w of (process.argv[3] || '1400').split(',')) {
       await page.setViewportSize({ width: +w, height: w === '1400' ? 960 : 900 })
       await page.waitForTimeout(350)

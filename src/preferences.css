@@ -83,44 +83,46 @@
   display: none;
 }
 .workspace-nav {
-  flex: none;
-  gap: 10px;
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   min-width: 0;
+  padding-top: 5px;
 }
-.nav-group,
-.destinations:not([hidden]) {
-  display: grid;
-  gap: 1px;
-  min-width: 0;
+.workspace-nav [data-section='accounts'] {
+  margin-top: 20px;
+  position: relative;
 }
-.destinations[hidden] {
-  display: none;
+.workspace-nav [data-section='accounts']::before {
+  content: '';
+  height: 1px;
+  top: -13px;
+  left: 9px;
+  right: 9px;
+  position: absolute;
+  background: var(--rule);
 }
-.section-toggle {
-  justify-content: space-between;
-  padding: 2px 10px;
-  font-size: 12.5px;
-  color: var(--secondary);
-  font-weight: 600;
-  min-height: 25px;
+.workspace-nav [data-section='general'] {
+  margin-top: auto;
 }
-.section-toggle:hover:not([aria-disabled='true']) {
-  color: var(--text);
+.workspace-nav kbd {
+  margin-left: auto;
+  font: inherit;
+  font-size: 12px;
+  color: var(--dim);
 }
-.section-toggle[aria-disabled='true'] {
-  cursor: default;
-}
-.section-toggle[aria-expanded='true'] svg {
-  transform: rotate(90deg);
+.workspace-nav .selected kbd {
+  color: inherit;
 }
 .app > aside .nav {
   min-width: 0;
   height: auto;
-  min-height: 35px;
-  padding: 5px 10px;
-  border-radius: 9px;
+  min-height: 41px;
+  padding: 6px 10px;
+  border-radius: 10px;
   gap: 10px;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 480;
   color: var(--text);
   text-align: left;
@@ -131,8 +133,7 @@
   overflow-wrap: anywhere;
 }
 .app > aside .nav:hover,
-.nav-hit:hover,
-.storage:hover {
+.nav-hit:hover {
   background: var(--rail-hover);
 }
 .app > aside .nav.selected,
@@ -584,10 +585,6 @@ main h1:focus {
 .gateway-flow strong {
   color: var(--blue);
 }
-.source-actions {
-  color: var(--secondary);
-  margin-bottom: -10px;
-}
 .source-row {
   padding-block: 14px;
 }
@@ -636,45 +633,13 @@ main h1:focus {
 main[data-page='0'] .content {
   padding-block-start: 17px;
 }
-.current-quotas {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-}
-.current-quotas .quota-switch > span {
-  display: none;
-}
-.current-quotas .between,
 .section-tools {
   flex-wrap: wrap;
 }
-.current-quotas > .between h2,
 .section-tools > h2 {
   font-size: 21px;
   font-weight: 650;
   letter-spacing: -0.02em;
-}
-.current-quotas .overview-account {
-  border-radius: 14px;
-  border: 1px solid var(--rule);
-  background: var(--panel);
-  gap: 14px;
-}
-.current-quotas .overview-account .link,
-.current-quotas .overview-limits button,
-.current-quotas .overview-bottom {
-  font-size: 13px;
-}
-.current-quotas .overview-limits small,
-.current-quotas .overview-bottom small {
-  color: var(--secondary);
-  font-size: 12.5px;
-}
-.current-quotas .overview-limits b {
-  font-size: 20px;
-}
-.current-quotas .overview-limits .meter {
-  height: 6px;
 }
 main[data-page='0'] .section-tools {
   margin-top: 9px;
@@ -694,18 +659,6 @@ main[data-page='0'] .section-tools {
   margin-left: auto;
   font-size: 12px;
 }
-main[data-page='0'] .summary-band {
-  padding-block: 5px 8px;
-}
-main[data-page='0'] .summary-band .kvalue {
-  font-size: clamp(22px, 2vw, 30px);
-  margin: 7px 0;
-  letter-spacing: -0.035em;
-}
-main[data-page='0'] .summary-band .equivalent .kvalue {
-  color: var(--secondary);
-  font-weight: 500;
-}
 main[data-page='0'] .panel:not(.kpi) {
   border-radius: 13px;
   border-color: var(--rule);
@@ -722,21 +675,14 @@ main[data-page='0'] .panel:not(.kpi) {
     display: flex;
     margin: auto;
   }
-  .collapsed .section-toggle {
+  .collapsed .workspace-nav kbd {
     display: none;
-  }
-  .collapsed .destinations[hidden] {
-    display: grid;
   }
   .collapsed .word {
     justify-content: center;
   }
   .collapsed .workspace-nav {
     padding-top: 8px;
-  }
-  .collapsed .nav-group + .nav-group {
-    padding-top: 10px;
-    border-top: 1px solid var(--rule);
   }
 }
 @media (max-width: 1150px) {
@@ -784,7 +730,6 @@ main[data-page='0'] .panel:not(.kpi) {
   .section-tools .tools {
     gap: 6px;
   }
-  .current-quotas > .between h2,
   .section-tools > h2 {
     font-size: 18px;
   }
@@ -854,27 +799,10 @@ main[data-page='0'] .panel:not(.kpi) {
   .app .word {
     height: 52px;
   }
-  .app > aside .nav {
-    min-height: 32px;
-    padding-block: 4px;
-  }
-  .workspace-nav {
-    gap: 7px;
-  }
-  .section-toggle {
-    min-height: 22px;
-  }
 }
 @media (max-height: 760px) and (min-width: 821px) {
   .app .word {
     height: 47px;
-  }
-  .app > aside .nav {
-    min-height: 30px;
-    padding-block: 3px;
-  }
-  .workspace-nav {
-    gap: 5px;
   }
   .sidebar-heading {
     padding-bottom: 8px;

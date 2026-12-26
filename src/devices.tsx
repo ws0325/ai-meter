@@ -32,6 +32,7 @@ export function Devices({ v }: { v: View }) {
   )
   const [candidates, setCandidates] = useState<string[]>([])
   const [repository, setRepo] = useState(cfg.github?.repository || '')
+  const [saved, remember] = useState({ folder, repository })
   const [verified, setVerified] = useState<GitHubIdentity>()
   const [accepted, consent] = useState(false)
   const [error, problem] = useState('')
@@ -88,7 +89,9 @@ export function Devices({ v }: { v: View }) {
         github: verified,
         confirmed: accepted,
       })
+      if (ok) remember({ folder, repository })
       if (ok && !on) {
+        setCandidates([])
         setVerified(undefined)
         consent(false)
         problem('')
@@ -103,7 +106,13 @@ export function Devices({ v }: { v: View }) {
         <form
           data-managed-draft="true"
           data-draft={
-            waiting || (!cfg.enabled && (folder || repository || verified || accepted || candidates.length))
+            waiting ||
+            (!cfg.enabled &&
+              ((folder && folder !== saved.folder) ||
+                (repository && repository !== saved.repository) ||
+                verified ||
+                accepted ||
+                candidates.length))
               ? '1'
               : undefined
           }

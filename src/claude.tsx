@@ -3,7 +3,6 @@ import { useEffect, useState, useRef } from 'react'
 import { ArrowUpRight, Cloud, Monitor, Terminal, RefreshCw, FileUp } from 'lucide-react'
 import { type View, api, full } from './core'
 import { Logo, Modal } from './ui'
-import { AccountSlot, QuotaSwitch } from './accounts'
 import zh from '../docs/Claude云端用量导出.txt?raw'
 import en from '../docs/claude-export.en.txt?raw'
 import ja from '../docs/claude-export.ja.txt?raw'
@@ -196,7 +195,15 @@ function ImportClaude({ v }: { v: View }) {
     </>
   )
 }
-export function ClaudeConnect({ v, close }: { v: View; close: () => void }) {
+export function ClaudeConnect({
+  v,
+  close,
+  children,
+}: {
+  v: View
+  close: () => void
+  children?: React.ReactNode
+}) {
   const { desktop, logs, last, auth } = info(v)
   const [busy, setBusy] = useState(''),
     [confirm, request] = useState(false)
@@ -254,7 +261,11 @@ export function ClaudeConnect({ v, close }: { v: View; close: () => void }) {
     }
   }
   return (
-    <Modal wide title={tr('Claude Code · 登录与同步')} close={close}>
+    <Modal
+      wide
+      title={tr(children ? 'Claude Code · 登录与同步' : 'Claude Code 历史用量与云端会话')}
+      close={close}
+    >
       <div className="pad stack claude-dialog" data-draft={handoff ? '1' : undefined}>
         <div className="claude-summary">
           <Logo name="Claude" size={30} />
@@ -271,8 +282,7 @@ export function ClaudeConnect({ v, close }: { v: View; close: () => void }) {
             {busy === 'sync' ? tr('核对中…') : tr('重新核对用量')}
           </button>
         </div>
-        <QuotaSwitch v={v} />
-        <AccountSlot v={v} provider="claude" />
+        {children}
         <section>
           <h3>
             <Cloud />
@@ -308,7 +318,7 @@ export function ClaudeConnect({ v, close }: { v: View; close: () => void }) {
           </h3>
           <p>
             {tr(
-              '上方账号卡片可登录官方终端。使用与桌面版相同的订阅账号后，可在对应的 Git 仓库接回云端会话。Argus AI Usage 不接收密码、Cookie 或密钥。',
+              '使用与桌面版相同的订阅账号登录官方终端后，可在对应的 Git 仓库接回云端会话。Argus AI Usage 不接收密码、Cookie 或密钥。',
             )}
           </p>
           <div className="tools">

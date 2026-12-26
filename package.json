@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@lobehub/icons-static-svg": "^1.107.0",
+    "@openuidev/lang-core": "1.4.2",
     "@types/node": "^26.6.12",
     "@types/papaparse": "^5.5.3",
     "@types/react": "^19.3.4",

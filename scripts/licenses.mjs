@@ -10,6 +10,7 @@ for (const name of [
   'lucide-react',
   'zod',
   'papaparse',
+  '@openuidev/lang-core',
   '@lobehub/icons-static-svg',
 ]) {
   const base = 'node_modules/' + name + '/'

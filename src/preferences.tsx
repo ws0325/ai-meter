@@ -124,7 +124,6 @@ export function General({ v }: Props) {
         </Row>
       </Group>
       <Group label={tr('更多设置')}>
-        <PreferenceLink v={v} pane="privacy" detail={tr('本地存储')} />
         {v.state.os === 'Mac' && (window as any).webkit?.messageHandlers?.locateMeter && (
           <button
             className="pref-row pref-jump"
@@ -196,7 +195,6 @@ export function Monitoring({ v }: Props) {
             onChange={(e) => edit({ ...draft, interval: e.target.value })}
           />
         </Row>
-        <PreferenceLink v={v} pane="sources" detail={tr('管理数据源')} />
       </Group>
       <Group label={tr('提醒')} note={tr('达到阈值后，可在窗口右上角的铃铛中查看提醒。')}>
         <Row label={tr('额度提醒阈值（%）')}>
@@ -234,6 +232,8 @@ export function Privacy({ v }: Props) {
     [tr('设备标识'), v.state.device],
     [tr('存储位置'), v.state.storagePath || '—'],
     [tr('元数据记录'), full(v.all.length)],
+    [tr('设备同步'), tr(v.state.deviceSync?.enabled ? '已启用' : '已关闭')],
+    [tr('本地网关'), tr(v.state.gateway?.active ? '已启用' : '已关闭')],
     [tr('远程遥测'), tr('关闭')],
   ]
   return (
@@ -250,11 +250,6 @@ export function Privacy({ v }: Props) {
             <span className="pref-meta">{value}</span>
           </div>
         ))}
-      </Group>
-      <Group label={tr('数据管理')}>
-        <PreferenceLink v={v} pane="backup" />
-        <PreferenceLink v={v} pane="sync" detail={tr(v.state.deviceSync?.enabled ? '已启用' : '已关闭')} />
-        <PreferenceLink v={v} pane="gateway" detail={tr(v.state.gateway ? '已启用' : '已关闭')} />
       </Group>
     </div>
   )

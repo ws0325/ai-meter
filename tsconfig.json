@@ -13,5 +13,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["server", "shared", "src", "tests"]
+  "include": ["server", "shared", "src", "tests", "scripts/dashboardLayout.ts", "vite.config.ts"]
 }

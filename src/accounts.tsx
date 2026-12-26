@@ -5,6 +5,7 @@ import { type QuotaProvider, type WindowInfo, type QuotaDisplay } from '../share
 import { type View, compact, full, countdown, summarize } from './core'
 import { Logo, windowLabel, Limits, Panel, Modal, form, Field } from './ui'
 import { suggestions } from './billing'
+import { ClaudeConnect } from './claude'
 const handlers = () => (window as any).webkit?.messageHandlers
 const products = { claude: 'Claude Code', codex: 'Codex' }
 function activeWindows(v: View, provider: QuotaProvider) {
@@ -67,19 +68,58 @@ function UsageBar({ v, w }: { v: View; w: WindowInfo }) {
     </div>
   )
 }
+function QuotaDial({ w, v }: { w: WindowInfo; v: View }) {
+  const value = quotaView(w.percent, v.state.quotaDisplay)
+  const label = limitName(w)
+  const reset = v.ctx.when(w.reset)
+  const time = reset.startsWith(v.today)
+    ? tr('今天') + ' ' + v.ctx.clock(w.reset).slice(0, 5)
+    : reset.slice(5, 16).replace('-', '/')
+  return (
+    <span className="dial-row" title={tr('{0} 重置', reset) + ' · ' + value.alternate}>
+      <span
+        className={'usage-dial' + (w.percent >= v.state.prefs.threshold ? ' warning' : '')}
+        role="meter"
+        aria-label={tr('{0} · {1} 额度', label, value.label)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={value.value}
+      >
+        <svg viewBox="0 0 56 56" width={56} height={56} aria-hidden="true">
+          <circle cx="28" cy="28" r="24" className="track" />
+          {value.value > 0 && (
+            <circle
+              cx="28"
+              cy="28"
+              r="24"
+              pathLength="100"
+              strokeDasharray={value.value + ' 100'}
+              transform="rotate(-90 28 28)"
+            />
+          )}
+        </svg>
+        <b>{value.value}%</b>
+      </span>
+      <span className="dial-copy">
+        <strong>{label}</strong>
+        <small>{tr('{0} 重置', time)}</small>
+      </span>
+    </span>
+  )
+}
+
 export function AccountOverview({
   v,
   open,
   today,
 }: {
   v: View
-  open: (p: QuotaProvider) => void
+  open: () => void
   today: (p: string) => void
 }) {
-  const providers = ['claude', 'codex'] as const
   return (
     <div className="account-overview">
-      {providers.map((provider) => {
+      {(['claude', 'codex'] as const).map((provider) => {
         const name = products[provider],
           a = v.state.accounts?.[provider]
         const actual = activeWindows(v, provider)
@@ -92,35 +132,21 @@ export function AccountOverview({
                 <strong>{name}</strong>
                 {actual[0]?.plan && <span className="plan-name">{planName(actual[0].plan)}</span>}
               </div>
-              <button className="link" onClick={() => open(provider)}>
-                {a?.linked ? tr('管理账号') : provider === 'claude' ? tr('登录与同步') : tr('登录 Codex')}
-                <ChevronRight size={14} />
-              </button>
+              {!a?.linked && (
+                <button className="link" onClick={open}>
+                  {tr('登录 ') + name}
+                  <ChevronRight size={14} />
+                </button>
+              )}
             </div>
             {actual.length ? (
-              <div className="overview-limits">
-                {actual.slice(0, 2).map((w) => {
-                  const q = quotaView(w.percent, v.state.quotaDisplay)
-                  return (
-                    <button
-                      key={w.id}
-                      onClick={() => open(provider)}
-                      title={tr('{0} 重置', v.ctx.when(w.reset)) + ' · ' + q.alternate}
-                    >
-                      <span className="between">
-                        <span>
-                          {limitName(w)} · {q.label}
-                        </span>
-                        <b>{q.value}%</b>
-                      </span>
-                      <UsageBar w={w} v={v} />
-                      <small>{tr('{0} 重置', v.ctx.when(w.reset).slice(5, 16).replace('-', '/'))}</small>
-                    </button>
-                  )
-                })}
-              </div>
+              <button className="dial-pair" onClick={open} title={tr('账号与额度')}>
+                {actual.slice(0, 2).map((w) => (
+                  <QuotaDial key={w.id} w={w} v={v} />
+                ))}
+              </button>
             ) : (
-              <button className="pending-limit" onClick={() => open(provider)}>
+              <p className="connection-help">
                 {v.state.checking?.includes(provider)
                   ? tr('正在核实账号额度…')
                   : a?.linked
@@ -128,8 +154,7 @@ export function AccountOverview({
                       ? tr('额度窗口已结束，等待刷新')
                       : systemText(a.message)
                     : tr('连接官方客户端，查看额度和重置时间')}
-                <ArrowUpRight size={14} />
-              </button>
+              </p>
             )}
             <div className="overview-bottom">
               {daily.total != null ? (
@@ -146,7 +171,8 @@ export function AccountOverview({
               )}
               {actual.length > 0 && a && (
                 <small title={tr('核实时间 ') + v.ctx.when(a.checked)}>
-                  {tr('{0} 核实', v.ctx.when(a.checked).slice(11, 16))}
+                  <CircleCheck size={13} />
+                  {tr('{0} 核实', v.ctx.clock(a.checked).slice(0, 5))}
                 </small>
               )}
             </div>
@@ -156,6 +182,7 @@ export function AccountOverview({
     </div>
   )
 }
+
 export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider }) {
   const [busy, wait] = useState(false)
   const [loginPending, pending] = useState(false)
@@ -369,6 +396,7 @@ function QuotaForm({ v, close }: { v: View; close: () => void }) {
 }
 export function AccountSettings({ v }: { v: View }) {
   const [limit, quota] = useState(false)
+  const [history, showHistory] = useState(false)
   // Keep historical and manually recorded windows without repeating the
   // current account meters above.
   const shown = new Set([...activeWindows(v, 'claude'), ...activeWindows(v, 'codex')].map((w) => w.id))
@@ -395,12 +423,9 @@ export function AccountSettings({ v }: { v: View }) {
         <AccountSlot v={v} provider="claude" />
         <AccountSlot v={v} provider="codex" />
       </div>
-      <button
-        className="pref-row pref-jump claude-tools"
-        onClick={() => window.dispatchEvent(new Event('meter-claude'))}
-      >
+      <button className="pref-row pref-jump claude-tools" onClick={() => showHistory(true)}>
         <Logo name="Claude Code" />
-        <span className="pref-label">{tr('Claude Code 登录与历史用量')}</span>
+        <span className="pref-label">{tr('Claude Code 历史用量与云端会话')}</span>
         <ChevronRight size={17} />
       </button>
       <p>
@@ -424,6 +449,7 @@ export function AccountSettings({ v }: { v: View }) {
           <p className="explain">{tr('可以手动记录其他平台的已用百分比和重置时间。')}</p>
         )}
       </Panel>
+      {history && <ClaudeConnect v={v} close={() => showHistory(false)} />}
       {limit && <QuotaForm v={v} close={() => quota(false)} />}
     </div>
   )

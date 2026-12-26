@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   Activity,
   LayoutGrid,
-  Blocks,
+  ChartColumn,
   Boxes,
   FolderKanban,
   CreditCard,
@@ -12,10 +12,10 @@ import {
   ChevronLeft,
   ChevronRight,
   PanelLeft,
-  Settings2,
+  Settings,
   Bell,
   CircleUserRound,
-  ScrollText,
+  Database,
   KeyRound,
   Cloud,
   Tags,
@@ -31,6 +31,7 @@ import {
   destination,
   routeOf,
   titleOf,
+  tabTitle,
   type Destination,
   searchNavigation,
   sameRoute,
@@ -42,7 +43,7 @@ import type { View } from './core'
 
 const pageIcons: [LucideIcon, string][] = [
   [LayoutGrid, 'blue'],
-  [Blocks, 'indigo'],
+  [ChartColumn, 'indigo'],
   [Boxes, 'teal'],
   [FolderKanban, 'blue'],
   [CreditCard, 'green'],
@@ -50,10 +51,10 @@ const pageIcons: [LucideIcon, string][] = [
   [ChartNoAxesCombined, 'gold'],
 ]
 const paneIcons: Record<Pane, [LucideIcon, string]> = {
-  general: [Settings2, 'slate'],
+  general: [Settings, 'slate'],
   monitoring: [Bell, 'red'],
   accounts: [CircleUserRound, 'blue'],
-  sources: [ScrollText, 'gold'],
+  sources: [Database, 'gold'],
   api: [KeyRound, 'teal'],
   sync: [Cloud, 'blue'],
   prices: [Tags, 'green'],
@@ -72,19 +73,39 @@ export function PreferenceIcon({ pane }: { pane: Destination }) {
 }
 
 type Entry = Route & { top: number }
+type Move = Route | 'back' | 'forward'
 export function useNavigation() {
   const [route, setRoute] = useState<Route>({ page: 0 })
   const stack = useRef<Entry[]>([{ ...route, top: 0 }])
   const cursor = useRef(0)
-  const lastPreference = useRef<Pane>('general')
-  const [folded, setFolded] = useState<string[]>([])
+  const remembered = useRef(new Map<string, Destination>())
   const [small, collapse] = useState(false)
+  const [overlay, setOverlay] = useState(() => typeof innerWidth !== 'undefined' && innerWidth <= 820)
+  useEffect(() => {
+    const width = window.matchMedia('(max-width: 820px)')
+    const change = () => {
+      setOverlay(width.matches)
+      collapse(false)
+    }
+    width.addEventListener('change', change)
+    return () => width.removeEventListener('change', change)
+  }, [])
   const [search, query] = useState('')
   const [searchFocus, focus] = useState(0)
   const moved = useRef(false)
-  const visit = useCallback((next: Route | 'back' | 'forward') => {
+  const [pending, confirmNavigation] = useState<Move>()
+  const visit = useCallback((next: Move, discard = false) => {
     const items = stack.current
     const current = items[cursor.current]
+    const moving =
+      typeof next === 'string'
+        ? !!items[cursor.current + (next === 'back' ? -1 : 1)]
+        : !sameRoute(current, next)
+    if (!discard && moving && document.querySelector('main form[data-managed-draft][data-draft]')) {
+      confirmNavigation(next)
+      return
+    }
+    confirmNavigation(undefined)
     current.top = document.querySelector('main')?.scrollTop ?? 0
     query('')
     if (innerWidth <= 820) collapse(false)
@@ -100,9 +121,9 @@ export function useNavigation() {
       cursor.current = items.length - 1
     }
     const target = items[cursor.current]
-    if (target.pane && groupOf(target) === '偏好设置') lastPreference.current = target.pane
+    // A detail view (e.g. the gateway) never hides its parent on the next visit.
     const section = groupOf(target)
-    setFolded((old) => (old.includes(section) ? old.filter((g) => g !== section) : old))
+    remembered.current.set(section.id, destination(target) as Destination)
     moved.current = true
     setRoute({ page: target.page, pane: target.pane })
   }, [])
@@ -113,7 +134,10 @@ export function useNavigation() {
     },
     [visit],
   )
-  const settings = useCallback(() => go(7, lastPreference.current), [go])
+  const settings = useCallback(() => {
+    const last = remembered.current.get('general')
+    go(7, typeof last === 'string' ? last : 'general')
+  }, [go])
   const toggle = useCallback(() => {
     query('')
     collapse((old) => !old)
@@ -126,7 +150,8 @@ export function useNavigation() {
     if (!moved.current) return
     moved.current = false
     document.querySelector('main')?.scrollTo(0, stack.current[cursor.current]?.top || 0)
-    document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
+    if (!document.activeElement?.matches('.page-choice[aria-pressed=true]'))
+      document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
     document.querySelector('aside [aria-current="page"]')?.scrollIntoView({ block: 'nearest' })
   }, [route])
   useEffect(() => {
@@ -168,15 +193,20 @@ export function useNavigation() {
     go,
     visit,
     small,
+    overlay,
     collapse,
     search,
     query,
     searchFocus,
     startSearch,
-    folded,
-    setFolded,
+    remembered,
     settings,
     toggle,
+    pending,
+    cancel: () => confirmNavigation(undefined),
+    discard: () => {
+      if (pending) visit(pending, true)
+    },
     canBack: cursor.current > 0,
     canForward: cursor.current < stack.current.length - 1,
   }
@@ -188,6 +218,8 @@ export function NavigationControls({ nav }: { nav: Navigation }) {
       <button
         type="button"
         className="icon"
+        aria-controls="argus-sidebar"
+        aria-expanded={nav.overlay ? nav.small : !nav.small}
         aria-label={tr('切换侧栏')}
         title={tr('切换侧栏')}
         onClick={nav.toggle}
@@ -239,30 +271,8 @@ export function Sidebar({ nav, v }: { nav: Navigation; v: View }) {
     field.current?.focus()
   }
   const shortcut = mac ? '⌘' : 'Ctrl+'
-  const renderPage = (id: Destination) => {
-    const item = routeOf(id)
-    const selected = active === id
-    const page = typeof id === 'number' ? id : id === 'general' ? 7 : undefined
-    const key = page === undefined ? '' : '  ' + shortcut + (page + 1)
-    return (
-      <button
-        key={id}
-        data-page={page}
-        data-pane={item.pane}
-        className={'nav ' + (selected ? 'selected' : '')}
-        aria-current={selected ? 'page' : undefined}
-        aria-label={titleOf(id)}
-        onClick={() => v.go(item.page, item.pane)}
-        title={titleOf(id) + key}
-      >
-        <PreferenceIcon pane={id} />
-        <span>{titleOf(id)}</span>
-        {id === 5 && v.state.gateway?.active ? <i className="active-dot" /> : null}
-      </button>
-    )
-  }
   return (
-    <aside aria-label={tr('工作空间')}>
+    <aside id="argus-sidebar" aria-label={tr('工作空间')}>
       <div className="sidebar-heading">
         <div className="word">
           <img src="/mark.svg" alt="" />
@@ -271,6 +281,7 @@ export function Sidebar({ nav, v }: { nav: Navigation; v: View }) {
         <div className="sidebar-find">
           <Search size={16} aria-hidden="true" />
           <input
+            aria-keyshortcuts={mac ? 'Meta+F' : 'Control+F'}
             type="search"
             ref={field}
             placeholder={tr('搜索功能')}
@@ -339,7 +350,7 @@ export function Sidebar({ nav, v }: { nav: Navigation; v: View }) {
                   <PreferenceIcon pane={hit} />
                   <span>
                     {titleOf(hit)}
-                    <small>{detail}</small>
+                    {detail && <small>{detail}</small>}
                   </span>
                 </button>
               )
@@ -358,36 +369,72 @@ export function Sidebar({ nav, v }: { nav: Navigation; v: View }) {
         </>
       ) : (
         <nav className="workspace-nav" aria-label={tr('功能导航')}>
-          {groups.map(({ title, items }, index) => {
-            const containsActive = items.some((id) => active === id)
-            const closed = nav.folded.includes(title) && !containsActive
-            const groupId = 'destinations-' + index
+          {groups.map(({ id, title, items }) => {
+            const selected = items.some((item) => item === active)
+            const target = routeOf(nav.remembered.current.get(id) ?? items[0])
             return (
-              <div key={title} className="nav-group">
-                {title && (
-                  <button
-                    className="section-toggle"
-                    type="button"
-                    aria-controls={groupId}
-                    aria-expanded={!closed}
-                    aria-disabled={containsActive}
-                    onClick={() => {
-                      if (!containsActive)
-                        nav.setFolded((old) => (closed ? old.filter((t) => t !== title) : [...old, title]))
-                    }}
-                  >
-                    {tr(title)}
-                    {!containsActive && <ChevronRight aria-hidden size={13} />}
-                  </button>
+              <button
+                type="button"
+                key={id}
+                className={'nav ' + (selected ? 'selected' : '')}
+                data-section={id}
+                aria-current={selected ? 'page' : undefined}
+                aria-label={tr(title)}
+                title={tr(title) + (items.length > 1 ? ' · ' + items.map(titleOf).join(' / ') : '')}
+                onClick={() => v.go(target.page, target.pane)}
+              >
+                <PreferenceIcon pane={items[0]} />
+                <span>{tr(title)}</span>
+                {id === 'overview' && v.state.gateway?.active && (
+                  <i className="active-dot" title={tr('本地网关')} />
                 )}
-                <div className="destinations" id={groupId} hidden={closed}>
-                  {items.map(renderPage)}
-                </div>
-              </div>
+                {id === 'general' && <kbd>{shortcut},</kbd>}
+              </button>
             )
           })}
         </nav>
       )}
     </aside>
+  )
+}
+
+export function PageSwitcher({ nav, v }: { nav: Navigation; v: View }) {
+  const group = groupOf(nav.route)
+  if (group.items.length < 2 || (nav.route.pane !== undefined && destination(nav.route) !== nav.route.pane))
+    return null
+  const active = destination(nav.route)
+  return (
+    <div className="section-switch" role="group" aria-label={tr(group.title)}>
+      {group.items.map((id) => {
+        const item = routeOf(id)
+        const shortcut =
+          typeof id === 'number' ? '  ' + (v.state.os === 'Mac' ? '⌘' : 'Ctrl+') + (id + 1) : ''
+        return (
+          <button
+            key={id}
+            type="button"
+            className="page-choice"
+            data-page={item.page}
+            data-pane={item.pane}
+            title={titleOf(id) + shortcut}
+            aria-label={titleOf(id)}
+            aria-pressed={id === active}
+            onKeyDown={(event) => {
+              if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+              const move = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+              if (!move) return
+              event.preventDefault()
+              const index = (group.items.indexOf(id) + move + group.items.length) % group.items.length
+              const button = event.currentTarget.parentElement?.querySelectorAll('button')[index]
+              button?.focus({ preventScroll: true })
+              button?.click()
+            }}
+            onClick={() => v.go(item.page, item.pane)}
+          >
+            {tabTitle(id, nav.overlay)}
+          </button>
+        )
+      })}
+    </div>
   )
 }

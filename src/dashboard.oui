@@ -1,0 +1,11 @@
+root = Dashboard([quick, usage, expenses, accounts, data, preferences])
+quick = Section("总览", [Page("overview", overview), Page("live")])
+usage = Section("用量分析", [Page("platforms"), Page("models", models), Page("projects", projects), Page("reports")])
+expenses = Section("费用", [Page("billing"), Page("api"), Page("prices"), Page("rates")])
+accounts = Section("账号与额度", [Page("accounts")])
+data = Section("数据管理", [Page("sources"), Page("sync"), Page("backup")])
+preferences = Section("设置", [Page("general"), Page("monitoring"), Page("privacy")])
+
+overview = [Row("full", ["totals"]), Row("wide", ["trend", "share"]), Row("wide", ["activity", "coverage"])]
+models = [Row("full", ["filters"]), Row("equal", ["ranking", "breakdown"]), Row("full", ["comparison"])]
+projects = [Row("full", ["budgets"]), Row("full", ["filters"]), Row("equal", ["ranking", "breakdown"]), Row("full", ["projects"])]

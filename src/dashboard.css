@@ -1,0 +1,1048 @@
+/* Shared surfaces and chart tokens for the local OpenUI dashboard. */
+:root {
+  --bg: #f7f8fa;
+  --soft: #f1f3f7;
+  --panel: #fff;
+  --text: #16191f;
+  --secondary: #454b57;
+  --dim: #626a78;
+  --border: #dce0e7;
+  --blue: #075fc6;
+  --accent: #2378e5;
+  --signal: #2575ea;
+  --tint: #eaf3ff;
+  --green: #087757;
+  --amber: #ac5e0b;
+  --red: #bd3541;
+  --series-1: #3875e3;
+  --series-2: #8061d3;
+  --series-3: #0c997a;
+  --series-4: #d58b21;
+  --series-5: #ce5570;
+  --series-6: #637189;
+  --radius: 15px;
+  --keycap: #fff;
+  --card-shade: 0 1px 3px #18213905;
+  --hairline: color-mix(in srgb, var(--text) 10%, transparent);
+  --line: color-mix(in srgb, var(--text) 16%, transparent);
+}
+:root[data-theme='dark'] {
+  --bg: #18191c;
+  --panel: #232529;
+  --soft: #2e3136;
+  --text: #f4f5f8;
+  --secondary: #d2d5dc;
+  --dim: #b3b7c3;
+  --border: #41434b;
+  --blue: #82baff;
+  --green: #6bdab1;
+  --amber: #ffbf6b;
+  --red: #ff9499;
+  --signal: #699fff;
+  --tint: #213854;
+  --keycap: #50535d;
+  --accent: #66a1ff;
+  --series-1: #78a9ff;
+  --series-2: #b49bff;
+  --series-3: #4cc8a6;
+  --series-4: #fcc05a;
+  --series-5: #ff7f96;
+  --series-6: #b0bace;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='auto'] {
+    --bg: #18191c;
+    --panel: #232529;
+    --soft: #2e3136;
+    --text: #f4f5f8;
+    --secondary: #d2d5dc;
+    --dim: #b3b7c3;
+    --border: #41434b;
+    --blue: #82baff;
+    --green: #6bdab1;
+    --amber: #ffbf6b;
+    --red: #ff9499;
+    --signal: #699fff;
+    --tint: #213854;
+    --keycap: #50535d;
+    --accent: #66a1ff;
+    --series-1: #78a9ff;
+    --series-2: #b49bff;
+    --series-3: #4cc8a6;
+    --series-4: #fcc05a;
+    --series-5: #ff7f96;
+    --series-6: #b0bace;
+  }
+}
+.app {
+  --rule: var(--hairline);
+  --rail: color-mix(in srgb, var(--text) 3.5%, var(--bg));
+  --accent-fill: #0864ce;
+}
+main {
+  background: var(--bg);
+  scroll-padding-block-start: 68px;
+}
+main > header {
+  height: 57px;
+  padding-inline: clamp(20px, 2.15vw, 34px);
+  background: var(--bg);
+}
+main > header .left h1 {
+  font-size: 18px;
+  margin-inline-start: 4px;
+}
+main > header .right {
+  gap: 8px;
+}
+main > header .sync {
+  font-size: 12.5px;
+}
+main > header .right .icon,
+.nav-controls .icon {
+  color: var(--secondary);
+  border-radius: 8px;
+}
+main > header .right .icon:hover,
+.nav-controls .icon:hover {
+  background: var(--control);
+}
+main .content {
+  max-width: 1500px;
+  padding: 22px clamp(20px, 2.16vw, 34px) 44px;
+}
+main[data-page='0'] .content {
+  padding-top: 17px;
+}
+.panel,
+.in-settings .panel,
+.in-settings .quota-account,
+.pref-list,
+.in-settings .quota-controls,
+.in-settings .claude-tools,
+.overview-account,
+.summary-band {
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--card-shade);
+  background: var(--panel);
+}
+.panel .panelhead,
+.in-settings .panelhead {
+  min-height: 57px;
+  padding: 16px var(--pad) 13px;
+}
+.panel .panelhead h2,
+.in-settings .panelhead h2 {
+  font-size: 16px;
+  font-weight: 620;
+  letter-spacing: -0.018em;
+}
+main .panel p {
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.btn,
+.primary,
+.select,
+main .title .btn,
+main .title .select,
+input,
+textarea,
+select {
+  border-radius: 9px;
+  font-size: 13.5px;
+  min-height: 34px;
+}
+.btn,
+.select,
+main .title .btn,
+main .title .select,
+input,
+textarea,
+select {
+  color: var(--text);
+  border-color: var(--line);
+  background-color: var(--panel);
+}
+.primary {
+  background: #0965cf;
+  font-weight: 560;
+}
+.primary:not(:disabled):hover {
+  background: #0059bc;
+}
+.btn:not(:disabled):hover,
+.select:hover,
+main .title .btn:hover,
+main .title .select:hover {
+  color: var(--text);
+  background: var(--soft);
+  border-color: color-mix(in srgb, var(--text) 26%, transparent);
+}
+main .btn,
+main .primary {
+  padding-inline: 13px;
+}
+.select select {
+  background: transparent;
+  border: 0;
+  min-height: 32px;
+  font-size: 13px;
+}
+.select select option {
+  background: var(--panel);
+}
+.tabs,
+.quota-switch .tabs {
+  border: 0;
+  background: var(--control);
+  border-radius: 9px;
+  padding: 3px;
+  gap: 1px;
+}
+.tabs button,
+.quota-switch .tabs button {
+  color: var(--secondary);
+  border-radius: 6px;
+  min-height: 25px;
+  line-height: 1.25;
+  font-size: 12.5px;
+  padding: 4px 11px;
+  font-weight: 520;
+}
+.tabs button[aria-pressed='true'],
+.quota-switch .tabs button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--keycap);
+  box-shadow:
+    0 1px 4px #0000001a,
+    0 0 0 1px #00000008;
+}
+.tabs button:focus-visible {
+  outline-offset: -2px;
+}
+.dialog,
+dialog {
+  border-radius: 17px;
+  border-color: var(--line);
+}
+dialog::backdrop {
+  background: rgb(11 18 36 / 22%);
+}
+dialog .panelhead {
+  border-bottom: 1px solid var(--hairline);
+}
+dialog .field,
+dialog label {
+  font-size: 13px;
+}
+dialog .pad {
+  padding: 20px var(--pad) var(--pad);
+}
+.popover,
+.tooltip {
+  border-radius: 12px;
+  box-shadow:
+    0 8px 24px #151d2c1f,
+    0 1px 3px #1118270d;
+  border-color: var(--hairline);
+}
+main .note {
+  color: var(--dim);
+  font-size: 12.5px;
+}
+.empty {
+  min-height: 155px;
+  color: var(--dim);
+  padding: 20px;
+  font-size: 14px;
+  text-align: center;
+}
+.empty svg {
+  color: var(--secondary);
+}
+main th {
+  background: color-mix(in srgb, var(--text) 3%, var(--panel));
+}
+main :is(th, td) {
+  border-color: var(--hairline);
+}
+main tr:last-child td {
+  border-bottom: 0;
+}
+main .scroll td {
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+main .scroll th {
+  font-size: 12.5px;
+  font-weight: 570;
+}
+main .scroll .brand {
+  font-size: 14px;
+}
+main tr.click:focus-within td,
+main tr.click:hover td {
+  background: var(--tint);
+}
+main .explain,
+.in-settings .pref-note {
+  font-size: 13px;
+  line-height: 1.55;
+}
+main .meter {
+  border-radius: 8px;
+  background: var(--control);
+}
+main .meter i {
+  border-radius: 8px;
+}
+main .kpi .kicon {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
+main .khead {
+  font-weight: 540;
+  line-height: 1.35;
+  font-size: 13.5px;
+}
+main .kpi .kvalue {
+  font-weight: 640;
+  line-height: 1.18;
+  letter-spacing: -0.035em;
+}
+main .kpi .cap {
+  gap: 5px;
+  font-size: 12.5px;
+  flex-wrap: wrap;
+}
+.kpi .cap .link {
+  font-size: 12.5px;
+}
+main .kpi svg {
+  flex: none;
+}
+main .price-coverage > strong {
+  font-size: 30px;
+}
+
+.board-row {
+  display: grid;
+  gap: var(--gap);
+  min-width: 0;
+}
+.board-row.wide {
+  grid-template-columns: minmax(0, 1.83fr) minmax(325px, 1fr);
+}
+.board-row.equal {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.board-row .panel {
+  min-width: 0;
+}
+.current-quotas {
+  display: grid;
+  gap: 11px;
+  min-width: 0;
+}
+.current-quotas > .between,
+.section-tools {
+  flex-wrap: wrap;
+}
+.current-quotas > .between h2,
+.section-tools h2 {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+.current-quotas .quota-switch > span {
+  display: none;
+}
+.current-quotas .quota-switch .tabs button {
+  min-width: 56px;
+}
+.account-overview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.overview-account {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  padding: 16px 20px 12px;
+  min-width: 0;
+  container-type: inline-size;
+}
+.overview-account .between {
+  flex-wrap: wrap;
+}
+.overview-account .provider-name strong {
+  font-weight: 630;
+  font-size: 16px;
+}
+.overview-account .btn {
+  font-size: 12.5px;
+  min-height: 28px;
+  padding-inline: 10px;
+  gap: 4px;
+}
+.overview-account .link {
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--secondary);
+}
+.overview-account .link:hover {
+  color: var(--blue);
+}
+.overview-account .plan-name,
+.quota-account .plan-name {
+  color: var(--secondary);
+  font-weight: 540;
+  font-size: 11.5px;
+  line-height: 19px;
+  background: var(--soft);
+  border-radius: 5px;
+  padding-inline: 7px;
+}
+.dial-pair {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  text-align: left;
+  justify-content: stretch;
+  width: 100%;
+  padding: 0;
+  border-radius: 10px;
+}
+.dial-row {
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 2.5cqw, 15px);
+  min-width: 0;
+}
+.dial-row:only-child {
+  grid-column: 1/-1;
+}
+.dial-copy {
+  display: grid;
+  gap: 3px;
+}
+.dial-copy strong {
+  font-size: 14px;
+  font-weight: 575;
+}
+.dial-copy small {
+  font-size: 12.5px;
+  color: var(--dim);
+  line-height: 1.4;
+}
+.dial-pair:hover .dial-copy strong {
+  color: var(--blue);
+}
+.usage-dial {
+  width: 55px;
+  height: 55px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--series-1);
+  position: relative;
+}
+.dial-row:nth-child(2) .usage-dial {
+  color: var(--series-2);
+}
+.dial-row .usage-dial.warning {
+  color: var(--amber);
+}
+.usage-dial svg,
+.usage-dial b {
+  grid-area: 1 / 1;
+}
+.usage-dial svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.usage-dial circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 4.6;
+}
+.usage-dial .track {
+  stroke: color-mix(in srgb, currentColor 14%, var(--panel));
+}
+.usage-dial b {
+  font-size: 13.5px;
+  color: var(--text);
+  font-weight: 635;
+  letter-spacing: -0.025em;
+}
+.usage-dial.warning b {
+  color: var(--amber);
+}
+.connection-help {
+  flex: 1;
+  min-height: 47px;
+  display: flex;
+  align-items: center;
+  color: var(--secondary);
+  line-height: 1.5;
+}
+.overview-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: auto;
+  gap: 5px;
+  font-size: 12.5px;
+  padding-top: 10px;
+  color: var(--secondary);
+  border-top: 1px solid var(--hairline);
+}
+.overview-bottom button {
+  padding: 0;
+  color: inherit;
+  gap: 3px;
+  line-height: 1.55;
+  text-align: left;
+}
+.overview-bottom button:hover {
+  color: var(--blue);
+}
+.overview-bottom small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.overview-bottom small svg {
+  color: var(--green);
+}
+@container (max-width:385px) {
+  .usage-dial {
+    width: 48px;
+    height: 48px;
+  }
+  .usage-dial b {
+    font-size: 12px;
+  }
+  .dial-copy small {
+    font-size: 12px;
+  }
+  .dial-pair {
+    gap: 8px;
+  }
+}
+@container (max-width:305px) {
+  .dial-pair {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .dial-copy {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .usage-dial {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* The date and device controls belong to historical data, never account limits. */
+.section-tools {
+  margin-bottom: 0;
+  gap: 10px;
+}
+main[data-page='0'] .section-tools {
+  margin-top: 8px;
+}
+.section-tools .tools {
+  gap: 8px;
+}
+.section-tools .select,
+.section-tools .btn {
+  border-color: var(--hairline);
+  box-shadow: var(--card-shade);
+}
+.device-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.device-filter button {
+  display: flex;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 520;
+  min-height: 30px;
+  border-radius: 8px;
+  padding: 5px 11px;
+  color: var(--secondary);
+  background: var(--control);
+}
+.device-filter button:hover {
+  background: var(--panel);
+}
+.device-filter button[aria-pressed='true'] {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 10%, var(--panel));
+}
+.device-filter .sub {
+  font-size: 12.5px;
+  margin-left: auto;
+}
+.summary-band {
+  gap: 0;
+  padding: 16px 0;
+}
+main .summary-band .kpi {
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0 clamp(15px, 1.55vw, 24px);
+  min-width: 0;
+}
+main .summary-band .kpi + .kpi {
+  border-left: 1px solid var(--hairline);
+}
+.summary-band .khead {
+  display: flex;
+  gap: 6px;
+}
+.summary-band .kpi .kicon {
+  color: var(--secondary) !important;
+  background: none;
+  width: auto;
+  height: auto;
+}
+.summary-band .kpi .kicon svg {
+  width: 15px;
+  height: 15px;
+}
+.summary-band .kpi .hint {
+  margin-left: 1px;
+  visibility: visible;
+}
+.summary-band .kpi .kvalue {
+  font-size: clamp(22px, 2vw, 31px);
+  margin: 8px 0 6px;
+}
+.summary-band .kpi .spark {
+  width: 27%;
+  height: 24px;
+  bottom: 0;
+  right: 14px;
+}
+.summary-band .equivalent .kvalue {
+  color: var(--secondary);
+  font-weight: 535;
+}
+.summary-band .cap .up,
+.summary-band .cap .down {
+  gap: 1px;
+}
+.legend span {
+  font-weight: 520;
+}
+.legend span i {
+  border-radius: 3px;
+  width: 10px;
+  height: 10px;
+}
+.plot svg text {
+  font-size: 11.5px;
+}
+.plot .tooltip {
+  max-width: calc(50% - 12px);
+  min-width: min(154px, 46%);
+  overflow-wrap: anywhere;
+}
+.tooltip div {
+  flex-wrap: wrap;
+}
+.board-row .share .panelhead {
+  padding-bottom: 9px;
+}
+.board-row .share .breakdown {
+  margin-block: auto;
+  max-height: 135px;
+}
+.board-row .share .breakdown > div {
+  padding-block: 7px;
+}
+.board-row .share .breakdown > div:focus-visible {
+  outline-offset: 0;
+}
+.board-row .donut strong {
+  font-size: 25px;
+  font-weight: 650;
+}
+.board-row .donut small {
+  font-size: 12px;
+  line-height: 1.25;
+}
+@media (max-width: 1280px) {
+  .summary-band .kpi .spark {
+    display: none;
+  }
+  .app .overview-account {
+    padding-inline: 16px;
+  }
+}
+@media (max-width: 1130px) {
+  .board-row.wide {
+    grid-template-columns: minmax(0, 1.52fr) minmax(275px, 1fr);
+  }
+  .board-row .panelhead {
+    padding-inline: 16px;
+  }
+  .board-row .breakdown {
+    padding-inline: 16px;
+  }
+  main .summary-band .kpi {
+    padding-inline: 15px;
+  }
+  .summary-band .kpi .kicon {
+    display: none;
+  }
+  main .section-tools .tools {
+    gap: 6px;
+  }
+}
+@media (max-width: 1060px) {
+  .summary-band {
+    row-gap: 18px;
+  }
+  main .summary-band .kpi:nth-child(3) {
+    border-left: none;
+  }
+  .board-row.equal {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (min-width: 821px) and (max-width: 984px), (max-width: 745px) {
+  .board-row.wide,
+  .account-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .board-row .share .breakdown {
+    max-height: 180px;
+  }
+}
+@media (max-width: 690px) {
+  main > header {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  main > header .right {
+    gap: 2px;
+  }
+  main > header .left h1 {
+    font-size: 15.5px;
+    margin-left: 0;
+  }
+  main .content {
+    padding: 16px 14px 35px;
+  }
+  main .section-tools .tools {
+    justify-content: flex-start;
+  }
+  main .section-tools .select select {
+    max-width: 100%;
+  }
+  .summary-band {
+    padding-block: 14px;
+  }
+  .summary-band .kpi .kvalue {
+    font-size: clamp(19px, 5vw, 23px);
+  }
+  .summary-band .khead {
+    font-size: 12.5px;
+  }
+  .device-filter .sub {
+    margin-inline: 0;
+  }
+  .device-filter button {
+    padding-inline: 8px;
+  }
+  .current-quotas > .between h2,
+  .section-tools h2 {
+    font-size: 18px;
+  }
+  .overview-account {
+    padding-block: 14px 12px;
+  }
+  .overview-bottom,
+  .overview-bottom small {
+    font-size: 12px;
+  }
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  .app {
+    --hairline: var(--text);
+    --line: var(--text);
+  }
+  .usage-dial .track {
+    stroke: var(--border);
+  }
+  .usage-dial circle:not(.track) {
+    stroke: currentColor;
+  }
+}
+
+main > header .alert-count {
+  right: 0;
+  top: -2px;
+}
+main > header h1[tabindex='-1']:focus {
+  outline: none;
+}
+.live-state .row {
+  font-size: 15px;
+  font-weight: 540;
+}
+.live-state + .kpis .kpi {
+  min-height: 128px;
+}
+.live-state + .kpis .speed {
+  background: color-mix(in srgb, var(--blue) 5%, var(--panel));
+}
+.live-state + .kpis .speed .kvalue {
+  color: var(--blue);
+}
+@media (max-width: 530px) {
+  main > header .left h1 {
+    white-space: normal;
+    line-height: 1.21;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  main > header .right > .divider {
+    display: none;
+  }
+  .app > main > header .left {
+    min-width: 0;
+  }
+  .nav-controls {
+    flex: none;
+  }
+}
+
+/* Provider rows use the same scale so the relative token totals are readable. */
+.platform-line {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(148px, 1.05fr) minmax(160px, 1.5fr) minmax(120px, 0.9fr) minmax(
+      156px,
+      1fr
+    ) auto;
+  gap: clamp(14px, 2vw, 32px);
+  padding: 19px var(--pad);
+  text-align: left;
+  font-size: 14px;
+  border-top: 1px solid var(--hairline);
+}
+.platform-line:hover {
+  background: var(--tint);
+}
+.platform-line:focus-visible {
+  outline-offset: -3px;
+}
+.platform-line > span {
+  min-width: 0;
+}
+.platform-line > svg {
+  color: var(--dim);
+}
+.provider-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.provider-summary strong {
+  font-size: 15px;
+}
+.platform-line small {
+  display: block;
+  font-size: 12.5px;
+  margin-top: 4px;
+}
+.platform-scale .between {
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.platform-scale .between strong {
+  font-size: 15px;
+}
+.platform-scale .meter {
+  display: block;
+  margin-top: 8px;
+  height: 6px;
+}
+.platform-cost,
+.platform-recent {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.platform-cost > span {
+  font-weight: 540;
+}
+.platform-recent {
+  color: var(--secondary);
+}
+main details summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  color: var(--secondary);
+  font-weight: 560;
+}
+main details summary:hover {
+  color: var(--blue);
+}
+details .manual {
+  margin-block: 12px;
+}
+.manual span {
+  padding: 6px 10px;
+  background: var(--soft);
+  border-radius: 7px;
+}
+@media (min-width: 821px) and (max-width: 1140px), (max-width: 915px) {
+  .platform-line {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: 12px 20px;
+  }
+  .platform-line > svg {
+    grid-area: 1/3/3/4;
+  }
+  .platform-cost {
+    text-align: left;
+  }
+  .platform-recent {
+    text-align: right;
+  }
+  .platform-line small {
+    font-size: 12px;
+  }
+}
+@media (max-width: 560px) {
+  .platform-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 16px;
+  }
+  .platform-line > svg {
+    grid-area: 1/2/2/3;
+  }
+  .platform-scale,
+  .platform-recent,
+  .platform-cost {
+    grid-column: 1/-1;
+  }
+  .platform-cost,
+  .platform-recent {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+}
+
+/* A single section owns each task. Only its siblings appear in the toolbar. */
+main > header:has(.section-switch) {
+  gap: 12px;
+}
+.section-switch {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--control);
+  min-width: 0;
+  align-items: stretch;
+}
+.section-switch button {
+  padding: 5px clamp(10px, 1vw, 18px);
+  color: var(--secondary);
+  font-weight: 500;
+  font-size: 14px;
+  min-width: 0;
+  line-height: 1.3;
+  min-height: 29px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.section-switch button:hover {
+  background: var(--control);
+  color: var(--text);
+}
+.section-switch button[aria-pressed='true'] {
+  font-weight: 610;
+  background: var(--keycap);
+  color: var(--text);
+  box-shadow:
+    0 1px 4px #131c3024,
+    inset 0 0 0 1px #131c3009;
+}
+@media (min-width: 691px) {
+  main > header:has(.section-switch) .left {
+    flex: none;
+  }
+  main > header:has(.section-switch) h1 {
+    position: absolute;
+    clip-path: inset(50%);
+    pointer-events: none;
+    white-space: nowrap;
+    margin: 0;
+    max-width: 100%;
+  }
+}
+@media (min-width: 691px) and (max-width: 1140px) {
+  main > header:has(.section-switch) .sync {
+    display: none;
+  }
+  .section-switch button {
+    font-size: 13px;
+    padding-inline: 9px;
+  }
+  main > header:has(.section-switch) .right {
+    gap: 3px;
+  }
+}
+@media (max-width: 690px) {
+  main > header:has(.section-switch) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 9px 10px;
+    row-gap: 9px;
+  }
+  main:has(.section-switch) {
+    scroll-padding-block-start: 108px;
+  }
+  .section-switch {
+    order: 3;
+    width: 100%;
+  }
+  .section-switch button {
+    flex: 1 1 auto;
+    padding-inline: 6px;
+    white-space: normal;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  .section-switch button[aria-pressed='true'] {
+    outline: 1px solid currentColor;
+  }
+}

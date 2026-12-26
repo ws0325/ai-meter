@@ -214,16 +214,10 @@ export function Billing({ v }: { v: View }) {
     <>
       <div className="between">
         <p>{tr('按官网 API 价折算用量，与实际付款独立核算。')}</p>
-        <div className="tools">
-          <button className="btn" onClick={() => open({ kind: 'API 消费' })}>
-            <Plus />
-            {tr('记一笔')}
-          </button>
-          <button className="primary" onClick={() => open({ kind: '订阅' })}>
-            <Plus />
-            {tr('添加订阅')}
-          </button>
-        </div>
+        <button className="primary" onClick={() => open({ kind: '订阅' })}>
+          <Plus />
+          {tr('添加账单')}
+        </button>
       </div>
       <div className="kpis bill-summary">
         <KPI
@@ -272,12 +266,7 @@ export function Billing({ v }: { v: View }) {
         }
       >
         {!cards.length ? (
-          <Empty>
-            {tr('当前时段还没有订阅记录')}
-            <button className="link" onClick={() => open({ kind: '订阅' })}>
-              {tr('添加第一笔订阅付款')}
-            </button>
-          </Empty>
+          <Empty>{tr('暂无订阅记录。在「添加账单」中选择「订阅」，就能对比实付金额和 API 等效费用。')}</Empty>
         ) : (
           <div className="plans">
             {cards.map((x) => {
@@ -339,14 +328,7 @@ export function Billing({ v }: { v: View }) {
           )}
         </p>
       </Panel>
-      <Panel
-        title={tr('收支明细')}
-        tools={
-          <small>
-            {v.from} – {v.to}
-          </small>
-        }
-      >
+      <Panel title={tr('收支明细')}>
         {v.expenses.length ? (
           <Table
             cols={[tr('日期'), tr('平台'), tr('类别'), tr('原币金额'), tr('折算金额'), tr('汇率日期'), '']}

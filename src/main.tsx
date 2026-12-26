@@ -4,7 +4,7 @@ import { monthlyBudgets } from '../shared/budgets'
 import { deviceName, previewService } from './devices'
 import { createRoot } from 'react-dom/client'
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
-import { RefreshCw, CalendarDays, Check, ChevronDown, Sun, Moon, Bell, ChevronRight, X } from 'lucide-react'
+import { RefreshCw, CalendarDays, Check, ChevronDown, Bell, ChevronRight, X } from 'lucide-react'
 import {
   api,
   names,
@@ -24,15 +24,16 @@ import {
 } from './core'
 import { readIssue, type State, type Usage } from '../shared/types'
 import { Detail, Select, Modal, Field, form } from './ui'
-import { AccountOverview, QuotaSwitch } from './accounts'
+import { AccountOverview, AccountSlot, QuotaSwitch } from './accounts'
 import { isPane, panes, parentPane, type Pane } from './navigation'
-import { NavigationControls, Sidebar, useNavigation } from './sidebar'
+import { NavigationControls, PageSwitcher, Sidebar, useNavigation } from './sidebar'
 import { ClaudeConnect } from './claude'
 import { Overview } from './dashboard'
 import { Models, Projects, Live, Reports } from './analysis'
 import { Billing, Platforms, SettingsPage } from './manage'
 import './style.css'
 import './preferences.css'
+import './dashboard.css'
 const pages = [Overview, Platforms, Models, Projects, Billing, Live, Reports, SettingsPage]
 const periods = [
   '今天',
@@ -56,6 +57,7 @@ function App() {
     [error, fail] = useState(''),
     [toast, notify] = useState('')
   const [menu, showMenu] = useState('')
+  useEffect(() => showMenu((current) => (current === 'date' ? '' : current)), [nav.route, nav.searchFocus])
   const [now, tick] = useState(Date.now()),
     [chosen, detail] = useState<Row>(),
     [preset, setPreset] = useState('最近 14 天'),
@@ -167,8 +169,17 @@ function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') showMenu('')
-      if ((e.metaKey || e.ctrlKey) && /^[1-8]$/.test(e.key) && !document.querySelector('dialog'))
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !e.isComposing &&
+        /^[1-8]$/.test(e.key) &&
+        !document.querySelector('dialog[open]')
+      ) {
+        e.preventDefault()
         go(+e.key - 1)
+      }
     }
     const openGuide = () => showGuide(true)
     window.addEventListener('meter-guide', openGuide)
@@ -327,6 +338,11 @@ function App() {
       notify,
       refresh: refreshAfterChange,
       go,
+      showPlatform(name) {
+        filter(name)
+        chooseDevice('')
+        go(0)
+      },
       act,
       detail,
     }
@@ -338,8 +354,6 @@ function App() {
     (x) => x.renew && x.renew >= today && x.renew <= dayAdd(today, 3) && !x.end,
   )
   const alertCount = active.length + renew.length + overBudget.length
-  const dark =
-    prefs.theme === 'dark' || (prefs.theme === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches)
   const isRange = [0, 1, 2, 3, 4, 6].includes(page)
   const parent = nav.route.pane && parentPane[nav.route.pane]
   const settings = page === 7
@@ -364,6 +378,7 @@ function App() {
             )}
             <h1 tabIndex={-1}>{title}</h1>
           </div>
+          <PageSwitcher nav={nav} v={v} />
           <div className="right">
             <span
               className="sync"
@@ -389,20 +404,12 @@ function App() {
             <button
               className={'icon ' + (state.busy ? 'spin' : '')}
               onClick={() => act('sync')}
+              disabled={state.busy}
               title={tr('立即同步')}
               aria-busy={state.busy}
               aria-label={tr('立即同步')}
             >
               <RefreshCw />
-            </button>
-            <b className="divider" />
-            <button
-              className="icon"
-              title={tr('切换主题')}
-              aria-label={tr('切换主题')}
-              onClick={() => setPref({ theme: dark ? 'light' : 'dark' })}
-            >
-              {dark ? <Sun /> : <Moon />}
             </button>
             <button
               className="icon"
@@ -453,9 +460,7 @@ function App() {
               </div>
               <AccountOverview
                 v={{ ...v, all }}
-                open={(p) =>
-                  p === 'claude' && !state.accounts?.claude?.linked ? showMenu('claude') : go(7, 'accounts')
-                }
+                open={() => go(7, 'accounts')}
                 today={(name) => {
                   chooseDevice('')
                   filter(name)
@@ -465,16 +470,14 @@ function App() {
               />
             </section>
           )}
-          {!settings && (
+          {isRange && (
             <div className="title section-tools" id="period-summary">
               {page === 0 ? (
                 <h2>{tr('用量统计')}</h2>
-              ) : isRange ? (
+              ) : (
                 <span className="selected-dates">
                   {from.replaceAll('-', '.')} – {to.replaceAll('-', '.')}
                 </span>
-              ) : (
-                <span />
               )}
               <div className="tools">
                 {page === 0 && all.length > 0 && (
@@ -491,57 +494,55 @@ function App() {
                   set={(currency) => setPref({ currency })}
                   items={['USD', 'CNY', 'MYR']}
                 />
-                {isRange && (
-                  <div className="anchor">
-                    <button className="btn" onClick={() => showMenu('date')} aria-expanded={menu === 'date'}>
-                      <CalendarDays />
-                      {preset === '自定义' ? from + ' – ' + to : tr(preset)}
-                      <ChevronDown size={14} />
-                    </button>
-                    {menu === 'date' && (
-                      <>
-                        <div className="shade" onClick={() => showMenu('')} />
-                        <div className="popover">
-                          {periods.map((p) => {
-                            const since =
-                              p === '今天'
-                                ? today
-                                : p === '本周'
-                                  ? monday(today)
-                                  : p === '本月'
-                                    ? today.slice(0, 8) + '01'
-                                    : ''
-                            const total =
-                              page === 0 && since
-                                ? sum(
-                                    scoped.filter((x) => x.day >= since && x.day <= today),
-                                    (x) => x.total,
-                                  )
-                                : undefined
-                            return (
-                              <button
-                                key={p}
-                                onClick={() => {
-                                  if (p !== '自定义') setPreset(p)
-                                  showMenu(p === '自定义' ? 'custom' : '')
-                                }}
-                              >
-                                <span>{tr(p)}</span>
-                                {total != null && <small title={full(total)}>{compact(total)} Token</small>}
-                                {preset === p && <Check size={15} />}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
+                <div className="anchor">
+                  <button className="btn" onClick={() => showMenu('date')} aria-expanded={menu === 'date'}>
+                    <CalendarDays />
+                    {preset === '自定义' ? from + ' – ' + to : tr(preset)}
+                    <ChevronDown size={14} />
+                  </button>
+                  {menu === 'date' && (
+                    <>
+                      <div className="shade" onClick={() => showMenu('')} />
+                      <div className="popover">
+                        {periods.map((p) => {
+                          const since =
+                            p === '今天'
+                              ? today
+                              : p === '本周'
+                                ? monday(today)
+                                : p === '本月'
+                                  ? today.slice(0, 8) + '01'
+                                  : ''
+                          const total =
+                            page === 0 && since
+                              ? sum(
+                                  scoped.filter((x) => x.day >= since && x.day <= today),
+                                  (x) => x.total,
+                                )
+                              : undefined
+                          return (
+                            <button
+                              key={p}
+                              onClick={() => {
+                                if (p !== '自定义') setPreset(p)
+                                showMenu(p === '自定义' ? 'custom' : '')
+                              }}
+                            >
+                              <span>{tr(p)}</span>
+                              {total != null && <small title={full(total)}>{compact(total)} Token</small>}
+                              {preset === p && <Check size={15} />}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           )}
           {page === 0 && state.deviceSync?.enabled && (
-            <div className="device-filter">
+            <div role="group" aria-label={tr('全部设备')} className="device-filter">
               <button aria-pressed={!selected} onClick={() => chooseDevice('')}>
                 {tr('全部设备')}
               </button>
@@ -567,6 +568,21 @@ function App() {
           )}
         </div>
       </main>
+      {nav.pending && (
+        <Modal title={tr('要放弃未保存的更改吗？')} close={nav.cancel}>
+          <div className="pad stack">
+            <p>{tr('离开这个页面会清除刚才填写的内容。')}</p>
+            <div className="tools">
+              <button className="btn" onClick={nav.cancel}>
+                {tr('继续编辑')}
+              </button>
+              <button className="btn danger" onClick={nav.discard}>
+                {tr('放弃更改并离开')}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {(guide || state.welcome) && (
         <Welcome
           v={v}
@@ -580,7 +596,12 @@ function App() {
           }}
         />
       )}
-      {menu === 'claude' && <ClaudeConnect v={v} close={() => showMenu('')} />}
+      {menu === 'claude' && (
+        <ClaudeConnect v={v} close={() => showMenu('')}>
+          <QuotaSwitch v={v} />
+          <AccountSlot v={v} provider="claude" />
+        </ClaudeConnect>
+      )}
       {menu === 'custom' && (
         <Modal title={tr('自定义日期')} close={() => showMenu('')}>
           <form

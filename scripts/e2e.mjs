@@ -60,10 +60,34 @@ try {
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text().slice(0, 200))
   })
-  const nav = async (i) => {
-    const item = page.locator('aside [data-page="' + i + '"]')
+  const sections = {
+    overview: [0, 5],
+    platforms: [1, 2, 3, 6],
+    billing: [4, 'api', 'prices', 'rates'],
+    accounts: ['accounts'],
+    sources: ['sources', 'sync', 'backup'],
+    general: ['general', 'monitoring', 'privacy'],
+  }
+  const choice = (id) =>
+    page.locator('main .page-choice[data-' + (typeof id === 'string' ? 'pane' : 'page') + '="' + id + '"]')
+  const nav = async (target) => {
+    const id = target === 7 ? 'general' : target
+    const [section, items] = Object.entries(sections).find(([, items]) => items.includes(id))
+    const item = page.locator('aside [data-section="' + section + '"]')
     if (!(await item.isVisible())) await click('切换侧栏')
     await item.click()
+    if (await modal().isVisible()) return
+    assert.equal(await item.getAttribute('aria-current'), 'page')
+    assert.equal(await page.locator('main .page-choice').count(), items.length === 1 ? 0 : items.length)
+    if (items.length > 1 && (await choice(id).getAttribute('aria-pressed')) !== 'true')
+      await choice(id).click()
+    if (!(await modal().isVisible())) {
+      assert.equal(
+        await page.locator('main').getAttribute(typeof id === 'string' ? 'data-settings' : 'data-page'),
+        String(id),
+      )
+      if (items.length > 1) assert.equal(await choice(id).getAttribute('aria-pressed'), 'true')
+    }
   }
   const click = async (name) => page.getByRole('button', { name, exact: true }).last().click()
   const modal = () => page.locator('dialog[open]')
@@ -88,9 +112,108 @@ try {
   await page.goto(url)
   await page.locator('.content').waitFor()
   assert.equal(await page.locator('.kpi.actual .kvalue').innerText(), '—')
+  const side = page.locator('aside')
+  const search = side.getByRole('combobox')
+  const selectFeature = async (term) => {
+    await page.keyboard.press('Meta+f')
+    await search.fill(term)
+    await side.getByRole('option').first().waitFor()
+    await page.keyboard.press('Enter')
+  }
+  assert.deepEqual(
+    await side.locator('.nav').evaluateAll((nodes) => nodes.map((n) => n.dataset.section)),
+    Object.keys(sections),
+  )
+  assert.equal(await side.locator('[data-pane], [data-page]').count(), 0)
+  assert.equal(await page.locator('main .page-choice').count(), 2)
+  assert.equal(await choice('prices').count(), 0)
+  await choice(0).focus()
+  await page.keyboard.press('ArrowRight')
+  await page.locator('main[data-page="5"]').waitFor()
+  assert.ok(await choice(5).evaluate((button) => button === document.activeElement))
+  await page.keyboard.press('ArrowLeft')
+  await page.locator('main[data-page="0"]').waitFor()
+  await selectFeature('价格')
+  await page.locator('main[data-settings=prices]').waitFor()
+  assert.equal(await choice('prices').getAttribute('aria-pressed'), 'true')
+  assert.equal(await side.locator('[aria-current=page]').getAttribute('data-section'), 'billing')
+  await page.keyboard.press('Meta+[')
+  await page.locator('main[data-page="0"]').waitFor()
+  await page.keyboard.press('Meta+]')
+  await page.locator('main[data-settings=prices]').waitFor()
+  await page.locator('main').evaluate((el) => (el.scrollTop = 285))
+  const top = await page.locator('main').evaluate((el) => el.scrollTop)
+  assert.ok(top > 0)
+  await selectFeature('预算')
+  await page.locator('main[data-page="3"]').waitFor()
+  await click('返回')
+  assert.equal(await page.locator('main').evaluate((el) => el.scrollTop), top)
+  await selectFeature('iCloud')
+  await page.locator('main[data-settings=sync]').waitFor()
+  assert.equal((await post('state')).deviceSync.enabled, false)
+  await page.keyboard.press('Meta+k')
+  await search.fill('Claude')
+  assert.equal(await side.getByRole('option').count(), 2)
+  assert.match(await side.getByRole('option').first().innerText(), /账号与额度/)
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await page.locator('main[data-settings=sources]').waitFor()
+  assert.equal(await side.locator('button.nav').count(), 6)
+  await side.getByRole('button', { name: '费用', exact: true }).click()
+  await page.locator('main[data-settings=prices]').waitFor()
+  await side.getByRole('button', { name: '用量分析', exact: true }).click()
+  await page.locator('main[data-page="3"]').waitFor()
+  await selectFeature('登录')
+  await page.locator('main[data-settings=accounts]').waitFor()
+  await selectFeature('网关')
+  await page.locator('main[data-settings=gateway]').waitFor()
+  assert.equal(await side.locator('[aria-current=page]').getAttribute('data-section'), 'sources')
+  await page.locator('.parent-pane').click()
+  await page.locator('main[data-settings=sources]').waitFor()
+  await selectFeature('隐私')
+  await page.locator('main[data-settings=privacy]').waitFor()
+  await page.keyboard.press('Meta+f')
+  await search.fill('zzz-no-such-page')
+  await side.locator('.search-empty').waitFor()
+  await page.keyboard.press('Escape')
+  assert.equal(await search.inputValue(), '')
+  await click('切换侧栏')
+  assert.equal(await search.isVisible(), false)
+  await page.keyboard.press('Meta+f')
+  await search.waitFor()
+  assert.equal(await search.evaluate((el) => el === document.activeElement), true)
+  await click('扫描与提醒')
+  await page.getByLabel('扫描间隔（秒）', { exact: true }).fill('90')
+  await nav(0)
+  await modal().getByRole('button', { name: '继续编辑' }).click()
+  assert.equal(await page.getByLabel('扫描间隔（秒）', { exact: true }).inputValue(), '90')
+  await nav(0)
+  await click('放弃更改并离开')
+  await page.locator('main[data-page="0"]').waitFor()
+  assert.notEqual((await post('state')).prefs.interval, 90)
+  await page.keyboard.press('Meta+,')
+  await page.locator('main[data-settings=monitoring]').waitFor()
+  await nav(0)
+  await nav(7)
+  await page.locator('main[data-settings=general]').waitFor()
+  await page.evaluate(() => window.dispatchEvent(new Event('meter-accounts')))
+  await page.locator('main[data-settings=accounts]').waitFor()
+  await page.evaluate(() => window.dispatchEvent(new Event('meter-settings')))
+  await page.locator('main[data-settings=general]').waitFor()
+  await nav(0)
+  console.log(
+    '✓ shared sidebar, full search, keyboard, sections, restoration, edit protection, native dashboard entry',
+  )
   const today = new Intl.DateTimeFormat('sv-SE').format(Date.now())
   const stamp = new Date().toISOString()
-  await click('导入与备份')
+  await nav('api')
+  for (const platform of ['OpenAI', 'Anthropic', 'DeepSeek', 'OpenRouter']) {
+    await page.locator('main .pref-row').filter({ hasText: platform }).click()
+    assert.equal(await field('platform').inputValue(), platform)
+    await close()
+  }
+  assert.equal((await post('state')).cloud.length, 0)
+  await nav('backup')
   await click('导入文件')
   const csv =
     'timestamp,model,platform,client,request_id,input_tokens,output_tokens,cache_read_tokens,project,currency\n' +
@@ -102,7 +225,19 @@ try {
   await nav(0)
   await wait('$450.00')
   await wait('2650万')
-  await page.getByLabel('筛选平台').selectOption('Claude Code')
+  const chart = page.locator('.trend .plot svg')
+  await chart.focus()
+  await page.keyboard.press('ArrowRight')
+  await page.locator('.trend .tooltip').waitFor()
+  for (const name of ['请求次数', '等效费用', 'Token']) {
+    const btn = page.locator('.trend').getByRole('button', { name, exact: true })
+    await btn.click()
+    assert.equal(await btn.getAttribute('aria-pressed'), 'true')
+    assert.ok((await chart.getAttribute('aria-label')).includes(name))
+  }
+  await nav(1)
+  await click('查看 Claude Code 的用量')
+  assert.equal(await page.getByLabel('筛选平台').inputValue(), 'Claude Code')
   await wait('$450.00')
   await page.locator('.click').first().click()
   await wait('用量详情')
@@ -118,7 +253,9 @@ try {
   await page.getByLabel('显示币种').selectOption('USD')
   await wait('$450.00')
   await nav(4)
-  await click('添加订阅')
+  assert.equal(await page.getByRole('button', { name: '添加账单', exact: true }).count(), 1)
+  await click('添加账单')
+  assert.equal(await field('kind').inputValue(), '订阅')
   await field('platform').fill('Claude Code')
   await field('amount').fill('20')
   await field('plan').fill('Pro')
@@ -126,7 +263,9 @@ try {
   await wait('22.5×')
   assert.equal(await page.locator('.kpi.equivalent .kvalue').innerText(), '$450.00')
   assert.equal(await page.locator('.kpi.paid .kvalue').innerText(), '$20.00')
-  await click('记一笔')
+  await click('添加账单')
+  await field('kind').selectOption('API 消费')
+  assert.equal(await field('plan').count(), 0)
   await field('kind').selectOption('充值')
   await field('platform').fill('DeepSeek')
   await field('amount').fill('100')
@@ -204,14 +343,14 @@ try {
   }
   console.log('✓ usage and invoice CSV/JSON re-import preserve stable IDs')
   await nav(7)
-  await click('模型价格')
+  await nav('prices')
   await click('新增版本')
   await field('model').fill('custom-model')
   await field('input').fill('1')
   await field('output').fill('2')
   await click('保存版本')
   await wait('custom-model')
-  await click('导入与备份')
+  await nav('backup')
   const backup = await download('导出备份')
   const b = JSON.parse(backup)
   assert.equal(b.events.length, 1)
@@ -222,7 +361,7 @@ try {
   await click('确认合并')
   await modal().waitFor({ state: 'hidden' })
   assert.equal((await post('state')).events.length, 1)
-  await click('数据来源')
+  await nav('sources')
   await page
     .locator('main')
     .getByRole('button', { name: /本地网关/ })
@@ -246,7 +385,7 @@ try {
       message: { id, model: 'claude-sonnet-5-5', usage: { input_tokens: 23, output_tokens: 32 } },
     }) + '\n'
   writeFileSync(filename, msg('a'))
-  await page.locator('[data-pane="sources"]').click()
+  await nav('sources')
   await page.locator('[data-source="claude"]').click()
   await field('dir').fill(dir)
   await click('授权读取并导入历史')
@@ -272,7 +411,10 @@ try {
   await click('账号与额度')
   assert.equal(await page.locator('.account-panel').getByRole('button', { name: '连接并核实' }).count(), 2)
   await nav(0)
-  await click('登录与同步')
+  await click('登录 Claude Code')
+  await page.locator('main[data-settings="accounts"]').waitFor()
+  await click('Claude Code 历史用量与云端会话')
+  assert.equal(await modal().locator('.quota-account,.quota-switch').count(), 0)
   assert.equal(
     await modal().getByRole('link', { name: '登录 Claude 云端' }).getAttribute('href'),
     'https://claude.ai/code',
@@ -315,6 +457,7 @@ try {
   assert.ok(updatedDay.amount > previousDay.amount)
   console.log('✓ token-only correction updates menu and dashboard totals without adding requests')
   await close()
+  await nav(0)
   await page.locator('button.claude-note').click()
   assert.equal(await page.getByLabel('筛选平台').inputValue(), 'Claude Code')
   assert.equal((await post('state')).events.length, 5)
@@ -331,7 +474,8 @@ try {
   await nav(7)
   await click('定位菜单栏图标')
   await click('账号与额度')
-  await click('Claude Code 登录与历史用量')
+  await page.evaluate(() => window.dispatchEvent(new Event('meter-claude')))
+  await modal().locator('.quota-account').waitFor()
   await click('打开 Claude 桌面版')
   await click('登录 Claude Code')
   await click('接回云端会话…')
@@ -408,11 +552,11 @@ try {
   await wait('缺少适用单价')
   await close()
   await nav(7)
-  await page.locator('[data-pane=sync]').click()
+  await nav('sync')
   assert.equal((await post('state')).deviceSync.enabled, false)
   await page.getByLabel('同步位置').selectOption('icloud')
   await nav(0)
-  await page.locator('[data-pane=sync]').click()
+  await nav('sync')
   assert.equal(await page.getByLabel('同步位置').inputValue(), 'icloud')
   assert.equal((await post('state')).deviceSync.enabled, false)
   await page.reload()
@@ -427,6 +571,9 @@ try {
   mkdirSync(folder)
   await page.getByLabel('同步位置').selectOption('custom')
   await page.getByLabel('文件夹路径').fill(folder)
+  await nav(1)
+  await click('继续编辑')
+  assert.equal(await page.getByLabel('文件夹路径').inputValue(), folder)
   await click('开启设备同步')
   await wait('关闭同步')
   const linked = await post('state')
@@ -438,8 +585,7 @@ try {
   console.log('✓ device sync off by default, explicit custom folder, disconnect')
   for (const size of [1440, 1100, 860, 390]) {
     await page.setViewportSize({ width: size, height: 880 })
-    for (let i = 0; i < 8; i++) {
-      if (size < 821) await click('切换侧栏')
+    for (const i of Object.values(sections).flat()) {
       await nav(i)
       const diff = await page.locator('main').evaluate((el) => el.scrollWidth - el.clientWidth)
       assert.ok(diff <= 2, 'page ' + i + ' overflow at ' + size + ' by ' + diff)
@@ -457,7 +603,7 @@ try {
   assert.ok(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth + 2))
   console.log('✓ narrow high-contrast layout, reduced motion and keyboard dialog')
   assert.deepEqual(errors, [])
-  console.log('✓ 8 pages × 4 widths, no page errors')
+  console.log('✓ 6 sidebar sections, 17 destinations × 4 widths, no page errors')
 } catch (e) {
   console.error('UI errors', errors)
   if (page) await page.screenshot({ path: '.build/failed.png' })

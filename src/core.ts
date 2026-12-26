@@ -208,6 +208,7 @@ export type View = {
   to: string
   now: number
   go: (id: number, pane?: Pane) => void
+  showPlatform: (name: string) => void
   notify: (message: string) => void
   act: (op: string, data?: any, message?: string) => Promise<boolean>
   refresh: () => Promise<void>
