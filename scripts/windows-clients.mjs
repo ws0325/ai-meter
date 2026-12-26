@@ -150,8 +150,16 @@ async function exercise(root) {
         message: { id: 'response', model: 'claude', usage: { input_tokens: 4, output_tokens: 6 } },
       }) + '\r\n',
     )
-    for (const provider of ['codex', 'claude']) await request('windows-rescan', { provider })
+    for (const provider of ['codex', 'claude']) {
+      await request('account-check', { provider })
+      await request('windows-rescan', { provider })
+    }
     const localState = await request('state')
+    for (const provider of ['codex', 'claude']) {
+      assert.equal(localState.accounts[provider].verified, false)
+      assert.deepEqual(localState.accounts[provider].windows, [])
+      assert.match(localState.accounts[provider].message, /官方命令行/)
+    }
     assert.deepEqual(
       localState.events.map((row) => row.total).sort((a, b) => a - b),
       [7, 10],

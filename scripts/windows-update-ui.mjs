@@ -28,9 +28,15 @@ const bundle = await build({
       import { createRoot } from 'react-dom/client'
       import { WindowsUpdate } from './src/windowsUpdate'
       import { WindowsQuit } from './src/sidebar'
+      import { AccountSlot } from './src/accounts'
+      import { windowsRequest } from './src/windows'
       import { General } from './src/preferences'
       const v = {state:{prefs:{theme:'light',zone:'UTC'}, language:'zh-Hans',os:'Windows'}}
-      createRoot(document.querySelector('main')).render(<><WindowsUpdate /><General v={v}/><WindowsQuit notify={console.error}/></>)
+      const root = createRoot(document.querySelector('main'))
+      window.openClient = provider => root.render(<AccountSlot key={provider} provider={provider} v={{
+        ...v, act: windowsRequest, state: {...v.state,device:'this',events:[{source:'claude', device:'this'},{source:'claude', device:'elsewhere'}],sources:[{key:'claude',enabled:true,exists:true}]}
+      }} />)
+      root.render(<><WindowsUpdate /><General v={v}/><WindowsQuit notify={console.error}/></>)
     `,
   },
 })
@@ -54,6 +60,11 @@ try {
         const { id, op, payload } = JSON.parse(text)
         window.historyOps.push([op, payload])
         const result = { version: '1.5.4', available: true, automatic: true }
+        if (op === 'windows-tools') {
+          result.claude = { desktop: true, source: window.clientReady ? 'bundled' : 'none' }
+          result.codex = { desktop: true, source: 'bundled' }
+        }
+        if (op === 'windows-rescan') window.clientReady = true
         if (op === 'update-check') result.checking = true
         if (op === 'update-toggle') result.automatic = payload.automatic
         if (op === 'update-download')
@@ -113,6 +124,26 @@ try {
     ['update-toggle', { automatic: false }],
     ['update-install', { version: next }],
   ])
+  await page.evaluate(() => {
+    window.historyOps = []
+    window.openClient('claude')
+  })
+  await check('统计本机 Token 无需安装命令行。')
+  await check('本机用量已接入 · 1 条记录')
+  assert.equal(await page.getByRole('link', { name: '安装官方命令行' }).count(), 0)
+  await click('重新检测')
+  await check('已检测到桌面应用 · 已找到桌面版内置工具')
+  await page.evaluate(() => window.openClient('codex'))
+  await click('登录 Codex')
+  await check('我已完成登录')
+  await page.evaluate(() => window.dispatchEvent(new Event('meter-active')))
+  await page.waitForFunction(() => window.historyOps.some(([op]) => op === 'account-check'))
+  assert.deepEqual(await page.evaluate(() => window.historyOps.filter(([op]) => op !== 'windows-tools')), [
+    ['windows-rescan', { provider: 'claude' }],
+    ['windows-login', { provider: 'codex' }],
+    ['account-check', { provider: 'codex', disconnect: false, afterLogin: true }],
+  ])
+  console.log('Windows desktop-only UI ✓ local usage, recheck, hidden optional CLI install, sign-in handoff')
   assert.deepEqual(errors, [])
   console.log(
     'Windows UI ✓ automatic offer, download, progress, retry, background completion, settings, draft guard, restart',
