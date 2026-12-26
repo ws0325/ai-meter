@@ -8,7 +8,7 @@ permissions:
 jobs:
   verify:
     runs-on: windows-11-arm
-    timeout-minutes: 6
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v6
         with:
@@ -19,7 +19,7 @@ jobs:
           run-id: 51965205913
           github-token: ${{ github.token }}
           path: release
-      - name: Run tray with desktop session diagnostics
+      - name: Check Windows notification area with native and compatibility layouts
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -27,28 +27,35 @@ jobs:
           $app = Join-Path $env:LOCALAPPDATA 'Programs\AI Meter'
           $install = Start-Process $setup -ArgumentList '/S' -PassThru -Wait
           if ($install.ExitCode) { throw 'install failed' }
-          function Show-Desktop {
-            Get-Process -Name explorer,'AI Meter',node,pwsh,dwm,ShellExperienceHost,WerFault -ErrorAction SilentlyContinue |
-              Select-Object Name,Id,SessionId,CPU,MainWindowTitle,Responding | Format-Table
-          }
-          function Test-Tray {
+          go version
+          $env:GOOS='windows'
+          $env:GOARCH='arm64'
+          $env:CGO_ENABLED=0
+          Set-Location windows
+          go mod download
+          $mod = go list -m -f '{{.Dir}}' fyne.io/systray
+          $source = "$mod\systray_windows.go"
+          $patched = "$env:RUNNER_TEMP\systray_windows.go"
+          $overlay = "$env:RUNNER_TEMP\overlay.json"
+          @{Replace=@{$source=$patched}} | ConvertTo-Json | Set-Content -Encoding utf8NoBOM $overlay
+          $orig = (Get-Content $source -Raw).Replace('return t.nid.add()', 'err=t.nid.add(); log.Printf("notify icon size %d register result %v",t.nid.Size,err); return err')
+          function Test-Variant([string]$name,[string]$content) {
+            Write-Host "Starting $name"
+            Set-Content -Encoding utf8NoBOM $patched $content
+            go build -overlay $overlay -ldflags "-H windowsgui -s -w" -o "$app\AI Meter.exe" .
+            if ($LASTEXITCODE) { throw 'build failed' }
             $out = Join-Path $env:RUNNER_TEMP 'out.log'
             $err = Join-Path $env:RUNNER_TEMP 'err.log'
             $p = Start-Process "$app\AI Meter.exe" -ArgumentList '--smoke-test' -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-            $finished = $p.WaitForExit(15000)
-            Show-Desktop
-            Get-Content $out,$err | Select-String -NotMatch 'http://|Bearer'
+            $finished = $p.WaitForExit(7000)
             if (!$finished) { $p.Kill($true); $p.WaitForExit() }
-            Write-Host "Test result $finished exit $($p.ExitCode)"
+            Write-Host "Test $name result $finished exit $($p.ExitCode)"
+            Start-Sleep -Milliseconds 400
+            Get-Content $out,$err | Select-String -NotMatch 'http://|Bearer'
           }
-          Show-Desktop
-          & "$app\node.exe" scripts/device-pair.mjs "$app\dist\server.mjs"
-          if ($LASTEXITCODE) { throw 'pair failed' }
-          Test-Tray
-          if (!(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq (Get-Process -Id $pid).SessionId)) {
-            Start-Process "$env:WINDIR\explorer.exe"
-            Start-Sleep -Seconds 7
-          }
-          Show-Desktop
-          Test-Tray
-          Get-WinEvent -LogName Application -MaxEvents 80 | Where-Object { $_.Message -like '*AI Meter*' } | Select-Object Id,ProviderName,LevelDisplayName
+          $fixed = $orig.Replace('Timeout, Version ','Version ')
+          $icon = $fixed.Replace('Flags:           NIF_MESSAGE,', 'Flags: NIF_MESSAGE | NIF_ICON, Icon: t.icon,')
+          Test-Variant 'original' $orig
+          Test-Variant 'union' $fixed
+          Test-Variant 'icon' $icon
+          Test-Variant 'v2' ($icon.Replace('uint32(unsafe.Sizeof(*t.nid))','952'))
