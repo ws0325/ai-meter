@@ -1,0 +1,54 @@
+name: Validate ARM desktop session
+on:
+  push:
+    branches: [verify/windows-arm]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-11-arm
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-installers
+          run-id: 51965205913
+          github-token: ${{ github.token }}
+          path: release
+      - name: Run tray with desktop session diagnostics
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path 'release/*-Windows-arm64.exe').Path
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\AI Meter'
+          $install = Start-Process $setup -ArgumentList '/S' -PassThru -Wait
+          if ($install.ExitCode) { throw 'install failed' }
+          function Show-Desktop {
+            Get-Process -Name explorer,'AI Meter',node,pwsh,dwm,ShellExperienceHost,WerFault -ErrorAction SilentlyContinue |
+              Select-Object Name,Id,SessionId,CPU,MainWindowTitle,Responding | Format-Table
+          }
+          function Test-Tray {
+            $out = Join-Path $env:RUNNER_TEMP 'out.log'
+            $err = Join-Path $env:RUNNER_TEMP 'err.log'
+            $p = Start-Process "$app\AI Meter.exe" -ArgumentList '--smoke-test' -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            $finished = $p.WaitForExit(15000)
+            Show-Desktop
+            Get-Content $out,$err | Select-String -NotMatch 'http://|Bearer'
+            if (!$finished) { $p.Kill($true); $p.WaitForExit() }
+            Write-Host "Test result $finished exit $($p.ExitCode)"
+          }
+          Show-Desktop
+          & "$app\node.exe" scripts/device-pair.mjs "$app\dist\server.mjs"
+          if ($LASTEXITCODE) { throw 'pair failed' }
+          Test-Tray
+          if (!(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq (Get-Process -Id $pid).SessionId)) {
+            Start-Process "$env:WINDIR\explorer.exe"
+            Start-Sleep -Seconds 7
+          }
+          Show-Desktop
+          Test-Tray
+          Get-WinEvent -LogName Application -MaxEvents 80 | Where-Object { $_.Message -like '*AI Meter*' } | Select-Object Id,ProviderName,LevelDisplayName
