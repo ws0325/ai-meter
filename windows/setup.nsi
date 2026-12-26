@@ -165,6 +165,16 @@ Function .onInit
     StrCpy $Original "$INSTDIR"
   ${EndIf}
   ReadRegStr $1 HKCU "${KEY}" "InstallLocation"
+  ; 1.5.1 registered only its uninstaller. Accept the exact default path
+  ; with the original product markers, never a path from a command line.
+  ${If} $1 == ""
+  ${AndIf} $0 == '"$LOCALAPPDATA\Programs\Argus AI Usage\Uninstall.exe"'
+  ${AndIf} ${FileExists} "$LOCALAPPDATA\Programs\Argus AI Usage\Uninstall.exe"
+  ${AndIf} ${FileExists} "$LOCALAPPDATA\Programs\Argus AI Usage\installer.txt"
+  ${AndIf} ${FileExists} "$LOCALAPPDATA\Programs\Argus AI Usage\Argus AI Usage.exe"
+    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Argus AI Usage"
+    StrCpy $Original "$INSTDIR"
+  ${EndIf}
   ${If} $1 != ""
   ${AndIf} $0 == '"$1\Uninstall.exe"'
     ${If} ${FileExists} "$1\Argus AI Usage.exe"

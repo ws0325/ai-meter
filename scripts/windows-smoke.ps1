@@ -64,6 +64,17 @@ Set-Content "$foreign\LICENSE.txt" 'keep'
 Invoke-Setup $native $false $foreign
 if ((Get-Content "$foreign\LICENSE.txt") -ne 'keep' -or (Test-Path "$foreign\node.exe")) { throw 'Non-empty destination modified' }
 Invoke-Setup $native $true
+# 1.5.1 recorded UninstallString but had no InstallLocation. Exercise the
+# same registry layout with a disposable installation on both architectures.
+$legacyKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AIMeter'
+Remove-ItemProperty $legacyKey -Name InstallLocation
+Set-ItemProperty $legacyKey -Name DisplayVersion -Value '1.5.1'
+$legacySetup = (Resolve-Path "release/Argus-AI-Usage-$version-Windows-$native.exe").Path
+$legacy = Start-Process $legacySetup -ArgumentList '/S /ARGUSUPDATE' -Wait -PassThru
+if ($legacy.ExitCode -ne 0 -or (Get-ItemProperty $legacyKey).InstallLocation -ne $app -or
+    (Get-ItemProperty $legacyKey).DisplayVersion -ne $version) {
+  throw 'Failed to migrate legacy default installation'
+}
 Test-Installed $native
 # A running instance must prevent an update, even when installing silently.
 $event = [Threading.EventWaitHandle]::new($false, 'AutoReset', 'Local\AI-Meter-Open-v1')

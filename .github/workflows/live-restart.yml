@@ -1,4 +1,4 @@
-name: Live Windows dashboard restart (1.5.4 to 1.5.5)
+name: Live Windows dashboard restart (1.5.4 to 1.5.6)
 on:
   workflow_dispatch:
 
