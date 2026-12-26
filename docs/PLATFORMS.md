@@ -12,6 +12,8 @@
 
 ## 本地适配器
 
+桌面版首次新建账本会自动检查下列用量目录。Windows 的 `~` 表示用户主目录，Claude 桌面索引位于 `%APPDATA%\Claude\claude-code-sessions`，Mac 位于 `~/Library/Application Support/Claude/claude-code-sessions`。索引仅用于核对覆盖情况。Orca 不参与首次自动扫描，WSL 和非默认目录需另行连接。
+
 | 工具 | 默认授权范围 | 验证与限制 |
 | --- | --- | --- |
 | Codex | ~/.codex/sessions 和 ~/.codex/archived_sessions 的 JSONL | 两个目录均实测。读取 session_meta、turn_context 与 token_count。总量快照相同的重复事件不累加，仍更新额度。优先取 last_token_usage，只有累计值时取差分并标为推算。分叉起点有本次用量时不会把祖先累计值再算一次。按账户、限制项和窗口分钟数保留最新额度。 |
