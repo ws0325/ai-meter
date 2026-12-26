@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.5/Argus-AI-Usage-1.5.5-macOS-Universal.dmg"><img src="docs/images/get-mac-zh-CN.svg" width="151" height="42" alt="Mac 通用 DMG"></a>&nbsp;
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.5/Argus-AI-Usage-1.5.5-Windows-Universal.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows 通用安装包"></a>
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-Universal.dmg"><img src="docs/images/get-mac-zh-CN.svg" width="151" height="42" alt="Mac 通用 DMG"></a>&nbsp;
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-Universal.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows 通用安装包"></a>
 </p>
 
-<p align="center">macOS 14+ · Apple silicon &amp; Intel · <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.5">1.5.5 · 全部安装包与更新说明</a></p>
+<p align="center">macOS 14+ · Apple silicon &amp; Intel · <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6">1.5.6 · 全部安装包与更新说明</a></p>
 
 <picture>
   <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/notch-zh-CN.webp">
@@ -77,9 +77,9 @@
 <details>
 <summary><strong>安装包、系统要求与校验</strong></summary>
 
-- **macOS 14 及以上** · [DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.5/Argus-AI-Usage-1.5.5-macOS-Universal.dmg) · [Universal ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.5/Argus-AI-Usage-1.5.5-macOS-Universal.zip) · [Apple silicon ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.5/Argus-AI-Usage-1.5.5-macOS-arm64.zip) · [Intel ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.5/Argus-AI-Usage-1.5.5-macOS-x64.zip)
-- **Windows** · [Universal EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.5/Argus-AI-Usage-1.5.5-Windows-Universal.exe) · [x64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.5/Argus-AI-Usage-1.5.5-Windows-x64.exe) · [ARM64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.5/Argus-AI-Usage-1.5.5-Windows-arm64.exe) · [x86](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.5/Argus-AI-Usage-1.5.5-Windows-x86.exe)
-- [1.5.5 更新说明](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.5) · [SHA-256 校验清单](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.5/SHA256SUMS-1.5.5.txt)
+- **macOS 14 及以上** · [DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-Universal.dmg) · [Universal ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-Universal.zip) · [Apple silicon ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-arm64.zip) · [Intel ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-x64.zip)
+- **Windows** · [Universal EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-Universal.exe) · [x64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-x64.exe) · [ARM64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-arm64.exe) · [x86](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-x86.exe)
+- [1.5.6 更新说明](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) · [SHA-256 校验清单](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/SHA256SUMS-1.5.6.txt)
 
 不确定处理器型号时，Mac 选 DMG，Windows 选 Universal EXE。Mac 版采用本机签名，尚未经 Apple 公证。Windows 安装包未签名。建议打开前核对校验值。
 
