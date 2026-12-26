@@ -585,6 +585,45 @@ try {
   await wait('开启设备同步')
   assert.equal((await post('state')).deviceSync.enabled, false)
   console.log('✓ device sync off by default, explicit custom folder, disconnect')
+  // Test only in the isolated HOME. Simulate a File Provider failure after a
+  // successful local write, then completion without any peer delivery.
+  if (process.platform === 'darwin') {
+    mkdirSync(join(home, 'Library/Mobile Documents/com~apple~CloudDocs'), { recursive: true })
+    await page.evaluate(() => {
+      window.webkit = {
+        messageHandlers: {
+          icloudStatus: {
+            postMessage: async () => ({ total: 1, uploaded: 0, pending: 0, issue: 'offline', code: 4355 }),
+          },
+        },
+      }
+    })
+    await page.getByLabel('同步位置').selectOption('icloud')
+    await click('开启设备同步')
+    await wait('无法连接 iCloud（4355）。请检查网络和 Mac 的 iCloud 设置。')
+    await wait('尚未收到其他设备的用量文件')
+    const cfg = (await post('state')).deviceSync
+    assert.equal(cfg.peers.length, 0)
+    assert.ok(cfg.localFiles > 0)
+    assert.match((await post('device-refresh')).message, /尚未收到/)
+    await page.evaluate((n) => {
+      window.webkit.messageHandlers.icloudStatus.postMessage = async () => ({
+        total: n,
+        uploaded: n,
+        pending: 0,
+        issue: '',
+      })
+    }, cfg.localFiles)
+    await click('立即同步设备')
+    await wait('系统已确认 ' + cfg.localFiles + ' 个文件上传完成')
+    await wait('尚未收到其他设备的用量文件')
+    await click('关闭同步')
+    await wait('开启设备同步')
+    await page.evaluate(() => {
+      delete window.webkit
+    })
+    console.log('✓ iCloud 4355, local writes, system confirmation, no false peer delivery')
+  }
   for (const size of [1440, 1100, 860, 390]) {
     await page.setViewportSize({ width: size, height: 880 })
     for (const i of Object.values(sections).flat()) {

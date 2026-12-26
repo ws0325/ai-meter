@@ -180,6 +180,11 @@ export type DeviceSync = {
   github?: GitHubIdentity
   folder?: string
   syncName?: 'AI Meter Sync' | 'Argus AI Usage Sync'
+  // Actual exchange directory, including the leaf only once.
+  exchangeFolder?: string
+  localFiles?: number
+  peerFiles?: number
+  savedAt?: number
   checked?: number
   error?: string
   peers: { device: string; os: string; updated: number }[]

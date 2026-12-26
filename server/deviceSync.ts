@@ -19,6 +19,7 @@ import { vendorOf, type DeviceSync, type Usage, type GitHubIdentity } from '../s
 import type { Store } from './store'
 import { systemName } from './desktop'
 import { eventKey } from './combined'
+import { selectedExchange } from '../shared/syncPath'
 
 const size = 2000,
   maxBytes = 4 * 1024 * 1024
@@ -100,18 +101,21 @@ export function googleDriveFolders(home = homedir(), win = process.platform === 
   return [...result]
 }
 // A saved pre-rename connection must not start a second exchange on upgrade.
-function directory(folder: string, db: string, name?: DeviceSync['syncName']) {
+function directory(folder: string, db: string, name?: DeviceSync['syncName'], preserveNested = false) {
   if (!isAbsolute(folder) || !existsSync(folder))
     throw Error('找不到同步目录，请先登录网盘，或选择已有的本机文件夹')
   const root = realpathSync(folder)
   if (!lstatSync(root).isDirectory() || root === dirname(root) || root === realpathSync(db))
     throw Error('请选择单独的同步目录')
+  const direct = preserveNested ? undefined : selectedExchange(resolve(folder))
+  if (direct && lstatSync(resolve(folder)).isSymbolicLink()) throw Error('同步子目录不可用，请检查路径')
   const syncName =
+    direct ??
     name ??
     (existsSync(join(root, 'AI Meter Sync')) && !existsSync(join(root, 'Argus AI Usage Sync'))
       ? 'AI Meter Sync'
       : 'Argus AI Usage Sync')
-  const path = join(root, syncName)
+  const path = direct ? root : join(root, syncName)
   if (!existsSync(path)) mkdirSync(path, { recursive: true, mode: 0o700 })
   if (!lstatSync(path).isDirectory() || realpathSync(path) !== path)
     throw Error('同步子目录不可用，请检查路径')
@@ -139,8 +143,15 @@ export function configure(s: Store, b: unknown) {
     if (!folder || !isAbsolute(folder)) throw Error('请填写已存在的绝对路径')
     if (op.service === 'onedrive' && process.platform === 'darwin' && !existsSync(folder))
       folder = join(homedir(), 'Library/CloudStorage/OneDrive-Personal')
-    const { syncName } = directory(folder, s.dir)
-    config = { enabled: true, service: op.service, folder: resolve(folder), syncName, peers: [] }
+    const { syncName, path } = directory(folder, s.dir)
+    config = {
+      enabled: true,
+      service: op.service,
+      folder: resolve(folder),
+      syncName,
+      exchangeFolder: path,
+      peers: [],
+    }
   }
   replaceSync(s, config)
 }
@@ -214,7 +225,7 @@ function publish(s: Store, dir: string, files: string[], os: string) {
       dirty.add(Number(r.part))
   }
   if (!parts.size && !dirty.size) dirty.add(0)
-  if (!dirty.size) return
+  if (!dirty.size && before) return before
   const seq = Math.max(Date.now(), s.get('deviceSequence', 0) + 1)
   s.set('deviceSequence', seq)
   const get = s.db.prepare(
@@ -240,7 +251,9 @@ function publish(s: Store, dir: string, files: string[], os: string) {
     }
     parts.add(part)
   }
-  s.set('exported', { epoch, version, parts: [...parts], seq })
+  const saved = { epoch, version, parts: [...parts], seq }
+  s.set('exported', saved)
+  return saved
 }
 function receive(s: Store, dir: string, files: string[], config: DeviceSync, force: boolean) {
   const cache = s.get<Files>('peerFiles', {})
@@ -300,17 +313,39 @@ function receive(s: Store, dir: string, files: string[], config: DeviceSync, for
     if ((peers.get(p.device)?.updated ?? -1) < p.seq)
       peers.set(p.device, { device: p.device, os: p.os, updated: p.seq })
   }
+  config.peerFiles = Object.keys(cache).filter((name) => present.has(name)).length
   config.peers = [...peers.values()].sort((a, b) => a.device.localeCompare(b.device))
   if (invalid) config.error = invalid + ' 个文件暂不可用，已保留上次有效记录。请将同步文件夹下载到本机。'
   else delete config.error
+}
+export function syncMessage(config: DeviceSync) {
+  if (config.error) return config.error
+  if (config.peers.length) return '本机已合并 ' + (1 + config.peers.length) + ' 台设备的记录'
+  if (config.service === 'github') return '已写入私人仓库，等待其他设备。'
+  return '已写入本机同步文件夹，尚未收到其他设备的数据。'
 }
 export function exchange(s: Store, force = false, os: string = systemName) {
   const config = syncState(s)
   if (!config.enabled || !config.folder) return
   try {
-    const { path: dir } = directory(config.folder, s.dir, config.syncName || 'AI Meter Sync'),
-      files = readdirSync(dir)
-    publish(s, dir, files, os)
+    // Keep an existing working nested pair together. Correct the double-folder
+    // selection for waiting devices without moving or deleting any cloud files.
+    const keepNested =
+      !!config.peers.length &&
+      !!selectedExchange(config.folder) &&
+      (!config.exchangeFolder || config.exchangeFolder !== resolve(config.folder))
+    const { path: dir, syncName } = directory(
+      config.folder,
+      s.dir,
+      config.syncName || 'AI Meter Sync',
+      keepNested,
+    )
+    config.exchangeFolder = dir
+    config.syncName = syncName
+    const files = readdirSync(dir)
+    const saved = publish(s, dir, files, os)
+    config.localFiles = saved.parts.length
+    config.savedAt = saved.seq
     receive(s, dir, files, config, force)
     if (!config.error) config.checked = Date.now()
   } catch {

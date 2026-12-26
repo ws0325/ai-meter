@@ -376,6 +376,8 @@ func (d *desktopWindow) message(text string, _ *edge.ICoreWebView2, args *edge.I
 				return
 			}
 			reply = wireReply{ID: req.ID, Result: json.RawMessage("true")}
+		case "icloud-status":
+			reply = d.cloudStatus().reply(req.ID)
 		case "icloud-folders":
 			data, _ := json.Marshal(findICloud())
 			reply = wireReply{ID: req.ID, Result: data}

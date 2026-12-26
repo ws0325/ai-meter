@@ -33,6 +33,7 @@ export function quotaView(...args: Parameters<typeof values>) {
 // The local service also supports older clients, so its diagnostic text uses stable source strings.
 const diagnostics = [
   '本机新增 {0} 条',
+  '本机已合并 {0} 台设备的记录',
   '已同步 {0} 台设备',
   '同步完成 · {0} 台设备',
   'Claude 新增 {0} 条',

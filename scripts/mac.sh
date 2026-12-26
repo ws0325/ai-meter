@@ -21,7 +21,7 @@ for arch in arm64 x86_64; do
   node scripts/runtimes.mjs "$target" "$stage/$arch"
   swiftc -parse-as-library -swift-version 5 -target "$arch-apple-macos14.0" -O \
     -F "$stage/sparkle" -framework Sparkle -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
-    -framework WebKit -framework AppKit mac/App.swift mac/Status.swift mac/Localization.swift mac/Island*.swift -o "$stage/$arch/Argus AI Usage"
+    -framework WebKit -framework AppKit mac/App.swift mac/DriveStatus.swift mac/Status.swift mac/Localization.swift mac/Island*.swift -o "$stage/$arch/Argus AI Usage"
   echo "Compiled $arch"
 done
 cmp "$stage/arm64/LICENSE" "$stage/x86_64/LICENSE"

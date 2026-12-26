@@ -5,7 +5,7 @@ import WebKit
 
 @MainActor
 final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate,
-  WKScriptMessageHandler, NSWindowDelegate
+  WKScriptMessageHandler, WKScriptMessageHandlerWithReply, NSWindowDelegate
 {
   private var updater: SPUStandardUpdaterController?
   private var bar: MeterBar?
@@ -154,6 +154,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     guard web == nil, let url = address else { return }
     ready = false
     let config = WKWebViewConfiguration()
+    config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "icloudStatus")
     config.userContentController.add(self, name: "dashboardReady")
     config.websiteDataStore = .nonPersistent()
     config.userContentController.add(self, name: "download")
@@ -395,6 +396,23 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     ]
     panel.beginSheetModal(for: window) { result in
       completionHandler(result == .OK ? panel.urls : nil)
+    }
+  }
+  func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler: @escaping @MainActor (Any?, String?) -> Void
+  ) {
+    guard message.name == "icloudStatus", !smoke, message.frameInfo.isMainFrame,
+      message.webView === web, local(message.frameInfo.request.url),
+      let fields = message.body as? [String: String],
+      let device = fields["device"], let name = fields["name"]
+    else { replyHandler(nil, "Unavailable"); return }
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    Task {
+      let status = await Task.detached(priority: .utility) {
+        DriveStatus.read(home: home, name: name, device: device)
+      }.value
+      replyHandler(status.result, nil)
     }
   }
   func userContentController(

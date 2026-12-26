@@ -16,7 +16,8 @@ import { gunzipSync } from 'node:zlib'
 import { importFile } from '../server/import'
 import { openStore, type Store } from '../server/store'
 import { statusProvider } from '../server/status'
-import { configure, exchange, syncState } from '../server/deviceSync'
+import { displayExchange } from '../shared/syncPath'
+import { configure, exchange, syncState, syncMessage } from '../server/deviceSync'
 const at = '2026-12-26T12:00:00Z'
 function pair(t: TestContext) {
   const path = mkdtempSync(join(tmpdir(), 'sync-'))
@@ -199,4 +200,49 @@ test('Argus joins an existing AI Meter Sync folder, including pre-upgrade device
   assert.equal(b.data(0, true).events.length, 2)
   assert.equal(readdirSync(folder).includes(basename(shared)), false)
   assert.equal(readdirSync(legacy).length, 2)
+})
+test('写入同步目录不能当成已收到另一台设备，选中同步目录本身时不再套一层', (t) => {
+  const { a, b, shared, link, sync, add } = pair(t)
+  add(a, 'mac', 10)
+  link(a)
+  exchange(a, false, 'Mac')
+  const first = syncState(a)
+  assert.equal(first.localFiles, 1)
+  assert.equal(first.peerFiles, 0)
+  assert.match(syncMessage(first), /尚未收到/)
+  const before = first.savedAt
+  exchange(a, true, 'Mac')
+  assert.equal(syncState(a).savedAt, before)
+  add(b, 'windows', 20)
+  configure(b, { enabled: true, service: 'custom', folder: shared })
+  sync()
+  assert.equal(syncState(b).exchangeFolder, syncState(a).exchangeFolder)
+  assert.equal(syncState(a).peerFiles, 1)
+  assert.equal(syncState(b).peerFiles, 1)
+  assert.equal(syncMessage(syncState(a)), '本机已合并 2 台设备的记录')
+  assert.equal(syncState(b).peers[0].os, 'Mac')
+  assert.equal(readdirSync(shared).length, 2)
+  const path = 'D:\\iCloudDrive\\Argus AI Usage Sync'
+  assert.equal(displayExchange(path, true), path)
+  assert.equal(displayExchange('D:\\iCloudDrive', true), path)
+})
+test('识别旧版的等待状态，同步目录不会再嵌套，保留原文件', (t) => {
+  const { a, b, shared, add, link, sync } = pair(t)
+  link(a)
+  add(a, 'a', 3)
+  add(b, 'b', 5)
+  const nested = join(shared, 'Argus AI Usage Sync')
+  mkdirSync(nested)
+  writeFileSync(join(nested, 'unchanged'), 'unchanged')
+  b.set('deviceSync', {
+    enabled: true,
+    service: 'icloud',
+    folder: shared,
+    syncName: 'Argus AI Usage Sync',
+    peers: [],
+  })
+  sync()
+  assert.equal(syncState(a).peers.length, 1)
+  assert.equal(syncState(b).peers.length, 1)
+  assert.equal(readFileSync(join(nested, 'unchanged'), 'utf8'), 'unchanged')
 })

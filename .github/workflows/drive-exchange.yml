@@ -1,0 +1,70 @@
+name: Cross-platform folder exchange
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/drive-exchange.yml'
+      - 'server/deviceSync.ts'
+      - 'shared/syncPath.ts'
+      - 'scripts/drive-exchange.ts'
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.24.0
+      - run: npm ci
+      - run: npx tsx scripts/drive-exchange.ts publish
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Mac-fixture
+          path: outgoing/*.aim.gz
+          if-no-files-found: error
+          retention-days: 1
+  relay:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    needs: publish
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.24.0
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          name: Mac-fixture
+          path: incoming
+      - run: npx tsx scripts/drive-exchange.ts relay
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Windows-fixture
+          path: outgoing/*.aim.gz
+          if-no-files-found: error
+          retention-days: 1
+  return:
+    runs-on: macos-15
+    timeout-minutes: 8
+    needs: relay
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.24.0
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          name: Windows-fixture
+          path: incoming
+      - run: npx tsx scripts/drive-exchange.ts return

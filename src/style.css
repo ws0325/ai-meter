@@ -1756,6 +1756,30 @@ a {
   overflow-wrap: anywhere;
   font-size: 13px;
 }
+.sync-progress {
+  font-size: 13px;
+  line-height: 1.55;
+}
+.sync-progress > div {
+  display: grid;
+  grid-template-columns: minmax(90px, auto) 1fr;
+  column-gap: 14px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+.sync-progress span {
+  text-align: end;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 580px) {
+  .sync-progress > div {
+    grid-template-columns: 1fr;
+  }
+  .sync-progress span {
+    text-align: start;
+  }
+}
 .sync-total span {
   font-size: 36px;
   letter-spacing: -0.035em;

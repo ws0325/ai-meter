@@ -25,6 +25,7 @@ import {
   configure,
   configureGithub,
   exchangeDesktop,
+  syncMessage,
   googleDriveFolders,
   syncState,
   presets,
@@ -182,7 +183,7 @@ if (!isMainThread) {
       : '暂无'
     const message = [
       '本机新增 ' + added + ' 条',
-      devices.enabled && (devices.error || '已同步 ' + (devices.peers.length + 1) + ' 台设备'),
+      devices.enabled && syncMessage(devices),
       claudeMissing ? '未找到 Claude 日志目录' : claude && 'Claude 新增 ' + claudeAdded + ' 条',
       claude && '最近用量 ' + time,
       errors.length ? errors.length + ' 个来源读取异常' : '',
@@ -308,7 +309,7 @@ if (!isMainThread) {
         const done = await sync(true, new Set())
         if (!done) throw Error('设备同步未完成，请重试')
         const config = syncState(store)
-        return { message: config.error || '同步完成 · ' + (1 + config.peers.length) + ' 台设备' }
+        return { message: syncMessage(config) }
       }
       case 'prefs': {
         const oldInterval = preferences().interval
@@ -337,6 +338,18 @@ if (!isMainThread) {
         store.set('quotaMinutes', value)
         scheduleAccounts()
         return { message: value ? '已开启账号自动刷新' : '账号已改为手动刷新' }
+      }
+      case 'icloud-local': {
+        const cfg = syncState(store)
+        if (
+          process.platform !== 'win32' ||
+          process.env.ARGUS_DESKTOP_PIPE !== '1' ||
+          !cfg.enabled ||
+          cfg.service !== 'icloud' ||
+          !cfg.exchangeFolder
+        )
+          return null
+        return { folder: cfg.exchangeFolder, device: store.device }
       }
       case 'windows-tools': {
         if (process.platform !== 'win32') return {}
@@ -553,7 +566,8 @@ if (!isMainThread) {
   }
   async function dispatch(op: string, payload: unknown) {
     const result = await action(op, payload)
-    if (!['state', 'status', 'refresh-linked', 'sync', 'windows-tools'].includes(op)) changed()
+    if (!['state', 'status', 'refresh-linked', 'sync', 'windows-tools', 'icloud-local'].includes(op))
+      changed()
     return result
   }
 

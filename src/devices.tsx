@@ -5,6 +5,76 @@ import { Cloud, Laptop, Monitor, RefreshCw } from 'lucide-react'
 import type { DeviceSync, State, GitHubIdentity } from '../shared/types'
 import { api, full, compact, sum, group, type View } from './core'
 import { Panel, Field } from './ui'
+import { displayExchange } from '../shared/syncPath'
+
+type DriveReport = { total: number; uploaded: number; pending: number; issue: string; code?: number }
+function uploadText(report: DriveReport | null | undefined, count: number | undefined) {
+  if (report === undefined) return tr('正在检查系统上传状态…')
+  if (report?.issue === 'offline') return tr('无法连接 iCloud（4355）。请检查网络和 Mac 的 iCloud 设置。')
+  if (report?.issue === 'quota') return tr('iCloud 空间不足，请先释放空间。')
+  if (report?.issue === 'conflict') return tr('iCloud 文件有冲突，请在访达中检查同步文件夹。')
+  if (report?.issue === 'error') return tr('iCloud 上传出错（{0}）。', report.code ?? '—')
+  if (report?.pending) return tr('等待上传，系统已确认 {0}/{1} 个文件', report.uploaded, report.total)
+  if (
+    report &&
+    !report.issue &&
+    report.total > 0 &&
+    report.uploaded === report.total &&
+    count === report.total
+  )
+    return tr('系统已确认 {0} 个文件上传完成', report.uploaded)
+  return tr('系统尚未确认上传，请查看云盘中的文件状态。')
+}
+function SyncProgress({ cfg, device }: { cfg: DeviceSync; device: string }) {
+  const [report, setReport] = useState<DriveReport | null>()
+  const isCloud = cfg.service === 'icloud'
+  useEffect(() => {
+    if (!isCloud) return
+    let active = true
+    const check = async () => {
+      try {
+        const bridge = (window as any).webkit?.messageHandlers?.icloudStatus
+        const value = windowsDesktop
+          ? await windowsRequest<DriveReport>('icloud-status')
+          : bridge
+            ? await bridge.postMessage({ name: cfg.syncName || 'AI Meter Sync', device })
+            : null
+        if (active) setReport(value)
+      } catch {
+        if (active) setReport(null)
+      }
+    }
+    void check()
+    return () => {
+      active = false
+    }
+  }, [isCloud, cfg.checked, cfg.savedAt, cfg.syncName, device])
+  const failed = !!report?.issue && report.issue !== 'unknown'
+  return (
+    <div className="sync-progress" role="status">
+      <div>
+        <strong>{tr('本机写入')}</strong>
+        <span>
+          {cfg.localFiles && cfg.savedAt ? tr('已写入 {0} 个用量文件', cfg.localFiles) : tr('等待本机写入')}
+        </span>
+      </div>
+      {isCloud && (
+        <div>
+          <strong>iCloud Drive</strong>
+          <span className={failed ? 'error' : undefined}>{uploadText(report, cfg.localFiles)}</span>
+        </div>
+      )}
+      <div>
+        <strong>{tr('其他设备')}</strong>
+        <span>
+          {cfg.peers.length
+            ? tr('已读取 {0} 台其他设备的记录', cfg.peers.length)
+            : tr('尚未收到其他设备的用量文件')}
+        </span>
+      </div>
+    </div>
+  )
+}
 
 export function deviceName(state: State, id: string) {
   const here = id === state.device
@@ -338,9 +408,9 @@ export function Devices({ v }: { v: View }) {
           )}
           {path && (
             <div className="sync-path">
-              {path}
-              {state.os === 'Windows' ? '\\' : '/'}
-              {cfg.enabled ? cfg.syncName || 'AI Meter Sync' : 'Argus AI Usage Sync'}
+              {cfg.enabled && cfg.exchangeFolder
+                ? cfg.exchangeFolder
+                : displayExchange(path, state.os === 'Windows')}
             </div>
           )}
           <p>
@@ -348,6 +418,7 @@ export function Devices({ v }: { v: View }) {
               '只交换时间、平台、模型、Token 分项和匿名标识。文件经过压缩，未另外加密。对话、代码、登录凭证、账单和账号额度都留在本机。',
             )}
           </p>
+          {cfg.enabled && !github && <SyncProgress cfg={cfg} device={state.device} />}
           {cfg.error && (
             <div className="error" role="alert">
               {systemText(cfg.error)}
@@ -433,11 +504,13 @@ export function Devices({ v }: { v: View }) {
               ? tr('当前仅统计本机数据。')
               : cfg.peers.length
                 ? tr('已合并 ') + (1 + cfg.peers.length) + tr(' 台设备，费用按本机价格和汇率计算。')
-                : tr('正在等待其他设备。请在另一台电脑上开启同步，并选择相同位置。')}
+                : cfg.service === 'icloud'
+                  ? tr('当前只统计本机。请核对两端的 Apple 账户和同步目录，并确认文件已经上传。')
+                  : tr('正在等待其他设备。请在另一台电脑上开启同步，并选择相同位置。')}
           </p>
           {cfg.checked && (
             <p className="sub">
-              {tr('上次成功检查')} {v.ctx.when(cfg.checked)} ·{' '}
+              {github ? tr('上次成功检查') : tr('上次检查本机目录')} {v.ctx.when(cfg.checked)} ·{' '}
               {github ? tr('每 5 分钟检查一次') : tr('每 90 秒检查一次')}
             </p>
           )}
