@@ -1,0 +1,51 @@
+name: macOS desktop
+on:
+  push:
+    branches: [main, feature/native-installers]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.24.0
+      - run: npm ci
+      - run: npm test
+      - name: Build separate and Universal apps, ZIP archives and disk image
+        run: npm run mac
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-installers
+          path: |
+            release/*-macOS-*.zip
+            release/*-macOS-*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-installers
+          path: release
+      - name: Verify native and Universal archives, mounted app, menu bar and sync
+        run: bash scripts/mac-smoke.sh

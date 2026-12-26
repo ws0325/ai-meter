@@ -1,7 +1,7 @@
 name: Windows desktop
 on:
   push:
-    branches: [main, feature/native-installers]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

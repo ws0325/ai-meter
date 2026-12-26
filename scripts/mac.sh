@@ -3,52 +3,91 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build release
 node scripts/licenses.mjs
-if [[ "$(uname -m)" != arm64 ]]; then echo "此构建脚本面向 Apple Silicon。其他平台请运行 npm start"; exit 1; fi
-if [[ ! -x .build/bin/node ]]; then
-  curl --fail --location --silent --show-error https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz -o .build/node.tgz
-  echo 'a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14  .build/node.tgz' | shasum -a 256 -c -
-  tar -xzf .build/node.tgz -C .build --strip-components=1 node-v24.24.0-darwin-arm64/bin/node node-v24.24.0-darwin-arm64/LICENSE
-fi
 stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
-app="$stage/AI Meter.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-swiftc -parse-as-library -swift-version 5 -target arm64-apple-macos14.0 -O -framework WebKit -framework AppKit mac/App.swift mac/Status.swift -o "$app/Contents/MacOS/AI Meter"
-cp .build/bin/node "$app/Contents/MacOS/node"
-cp .build/LICENSE "$app/Contents/Resources/Node-LICENSE.txt"
-cp mac/Claude*.command mac/CodexLogin.command "$app/Contents/Resources/"
+incoming=""
+cleanup() {
+  rm -rf "$stage"
+  if [[ -n "$incoming" ]]; then rm -rf "$incoming"; fi
+}
+trap cleanup EXIT
+
+version="$(plutil -extract CFBundleShortVersionString raw mac/Info.plist)"
+[[ "$version" == "$(node -p 'require("./package.json").version')" ]] || { echo 'Version mismatch'; exit 1; }
+prefix="AI-Meter-$version-macOS"
+for arch in arm64 x86_64; do
+  target=darwin-arm64
+  if [[ "$arch" == x86_64 ]]; then target=darwin-x64; fi
+  node scripts/runtimes.mjs "$target" "$stage/$arch"
+  swiftc -parse-as-library -swift-version 5 -target "$arch-apple-macos14.0" -O \
+    -framework WebKit -framework AppKit mac/App.swift mac/Status.swift -o "$stage/$arch/AI Meter"
+  echo "Compiled $arch"
+done
+cmp "$stage/arm64/LICENSE" "$stage/x86_64/LICENSE"
+mkdir -p "$stage/Universal/bin"
+for binary in 'AI Meter' bin/node; do
+  lipo -create "$stage/arm64/$binary" "$stage/x86_64/$binary" -output "$stage/Universal/$binary"
+done
+
+resources="$stage/Resources"
+mkdir -p "$resources" "$stage/AppIcon.iconset"
+cp "$stage/arm64/LICENSE" "$resources/Node-LICENSE.txt"
+cp mac/Claude*.command mac/CodexLogin.command docs/THIRD_PARTY.md "$resources/"
+cp -R dist "$resources/"
 for icon in claude codex; do
   sed -e 's/="1em"/="96"/g' -e 's/ style="flex:none;line-height:1"//' "node_modules/@lobehub/icons-static-svg/icons/$icon-color.svg" > "$stage/$icon.svg"
-  sips -s format png -z 96 96 "$stage/$icon.svg" --out "$app/Contents/Resources/$icon.png" >/dev/null
+  # CoreSVG misreads compact arc flags in the supplied Codex paths.
+  if [[ "$icon" == codex ]]; then sed -i '' -E 's/ 0 ([01])([01])/ 0 \1 \2 /g' "$stage/$icon.svg"; fi
+  sips -s format png -z 96 96 "$stage/$icon.svg" --out "$resources/$icon.png" >/dev/null
 done
-cp mac/Info.plist "$app/Contents/"
-cp -R dist "$app/Contents/Resources/"
-mkdir -p .build/AppIcon.iconset
-sips -s format png -z 1024 1024 public/mark.svg --out .build/icon.png >/dev/null
-for w in 16 32 128 256 512;do
-  sips -z "$w" "$w" .build/icon.png --out ".build/AppIcon.iconset/icon_${w}x${w}.png" >/dev/null
-  sips -z "$((w*2))" "$((w*2))" .build/icon.png --out ".build/AppIcon.iconset/icon_${w}x${w}@2x.png" >/dev/null
+sips -s format png -z 1024 1024 public/mark.svg --out "$stage/icon.png" >/dev/null
+for w in 16 32 128 256 512; do
+  sips -z "$w" "$w" "$stage/icon.png" --out "$stage/AppIcon.iconset/icon_${w}x${w}.png" >/dev/null
+  sips -z "$((w*2))" "$((w*2))" "$stage/icon.png" --out "$stage/AppIcon.iconset/icon_${w}x${w}@2x.png" >/dev/null
 done
-iconutil -c icns .build/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
-if [[ -f docs/THIRD_PARTY.md ]];then cp docs/THIRD_PARTY.md "$app/Contents/Resources/";fi
-codesign --force --sign - "$app/Contents/MacOS/node"
-codesign --force --sign - "$app"
-codesign --verify --deep --strict "$app"
+iconutil -c icns "$stage/AppIcon.iconset" -o "$resources/AppIcon.icns"
 
-# Archive the verified private staging copy before a sync provider can attach Finder metadata.
-version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
-archive="AI-Meter-$version-macOS-arm64.zip"
-ditto -c -k --norsrc --keepParent "$app" "$stage/$archive"
-ditto -x -k --norsrc "$stage/$archive" "$stage/check"
-codesign --verify --deep --strict "$stage/check/AI Meter.app"
-mv "$stage/$archive" "release/$archive"
+# Assemble and verify all archives outside synced folders to avoid extra Finder metadata.
+for variant in arm64 x64 Universal; do
+  case "$variant" in
+    arm64)    arch=arm64; expected=(arm64) ;;
+    x64)      arch=x86_64; expected=(x86_64) ;;
+    Universal) arch=Universal; expected=(arm64 x86_64) ;;
+  esac
+  app="$stage/$arch/AI Meter.app"
+  mkdir -p "$app/Contents/MacOS"
+  cp mac/Info.plist "$app/Contents/"
+  ditto --norsrc "$resources" "$app/Contents/Resources"
+  cp "$stage/$arch/AI Meter" "$stage/$arch/bin/node" "$app/Contents/MacOS/"
+  codesign --force --sign - "$app/Contents/MacOS/node"
+  codesign --force --sign - "$app"
+  codesign --verify --all-architectures --deep --strict "$app"
+  archive="$prefix-$variant.zip"
+  ditto -c -k --norsrc --keepParent "$app" "$stage/$archive"
+  check="$stage/check-$variant"
+  ditto -x -k --norsrc "$stage/$archive" "$check"
+  codesign --verify --all-architectures --deep --strict "$check/AI Meter.app"
+  for binary in 'AI Meter' node; do
+    for slice in "${expected[@]}"; do
+      lipo "$check/AI Meter.app/Contents/MacOS/$binary" -verify_arch "$slice"
+    done
+  done
+  echo "Verified $archive"
+done
 
+app="$stage/Universal/AI Meter.app"
+mkdir "$stage/disk"
+ditto --norsrc "$app" "$stage/disk/AI Meter.app"
+ln -s /Applications "$stage/disk/Applications"
+dmg="$prefix-Universal.dmg"
+hdiutil create -quiet -volname 'AI Meter' -srcfolder "$stage/disk" -fs HFS+ -format UDZO "$stage/$dmg"
+hdiutil verify -quiet "$stage/$dmg"
+echo "Verified $dmg"
+mv "$stage/$prefix-"*.zip "$stage/$dmg" release/
 incoming="$(mktemp -d .build/staged.XXXXXXXX)"
 ditto --norsrc "$app" "$incoming/AI Meter.app"
-codesign --verify --deep "$incoming/AI Meter.app"
+codesign --verify --all-architectures --deep "$incoming/AI Meter.app"
 swift mac/Install.swift "$incoming/AI Meter.app" "release/AI Meter.app"
-rm -rf "$incoming"
 if xattr -p com.apple.FinderInfo "release/AI Meter.app" >/dev/null 2>&1; then
   xattr -d com.apple.FinderInfo "release/AI Meter.app"
 fi
-codesign --verify --deep "release/AI Meter.app"
+codesign --verify --all-architectures --deep "release/AI Meter.app"

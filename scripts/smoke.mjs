@@ -6,21 +6,33 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import assert from 'node:assert/strict'
 const dir = mkdtempSync(join(tmpdir(), 'ai-meter-smoke-'))
 try {
-  const db = new DatabaseSync(join(homedir(), 'Library/Application Support/AI Meter/usage.sqlite'), {
-    readOnly: true,
-  })
-  await backup(db, join(dir, 'usage.sqlite'))
-  db.close()
-  const clone = new DatabaseSync(join(dir, 'usage.sqlite'))
-  clone.exec("DELETE FROM kv WHERE k LIKE 'src:%' OR k='deviceSync'")
-  clone.exec("INSERT OR REPLACE INTO kv(k,v) VALUES ('quotaMinutes','0')")
-  clone.close()
-  const out = spawnSync(process.argv[2] || 'release/AI Meter.app/Contents/MacOS/AI Meter', ['--smoke-test'], {
-    timeout: 25000,
-    encoding: 'utf8',
-    env: { ...process.env, AI_METER_HOME: dir },
-  })
-  if (out.status !== 0) throw Error(out.stderr || 'smoke process failed')
+  if (!process.argv.includes('--fixture')) {
+    const db = new DatabaseSync(join(homedir(), 'Library/Application Support/AI Meter/usage.sqlite'), {
+      readOnly: true,
+    })
+    await backup(db, join(dir, 'usage.sqlite'))
+    db.close()
+    const clone = new DatabaseSync(join(dir, 'usage.sqlite'))
+    clone.exec("DELETE FROM kv WHERE k LIKE 'src:%' OR k='deviceSync'")
+    clone.exec("INSERT OR REPLACE INTO kv(k,v) VALUES ('quotaMinutes','0')")
+    clone.close()
+  }
+  const args = process.argv.slice(2)
+  const executable =
+    args.find((arg) => !arg.startsWith('--')) || 'release/AI Meter.app/Contents/MacOS/AI Meter'
+  const arch = args.find((arg) => arg.startsWith('--arch='))?.split('=')[1]
+  if (arch && !['arm64', 'x86_64'].includes(arch)) throw Error('Unsupported architecture')
+  const out = spawnSync(
+    arch ? '/usr/bin/arch' : executable,
+    arch ? ['-' + arch, executable, '--smoke-test'] : ['--smoke-test'],
+    {
+      timeout: 45000,
+      encoding: 'utf8',
+      env: { ...process.env, AI_METER_HOME: dir },
+    },
+  )
+  if (out.status !== 0) throw Error(out.error?.message || out.stderr || 'smoke process failed')
+  if (out.stdout.includes('FAILED:')) throw Error(out.stdout)
   const result = JSON.parse(out.stdout.trim())
   assert.equal(result.pages, 8)
   assert.equal(result.cards, 4)
