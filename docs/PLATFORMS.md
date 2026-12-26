@@ -8,11 +8,10 @@
 | --- | --- | --- |
 | Claude Code | 官方 CLI 登录和内置 /usage | 在 Pro 账号实测 5 小时与每周用量及重置时间。[Cloud 会话](https://code.claude.com/docs/en/claude-code-on-the-web) 计入订阅额度，无法从百分比恢复逐次 Token。 |
 | Codex | 官方 app-server | account/rateLimits/read，只保留服务提供的有效窗口。 |
-| Orca | 可选、默认停用的本机历史适配器 | 兼容 v7 请求列，以消息和请求摘要去重，核对日汇总。旧额度只作历史参考，账号连接没有 Orca 依赖。 |
 
 ## 本地适配器
 
-桌面版首次新建账本会自动检查下列用量目录。Windows 的 `~` 表示用户主目录，Claude 桌面索引位于 `%APPDATA%\Claude\claude-code-sessions`，Mac 位于 `~/Library/Application Support/Claude/claude-code-sessions`。索引仅用于核对覆盖情况。Orca 不参与首次自动扫描，WSL 和非默认目录需另行连接。
+桌面版首次新建账本会自动检查下列用量目录。Windows 的 `~` 表示用户主目录，Claude 桌面索引位于 `%APPDATA%\Claude\claude-code-sessions`，Mac 位于 `~/Library/Application Support/Claude/claude-code-sessions`。索引仅用于核对覆盖情况。WSL 和非默认目录需另行连接。
 
 | 工具 | 默认授权范围 | 验证与限制 |
 | --- | --- | --- |
@@ -23,6 +22,8 @@
 | Gemini CLI | ~/.gemini/tmp 下的 chats/*.json 或 *.jsonl | 样本验证。支持 messages 数组和逐行 gemini/model 事件，识别 tokens 与常用别名。整份 JSON 被重写时重读该文件，单文件上限 256 MiB。未覆盖纯遥测汇总或无消息明细的旧版。 |
 | Qwen Code | ~/.qwen/projects 下的 chats/*.jsonl 和 chats/archive/*.jsonl | 样本验证。读取 assistant 的 usageMetadata，缓存包含在 promptTokenCount 中，能核对时将 thoughts 纳入输出。 |
 | Kimi Code / CLI | ~/.kimi/sessions 下的 wire.jsonl | 样本验证。处理 StatusUpdate.token_usage 和 usageScope=turn 的 usage.record，忽略 session 累计行。日志没有模型名时保留未知，不读取账号配置。 |
+
+旧版历史补录默认停用，不参与首次自动扫描。该适配器兼容 v7 请求列，按消息和请求摘要去重，对照每日汇总核实用量。导入的历史快照仅供回看。
 
 应用和命令检测只检查常见安装路径。程序检测与目录检测彼此独立，工具卸载后仍可导入残留日志。用户授权针对指定目录，默认不遍历别处。修改路径后会保留之前的导入结果。目录移除会清除该来源下的本地元数据及扫描游标，再核对其他已授权来源，源文件不变。
 

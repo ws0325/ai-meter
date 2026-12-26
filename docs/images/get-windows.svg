@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="123" height="42" viewBox="0 0 123 42" role="img" aria-label="Windows">
+  <rect x=".5" y=".5" width="122" height="41" rx="11" fill="#f1f4f8" stroke="#ced6e1"/>
+  <path d="M25 12.5v11m-4.5-4L25 24l4.5-4.5M17 25v2.5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V25" fill="none" stroke="#172334" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="73.5" y="26.2" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#172334">Windows</text>
+</svg>

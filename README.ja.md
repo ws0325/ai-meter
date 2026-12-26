@@ -1,74 +1,117 @@
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
+<p align="center"><a href="README.md">简体中文</a> · <a href="README.en.md">English</a> · <strong>日本語</strong> · <a href="README.ko.md">한국어</a></p>
 
-# Argus AI Usage
+<h1 align="center"><img src="public/mark.svg" width="40" height="40" alt="" align="absmiddle"> Argus AI Usage</h1>
 
-**どのツールが動いているか、あとどれだけ使えるか、次のリセットはいつか。** Mac のメニューバーからすぐに確認できます。複数の Mac や Windows PC の使用量をまとめて見ることもできます。
+<p align="center">
+  <strong>Mac のノッチに、Claude Code と Codex の残りの使用枠を。</strong><br>
+  ポインタを重ねると、次のリセットまでの時間がわかります。Mac と Windows の使用量も、ひとつの画面に。
+</p>
 
-![Mac の画面上部に開いた Argus の使用枠パネル](docs/images/notch-ja.jpg)
+<p align="center">
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.0/Argus-AI-Usage-1.5.0-macOS-Universal.dmg"><img src="docs/images/get-mac-ja.svg" width="151" height="42" alt="Mac 版をダウンロード（ユニバーサル DMG）"></a>&nbsp;
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.0/Argus-AI-Usage-1.5.0-Windows-Universal.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows 版をダウンロード（ユニバーサル EXE）"></a>
+</p>
 
-*1.5.0 プレビュー版。Mac の背景は生成画像です。画面には実際の UI 部品とサンプルデータを使っています。*
+<p align="center">macOS 14+ · Apple silicon &amp; Intel · <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.0">1.5.0 · ダウンロードと変更点</a></p>
 
-## ダウンロード
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/notch-ja.webp">
+  <img src="docs/images/notch-ja.jpg" alt="Mac のノッチにポインタを重ねて使用枠とリセット時刻を確認し、クリックしてグラフを切り替える様子" width="100%">
+</picture>
 
-公開中の安定版は旧名称の **AI Meter 1.4.1** です。画像は **Argus AI Usage 1.5.0 プレビュー版** のものです。ノッチ表示、4 言語のガイド、GitHub のプライベートリポジトリ経由の同期はプレビュー版で追加されました。
+## 次のリファクタリングは、どちらに任せる？
 
-| デバイス | ファイル |
+Codex は 5 時間の枠をすでに **86%** 使っていて、リセットまであと **2 時間 24 分**。隣の Claude Code はまだ **46%**。エディタを開いたまま、画面の上端で確認できます。
+
+![ノッチの左右に Codex と Claude Code の使用率とリセットまでの時間を表示](docs/images/hover-ja.png)
+
+クリックして「使用済み」を「残り」に切り替えると、表示は **14%** と **54%** に。**C** キーで折れ線グラフを選べば、Argus を起動してから、どの時間帯に使用量が伸びたのかもわかります。
+
+- **ひとつのツールに、ひとつの枠。** Codex を 3 セッション開いても、表示は 1 か所です。3 種類以上が動いているときは、その中で当日のトークン数が多い 2 つを表示します。作業が落ち着くと自動で閉じます。
+- **リセット時刻はアカウントに合わせて。** Claude Code と Codex の公式クライアントから、使用率と次のリセット時刻を取得します。
+- **ノッチのない Mac でも。** Option キーを押しながらメニューバーのアイコンをクリック。**← →** で使用枠、トークン、API 換算額を切り替え、**Esc** で閉じます。
+
+## 月額 20 ドルのプランで、何トークン使った？
+
+「概要」で「Claude Code」と「今月」を選ぶと、記録されたリクエスト数とトークン数、同じ量を API で使った場合の金額を確認できます。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/usage-ja-dark.png">
+  <img src="docs/images/usage-ja.png" alt="2 台で 14 日間に送った 210 件のリクエスト。トークン数、API 換算額、実支出を表示" width="100%">
+</picture>
+
+上の例では、集計対象を **2 台のパソコンと 3 種類のツール** に広げています。過去 14 日間のリクエストは **210 件**、合計 **約 2,918 万トークン** です。
+
+| 金額 | 内訳 |
 | --- | --- |
-| **macOS 14+** | [Universal DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-Universal.dmg) · [Universal ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-Universal.zip) |
-| Apple Silicon · M1, M2, M3, M4… | [arm64 ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-arm64.zip) |
-| Intel Mac | [x64 ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-x64.zip) |
-| Windows | [Universal EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-Universal.exe) · [x64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-x64.exe) · [ARM64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-arm64.exe) · [x86](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-x86.exe) |
+| **20.00 ドル** の実支出 | この期間に記録したサブスクリプションの支払い 1 件。 |
+| **52.91 ドル** の API 換算額 | 入力、出力、キャッシュなどをモデルごとの API 単価で計算した金額。 |
 
-[リリースノート](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.4.1) · [SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.4.1/SHA256SUMS-1.4.1.txt)
+支出に計上されるのは **20 ドル** だけです。使用量が急に増えたら、プロジェクトやモデル別に内訳を確認できます。月ごとの予算設定やレポートの書き出しにも対応。単価が見つからず計算に入らなかった分は「単価適用率」で確認できます。
 
-Mac 版はアドホック署名で、Apple の公証は受けていません。Windows 版は未署名です。開く前に SHA-256 を確認してください。
+## Mac で書いて、Windows でテスト。使用量はまとめて確認。
 
-## 作業中のツールをひと目で確認
+「データ管理 → デバイス同期」で両方のパソコンに同じ **OneDrive、iCloud Drive、Google Drive** の非公開フォルダを指定します。[GitHub CLI](https://cli.github.com/) を使う場合は、別々のアカウントでも、初期化済みの専用プライベートリポジトリに双方の読み書き権限があれば同期できます。サーバーを用意する必要はありません。
 
-![ポインタを重ねると表示される 2 つのツール](docs/images/hover-ja.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sync-ja-dark.png">
+  <img src="docs/images/sync-ja.png" alt="同期画面に Mac と Windows の内訳と合計を表示" width="100%">
+</picture>
 
-- **1 ツールにつき 1 枠。** Codex のセッションが複数あっても 1 枠にまとめます。3 つ以上が動いているときは、その中で当日のトークン数が多い 2 つを左右に表示します。最近のローカルログで判定するため、ログが途切れると処理中でも表示が消えることがあります。
-- **ポインタを重ねてプレビュー、クリックで展開。** 左右の矢印キーで使用枠、トークン、API 換算額を切り替えます。使用枠の画面では **C** または ⌘ クリックでバー、リング、ドット、目盛り、起動後の実測グラフに切り替えられます。Esc で閉じます。
-- **ノッチのない Mac でも。** Option を押しながらメニューバーのアイコンをクリックします。Argus が最前面なら ⌥⌘I も使えます。
+全期間の内訳は Mac が **336 件**、Windows が **84 件**。合わせて **約 4,599 万トークン** です。
 
-## 3 種類の数字の見方
+**毎月、過去の分も含めて書き出される場合は？** 同じリクエスト ID で内容も一致する記録はスキップします。トークン数に訂正があれば、確認後に元の記録を更新し、リクエスト当日の単価で API 換算額を再計算します。支払いの記録はそのままです。
 
-![トークンの推移と API 換算額、アカウントの使用枠](docs/images/usage-ja.png)
+## インストールした日から、昨日の作業を振り返る
 
-**サイドバーは 6 項目です。** 「概要」で最新の動きを確認し、「使用量の分析」でモデルやプロジェクト別の内訳を見られます。契約と支払いは「費用」、ログインとリセット時刻は「アカウントと使用枠」、読み込みや同期は「データ管理」にまとめました。外観、言語、通知は「設定」で変更できます。Mac では **⌘F** で予算や為替、GitHub を直接検索できます。
+1. **インストール。** Mac では DMG を開き、Argus を「アプリケーション」にドラッグ。Windows では EXE を実行し、タスクトレイから開きます。更新時は旧版を終了してください。既存の記録は引き継がれます。
+2. **履歴を確認。** 初回は Claude Code、Codex（アーカイブを含む）、OpenCode、Gemini CLI、Qwen Code、Kimi Code、ZCode の[対応ログ](docs/PLATFORMS.md)を自動で読み込みます。ローカルの履歴を見るだけならログインは不要です。
+3. **使用枠を表示。** 「アカウントと使用枠」で公式クライアントからログインし、「連携して確認」を選びます。Mac では **⌘F** で予算、為替レート、同期などの機能を検索できます。
 
-| 知りたいこと | 確認する場所 |
-| --- | --- |
-| いつ使用枠が戻る？ | **アカウントと使用枠** で、使用済みと残りの割合を切り替えられます。リセット時刻は Claude Code と Codex の公式クライアントから取得します。Orca は不要です。 |
-| 今日の使用量は？ | **トークン** をモデル、プロジェクト、デバイス別に確認できます。重複する記録はスキップします。同じリクエスト ID の内訳を修正して再度読み込むと、使用量と料金を更新します。 |
-| API 料金に換算すると？ | **API 換算額** は入力、出力、キャッシュに対応する単価で算出します。単価が不明な部分は集計の対象外です。実際のサブスクリプション料金は支出として別に記録します。 |
+<details>
+<summary><strong>ダウンロード、動作環境、チェックサム</strong></summary>
 
-コンテキスト使用率や 5 時間枠の割合から、記録のないクラウドのトークン数は復元できません。[使用量の書き出し方](docs/claude-export.ja.txt) · [対応ツール](docs/PLATFORMS.md)
+- **macOS 14 以降** · [DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.0/Argus-AI-Usage-1.5.0-macOS-Universal.dmg) · [Universal ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.0/Argus-AI-Usage-1.5.0-macOS-Universal.zip) · [Apple silicon ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.0/Argus-AI-Usage-1.5.0-macOS-arm64.zip) · [Intel ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.0/Argus-AI-Usage-1.5.0-macOS-x64.zip)
+- **Windows** · [Universal EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.0/Argus-AI-Usage-1.5.0-Windows-Universal.exe) · [x64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.0/Argus-AI-Usage-1.5.0-Windows-x64.exe) · [ARM64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.0/Argus-AI-Usage-1.5.0-Windows-arm64.exe) · [x86](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.0/Argus-AI-Usage-1.5.0-Windows-x86.exe)
+- [1.5.0 リリースノート](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.0) · [SHA-256 チェックサム](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.0/SHA256SUMS-1.5.0.txt)
 
-## はじめに
+迷ったら Mac は DMG、Windows は Universal EXE を選んでください。Mac 版はアドホック署名済みで、Apple の公証は受けていません。Windows 版は未署名です。開く前にチェックサムの照合をおすすめします。
 
-1. 初回は対応するローカルの履歴を自動で読み込みます。Codex のアーカイブも対象です。ログインは不要です。「設定 → 一般 → 使い方ガイド」から案内を再表示できます。日本語、英語、簡体字中国語、韓国語に対応しています。
-2. 使用枠を確認する場合は、公式クライアントでログインして「アカウントと使用枠 → 連携して確認」を選択します。
-3. **デバイス同期は初期設定でオフです。** 「データ管理 → デバイス同期」で OneDrive、iCloud Drive、Google Drive などの同じ非公開フォルダを選びます。[GitHub CLI](https://cli.github.com/) で異なるアカウントにログインし、初期化済みの専用プライベートリポジトリにそれぞれ書き込み権限を与えても同期できます。専用サーバーは不要です。
+</details>
 
-同期するのは日時、ツール、モデル、トークンの内訳、仮名化した識別子などです。会話、コード、認証情報、プロジェクト名、支出、使用枠は同期しません。ファイルは圧縮されますが追加の暗号化はありません。共同編集者は内容を閲覧でき、同期を停止しても Git の履歴は残ります。使用中のデータベースは同期フォルダに置かないでください。
+<details>
+<summary><strong>同期するデータとクラウドセッションの扱い</strong></summary>
 
-## Mac での実測値
+初期設定ではデータを端末内に保存します。同期を有効にすると、時刻、ツール、モデル、トークンの内訳、重複判定用の識別子などを共有します。会話、コード、認証情報、プロジェクト名、請求情報、アカウントの使用枠は含みません。ファイルは圧縮されますが、追加の暗号化は行いません。非公開の保存先を選んでください。共同編集者はデータを閲覧でき、接続解除後も Git の履歴は残ります。
 
-Apple M1 Pro、メモリ 32 GB、macOS 27.2.1 での平均値です。待機時は同じ 1,000 件のテスト用ログを使い、アカウント確認と同期を無効にして各約 6 分間測定しました。3 行目は 1.5.0 プレビュー版で実際の記録を表示し、開発ツールの使用中に約 3 分間測定した結果です。
+ノッチの表示は直近のローカルログに基づくため、書き込みが途切れると実行中でも一時的に隠れることがあります。Claude のクラウドセッションもアカウントの使用枠を消費します。トークン数の集計には[使用量を含む記録の書き出し](docs/claude-export.ja.txt)と読み込みが必要です。使用率やコンテキストの占有率からトークン数を推定することはありません。
 
-| 状態 | CPU | メモリ | CPU 消費電力 |
-| --- | ---: | ---: | ---: |
-| メニューバー待機時（改善前） | 0.159% | 61.2 MiB | 1.981 mW |
-| メニューバー待機時（改善後） | 0.057% | 55.8 MiB | 0.515 mW |
-| メインウインドウを表示（ビルド 13） | 0.826% | 257.65 MiB | 3.769 mW |
+</details>
 
-CPU の 100% は論理コア 1 個分です。ローカルサービスと関連する WebKit プロセスを含みます。電力は [macOS の CPU エネルギーカウンタ](https://github.com/apple-oss-distributions/xnu/blob/main/doc/observability/recount.md)から算出しました。画面や GPU の消費電力は含まれず、バッテリー駆動時間には換算できません。大量のデータの読み込み、アカウントの確認、未保存の入力によって数値は変わります。[測定方法と詳細](docs/PERFORMANCE.md)
+<details>
+<summary><strong>Mac での CPU、メモリ、消費電力の実測値</strong></summary>
 
-## ビルド
+Apple M1 Pro、メモリ 32 GB、macOS 27.2.1 での平均値です。メニューバーで待機した状態を約 6 分間、コーディング中にメイン画面を開いた状態を約 3 分間測定しました。
 
-Node.js 24.24 で `npm ci`、`npm run check`、`npm test` を実行します。Mac は Xcode コマンドラインツールで `npm run mac`、Windows は Go と NSIS で `npm run windows` を使用します。旧版を終了してから切り替えると、既存のデータを引き継げます。
+| 平均値 | 待機時 | 表示中 |
+| --- | ---: | ---: |
+| CPU | 0.057% | 0.826% |
+| メモリ | 55.8 MiB | 257.65 MiB |
+| CPU 電力 | 0.515 mW | 3.769 mW |
 
-[詳しい手順（中国語）](docs/GUIDE.zh-CN.md) · [構成とテスト](docs/ARCHITECTURE.md) · [不具合の報告](https://github.com/ws0325/argus-ai-usage/issues)
+待機時はテスト用ログ 1,000 件を使用し、アカウントの照会と同期を停止しました。メイン画面では実際の履歴を使っています。CPU 100% は論理コア 1 個分です。消費電力の対象は関連プロセスの CPU 使用分のみです。[測定方法と結果](docs/PERFORMANCE.md)
 
-[MIT](LICENSE) © 2026 ws0325。Mac の操作方法は [CodexIsland](https://github.com/ericjypark/codex-island) を参考にしました。パネル、グラフ、集計処理は独自に実装しています。[参考プロジェクトのライセンス](mac/CodexIsland-MIT.txt) · [第三者のライセンス](docs/THIRD_PARTY.md)
+</details>
+
+<details>
+<summary><strong>ソースからビルドする</strong></summary>
+
+Node.js 24.24 で `npm ci`、`npm run check`、`npm test` を順に実行します。Mac では Xcode Command Line Tools を導入して `npm run mac`、Windows では Go と NSIS を導入して `npm run windows` を実行してください。[構成とテスト（中国語）](docs/ARCHITECTURE.md)
+
+</details>
+
+[使い方ガイド（中国語）](docs/GUIDE.zh-CN.md) · [対応ツールと形式（中国語）](docs/PLATFORMS.md) · [不具合の報告・機能の提案](https://github.com/ws0325/argus-ai-usage/issues)
+
+*デモには Argus のネイティブ UI とサンプルデータを使用しています。Mac の背景はイメージです。*
+
+[MIT ライセンス](LICENSE) © 2026 ws0325 · [ノッチの操作に関する謝辞](mac/CodexIsland-MIT.txt) · [サードパーティ表記](docs/THIRD_PARTY.md)

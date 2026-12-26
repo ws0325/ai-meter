@@ -15,7 +15,7 @@ In this comparison, mean CPU use fell by 63.8%. The new service skips redundant 
 
 ## Installed app during coding activity
 
-The installed preview used a real local ledger, with the menu bar and notch enabled. Each row is one sample. The runs occurred at different times with different workloads. Only the idle comparison above used matched inputs.
+The installed app used a real local ledger with the menu bar and notch enabled. Each row is one sample. The runs occurred at different times with different workloads. Only the idle comparison above used matched inputs.
 
 | State | Time | Processes | CPU | Cores | Mean / peak footprint | CPU energy | Mean CPU power |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
