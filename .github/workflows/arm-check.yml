@@ -10,82 +10,44 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm]
+        os: [windows-11-arm, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 9
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          ref: 79100a625d8b2574d586dac335135388f32d888a
       - uses: actions/download-artifact@v8
         with:
           name: windows-installers
           run-id: 51965205913
           github-token: ${{ github.token }}
           path: release
-      - name: Compare native shell readiness with a minimal tray icon
+      - name: Exercise tray and window with the installed service
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Add-Type -TypeDefinition @'
-          using System;
-          using System.Runtime.InteropServices;
-          public class ShellProbe {
-            [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
-            [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name);
-            [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr LoadIcon(IntPtr instance, IntPtr name);
-            [DllImport("shell32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool Shell_NotifyIcon(uint msg, IntPtr data);
-            public static void Check(IntPtr hwnd) {
-              var icon = LoadIcon(IntPtr.Zero, new IntPtr(32512));
-              var data = Marshal.AllocHGlobal(976);
-              Marshal.Copy(new byte[976],0,data,976);
-              Marshal.WriteInt32(data, 0,976);
-              Marshal.WriteIntPtr(data,8,hwnd);
-              Marshal.WriteInt32(data,16,781);
-              Marshal.WriteInt32(data,20,3);
-              Marshal.WriteInt32(data,24,0x8001);
-              Marshal.WriteIntPtr(data,32,icon);
-              bool ok = Shell_NotifyIcon(0,data);
-              Console.WriteLine("Native Shell_NotifyIcon {0}, result {1}, app {2}, icon {3}", ok, Marshal.GetLastWin32Error(), hwnd,icon);
-              if(ok) Shell_NotifyIcon(2,data);
-              Marshal.FreeHGlobal(data);
-            }
-          }
-          '@
-          function Test-Shell {
-            Write-Host "Host $([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture) shell $([ShellProbe]::GetShellWindow()) taskbar $([ShellProbe]::FindWindow('Shell_TrayWnd',$null))"
-            Get-Process explorer,ShellExperienceHost,StartMenuExperienceHost,dwm,pwsh -ErrorAction SilentlyContinue | Select-Object Name,Id,SessionId,Responding | Format-Table
-            try {
-              Add-Type -AssemblyName System.Windows.Forms
-              Write-Host "Display count $([System.Windows.Forms.Screen]::AllScreens.Count) $([System.Windows.Forms.SystemInformation]::VirtualScreen)"
-              $form = New-Object System.Windows.Forms.Form
-              [ShellProbe]::Check($form.Handle)
-              $form.Dispose()
-            } catch { Write-Host "No Forms: $_" }
-          }
-          function Test-Variant([string]$variant) {
-            $setup = (Resolve-Path "release/*-Windows-$variant.exe").Path
-            $app = Join-Path $env:LOCALAPPDATA 'Programs\AI Meter'
-            $install = Start-Process $setup -ArgumentList '/S' -PassThru -Wait
-            if ($install.ExitCode) { throw 'install failed' }
+          $native = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+          $setup = (Resolve-Path "release/*-Windows-$native.exe").Path
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\AI Meter'
+          $install = Start-Process $setup -ArgumentList '/S' -PassThru -Wait
+          if ($install.ExitCode) { throw 'install failed' }
+          $env:GOARCH = if ($native -eq 'x64') { 'amd64' } else { 'arm64' }
+          $env:CGO_ENABLED=0
+          Push-Location windows
+          go build -trimpath -ldflags "-H windowsgui -s -w" -o "$app\AI Meter.exe" .
+          if ($LASTEXITCODE) { throw 'build failed' }
+          Pop-Location
+          foreach ($mode in @('--smoke-test','--smoke-test --window')) {
+            $log = Join-Path $env:RUNNER_TEMP 'out.log'
             $err = Join-Path $env:RUNNER_TEMP 'err.log'
-            $p = Start-Process "$app\AI Meter.exe" -ArgumentList '--smoke-test' -PassThru -RedirectStandardError $err
-            $finished = $p.WaitForExit(5500)
-            if (!$finished) { $p.Kill($true); $p.WaitForExit() }
-            Write-Host "Test $variant result $finished exit $($p.ExitCode)"
-            Start-Sleep -Milliseconds 500
-            Get-Content $err | Select-String -NotMatch 'http://|Bearer'
-          }
-          Test-Shell
-          $native=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
-          Test-Variant $native
-          if ($native -eq 'arm64') {
-            # This is an isolated, disposable GitHub-hosted Windows VM.
-            if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Unexpected runner type' }
-            Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq (Get-Process -Id $pid).SessionId | Stop-Process
-            Start-Sleep -Seconds 2
-            if (![ShellProbe]::FindWindow('Shell_TrayWnd',$null).ToInt64()) { Start-Process "$env:WINDIR\explorer.exe" }
-            Start-Sleep -Seconds 10
-            Test-Shell
-            Test-Variant $native
+            $p = Start-Process "$app\AI Meter.exe" -ArgumentList $mode -PassThru -RedirectStandardOutput $log -RedirectStandardError $err
+            $finished = $p.WaitForExit(15000)
+            if (!$finished) { $p.Kill($true) }
+            $p.WaitForExit()
+            Write-Host "Test $mode result $finished exit $($p.ExitCode)"
+            Get-Content $err | Select-String -NotMatch 'http://|Bearer' | Select-Object -First 15
+            Get-Content $log
+            if (!$finished -or $p.ExitCode -ne 0) { throw 'Desktop test failed' }
           }
