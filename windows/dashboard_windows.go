@@ -116,7 +116,7 @@ func newDesktopWindow(root string, service *desktopService, smoke bool) (*deskto
 	e.MessageCallback = d.message
 	if smoke {
 		e.NavigationCompletedCallback = func(_ *edge.ICoreWebView2, _ *edge.ICoreWebView2NavigationCompletedEventArgs) {
-			e.Eval(`(()=>{let n=0;const t=setInterval(()=>{if(document.querySelector('main[data-page]')&&document.querySelector('[data-section], .sidebar, nav')&&location.origin==='https://argus.invalid'&&!location.hash){clearInterval(t);window.chrome.webview.postMessage('verified')}else if(++n>250){clearInterval(t);window.chrome.webview.postMessage('failed')}},100)})()`)
+			e.Eval(`(()=>{let n=0;const t=setInterval(()=>{if(document.querySelector('main[data-page]')&&document.querySelector('[data-section], .sidebar, nav')&&location.origin==='https://argus.invalid'&&!location.hash){clearInterval(t);window.chrome.webview.postMessage('verified')}else if(++n>110){clearInterval(t);window.chrome.webview.postMessage('test:page '+location.origin+' '+document.body.innerText.slice(0,170));window.chrome.webview.postMessage('failed')}},100)})()`)
 		}
 	}
 	if !e.Embed(hwnd) || d.failed || e.GetController() == nil {
@@ -136,6 +136,9 @@ func newDesktopWindow(root string, service *desktopService, smoke bool) (*deskto
 	_ = e.PutIsPasswordAutosaveEnabled(false)
 	_ = e.PutIsGeneralAutofillEnabled(false)
 	e.AddWebResourceRequestedFilter("*", edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
+	if smoke {
+		e.Init(`window.addEventListener('error',e=>window.chrome.webview.postMessage('test:error '+(e.message||'resource failed')+' '+e.lineno),true);window.addEventListener('unhandledrejection',e=>window.chrome.webview.postMessage('test:rejection '+String(e.reason).slice(0,160)))`)
+	}
 	d.ready = true
 	e.Resize()
 	e.Navigate(appOrigin)
@@ -161,7 +164,9 @@ func (d *desktopWindow) verify() error {
 	if err := pumpTray(); err != nil {
 		return err
 	}
-	if !d.verified || d.failed || !smokeService(d.service) {
+	ok := smokeService(d.service)
+	fmt.Fprintln(os.Stderr, "native dashboard ready", d.verified, "window errors", d.failed, "private IPC ready", ok)
+	if !d.verified || d.failed || !ok {
 		return errors.New("dashboard did not render the private service data")
 	}
 	fmt.Println("Argus AI Usage smoke: dashboard")
@@ -178,7 +183,12 @@ func (d *desktopWindow) send(data string) {
 	}
 	defer w.Release()
 	if location, err := w.GetSource(); err == nil && location == appOrigin {
-		_ = w.PostWebMessageAsString("argus:" + data)
+		err = w.PostWebMessageAsString("argus:" + data)
+		if d.smoke {
+			fmt.Fprintln(os.Stderr, "reply", len(data), err)
+		}
+	} else if d.smoke {
+		fmt.Fprintln(os.Stderr, "unexpected origin", err, location)
 	}
 }
 func (d *desktopWindow) respond(answer wireReply) {
@@ -287,6 +297,9 @@ func (d *desktopWindow) resource(req *edge.ICoreWebView2WebResourceRequest, args
 	if local && method == "GET" && (name == "index.html" || name == "mark.svg" || allowedAsset.MatchString(name)) {
 		body, _ = os.ReadFile(filepath.Join(d.root, name))
 	}
+	if d.smoke {
+		fmt.Fprintln(os.Stderr, "resource", method, uri, len(body))
+	}
 	status, reason := 200, "OK"
 	if body == nil {
 		status, reason = 404, "Not Found"
@@ -306,7 +319,16 @@ func (d *desktopWindow) resource(req *edge.ICoreWebView2WebResourceRequest, args
 }
 func (d *desktopWindow) message(text string, _ *edge.ICoreWebView2, args *edge.ICoreWebView2WebMessageReceivedEventArgs) {
 	if source, err := args.GetSource(); err != nil || source != appOrigin {
+		if d.smoke {
+			fmt.Fprintln(os.Stderr, "message origin rejected", source, err)
+		}
 		return
+	}
+	if d.smoke {
+		fmt.Fprintln(os.Stderr, "renderer", text[:min(185, len(text))])
+		if strings.HasPrefix(text, "test:") {
+			return
+		}
 	}
 	if d.smoke && (text == "verified" || text == "failed") {
 		if text == "verified" {
