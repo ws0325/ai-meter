@@ -59,6 +59,7 @@ final class IdleProbe: NSObject, NSApplicationDelegate {
         exit(1)
       }
       let menu = MeterBar(server: url, test: true, quotaChanged: {}, reveal: { _ in exit(1) })
+      menu.popover.contentViewController = nil
       bar = menu
       if let placement = MeterIsland.placement(for: menu) {
         island = MeterIsland(bar: menu, placement: placement, test: true)

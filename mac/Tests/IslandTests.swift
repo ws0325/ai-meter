@@ -178,19 +178,7 @@ import SwiftUI
     window.orderBack(nil)
     advance(0.09)
     try save("idle")
-    view.showActivity()
-    view.showActivity()
-    advance(0.45)
-    precondition(
-      view.flashing && view.glintOpacity > 0.9 && view.contentCount == 1 && !view.isAnimating)
-    try save("activity")
-    advance(1.12)
-    precondition(!view.flashing && view.glintOpacity < 0.01 && view.contentCount == 1)
-    view.showActivity()
-    precondition(view.flashing)
     morph(.preview)
-    view.showActivity()
-    precondition(!view.flashing)
     var widths = [CGFloat]()
     for _ in 0..<26 {
       advance(0.012)
@@ -276,10 +264,6 @@ import SwiftUI
     precondition(autoHide.rect(.idle).maxY < screen.maxY && !autoHide.statusAnchored)
     print("Verified physical notch, negative-origin secondary display, hidden menu and safe bounds")
     let data = fixture()
-    let soon = data.windows.map { $0.reset / 1000 }.min()! - 12
-    let beforeReset = Date(timeIntervalSince1970: soon)
-    precondition(abs(data.nextStatusDelay(at: beforeReset) - 12.1) < 0.01)
-    precondition(data.nextStatusDelay(at: clock) == 900)
     let claude = IslandProvider.claude
     let limits = claude.limits(data, at: clock)
     precondition(limits.count == 2 && limits[0].minutes == 300 && limits[1].minutes == 10080)

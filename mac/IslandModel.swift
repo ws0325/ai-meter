@@ -207,6 +207,7 @@ struct IslandPlacement: Equatable {
 
 @MainActor final class IslandModel: ObservableObject {
   @Published var phase: IslandPhase = .idle
+  @Published var pulse = false
   @Published var active: [IslandProvider] = []
   var providers: [IslandProvider] { active.isEmpty ? [.claude, .codex] : active }
   var pages: [IslandPage] {

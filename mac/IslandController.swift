@@ -24,6 +24,7 @@ import SwiftUI
   private var edge: NSTrackingArea?
   private var buttonEdge: NSTrackingArea?
   private var hoverTask: DispatchWorkItem?
+  private var pulseTask: DispatchWorkItem?
   private var expiryTask: DispatchWorkItem?
   private var manuallyOpened = false
   private var suspended = false
@@ -148,9 +149,11 @@ import SwiftUI
   }
   @objc func orderOut() {
     hoverTask?.cancel()
+    pulseTask?.cancel()
     expiryTask?.cancel()
     suspended = true
     model.active = []
+    model.pulse = false
     model.phase = .idle
     removeMonitors()
     panel.orderOut(nil)
@@ -197,9 +200,12 @@ import SwiftUI
       lastDay = day
     }
     guard let previous = lastTokens, previous < today.tokens, lastDay == day,
-      !reduceMotion, model.phase == .idle, model.hasCompactPanel
+      !reduceMotion, model.phase == .idle, model.hasCompactPanel, !model.pulse
     else { return }
-    host?.showActivity()
+    model.pulse = true
+    let task = DispatchWorkItem { [weak self] in self?.model.pulse = false }
+    pulseTask = task
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: task)
   }
 
   func updateTools(_ value: MeterSummary, now: Date) {

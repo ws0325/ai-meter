@@ -18,8 +18,8 @@ plutil -replace CFBundleIdentifier -string local.argus.idleprobe "$app/Contents/
 cp i18n/catalog.json "$app/Contents/Resources/"
 node scripts/runtimes.mjs "darwin-$(node -p 'process.arch')" "$stage/dist"
 cp "$stage/dist/bin/node" "$bin/"
-cp dist/server.mjs "$stage/"
-swiftc -parse-as-library -swift-version 5 -D ARGUS_IDLE_TEST -O -framework AppKit \
+cp "${ARGUS_IDLE_SERVICE:-dist/server.mjs}" "$stage/server.mjs"
+swiftc -parse-as-library -swift-version 5 -O -framework AppKit \
   mac/Status.swift mac/Localization.swift mac/Island*.swift mac/Tests/Idle.swift -o "$bin/Argus AI Usage"
 codesign -fs - "$app" 1>&2
 clang -O2 -Wall -Wextra -D ARGUS_IDLE_TEST scripts/mac-performance.c -o "$stage/sampler"

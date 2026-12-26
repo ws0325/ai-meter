@@ -48,39 +48,6 @@ struct IslandPose: Equatable {
   func place(in canvas: CGRect) {
     frame = pose.frame.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
   }
-  // The activity glint has no effect on layout. Animate its own composited
-  // layer once rather than invalidating both observable view trees twice.
-  private var glint: CAGradientLayer?
-  private var flashEnd: CFTimeInterval = 0
-  var flashing: Bool { CACurrentMediaTime() < flashEnd }
-  var glintOpacity: Float { glint?.presentation()?.opacity ?? 0 }
-  func showActivity() {
-    guard pose.phase == .idle, let layer, !flashing else { return }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    let line = glint ?? CAGradientLayer()
-    if glint == nil {
-      line.frame = CGRect(x: floor(bounds.midX) - 34, y: 1, width: 68, height: 2)
-      line.cornerRadius = 1
-      line.colors = [IslandProvider.claude, .codex].map { NSColor($0.color).cgColor }
-      line.startPoint = CGPoint(x: 0, y: 0.5)
-      line.endPoint = CGPoint(x: 1, y: 0.5)
-      line.opacity = 0
-      line.zPosition = 1
-      layer.addSublayer(line)
-      glint = line
-    }
-    let pulse = CAKeyframeAnimation(keyPath: "opacity")
-    pulse.values = [0, 1, 1, 0]
-    pulse.keyTimes = [0, 0.23, 0.77, 1]
-    pulse.duration = 1.42
-    pulse.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: 3)
-    let now = CACurrentMediaTime()
-    pulse.beginTime = line.convertTime(now, from: nil)
-    flashEnd = now + pulse.duration
-    line.add(pulse, forKey: "activity")
-    CATransaction.commit()
-  }
   func enter(from previous: IslandPhase?) {
     guard let layer else { return }
     let expanding = pose.phase == .expanded
@@ -147,7 +114,6 @@ struct IslandPose: Equatable {
     face?.place(in: frame)
     leaving?.place(in: frame)
   }
-  func showActivity() { face?.showActivity() }
   func cancel() {
     generation += 1
     isAnimating = false
@@ -241,7 +207,5 @@ struct IslandPose: Equatable {
       (maskShape.presentation()?.path ?? maskShape.path)?.boundingBoxOfPath
     }
     var contentCount: Int { subviews.count }
-    var flashing: Bool { face?.flashing == true }
-    var glintOpacity: Float { face?.glintOpacity ?? 0 }
   #endif
 }
