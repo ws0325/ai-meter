@@ -38,6 +38,13 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       edit.addItem(withTitle: name, action: Selector(selector), keyEquivalent: key)
     }
     main.addItem(withTitle: edit.title, action: nil, keyEquivalent: "").submenu = edit
+    let view = NSMenu(title: "显示")
+    view.addItem(withTitle: "放大", action: #selector(larger), keyEquivalent: "=").target = self
+    view.addItem(withTitle: "缩小", action: #selector(smaller), keyEquivalent: "-").target = self
+    let original = view.addItem(withTitle: "实际大小", action: #selector(resetZoom), keyEquivalent: "0")
+    original.keyEquivalentModifierMask = [.command, .option]
+    original.target = self
+    main.addItem(withTitle: view.title, action: nil, keyEquivalent: "").submenu = view
     let windows = NSMenu(title: "窗口")
     windows.addItem(withTitle: "显示 AI Meter", action: #selector(reopen), keyEquivalent: "0")
       .target = self
@@ -64,6 +71,19 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     if !smoke && !UserDefaults.standard.bool(forKey: "menuOnly") { reopen() }
     start()
   }
+  private var zoomPercent: Int {
+    let saved = UserDefaults.standard.integer(forKey: "dashboardZoom")
+    return !smoke && (80...200).contains(saved) ? saved : 100
+  }
+  private func setZoom(_ percent: Int) {
+    guard !smoke else { return }
+    let next = min(200, max(80, percent))
+    UserDefaults.standard.set(next, forKey: "dashboardZoom")
+    web?.pageZoom = CGFloat(next) / 100
+  }
+  @objc private func larger() { setZoom(zoomPercent + 10) }
+  @objc private func smaller() { setZoom(zoomPercent - 10) }
+  @objc private func resetZoom() { setZoom(100) }
   private func loadDashboard() {
     guard web == nil, let url = address else { return }
     ready = false
@@ -76,6 +96,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     config.userContentController.add(self, name: "claudeDesktop")
     config.userContentController.add(self, name: "claudeCLI")
     web = WKWebView(frame: .zero, configuration: config)
+    web.pageZoom = CGFloat(zoomPercent) / 100
     web.uiDelegate = self
     web.navigationDelegate = self
     window.contentView = web

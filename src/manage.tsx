@@ -359,8 +359,9 @@ function Backups({ v }: { v: View }) {
       <Panel title="备份与恢复">
         <div className="pad stack">
           <p>
-            JSON 备份包含用量元数据、账单、额度、官方对账结果、价格、汇率、项目别名和偏好。没有 API
-            Key、原始日志、扫描路径或目录授权。文件未加密，请妥善保管。
+            JSON
+            备份包含本机用量、账单、额度、对账结果、价格、汇率、项目别名、月预算和偏好。其他设备缓存和同步路径不导出。不含
+            API Key、原始日志、扫描路径或目录授权。文件未加密，请妥善保管。
           </p>
           <div className="tools">
             <button

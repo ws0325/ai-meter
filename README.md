@@ -107,3 +107,5 @@ npm run mac
 UI 测试使用本机 Chrome 和临时数据库，无需授权真实日志。macOS 打包需要 Apple Silicon、Command Line Tools、网络或已缓存的 Node 24.24.0 官方压缩包。打包脚本校验下载摘要，生成本地签名的 `release/AI Meter.app`，未进行 Developer ID 公证。不要将任意外部文件替换为 .build 缓存。构建脚本只更新项目发布目录。若使用文件同步服务，建议将 app 复制到本地应用程序目录再验签。
 
 `node scripts/smoke.mjs` 在有本机账本时复制一份临时数据库，撤销临时副本的扫描配置，启动隐藏 WebKit 窗口验证应用，无需打开其他用户应用。仅在已同意读取本机账本时运行。详见[架构与测试](docs/ARCHITECTURE.md)和[第三方许可](docs/THIRD_PARTY.md)。
+
+界面层级、快捷键和辅助功能检查见[桌面设计约定](docs/DESIGN.md)。

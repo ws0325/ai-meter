@@ -402,6 +402,17 @@ try {
       assert.ok(diff <= 2, 'page ' + i + ' overflow at ' + size + ' by ' + diff)
     }
   }
+  await page.emulateMedia({ contrast: 'more', reducedMotion: 'reduce', colorScheme: 'dark' })
+  await page.setViewportSize({ width: 380, height: 400 })
+  await click('切换侧栏')
+  await nav(0)
+  await page.getByRole('button', { name: '提醒', exact: true }).focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('dialog', { name: '用量与续费提醒' }).waitFor()
+  await page.keyboard.press('Escape')
+  await modal().waitFor({ state: 'hidden' })
+  assert.ok(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth + 2))
+  console.log('✓ narrow high-contrast layout, reduced motion and keyboard dialog')
   assert.deepEqual(errors, [])
   console.log('✓ 8 pages × 4 widths, no page errors')
 } catch (e) {

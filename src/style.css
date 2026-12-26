@@ -2286,3 +2286,82 @@ dialog {
 .budget-line .meter {
   margin-top: 10px;
 }
+.alert-count {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 16px;
+  line-height: 16px;
+  padding: 0 3px;
+  border-radius: 980px;
+  color: white;
+  background: #b62727;
+  font-size: 11px;
+  font-weight: 600;
+}
+.project-detail {
+  justify-content: start;
+  min-height: 28px;
+  text-align: left;
+}
+.icon.tiny {
+  width: 28px;
+  height: 28px;
+}
+tr:focus-within td {
+  background: var(--tint);
+}
+@media (prefers-contrast: more) {
+  :root {
+    --border: color-mix(in srgb, var(--text) 65%, var(--panel)) !important;
+    --dim: var(--text) !important;
+    --secondary: var(--text) !important;
+    --signal: var(--blue) !important;
+  }
+  .nav.selected,
+  .tabs button[aria-pressed='true'],
+  .device-filter button[aria-pressed='true'] {
+    outline: 2px solid var(--text);
+    outline-offset: -2px;
+  }
+  .meter i {
+    background: var(--blue) !important;
+  }
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible,
+  [tabindex]:focus-visible,
+  textarea:focus-visible {
+    outline: 3px solid var(--text);
+    outline-offset: 2px;
+  }
+}
+@media (forced-colors: active) {
+  .meter {
+    border: 1px solid CanvasText;
+  }
+  .meter i,
+  .alert-count {
+    background: Highlight !important;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+  [aria-current='page'],
+  button[aria-pressed='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+@media (pointer: coarse) {
+  .icon,
+  .btn,
+  .primary,
+  .select,
+  .nav,
+  .tabs button {
+    min-height: 44px;
+  }
+  .icon {
+    min-width: 44px;
+  }
+}

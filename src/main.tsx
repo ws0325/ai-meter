@@ -314,6 +314,7 @@ function App() {
   const renew = state.expenses.filter(
     (x) => x.renew && x.renew >= today && x.renew <= dayAdd(today, 3) && !x.end,
   )
+  const alertCount = active.length + renew.length + overBudget.length
   const dark =
     prefs.theme === 'dark' || (prefs.theme === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches)
   const isRange = [0, 2, 3, 4, 6].includes(page)
@@ -446,19 +447,22 @@ function App() {
                     : ''
               }
             >
-              <i className={error || checkIssues.length ? 'bad' : 'green'} />
+              <i className={error || checkIssues.length || state.deviceSync?.error ? 'bad' : 'green'} />
               {error
                 ? '已断开'
                 : state.busy
                   ? '检查中'
-                  : state.sources.some((x) => x.enabled)
-                    ? '上次检查 ' + (state.lastSync ? ctx.clock(state.lastSync) : '—')
-                    : '手动模式'}
+                  : checkIssues.length || state.deviceSync?.error
+                    ? '同步待检查'
+                    : state.sources.some((x) => x.enabled)
+                      ? '上次检查 ' + (state.lastSync ? ctx.clock(state.lastSync) : '—')
+                      : '手动模式'}
             </span>
             <button
               className={'icon ' + (state.busy ? 'spin' : '')}
               onClick={() => act('sync')}
               title="立即同步"
+              aria-busy={state.busy}
               aria-label="立即同步"
             >
               <RefreshCw />
@@ -472,15 +476,25 @@ function App() {
             >
               {dark ? <Sun /> : <Moon />}
             </button>
-            <button className="icon" title="提醒" aria-label="提醒" onClick={() => showMenu('alerts')}>
+            <button
+              className="icon"
+              title={alertCount ? alertCount + ' 项提醒' : '提醒'}
+              aria-label="提醒"
+              aria-description={alertCount ? alertCount + ' 项待查看' : '当前没有提醒'}
+              onClick={() => showMenu('alerts')}
+            >
               <Bell />
-              {active.length + renew.length + overBudget.length > 0 && <i />}
+              {alertCount > 0 && (
+                <span className="alert-count" aria-hidden="true">
+                  {alertCount > 99 ? '99+' : alertCount}
+                </span>
+              )}
             </button>
           </div>
         </header>
         <div className="content">
           {state.firstScan && page === 0 && (
-            <div className="first-scan">
+            <div className="first-scan" role="status">
               <div>
                 <strong>
                   {state.busy

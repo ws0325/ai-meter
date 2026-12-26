@@ -302,7 +302,9 @@ export function Projects({ v }: { v: View }) {
               return (
                 <tr className="click" key={x.name} onClick={() => choose(x.name)}>
                   <td>
-                    <strong>{mode === '会话' ? r.projectName + ' · ' + x.name.slice(0, 8) : x.name}</strong>
+                    <button className="project-detail" aria-label={'查看' + mode + '明细 ' + x.name}>
+                      <strong>{mode === '会话' ? r.projectName + ' · ' + x.name.slice(0, 8) : x.name}</strong>
+                    </button>
                   </td>
                   <td>
                     <div className="row">

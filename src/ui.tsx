@@ -149,6 +149,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
+      aria-label={title}
       className={wide ? 'wide' : ''}
       onCancel={(e) => {
         e.preventDefault()
