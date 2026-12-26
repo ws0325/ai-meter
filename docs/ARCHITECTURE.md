@@ -1,5 +1,9 @@
 # 架构、扩展和验证
 
+## 跨平台文件交换测试
+
+[跨平台测试](../.github/workflows/drive-exchange.yml) 使用独立的 Mac 和 Windows 运行环境。Mac 生成一份模拟用量，Windows 读取并返回自己的记录，Mac 再将其合并。中间通过 GitHub Actions 传递测试文件，不使用个人网盘或真实账本。该测试验证两端文件格式、目录选择和重复接收，不验证 Apple 的账户或传输服务。
+
 ## 进程和数据流
 
 - [mac/App.swift](../mac/App.swift) 负责 AppKit 窗口、非持久化 WKWebView、原生打开与保存对话框、启动和回收 Node 子进程。应用只接受本次本机服务地址，外部定价链接交给默认浏览器。命令行运行时没有 AppKit 外壳。
