@@ -100,6 +100,146 @@ import SwiftUI
     try rep.representation(using: .png, properties: [:])!.write(to: target)
     window.contentView = nil
   }
+  // A separate, non-interactive panel below the desktop lets Core Animation
+  // commit real transactions without ever activating the test app.
+  static func exerciseMotion(_ bar: MeterBar, _ model: IslandModel) throws {
+    model.placement = notch
+    model.active = [.codex]
+    model.phase = .idle
+    model.page = .quota
+    model.chart = .steps
+    let window = NSPanel(
+      contentRect: model.bounds, styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.ignoresMouseEvents = true
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.hasShadow = false
+    window.animationBehavior = .none
+    window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+    let view = IslandCanvas(frame: CGRect(origin: .zero, size: model.bounds.size))
+    window.contentView = view
+    var completions = 0
+    func morph(_ phase: IslandPhase, animated: Bool = true, hide: Bool = false) {
+      model.phase = phase
+      view.present(
+        hide ? nil : IslandPose(model), panel: window, data: bar, model: model, animate: animated
+      ) {
+        completions += 1
+      }
+      CATransaction.flush()
+    }
+    func advance(_ duration: TimeInterval) {
+      let end = Date().addingTimeInterval(duration)
+      while end.timeIntervalSinceNow > 0 {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+      }
+    }
+    func save(_ name: String) throws {
+      guard let path = ProcessInfo.processInfo.environment["AI_METER_ISLAND_RENDERS"],
+        let layer = view.layer?.presentation(),
+        let rep = NSBitmapImageRep(
+          bitmapDataPlanes: nil,
+          pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2),
+          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+        let ctx = NSGraphicsContext(bitmapImageRep: rep)?.cgContext
+      else { return }
+      ctx.scaleBy(x: 2, y: 2)
+      layer.render(in: ctx)
+      // Across the camera's top edge and both shoulders even partially
+      // transparent pixels must be black. Catch a one-pixel outline at 2x.
+      if ["idle", "peek", "open", "closed"].contains(name) {
+        let shoulder = (name == "open" ? 24 : 12)
+        let mid = rep.pixelsHigh / 2
+        let xCenter = rep.pixelsWide / 2
+        var checked = 0
+        for (x, y) in [
+          (shoulder, mid), (rep.pixelsWide - shoulder - 1, mid),
+          (xCenter, 0), (xCenter, 1),
+        ] {
+          guard let pixel = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else {
+            preconditionFailure("No rendered edge")
+          }
+          if pixel.alphaComponent > 0.8 {
+            checked += 1
+            precondition(
+              max(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) < 0.015,
+              "Visible border on " + name)
+          }
+        }
+        precondition(checked >= 2, "Missing black surface on " + name)
+      }
+      let url = URL(fileURLWithPath: path).appendingPathComponent("motion-" + name + ".png")
+      try rep.representation(using: .png, properties: [:])!.write(to: url)
+    }
+    morph(.idle, animated: false)
+    window.orderBack(nil)
+    advance(0.09)
+    try save("idle")
+    morph(.preview)
+    var widths = [CGFloat]()
+    for _ in 0..<26 {
+      advance(0.012)
+      if let box = view.visibleOutline { widths.append(box.width) }
+    }
+    advance(0.58)
+    precondition(!view.isAnimating && view.contentCount == 1 && view.viewport == model.bounds)
+    precondition(widths.contains { $0 > 242 && $0 < 500 })
+    precondition(zip(widths, widths.dropFirst()).allSatisfy { $0 <= $1 + 0.5 })
+    print("Motion hover widths", widths.map { Int($0.rounded()) })
+    try save("peek")
+    morph(.expanded)
+    var heights = [CGFloat]()
+    for i in 0..<32 {
+      advance(0.012)
+      if let box = view.visibleOutline { heights.append(box.height) }
+      if [1, 4, 7, 11, 15].contains(i) { try save("expand-\(i)") }
+    }
+    advance(0.65)
+    precondition(heights.contains { $0 > 44 && $0 < 238 })
+    precondition(zip(heights, heights.dropFirst()).allSatisfy { $0 <= $1 + 0.5 })
+    precondition(!view.isAnimating && view.contentCount == 1 && view.viewport == model.bounds)
+    print("Motion expansion heights", heights.map { Int($0.rounded()) })
+    try save("open")
+    let count = completions
+    morph(.idle)
+    advance(0.06)
+    let before = view.visibleOutline
+    morph(.preview)
+    advance(0.018)
+    let after = view.visibleOutline
+    morph(.expanded)
+    advance(0.055)
+    morph(.idle)
+    advance(0.8)
+    precondition(before != nil && after != nil)
+    precondition(completions == count + 1 && view.contentCount == 1)
+    precondition(!view.isAnimating && view.viewport == model.bounds && window.frame == model.bounds)
+    print("Retargeted", before!.height, after!.height, "single completion", completions - count)
+    try save("closed")
+    morph(.idle, hide: true)
+    advance(0.8)
+    precondition(view.contentCount == 0 && !view.isAnimating)
+    model.placement = external
+    model.active = [.codex, .claude]
+    morph(.preview, animated: false)
+    precondition(view.viewport == external.rect(.preview))
+    morph(.expanded)
+    advance(0.095)
+    let size = view.visibleOutline?.height ?? 0
+    precondition(size > 40 && size < external.rect(.expanded).height)
+    morph(.preview, animated: false)
+    advance(0.14)
+    precondition(!view.isAnimating && view.contentCount == 1 && view.viewport == model.bounds)
+    print("Verified presentation, interruption, teardown, external monitor and reduced motion")
+    view.cancel()
+    window.orderOut(nil)
+    window.contentView = nil
+    window.close()
+  }
+
   static func main() throws {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.accessory)
@@ -250,6 +390,9 @@ import SwiftUI
     owner.expand()
     precondition(model.phase == .idle)
     owner.stop()
+    if ProcessInfo.processInfo.environment["ARGUS_TEST_MOTION"] == "1" {
+      try exerciseMotion(bar, model)
+    }
     precondition(bar.island == nil && !owner.hasAttachedContent)
     print(
       "Verified hover, click, chart cycle, keyboard pages, Escape, account navigation, disabling and teardown"

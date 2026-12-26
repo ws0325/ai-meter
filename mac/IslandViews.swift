@@ -8,7 +8,7 @@ private enum Ink {
   static let warning = Color(red: 1, green: 0.79, blue: 0.35)
 }
 
-private struct IslandSurface: Shape {
+struct IslandSurface: Shape {
   let attached: Bool
   let expanded: Bool
   func path(in r: CGRect) -> Path {
@@ -118,6 +118,7 @@ private struct IslandWing: View {
 private struct IslandChipStyle: ButtonStyle {
   var selected = false
   var iconOnly = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(.system(size: 12, weight: .semibold))
@@ -128,6 +129,8 @@ private struct IslandChipStyle: ButtonStyle {
       .background(
         Capsule().fill(Color.white.opacity(configuration.isPressed ? 0.29 : (selected ? 0.17 : 0)))
       ).contentShape(Rectangle())
+      .scaleEffect(configuration.isPressed && !reduceMotion ? 0.955 : 1)
+      .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: configuration.isPressed)
   }
 }
 
@@ -164,7 +167,9 @@ private struct QuotaCell: View {
         display: display
       )
       .frame(height: 42)
-      .animation(reduceMotion ? nil : .easeOut(duration: 0.26), value: sample)
+      .id(model.chart)
+      .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.965)))
+      .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: sample)
       Text(verbatim: time).font(.system(size: 11.5, weight: .medium))
         .lineLimit(1).minimumScaleFactor(0.82).foregroundStyle(Ink.soft)
     }
@@ -214,6 +219,7 @@ private struct IslandColumn: View {
   @ObservedObject var model: IslandModel
   let now: Date
   let reveal: () -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     let limits = provider.limits(summary, at: now)
     let account = provider.account(summary)
@@ -272,6 +278,15 @@ private struct IslandColumn: View {
           }
         }
       }.frame(height: 88)
+        .id(model.page)
+        .transition(
+          reduceMotion
+            ? .identity
+            : .asymmetric(
+              insertion: .opacity.combined(with: .offset(x: model.pageDirection * 12)),
+              removal: .opacity.combined(with: .offset(x: -model.pageDirection * 8)))
+        )
+        .clipped()
     }
     .frame(maxWidth: .infinity)
   }
@@ -382,8 +397,8 @@ private struct IslandDetails: View {
           }
         }
       }.frame(height: 141)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: model.page)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.20), value: model.chart)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: model.page)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: model.chart)
         .simultaneousGesture(
           DragGesture(minimumDistance: 18).onEnded { value in
             let distance = value.translation
@@ -404,13 +419,14 @@ struct IslandView: View {
   @ObservedObject var model: IslandModel
   // Fixed time is used only by the isolated native rendering tests.
   var testTime: Date? = nil
+  var fixedPose: IslandPose? = nil
+  private var pose: IslandPose { fixedPose ?? IslandPose(model) }
   @Environment(\.accessibilityReduceMotion) var reduceMotion
-  @Environment(\.colorSchemeContrast) var contrast
   var body: some View {
     Group {
       if let testTime {
         surface(now: testTime)
-      } else if model.phase == .idle {
+      } else if pose.phase == .idle {
         surface(now: Date())
       } else {
         TimelineView(.periodic(from: .now, by: 15)) { context in
@@ -420,12 +436,12 @@ struct IslandView: View {
     }
     .preferredColorScheme(.dark).environment(\.colorScheme, .dark)
   }
-  private func surface(now: Date) -> some View {
-    let layout = model.placement
-    let expanded = model.phase == .expanded
+  @ViewBuilder private func surface(now: Date) -> some View {
+    let layout = pose.placement
+    let expanded = pose.phase == .expanded
     let shape = IslandSurface(attached: layout.hasNotch, expanded: expanded)
-    let bounds = model.bounds
-    return VStack(spacing: 0) {
+    let bounds = pose.frame
+    let content = VStack(spacing: 0) {
       if expanded {
         header
         if let summary = data.summary {
@@ -449,9 +465,8 @@ struct IslandView: View {
     }
     .frame(width: bounds.width, height: bounds.height, alignment: .top)
     .foregroundStyle(Color.white)
-    .background(.black)
     .overlay(alignment: .bottom) {
-      if model.pulse || model.phase == .preview {
+      if model.pulse || pose.phase == .preview {
         Capsule().fill(
           LinearGradient(
             colors: [IslandProvider.claude.color, IslandProvider.codex.color],
@@ -461,20 +476,18 @@ struct IslandView: View {
         .transition(.opacity).accessibilityHidden(true)
       }
     }
-    .clipShape(shape)
-    .overlay {
-      shape.stroke(
-        .white.opacity(contrast == .increased ? 0.55 : (expanded ? 0.20 : 0.09)), lineWidth: 1
-      )
-      .allowsHitTesting(false)
+    .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: model.pulse)
+    if fixedPose != nil {
+      content
+    } else {
+      content.background(.black).clipShape(shape)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
-    .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: model.pulse)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
   }
   @ViewBuilder private func wings(now: Date, layout: IslandPlacement) -> some View {
-    let peek = model.phase == .preview
-    if let first = model.active.first {
-      let solo = model.active.count == 1
+    let peek = pose.phase == .preview
+    if let first = pose.active.first {
+      let solo = pose.active.count == 1
       let left = IslandWing(
         provider: first, data: data.summary, now: now,
         peek: peek, isLeft: true, solo: solo, relative: model.relative)
@@ -486,11 +499,11 @@ struct IslandView: View {
         }
       } else {
         let gap = layout.hasNotch ? layout.cutout : 12
-        let slot = max(0, (model.bounds.width - gap) / 2 - 14)
+        let slot = max(0, (pose.frame.width - gap) / 2 - 14)
         HStack(spacing: 0) {
           left.frame(width: slot, alignment: .trailing)
           Color.clear.frame(width: gap + 12, height: 1)
-          if let second = model.active.dropFirst().first {
+          if let second = pose.active.dropFirst().first {
             IslandWing(
               provider: second, data: data.summary, now: now,
               peek: peek, isLeft: false, solo: false, relative: model.relative
@@ -538,18 +551,18 @@ struct IslandView: View {
       }
       .buttonStyle(IslandChipStyle(iconOnly: true)).accessibilityLabel(tr("收起灵动岛")).help(
         tr("收起 · Esc"))
-    }.padding(.horizontal, model.placement.hasNotch ? 34 : 22)
-      .frame(height: model.placement.topBand)
+    }.padding(.horizontal, pose.placement.hasNotch ? 34 : 22)
+      .frame(height: pose.placement.topBand)
   }
   private func spokenSummary(_ now: Date) -> String {
-    model.active.map { provider in
+    pose.active.map { provider in
       guard let s = data.summary, let row = provider.limits(s, at: now).first else {
         return provider.name + " "
           + MeterSummary.compact(provider.group(data.summary?.periods.first)?.tokens ?? 0)
           + " Token"
       }
-      return provider.name + " " + s.quotaDisplay.label(row.percent) + "，" + row.shortReset(now)
-        + tr("后重置")
+      return provider.name + " " + s.quotaDisplay.label(row.percent) + "，"
+        + tr("{0}后重置", row.shortReset(now))
     }.joined(separator: "。")
   }
 }

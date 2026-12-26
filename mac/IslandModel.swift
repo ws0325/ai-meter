@@ -215,7 +215,16 @@ struct IslandPlacement: Equatable {
   }
   var bounds: CGRect { placement.rect(phase, count: providers.count) }
   var hasCompactPanel: Bool { !active.isEmpty && !placement.statusAnchored }
-  @Published var page: IslandPage = .quota
+  private(set) var pageDirection: CGFloat = 1
+  @Published var page: IslandPage = .quota {
+    willSet {
+      let order = IslandPage.allCases
+      if let from = order.firstIndex(of: page), let to = order.firstIndex(of: newValue), from != to
+      {
+        pageDirection = to > from ? 1 : -1
+      }
+    }
+  }
   @Published var placement: IslandPlacement
   @Published var chart: IslandChart {
     didSet { preferences?.set(chart.rawValue, forKey: "islandChart") }

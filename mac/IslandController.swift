@@ -20,7 +20,7 @@ import SwiftUI
   let model: IslandModel
   private let bar: MeterBar
   private let panel: IslandPanel
-  private var host: NSHostingView<IslandView>?
+  private var host: IslandCanvas?
   private var edge: NSTrackingArea?
   private var buttonEdge: NSTrackingArea?
   private var hoverTask: DispatchWorkItem?
@@ -115,9 +115,8 @@ import SwiftUI
   // launches and Macs without a notch pay for a view only after an actual reveal.
   private func attachContent() {
     guard host == nil else { return }
-    let host = NSHostingView(rootView: IslandView(data: bar, model: model))
+    let host = IslandCanvas(frame: CGRect(origin: .zero, size: panel.frame.size))
     self.host = host
-    host.sizingOptions = []
     host.autoresizingMask = [.width, .height]
     panel.contentView = host
     let tracking = makeTracking()
@@ -126,6 +125,7 @@ import SwiftUI
   }
   private func releaseContent() {
     guard let host else { return }
+    host.cancel()
     if let edge { host.removeTrackingArea(edge) }
     self.edge = nil
     self.host = nil
@@ -171,7 +171,7 @@ import SwiftUI
       return
     }
     suspended = false
-    model.placement = layout
+    if model.placement != layout { model.placement = layout }
     if layout.statusAnchored, let button = bar.islandButton {
       let tracking = makeTracking()
       button.addTrackingArea(tracking)
@@ -239,7 +239,7 @@ import SwiftUI
   }
   private func collapseToHidden() {
     suppressed = false
-    transition(.idle, animate: false)
+    transition(.idle)
   }
 
   override func mouseEntered(with event: NSEvent) {
@@ -249,7 +249,7 @@ import SwiftUI
     else { return }
     let task = DispatchWorkItem { [weak self] in self?.preview() }
     hoverTask = task
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.10, execute: task)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.075, execute: task)
   }
   override func mouseExited(with event: NSEvent) {
     suppressed = false
@@ -264,7 +264,7 @@ import SwiftUI
       self.collapse()
     }
     hoverTask = task
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: task)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: task)
   }
   func preview() {
     guard !model.active.isEmpty, !suspended, model.phase == .idle, !bar.popover.isShown,
@@ -281,7 +281,9 @@ import SwiftUI
     }
     manuallyOpened = manual
     if bar.popover.isShown { bar.popover.performClose(nil) }
-    if !test, let placement = Self.placement(for: bar) { model.placement = placement }
+    if !test, let placement = Self.placement(for: bar), model.placement != placement {
+      model.placement = placement
+    }
     transition(.expanded)
     if !test { bar.poll() }
   }
@@ -296,32 +298,38 @@ import SwiftUI
   }
   private func transition(_ phase: IslandPhase, animate: Bool = true) {
     hoverTask?.cancel()
-    let wasVisible = panel.isVisible
+    let animated = animate && !reduceMotion
     if phase != .expanded {
       manuallyOpened = false
       removeMonitors()
     }
     if !test, phase != .idle {
-      model.relative = UserDefaults.standard.object(forKey: "relativeReset") as? Bool ?? true
+      let relative = UserDefaults.standard.object(forKey: "relativeReset") as? Bool ?? true
+      if relative != model.relative { model.relative = relative }
     }
-    model.phase = phase
-    let target = model.bounds
-    panel.hasShadow = phase != .idle || !model.placement.hasNotch
-    if phase == .idle && !model.hasCompactPanel {
+    if model.phase != phase { model.phase = phase }
+    let hidden = phase == .idle && !model.hasCompactPanel
+    if hidden && (host == nil || !animated) {
       panel.orderOut(nil)
       releaseContent()
       return
     }
     attachContent()
-    if animate && wasVisible && !reduceMotion && target != panel.frame {
-      NSAnimationContext.runAnimationGroup { context in
-        context.duration = phase == .expanded ? 0.24 : 0.17
-        context.timingFunction = CAMediaTimingFunction(controlPoints: 0.19, 0.83, 0.26, 1)
-        panel.animator().setFrame(target, display: true)
+    panel.ignoresMouseEvents = hidden
+    panel.hasShadow = !animated && (phase != .idle || !model.placement.hasNotch)
+    host?.present(
+      hidden ? nil : IslandPose(model), panel: panel, data: bar, model: model, animate: animated
+    ) { [weak self] in
+      guard let self else { return }
+      if hidden {
+        self.panel.orderOut(nil)
+        self.releaseContent()
+      } else {
+        self.panel.hasShadow = phase != .idle || !self.model.placement.hasNotch
+        self.panel.invalidateShadow()
       }
-    } else {
-      panel.setFrame(target, display: true)
     }
+    if hidden { return }
     guard !test else { return }
     panel.orderFrontRegardless()
     if phase == .expanded {
