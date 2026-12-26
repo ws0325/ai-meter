@@ -35,7 +35,7 @@ npm test
 npm run mac
 ```
 
-构建结果位于 `release/AI Meter.app`。首次打包会下载并校验随应用分发的 Node.js 运行时。仓库仅包含源码、构建脚本和测试，实际数据留在本机。
+构建结果位于 `release/AI Meter.app`，另有经过解压验签的 `release/AI-Meter-1.4.0-macOS-arm64.zip`。如果工作目录受网盘管理，优先使用 ZIP 中的副本。首次打包会下载并校验随应用分发的 Node.js 运行时。仓库仅包含源码、构建脚本和测试，实际数据留在本机。
 
 ## 在 Mac 使用
 

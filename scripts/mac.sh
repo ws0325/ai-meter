@@ -35,9 +35,20 @@ codesign --force --sign - "$app/Contents/MacOS/node"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 
+# Archive the verified private staging copy before a sync provider can attach Finder metadata.
+version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
+archive="AI-Meter-$version-macOS-arm64.zip"
+ditto -c -k --norsrc --keepParent "$app" "$stage/$archive"
+ditto -x -k --norsrc "$stage/$archive" "$stage/check"
+codesign --verify --deep --strict "$stage/check/AI Meter.app"
+mv "$stage/$archive" "release/$archive"
+
 incoming="$(mktemp -d .build/staged.XXXXXXXX)"
 ditto --norsrc "$app" "$incoming/AI Meter.app"
 codesign --verify --deep "$incoming/AI Meter.app"
 swift mac/Install.swift "$incoming/AI Meter.app" "release/AI Meter.app"
 rm -rf "$incoming"
+if xattr -p com.apple.FinderInfo "release/AI Meter.app" >/dev/null 2>&1; then
+  xattr -d com.apple.FinderInfo "release/AI Meter.app"
+fi
 codesign --verify --deep "release/AI Meter.app"
