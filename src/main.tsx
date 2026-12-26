@@ -1,4 +1,5 @@
 import { Welcome } from './welcome'
+import { windowsDesktop } from './windows'
 import { applyLanguage, quotaView, tr, systemText } from './i18n'
 import { monthlyBudgets } from '../shared/budgets'
 import { deviceName, previewService } from './devices'
@@ -113,7 +114,7 @@ function App() {
   useEffect(() => {
     // Native commits arrive over the service pipe. Only schedule the fallback
     // poll while visible and tear down both timers when a draft is parked.
-    const native = !!(window as any).webkit?.messageHandlers?.dashboardReady
+    const native = windowsDesktop || !!(window as any).webkit?.messageHandlers?.dashboardReady
     let followUp: ReturnType<typeof setTimeout> | undefined
     let safety: ReturnType<typeof setInterval> | undefined
     function onCommit() {

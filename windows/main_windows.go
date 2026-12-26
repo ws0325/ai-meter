@@ -7,12 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -25,31 +22,6 @@ import (
 func wide(v string) *uint16 { p, _ := windows.UTF16PtrFromString(v); return p }
 func alert(message string) {
 	windows.MessageBox(0, wide(message), wide("Argus AI Usage"), windows.MB_ICONERROR)
-}
-
-var local = regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]{1,5}/#[a-f0-9]{64}$`)
-var client = &http.Client{Transport: &http.Transport{}, Timeout: 45 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
-
-func post(url, action string, dst any) error {
-	origin, key, _ := strings.Cut(url, "/#")
-	req, err := http.NewRequest("POST", origin+"/api/"+action, strings.NewReader("{}"))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return errors.New("server rejected request")
-	}
-	if dst == nil {
-		_, err = io.Copy(io.Discard, resp.Body)
-		return err
-	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(dst)
 }
 
 type summary struct {
@@ -128,15 +100,15 @@ func login(line, root string) {
 }
 
 // Both desktop entry points must reach the service and see the synthetic history.
-func smokeService(url string) bool {
+func smokeService(service *desktopService) bool {
 	var state struct {
 		Events     []struct{ Total int }
 		DeviceSync struct{ Enabled bool }
 		OS         string
 	}
 	var s summary
-	return post(url, "sync", nil) == nil && post(url, "state", &state) == nil &&
-		post(url, "status", &s) == nil && state.OS == "Windows" && !state.DeviceSync.Enabled &&
+	return post(service, "sync", nil) == nil && post(service, "state", &state) == nil &&
+		post(service, "status", &s) == nil && state.OS == "Windows" && !state.DeviceSync.Enabled &&
 		len(state.Events) == 1 && state.Events[0].Total == 12 && len(s.Periods) == 3
 }
 
@@ -184,7 +156,15 @@ func run(smoke bool) error {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
-	cmd.Env = append(cmd.Env, fmt.Sprintf("AIMETER_PARENT=%d", os.Getpid()), "AIMETER_DESKTOP=1", "AIMETER_LOCALE="+systemLanguage)
+	cmd.Env = append(cmd.Env, fmt.Sprintf("AIMETER_PARENT=%d", os.Getpid()), "AIMETER_DESKTOP=1", "ARGUS_DESKTOP_PIPE=1", "AIMETER_LOCALE="+systemLanguage)
+	if !smoke {
+		if folder := packageRoot("OpenAI.Codex_2p2nqsd0c76g0"); folder != "" {
+			cmd.Env = append(cmd.Env, "ARGUS_CODEX_PACKAGE="+folder)
+		}
+		if folder := packageRoot("Claude_pzs8sxrjxfjjc"); folder != "" {
+			cmd.Env = append(cmd.Env, "ARGUS_CLAUDE_PACKAGE="+folder)
+		}
+	}
 	if smoke {
 		// Self-test always uses synthetic history in a new private profile.
 		dir, err := os.MkdirTemp("", "Argus-AI-Usage-Test-")
@@ -220,21 +200,30 @@ func run(smoke bool) error {
 		timer.Stop()
 	}()
 	lines := bufio.NewScanner(out)
+	lines.Buffer(make([]byte, 65536), 256<<20)
 	startup := time.AfterFunc(30*time.Second, func() { cmd.Process.Kill() })
-	if !lines.Scan() || !local.MatchString(lines.Text()) {
+	if !lines.Scan() || lines.Text() != "argus-ready" {
 		return errors.New("startup failed")
 	}
 	startup.Stop()
-	url := lines.Text()
 	changes := make(chan struct{}, 1)
 	stopped := make(chan struct{})
+	service := &desktopService{input: in, stopped: stopped, wait: make(map[int64]chan wireReply)}
+	var dashboard atomic.Pointer[desktopWindow]
 	go func() {
 		defer close(stopped)
 		for lines.Scan() {
+			if len(lines.Bytes()) > 0 && lines.Bytes()[0] == '{' {
+				service.receive(lines.Bytes())
+				continue
+			}
 			if !smoke && strings.HasPrefix(lines.Text(), "login ") {
 				login(strings.TrimPrefix(lines.Text(), "login "), root)
 			}
 			if lines.Text() == "changed" {
+				if d := dashboard.Load(); d != nil {
+					d.notify(wmData)
+				}
 				select {
 				case changes <- struct{}{}:
 				default:
@@ -242,9 +231,21 @@ func run(smoke bool) error {
 			}
 		}
 	}()
+	testDashboard := smoke && len(os.Args) > 2 && os.Args[2] == "--dashboard"
+	if !smoke || testDashboard {
+		d, err := newDesktopWindow(root, service, testDashboard)
+		if err != nil {
+			return err
+		}
+		dashboard.Store(d)
+		defer d.close()
+		if testDashboard {
+			return d.verify()
+		}
+	}
 	open := func() {
-		if windows.ShellExecute(0, wide("open"), wide(url), nil, nil, 1) != nil {
-			alert(tr("请先设置默认浏览器。"))
+		if d := dashboard.Load(); d != nil {
+			d.notify(wmOpen)
 		}
 	}
 	if !smoke {
@@ -263,13 +264,19 @@ func run(smoke bool) error {
 	// even when Explorer rejects the icon, leaving the service unreachable.
 	icon := filepath.Join(root, "app.ico")
 	if smoke && len(os.Args) > 2 && os.Args[2] == "--window" {
-		return controlWindow(icon, url, open, stopped, changes, true)
+		return controlWindow(icon, service, open, stopped, changes, true)
 	}
 	releases := newDesktopUpdates(root, smoke)
 	defer releases.stop()
 	systray.Register(nil, func() { in.Close() })
 	if err := systray.SetIconFromFilePath(icon); err != nil {
-		return releases.runWindow(func() error { return controlWindow(icon, url, open, stopped, changes, smoke) })
+		if smoke {
+			return controlWindow(icon, service, open, stopped, changes, true)
+		}
+		d := dashboard.Load()
+		d.quitOnClose = true
+		open()
+		return releases.runWindow(func() error { return pumpTray() })
 	}
 	var failed atomic.Bool
 	systray.SetTooltip("Argus AI Usage")
@@ -294,7 +301,7 @@ func run(smoke bool) error {
 	exit := systray.AddMenuItem(tr("退出 Argus AI Usage"), "")
 	go func() {
 		if smoke {
-			failed.Store(!smokeService(url))
+			failed.Store(!smokeService(service))
 			if !failed.Load() {
 				fmt.Println("Argus AI Usage smoke: tray")
 			}
@@ -313,7 +320,7 @@ func run(smoke bool) error {
 			busy = true
 			go func() {
 				var s summary
-				if post(url, "status", &s) != nil || len(s.Periods) == 0 {
+				if post(service, "status", &s) != nil || len(s.Periods) == 0 {
 					updates <- nil
 					return
 				}
@@ -354,7 +361,7 @@ func run(smoke bool) error {
 			case <-refresh.ClickedCh:
 				refresh.Disable()
 				refresh.SetTitle(tr("正在同步…"))
-				go func() { syncing <- post(url, "sync", nil) }()
+				go func() { syncing <- post(service, "sync", nil) }()
 			case err := <-syncing:
 				refresh.Enable()
 				if err != nil {
@@ -413,7 +420,11 @@ func run(smoke bool) error {
 func main() {
 	smoke := len(os.Args) > 1 && os.Args[1] == "--smoke-test"
 	if err := run(smoke); err != nil {
-		if !smoke {
+		if smoke {
+			fmt.Fprintln(os.Stderr, err)
+		} else if errors.Is(err, missingRuntime) {
+			alert(tr("请安装 Microsoft Edge WebView2 运行时，再打开 Argus AI Usage。"))
+		} else {
 			alert(tr("启动失败或本地服务已停止。请退出 Argus AI Usage 后重新打开，或重新安装应用。"))
 		}
 		os.Exit(1)

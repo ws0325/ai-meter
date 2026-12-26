@@ -1,4 +1,5 @@
 import { tr } from './i18n'
+import { windowsDesktop, windowsRequest } from './windows'
 import type { State, Usage, Expense, Currency } from '../shared/types'
 import { pricing } from '../shared/pricing'
 import Papa from 'papaparse'
@@ -8,6 +9,7 @@ if (location.hash) {
   sessionStorage.setItem('meter-session', key)
 }
 export async function api<T = any>(op: string, data: unknown = {}): Promise<T> {
+  if (windowsDesktop) return windowsRequest<T>(op, data)
   const res = await fetch('/api/' + op, {
     method: 'POST',
     body: JSON.stringify(data),

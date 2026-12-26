@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import {
   readFileSync,
+  existsSync,
   writeFileSync,
   copyFileSync,
   cpSync,
@@ -77,15 +78,46 @@ function payload(arch) {
   let notices = readFileSync('docs/THIRD_PARTY.md', 'utf8')
     .replace(/macOS 应用内含 Node\.js [\d.]+，/, 'Windows ' + arch + ' 应用内含 Node.js ' + node + '，')
     .replace('Contents/Resources/', '')
-  for (const mod of ['fyne.io/systray', 'golang.org/x/sys']) {
+  for (const mod of [
+    'fyne.io/systray',
+    'golang.org/x/sys',
+    'github.com/wailsapp/go-webview2',
+    'github.com/jchv/go-winloader',
+  ]) {
     const moduleDir = go(arch, 'list', '-m', '-f', '{{.Dir}}', mod)
     notices +=
-      '\n\n## ' + go(arch, 'list', '-m', mod) + '\n\n' + readFileSync(join(moduleDir, 'LICENSE'), 'utf8')
+      '\n\n## ' +
+      go(arch, 'list', '-m', mod) +
+      '\n\n' +
+      readFileSync(join(moduleDir, mod.endsWith('/go-winloader') ? 'LICENSE.md' : 'LICENSE'), 'utf8')
+    if (mod.endsWith('/go-webview2'))
+      notices += '\n\n' + readFileSync(join(moduleDir, 'webviewloader', 'LICENSE'), 'utf8')
   }
   writeFileSync(join(dir, 'THIRD_PARTY.md'), notices)
   console.log('Verified Windows ' + arch + ' tray and Node.js ' + node)
 }
 try {
+  const installer = 'MicrosoftEdgeWebview2Setup.exe'
+  const cached = resolve('.build', 'runtimes', installer)
+  const sha = '63e5bf691a7ef836950a28ab98dca63a0572bdadabe15a69588e61cf7f1812a1'
+  if (!existsSync(cached) || digest(cached) !== sha) {
+    mkdirSync('.build/runtimes', { recursive: true })
+    execFileSync(win ? 'curl.exe' : 'curl', [
+      '--fail',
+      '--location',
+      '--retry',
+      '3',
+      '--proto',
+      '=https',
+      '--proto-redir',
+      '=https',
+      '-o',
+      cached,
+      'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/63f5c9e2-3ccf-47c3-88cc-36a62477a1c5/MicrosoftEdgeWebview2Setup.exe',
+    ])
+  }
+  if (digest(cached) !== sha) throw Error('WebView2 bootstrapper digest mismatch')
+  copyFileSync(cached, join(stage, installer))
   cpSync('dist', join(common, 'dist'), { recursive: true })
   copyFileSync('LICENSE', join(common, 'LICENSE.txt'))
   copyFileSync('i18n/catalog.json', join(common, 'catalog.json'))

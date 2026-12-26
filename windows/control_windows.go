@@ -97,7 +97,7 @@ func controlTemplate() []uint16 {
 
 // Some Windows desktops have an Explorer process but reject all notification
 // icons. Keep a visible way to reopen the dashboard, refresh and quit.
-func controlWindow(iconPath, url string, open func(), stopped <-chan struct{}, changes <-chan struct{}, smoke bool) error {
+func controlWindow(iconPath string, service *desktopService, open func(), stopped <-chan struct{}, changes <-chan struct{}, smoke bool) error {
 	template := controlTemplate()
 	icon, _, _ := loadImage.Call(0, uintptr(unsafe.Pointer(wide(iconPath))), 1, 0, 0, 0x50)
 	if icon != 0 {
@@ -124,12 +124,12 @@ func controlWindow(iconPath, url string, open func(), stopped <-chan struct{}, c
 			var data summary
 			text := tr("暂时无法读取用量，请重试")
 			if smoke {
-				if smokeService(url) {
+				if smokeService(service) {
 					text = "ok"
 				} else {
 					text = "failed"
 				}
-			} else if (!sync || post(url, "sync", nil) == nil) && post(url, "status", &data) == nil {
+			} else if (!sync || post(service, "sync", nil) == nil) && post(service, "status", &data) == nil {
 				selectLanguage(data.Language)
 				text = data.today()
 			}

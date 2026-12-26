@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { join, dirname, extname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import http from 'node:http'
+import { createInterface } from 'node:readline'
 import { gzipSync } from 'node:zlib'
 import { z } from 'zod'
 import { defaults, openStore } from './store'
@@ -525,77 +526,105 @@ if (!isMainThread) {
     }
     return { ok: true }
   }
-  const server = http.createServer(async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store')
-    res.setHeader('Referrer-Policy', 'no-referrer')
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader(
-      'Content-Security-Policy',
-      "default-src 'self'; object-src 'none'; base-uri 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'",
-    )
-    if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== 'http://' + host)) {
-      res.writeHead(403).end()
-      return
-    }
-    const path = req.url || ''
-    if (req.method === 'GET') {
-      if (path !== '/' && !/^\/(assets\/[a-zA-Z0-9_\-]+\.(js|css|svg|woff2)|mark\.svg)$/.test(path)) {
-        res.writeHead(404).end()
+  function describeError(e: unknown) {
+    return e instanceof z.ZodError
+      ? '请检查字段 · ' +
+          e.issues
+            .slice(0, 3)
+            .map((x) => x.path.join('.'))
+            .join('、')
+      : e instanceof Error && /^[\u4e00-\u9fff]|^CSV/.test(e.message)
+        ? e.message
+        : '操作失败，请检查数据格式或网络连接'
+  }
+  async function dispatch(op: string, payload: unknown) {
+    const result = await action(op, payload)
+    if (!['state', 'status', 'refresh-linked', 'sync', 'windows-tools'].includes(op)) changed()
+    return result
+  }
+
+  // Only the parent EXE owns these inherited handles. There is no dashboard
+  // listener, session URL or browser token in the packaged Windows app.
+  if (process.env.ARGUS_DESKTOP_PIPE === '1' && process.env.AIMETER_PARENT) {
+    host = 'private-pipe'
+    const input = createInterface({ input: process.stdin, terminal: false, crlfDelay: Infinity })
+    input.on('line', async (line) => {
+      let id = 0
+      try {
+        const request = JSON.parse(line)
+        if (!Number.isSafeInteger(request.id) || request.id < 1 || typeof request.op !== 'string') return
+        id = request.id
+        if (Buffer.byteLength(line) > 40 * 1024 * 1024) throw Error('请求过大')
+        const result = await dispatch(request.op, request.payload ?? {})
+        process.stdout.write(JSON.stringify({ id, result: result ?? null }) + '\n')
+      } catch (e) {
+        if (id) process.stdout.write(JSON.stringify({ id, error: describeError(e) }) + '\n')
+      }
+    })
+    process.stdout.write('argus-ready\n')
+  } else {
+    const server = http.createServer(async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store')
+      res.setHeader('Referrer-Policy', 'no-referrer')
+      res.setHeader('X-Content-Type-Options', 'nosniff')
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; object-src 'none'; base-uri 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'",
+      )
+      if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== 'http://' + host)) {
+        res.writeHead(403).end()
         return
       }
-      const file = join(base, path === '/' ? 'index.html' : path)
-      if (!existsSync(file)) {
-        res.writeHead(404).end()
+      const path = req.url || ''
+      if (req.method === 'GET') {
+        if (path !== '/' && !/^\/(assets\/[a-zA-Z0-9_\-]+\.(js|css|svg|woff2)|mark\.svg)$/.test(path)) {
+          res.writeHead(404).end()
+          return
+        }
+        const file = join(base, path === '/' ? 'index.html' : path)
+        if (!existsSync(file)) {
+          res.writeHead(404).end()
+          return
+        }
+        const mime: Record<string, string> = {
+          '.html': 'text/html; charset=utf-8',
+          '.js': 'text/javascript',
+          '.css': 'text/css',
+          '.svg': 'image/svg+xml',
+          '.woff2': 'font/woff2',
+        }
+        res.setHeader('Content-Type', mime[extname(file)])
+        res.end(readFileSync(file))
         return
       }
-      const mime: Record<string, string> = {
-        '.html': 'text/html; charset=utf-8',
-        '.js': 'text/javascript',
-        '.css': 'text/css',
-        '.svg': 'image/svg+xml',
-        '.woff2': 'font/woff2',
+      if (
+        req.method !== 'POST' ||
+        !path.startsWith('/api/') ||
+        req.headers.authorization !== 'Bearer ' + secret
+      ) {
+        res.writeHead(403).end()
+        return
       }
-      res.setHeader('Content-Type', mime[extname(file)])
-      res.end(readFileSync(file))
-      return
-    }
-    if (
-      req.method !== 'POST' ||
-      !path.startsWith('/api/') ||
-      req.headers.authorization !== 'Bearer ' + secret
-    ) {
-      res.writeHead(403).end()
-      return
-    }
-    res.setHeader('Content-Type', 'application/json')
-    try {
-      const result = await action(path.slice(5), JSON.parse(await readBody(req)))
-      if (!['/api/state', '/api/status', '/api/refresh-linked', '/api/sync'].includes(path)) changed()
-      const out = JSON.stringify(result)
-      if (out.length > 2048 && req.headers['accept-encoding']?.includes('gzip')) {
-        res.setHeader('Content-Encoding', 'gzip')
-        res.end(gzipSync(out, { level: 1 }))
-      } else res.end(out)
-    } catch (e) {
-      res.statusCode = 400
-      const msg =
-        e instanceof z.ZodError
-          ? '请检查字段 · ' +
-            e.issues
-              .slice(0, 3)
-              .map((x) => x.path.join('.'))
-              .join('、')
-          : e instanceof Error && /^[\u4e00-\u9fff]|^CSV/.test(e.message)
-            ? e.message
-            : '操作失败，请检查数据格式或网络连接'
-      res.end(JSON.stringify({ error: msg }))
-    }
-  })
-  server.listen(0, '127.0.0.1', () => {
-    host = '127.0.0.1:' + (server.address() as { port: number }).port
-    console.log('http://' + host + '/#' + secret)
-    if (fresh && process.env.AIMETER_PARENT) console.log('first-scan')
-  })
+      res.setHeader('Content-Type', 'application/json')
+      try {
+        const result = await dispatch(path.slice(5), JSON.parse(await readBody(req)))
+        const out = JSON.stringify(result)
+        if (out.length > 2048 && req.headers['accept-encoding']?.includes('gzip')) {
+          res.setHeader('Content-Encoding', 'gzip')
+          res.end(gzipSync(out, { level: 1 }))
+        } else res.end(out)
+      } catch (e) {
+        res.statusCode = 400
+        const msg = describeError(e)
+        res.end(JSON.stringify({ error: msg }))
+      }
+    })
+    server.listen(0, '127.0.0.1', () => {
+      host = '127.0.0.1:' + (server.address() as { port: number }).port
+      console.log('http://' + host + '/#' + secret)
+      if (fresh && process.env.AIMETER_PARENT) console.log('first-scan')
+    })
+  }
   if (process.env.AIMETER_PARENT) {
     // The native owner holds the write end of this pipe for its lifetime.
     process.stdin.once('end', () => process.exit(0))

@@ -27,7 +27,7 @@ function Test-Installed([string]$arch) {
   $expected = if ($arch -eq 'x86') { 'ia32/22.24.0' } else { "$arch/24.24.0" }
   if ($LASTEXITCODE -ne 0 -or $node -ne $expected) { throw "Unexpected runtime $node instead of $expected" }
   Write-Host "Verified $arch tray and Node.js $node on $native"
-  $modes = @('--smoke-test')
+  $modes = @('--smoke-test','--smoke-test --dashboard')
   if ($arch -eq $native) { $modes += '--smoke-test --window' }
   foreach ($mode in $modes) {
     $log = Join-Path $env:RUNNER_TEMP "meter-$arch.log"
@@ -39,7 +39,8 @@ function Test-Installed([string]$arch) {
     $test.WaitForExit()
     if ($test.ExitCode -ne 0) { throw "Desktop check failed for $arch ($mode), exit $($test.ExitCode)" }
     $report = (Get-Content -Raw $log).Trim()
-    if ($report -notin @('Argus AI Usage smoke: tray', 'Argus AI Usage smoke: window')) { throw 'Missing desktop check result' }
+    if ($report -notin @('Argus AI Usage smoke: tray', 'Argus AI Usage smoke: window','Argus AI Usage smoke: dashboard')) { throw 'Missing desktop check result' }
+    if ($mode.EndsWith('--dashboard') -and $report -ne 'Argus AI Usage smoke: dashboard') { throw 'WebView2 dashboard failed' }
     if ($mode.EndsWith('--window') -and $report -ne 'Argus AI Usage smoke: window') { throw 'Control window failed' }
     if ($mode -eq '--smoke-test' -and $native -eq 'x64' -and $report -ne 'Argus AI Usage smoke: tray') { throw 'Tray registration failed' }
     Write-Host "$arch on $native ($mode) $report"
