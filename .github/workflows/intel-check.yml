@@ -1,0 +1,20 @@
+name: Verify Mac installers on Intel
+on:
+  push:
+    branches: [verify/mac-installers]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-26-intel
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.24.0
+      - run: npm ci
+      - run: npm run mac
+      - run: bash scripts/mac-smoke.sh
