@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-macOS-Universal.dmg"><img src="docs/images/get-mac-ja.svg" width="151" height="42" alt="Mac 版をダウンロード（ユニバーサル DMG）"></a>&nbsp;
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-Windows-Universal.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows 版をダウンロード（ユニバーサル EXE）"></a>
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-macOS-Universal.dmg"><img src="docs/images/get-mac-ja.svg" width="151" height="42" alt="Mac 版をダウンロード（ユニバーサル DMG）"></a>&nbsp;
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-Windows-Universal.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows 版をダウンロード（ユニバーサル EXE）"></a>
 </p>
 
-<p align="center">macOS 14+ · Apple silicon &amp; Intel · <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.1">1.5.1 · ダウンロードと変更点</a></p>
+<p align="center">macOS 14+ · Apple silicon &amp; Intel · <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.2">1.5.2 · ダウンロードと変更点</a></p>
 
 <picture>
   <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/notch-ja.webp">
@@ -64,7 +64,7 @@ Codex は 5 時間の枠をすでに **86%** 使っていて、リセットま�
 
 ## インストールした日から、昨日の作業を振り返る
 
-1. **インストール。** Mac では DMG を開き、Argus を「アプリケーション」にドラッグ。Windows では EXE を実行し、タスクトレイから開きます。更新時は旧版を終了してください。既存の記録は引き継がれます。
+1. **インストールして開く。** Mac では DMG を開き、Argus を「アプリケーション」にドラッグします。Windows では EXE を起動し、ドライブとフォルダーを選びます。専用ウィンドウを閉じた後は、タスクトレイのアイコンから再び開けます。
 2. **履歴を確認。** 初回は Claude Code、Codex（アーカイブを含む）、OpenCode、Gemini CLI、Qwen Code、Kimi Code、ZCode の[対応ログ](docs/PLATFORMS.md)を自動で読み込みます。ローカルの履歴を見るだけならログインは不要です。
 3. **使用枠を表示。** 「アカウントと使用枠」で公式クライアントからログインし、「連携して確認」を選びます。Mac では **⌘F** で予算、為替レート、同期などの機能を検索できます。
 
@@ -73,9 +73,9 @@ Codex は 5 時間の枠をすでに **86%** 使っていて、リセットま�
 <details>
 <summary><strong>ダウンロード、動作環境、チェックサム</strong></summary>
 
-- **macOS 14 以降** · [DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-macOS-Universal.dmg) · [Universal ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-macOS-Universal.zip) · [Apple silicon ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-macOS-arm64.zip) · [Intel ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-macOS-x64.zip)
-- **Windows** · [Universal EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-Windows-Universal.exe) · [x64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-Windows-x64.exe) · [ARM64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-Windows-arm64.exe) · [x86](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-Windows-x86.exe)
-- [1.5.1 リリースノート](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.1) · [SHA-256 チェックサム](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/SHA256SUMS-1.5.1.txt)
+- **macOS 14 以降** · [DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-macOS-Universal.dmg) · [Universal ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-macOS-Universal.zip) · [Apple silicon ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-macOS-arm64.zip) · [Intel ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-macOS-x64.zip)
+- **Windows** · [Universal EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-Windows-Universal.exe) · [x64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-Windows-x64.exe) · [ARM64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-Windows-arm64.exe) · [x86](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-Windows-x86.exe)
+- [1.5.2 リリースノート](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.2) · [SHA-256 チェックサム](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/SHA256SUMS-1.5.2.txt)
 
 迷ったら Mac は DMG、Windows は Universal EXE を選んでください。Mac 版はアドホック署名済みで、Apple の公証は受けていません。Windows 版は未署名です。開く前にチェックサムの照合をおすすめします。
 

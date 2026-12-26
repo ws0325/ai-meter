@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-macOS-Universal.dmg"><img src="docs/images/get-mac-zh-CN.svg" width="151" height="42" alt="Mac 通用 DMG"></a>&nbsp;
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-Windows-Universal.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows 通用安装包"></a>
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-macOS-Universal.dmg"><img src="docs/images/get-mac-zh-CN.svg" width="151" height="42" alt="Mac 通用 DMG"></a>&nbsp;
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-Windows-Universal.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows 通用安装包"></a>
 </p>
 
-<p align="center">macOS 14+ · Apple silicon &amp; Intel · <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.1">1.5.1 · 全部安装包与更新说明</a></p>
+<p align="center">macOS 14+ · Apple silicon &amp; Intel · <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.2">1.5.2 · 全部安装包与更新说明</a></p>
 
 <picture>
   <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/notch-zh-CN.webp">
@@ -64,7 +64,7 @@
 
 ## 第一次打开，就能回看昨天
 
-1. **装好就能看本机历史。** Mac 打开 DMG，把 Argus 拖入「应用程序」。Windows 运行 EXE，从系统托盘打开。升级前请先退出旧版，原账本会保留。
+1. **安装后打开总览。** Mac 打开 DMG，把 Argus 拖入「应用程序」。Windows 运行 EXE，选好安装盘和文件夹，完成后直接打开独立窗口。以后单击系统托盘图标即可回到总览。
 2. **新账本自动补扫。** 无需登录，即可读取本机已有的 Claude Code、Codex（含归档）、OpenCode、Gemini CLI、Qwen Code、Kimi Code 和 ZCode [用量记录](docs/PLATFORMS.md)。
 3. **想看剩余额度，再连接账号。** 在「账号与额度」通过官方客户端登录，点「连接并核实」。在 Mac 上按 **⌘F** 搜索「预算」「汇率」或「同步」，可以直接跳到对应页面。
 
@@ -73,9 +73,9 @@
 <details>
 <summary><strong>安装包、系统要求与校验</strong></summary>
 
-- **macOS 14 及以上** · [DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-macOS-Universal.dmg) · [Universal ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-macOS-Universal.zip) · [Apple silicon ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-macOS-arm64.zip) · [Intel ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-macOS-x64.zip)
-- **Windows** · [Universal EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-Windows-Universal.exe) · [x64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-Windows-x64.exe) · [ARM64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-Windows-arm64.exe) · [x86](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/Argus-AI-Usage-1.5.1-Windows-x86.exe)
-- [1.5.1 更新说明](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.1) · [SHA-256 校验清单](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1/SHA256SUMS-1.5.1.txt)
+- **macOS 14 及以上** · [DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-macOS-Universal.dmg) · [Universal ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-macOS-Universal.zip) · [Apple silicon ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-macOS-arm64.zip) · [Intel ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-macOS-x64.zip)
+- **Windows** · [Universal EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-Windows-Universal.exe) · [x64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-Windows-x64.exe) · [ARM64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-Windows-arm64.exe) · [x86](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/Argus-AI-Usage-1.5.2-Windows-x86.exe)
+- [1.5.2 更新说明](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.2) · [SHA-256 校验清单](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.2/SHA256SUMS-1.5.2.txt)
 
 不确定处理器型号时，Mac 选 DMG，Windows 选 Universal EXE。Mac 版采用本机签名，尚未经 Apple 公证。Windows 安装包未签名。建议打开前核对校验值。
 
