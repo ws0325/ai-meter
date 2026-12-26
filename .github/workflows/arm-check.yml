@@ -7,7 +7,11 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: windows-11-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 9
     steps:
       - uses: actions/checkout@v6
@@ -19,45 +23,67 @@ jobs:
           run-id: 51965205913
           github-token: ${{ github.token }}
           path: release
-      - name: Check Windows notification area with native and compatibility layouts
+      - name: Compare native shell readiness with a minimal tray icon
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $setup = (Resolve-Path 'release/*-Windows-arm64.exe').Path
-          $app = Join-Path $env:LOCALAPPDATA 'Programs\AI Meter'
-          $install = Start-Process $setup -ArgumentList '/S' -PassThru -Wait
-          if ($install.ExitCode) { throw 'install failed' }
-          go version
-          $env:GOOS='windows'
-          $env:GOARCH='arm64'
-          $env:CGO_ENABLED=0
-          Set-Location windows
-          go mod download
-          $mod = go list -m -f '{{.Dir}}' fyne.io/systray
-          $copy = Join-Path $env:RUNNER_TEMP 'trayprobe'
-          Copy-Item $mod $copy -Recurse
-          go mod edit "-replace=fyne.io/systray=$copy"
-          $source = "$mod\systray_windows.go"
-          $patched = "$copy\systray_windows.go"
-          Set-ItemProperty $patched -Name IsReadOnly -Value $false
-          $orig = (Get-Content $source -Raw).Replace('return t.nid.add()', 'err=t.nid.add(); log.Printf("notify icon size %d register result %v",t.nid.Size,err); return err')
-          function Test-Variant([string]$name,[string]$content) {
-            Write-Host "Starting $name"
-            Set-Content -Encoding utf8NoBOM $patched $content
-            go build -ldflags "-H windowsgui -s -w" -o "$app\AI Meter.exe" .
-            if ($LASTEXITCODE) { throw 'build failed' }
-            $out = Join-Path $env:RUNNER_TEMP 'out.log'
-            $err = Join-Path $env:RUNNER_TEMP 'err.log'
-            $p = Start-Process "$app\AI Meter.exe" -ArgumentList '--smoke-test' -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-            $finished = $p.WaitForExit(7000)
-            if (!$finished) { $p.Kill($true); $p.WaitForExit() }
-            Write-Host "Test $name result $finished exit $($p.ExitCode)"
-            Start-Sleep -Milliseconds 400
-            Get-Content $out,$err | Select-String -NotMatch 'http://|Bearer'
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public class ShellProbe {
+            [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr LoadIcon(IntPtr instance, IntPtr name);
+            [DllImport("shell32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool Shell_NotifyIcon(uint msg, IntPtr data);
+            public static void Check(IntPtr hwnd) {
+              var icon = LoadIcon(IntPtr.Zero, new IntPtr(32512));
+              var data = Marshal.AllocHGlobal(976);
+              Marshal.Copy(new byte[976],0,data,976);
+              Marshal.WriteInt32(data, 0,976);
+              Marshal.WriteIntPtr(data,8,hwnd);
+              Marshal.WriteInt32(data,16,781);
+              Marshal.WriteInt32(data,20,3);
+              Marshal.WriteInt32(data,24,0x8001);
+              Marshal.WriteIntPtr(data,32,icon);
+              bool ok = Shell_NotifyIcon(0,data);
+              Console.WriteLine("Native Shell_NotifyIcon {0}, result {1}, app {2}, icon {3}", ok, Marshal.GetLastWin32Error(), hwnd,icon);
+              if(ok) Shell_NotifyIcon(2,data);
+              Marshal.FreeHGlobal(data);
+            }
           }
-          $fixed = $orig.Replace('Timeout, Version ','Version ')
-          $icon = $fixed.Replace('Flags:           NIF_MESSAGE,', 'Flags: NIF_MESSAGE | 2, Icon: t.icon,')
-          Write-Host 'Checking 64-bit notification layouts with Windows shell'
-          Test-Variant 'union' $fixed
-          Test-Variant 'icon' $icon
-          Test-Variant 'v2' ($icon.Replace('uint32(unsafe.Sizeof(*t.nid))','952'))
+          '@
+          function Test-Shell {
+            Write-Host "Host $([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture) shell $([ShellProbe]::GetShellWindow()) taskbar $([ShellProbe]::FindWindow('Shell_TrayWnd',$null))"
+            Get-Process explorer,ShellExperienceHost,StartMenuExperienceHost,dwm,pwsh -ErrorAction SilentlyContinue | Select-Object Name,Id,SessionId,Responding | Format-Table
+            try {
+              Add-Type -AssemblyName System.Windows.Forms
+              $form = New-Object System.Windows.Forms.Form
+              [ShellProbe]::Check($form.Handle)
+              $form.Dispose()
+            } catch { Write-Host "No Forms: $_" }
+          }
+          function Test-Variant([string]$variant) {
+            $setup = (Resolve-Path "release/*-Windows-$variant.exe").Path
+            $app = Join-Path $env:LOCALAPPDATA 'Programs\AI Meter'
+            $install = Start-Process $setup -ArgumentList '/S' -PassThru -Wait
+            if ($install.ExitCode) { throw 'install failed' }
+            $err = Join-Path $env:RUNNER_TEMP 'err.log'
+            $p = Start-Process "$app\AI Meter.exe" -ArgumentList '--smoke-test' -PassThru -RedirectStandardError $err
+            $finished = $p.WaitForExit(5500)
+            if (!$finished) { $p.Kill($true); $p.WaitForExit() }
+            Write-Host "Test $variant result $finished exit $($p.ExitCode)"
+            Start-Sleep -Milliseconds 500
+            Get-Content $err | Select-String -NotMatch 'http://|Bearer'
+          }
+          Test-Shell
+          $native=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+          Test-Variant $native
+          if ($native -eq 'arm64') {
+            Test-Variant 'x86'
+            if (![ShellProbe]::FindWindow('Shell_TrayWnd',$null).ToInt64()) {
+              Start-Process "$env:WINDIR\explorer.exe"
+              Start-Sleep -Seconds 6
+            }
+            Test-Shell
+            Test-Variant $native
+          }
