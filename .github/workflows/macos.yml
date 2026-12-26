@@ -1,7 +1,7 @@
 name: macOS desktop
 on:
   push:
-    branches: [main, feature/native-installers]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [macos-26, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:

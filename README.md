@@ -2,9 +2,27 @@
 
 AI Meter 将本机 AI 编程工具的历史用量、API 参考价格、实际账单和额度快照保存在 SQLite。总览主数字是按真实 Token 折算的 **API 等效费用**。付款记录独立核算，订阅价格对用量计价没有上限、抵扣或分摊作用。
 
-## 1.4 桌面版
+## 下载 AI Meter 1.4.1
 
-- Mac 常驻菜单栏，Windows x64 常驻系统托盘。首次打开新账本时只读补扫本机已有的[标准用量目录](docs/PLATFORMS.md)。登录核实、Orca 历史和跨设备同步默认关闭。旧账本保留已有目录与停用选择。
+不确定处理器型号时，直接选 [Windows 通用安装包](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-Universal.exe) 或 [Mac 通用安装盘](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-Universal.dmg)。两者都自带运行环境，安装时无需再下载组件。
+
+| 电脑 | 推荐下载 | 适用范围 |
+| --- | --- | --- |
+| Windows 通用 | [Universal EXE](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-Universal.exe) | 安装时自动选择 x64、ARM64 或 x86 |
+| Windows 64 位 | [x64 EXE](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-x64.exe) | Intel 或 AMD 的 64 位系统 |
+| Windows on Arm | [ARM64 EXE](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-arm64.exe) | 骁龙等 ARM64 电脑 |
+| Windows 32 位 | [x86 EXE](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-Windows-x86.exe) | 兼容版，验证环境为 64 位 Windows 的 32 位兼容模式 |
+| Mac 通用 | [DMG](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-Universal.dmg) · [ZIP](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-Universal.zip) | Apple 芯片和 Intel，macOS 14 及以上 |
+| Apple 芯片 Mac | [ARM64 ZIP](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-arm64.zip) | M 系列，macOS 14 及以上 |
+| Intel Mac | [x64 ZIP](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/AI-Meter-1.4.1-macOS-x64.zip) | Intel，macOS 14 及以上 |
+
+[查看发布说明与全部文件](https://github.com/ws0325/ai-meter/releases/tag/v1.4.1) · [SHA-256 校验值](https://github.com/ws0325/ai-meter/releases/download/v1.4.1/SHA256SUMS-1.4.1.txt)
+
+Windows 安装包未做 Authenticode 签名，Mac 应用采用本地签名，未经过 Apple 公证。系统可能会显示安全提示。更新前先从菜单栏或系统托盘退出旧版，保留原来的账本目录。
+
+## 桌面版功能
+
+- Mac 常驻菜单栏，Windows 常驻系统托盘。首次打开新账本时只读补扫本机已有的[标准用量目录](docs/PLATFORMS.md)。登录核实、Orca 历史和跨设备同步默认关闭。旧账本保留已有目录与停用选择。
 - 「总览」将 API 等效费用、Token、请求次数和实际支出分列。「计价覆盖率」列出缺少报价、型号、可靠分项或汇率的记录。
 - 「项目分析 → 设置预算」按本机项目标识设置每月 API 等效费用上限。每个自然月重新统计，使用本机时区和预算币种。达到设置里的百分比阈值时在应用内铃铛提醒。未计价记录和订阅费不计入预算，预算不会阻止实际调用。
 
@@ -17,15 +35,15 @@ AI Meter 将本机 AI 编程工具的历史用量、API 参考价格、实际账
 5. 各设备只发布自己的时间、平台、模型、Token 分项、记录类型及匿名请求和设备标识。压缩文件**未额外加密**，请只使用私人目录。对话、代码、登录信息、项目名、账单、预算和账号额度留在本机。账号百分比不会跨设备相加。无法从额度或上下文还原缺失的云端调用。
 6. 关闭后本机停止读写网盘并清除其他设备的缓存，原始账本和网盘文件保留。若需清除网盘文件，先在所有设备关闭同步。不要把使用中的 SQLite 数据库放入网盘。
 
-## Windows x64
+## 在 Windows 使用
 
-运行 `AI-Meter-1.4.0-Windows-x64.exe`，按向导完成当前用户安装。安装包自带 Node.js，未做 Authenticode 签名。单击托盘图标在默认浏览器打开本机总览，右键查看今日用量、额度、立即同步或退出。关闭浏览器仍会继续采集。从开始菜单再次启动会打开已有实例。更新或卸载前先从托盘退出，卸载保留账本。Windows 右下角图标可能在隐藏图标区。
+运行 EXE，按向导完成当前用户安装。单击托盘图标在默认浏览器打开本机总览，右键查看今日用量、额度、立即同步或退出。关闭浏览器仍会继续采集。从开始菜单再次启动会打开已有实例。卸载前先从托盘退出，卸载保留账本。Windows 右下角图标可能在隐藏图标区。
 
-从源码打包需要 Node.js 24.24、Go 1.24 或更新版本、NSIS 3、curl 和系统解压工具。Windows 可设置 `MAKENSIS` 为 makensis.exe 的完整路径，Mac 可用 Go 交叉编译。运行 `npm ci`、`npm run windows`。打包脚本校验 Windows x64 运行时的 SHA-256，在 `release/` 输出安装器。Windows 验证见[自动化流程](.github/workflows/windows.yml)。
+从源码打包需要 Node.js 24.24、Go 1.24 或更新版本、NSIS 3.10 或更新版本、curl 和系统解压工具。Windows 可设置 `MAKENSIS` 为 makensis.exe 的完整路径，Mac 可用 Go 交叉编译。运行 `npm ci`、`npm run windows` 生成全部四个 EXE，也可用 `npm run windows -- arm64` 只生成一个版本。打包脚本会校验下载文件及托盘程序、运行环境的处理器类型，在 `release/` 输出安装器。详见 [Windows 验证流程](.github/workflows/windows.yml)。
 
 ## 在 Mac 上构建
 
-使用 Apple Silicon Mac、macOS 14 或更高版本、Xcode Command Line Tools 和 Node.js 24.24 或兼容的较新版本。
+使用 macOS 14 或更高版本、Xcode Command Line Tools 和 Node.js 24.24 或兼容的较新版本。Apple 芯片与 Intel Mac 均可构建。
 
 ```sh
 git clone https://github.com/ws0325/ai-meter.git
@@ -35,11 +53,11 @@ npm test
 npm run mac
 ```
 
-构建结果位于 `release/AI Meter.app`，另有经过解压验签的 `release/AI-Meter-1.4.0-macOS-arm64.zip`。如果工作目录受网盘管理，优先使用 ZIP 中的副本。首次打包会下载并校验随应用分发的 Node.js 运行时。仓库仅包含源码、构建脚本和测试，实际数据留在本机。
+构建会生成通用版 `release/AI Meter.app`、一个通用 DMG 和三个 ZIP。首次打包会下载并校验两种处理器的 Node.js 运行时。ZIP 会解压并逐一验证应用签名和两份可执行文件的架构。运行 `bash scripts/mac-smoke.sh` 可在当前 Mac 上验证单架构 ZIP、通用 ZIP 和挂载后的 DMG，使用的都是临时账本。详见 [Mac 验证流程](.github/workflows/macos.yml)。
 
 ## 在 Mac 使用
 
-1. 将构建好的 `AI Meter.app` 拷贝到 `~/Applications/`，打开后点击菜单栏的三条斜线图标。更新前先退出旧版本，避免多个实例同时写入同一个数据库。
+1. 打开 DMG，将 `AI Meter.app` 拖入「应用程序」。使用 ZIP 时，解压后拷贝到「应用程序」。更新时覆盖原安装位置，避免同时保留两个运行中的实例。打开应用后点击菜单栏的三条斜线图标。
 2. 首次启动自动扫描这台电脑上支持的现有日志，包括 Codex 的活动与归档目录。在「设置 → 数据源」查看状态、修改路径或断开。其他位置和首次启动后才出现的目录可手动连接。无变化时默认每 5 分钟补查一次，刷新会立即检查已连接来源。已清除、未记录或仅存在于服务端的用量无法补扫。
 3. 「总览」选择 Claude Code、本月和 USD，即可查看该工具本月的 API 等效费用。币种也可选 CNY 或 MYR。今日、本周、本月速览按侧栏当前平台和所选时区计算。总览默认最近 14 天。较上期采用紧邻的等长日历区间，今天尚未结束时请留意对比口径。
 4. 「模型分析」按厂商、服务商、客户端、项目、设备或账户筛选。点击表格行或活动记录可看计数、原币价格、费用拆分和版本。项目的初始名称是匿名摘要，点「归类」为项目或会话设置相同名称即可合并。清空名称可撤销归类。
@@ -104,7 +122,7 @@ npm run test:ui
 npm run mac
 ```
 
-UI 测试使用本机 Chrome 和临时数据库，无需授权真实日志。macOS 打包需要 Apple Silicon、Command Line Tools、网络或已缓存的 Node 24.24.0 官方压缩包。打包脚本校验下载摘要，生成本地签名的 `release/AI Meter.app`，未进行 Developer ID 公证。不要将任意外部文件替换为 .build 缓存。构建脚本只更新项目发布目录。若使用文件同步服务，建议将 app 复制到本地应用程序目录再验签。
+UI 测试使用本机 Chrome 和临时数据库。打包脚本只更新项目发布目录。若工作目录由网盘管理，建议使用 ZIP 或 DMG 中的副本，以避免文件同步附加的元数据影响签名检查。
 
 `node scripts/smoke.mjs` 在有本机账本时复制一份临时数据库，撤销临时副本的扫描配置，启动隐藏 WebKit 窗口验证应用，无需打开其他用户应用。仅在已同意读取本机账本时运行。详见[架构与测试](docs/ARCHITECTURE.md)和[第三方许可](docs/THIRD_PARTY.md)。
 
