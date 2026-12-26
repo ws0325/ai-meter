@@ -192,11 +192,7 @@ function Trend({ v }: { v: View }) {
       </div>
       <div className="plot" ref={ref}>
         {!series.length || !series.some((s) => s.values.some((v) => v != null)) ? (
-          <Empty>
-            {tr('暂无可用的')}
-            {metric}
-            {tr('数据')}
-          </Empty>
+          <Empty>{tr('暂无可用的{0}数据', tr(metric))}</Empty>
         ) : (
           <svg
             width="100%"

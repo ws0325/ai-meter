@@ -59,6 +59,18 @@ test('菜单栏无需 Web 页面，按时区和周一边界增量更新，跨月
     },
   ])
   assert.equal(status(now).periods[0].amount, 9)
+  // A second connection can change rates while an idle menu stays open.
+  const settings = openStore(dir)
+  try {
+    settings.set('prefs', { ...defaults, zone: 'UTC', currency: 'CNY' })
+    for (const CNY of [7, 7.5, 7]) {
+      settings.set('fx', [{ id: 'fx', day: '2026-12-24', MYR: 4, CNY, source: 'test' }])
+      assert.equal(status(now).periods[0].amount, 9 * CNY)
+      assert.equal(status(now).periods[0].tokens, 3000000)
+    }
+  } finally {
+    settings.db.close()
+  }
   assert.equal(status(Date.parse('2027-01-02T02:00:00Z')).periods[2].rows, 0)
 })
 test('已用与剩余互补，保留零、百分百及小数值', () => {

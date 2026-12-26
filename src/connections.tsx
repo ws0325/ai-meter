@@ -557,7 +557,7 @@ export function Platforms({ v }: { v: View }) {
               {manual.map((n) => (
                 <span key={n}>
                   <Logo name={n} size={18} />
-                  {n}
+                  {tr(n)}
                 </span>
               ))}
             </div>

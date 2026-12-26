@@ -41,6 +41,8 @@ test('首次启动补扫旧记录，跳过第三方缓存，升级或用户停�
     { key: 'orcaClaude', dir: path, exists: true, enabled: false, status: '' },
   ]
   assert.equal(firstScan(s, sources), true)
+  assert.equal(s.get('welcome', false), true)
+  s.set('welcome', false)
   assert.deepEqual(s.get('firstScan', {}), { count: 1 })
   assert.equal(s.get('src:orcaClaude', null), null)
   assert.equal(scanAll(s)[0].added, 1)
@@ -49,6 +51,7 @@ test('首次启动补扫旧记录，跳过第三方缓存，升级或用户停�
   for (const profile of [old, s]) {
     profile.set('src:claude', { enabled: false })
     assert.equal(firstScan(profile, sources), false)
+    assert.equal(profile.get('welcome', false), false)
     assert.deepEqual(profile.get('src:claude', {}), { enabled: false })
   }
 })

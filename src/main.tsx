@@ -376,7 +376,7 @@ function App() {
     <div className={'app ' + (small ? 'collapsed' : '')}>
       <aside>
         <div className="word">
-          <img src="/mark.svg" />
+          <img src="/mark.svg" alt="" />
           <span>Argus AI Usage</span>
         </div>
         <nav>
@@ -422,12 +422,12 @@ function App() {
               <i className="green" />
             </span>
             <span>
-              {state.deviceSync?.enabled ? tr('跨设备同步') : tr('本地存储')}
+              {state.deviceSync?.enabled ? tr('设备同步') : tr('本地存储')}
               <small>
                 {state.deviceSync?.enabled
                   ? state.deviceSync.error
                     ? tr('同步待检查')
-                    : state.deviceSync.peers.length + 1 + tr(' 台设备')
+                    : tr('{0} 台设备', state.deviceSync.peers.length + 1)
                   : tr('仅保存在此设备')}
               </small>
             </span>

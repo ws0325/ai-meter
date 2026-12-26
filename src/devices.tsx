@@ -104,7 +104,7 @@ export function Devices({ v }: { v: View }) {
           <p>{tr('在多台 Mac 和 Windows 上选择同一位置。每台设备独立记录，合并时自动去重。')}</p>
           {cfg.enabled ? (
             <strong>
-              {services[cfg.service!]} {tr('· 已开启')}
+              {tr(services[cfg.service!])} {tr('· 已开启')}
             </strong>
           ) : (
             <Field title={tr('同步位置')}>

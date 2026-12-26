@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { displayLanguage } from '../shared/locale'
 import { compactTokens } from '../shared/tokenUnits'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 
 test('Locale fallback and localized large numbers use the same order of magnitude', () => {
   assert.equal(displayLanguage('auto', 'zh_Hant_TW'), 'zh-Hans')
@@ -28,6 +28,20 @@ test('All catalog entries include English, Japanese and Korean with equivalent p
     for (const value of strings) {
       assert.ok(value.trim(), key)
       assert.deepEqual(params(value), params(key), key)
+    }
+  }
+})
+
+test('Literal translation keys exist across the dashboard, Mac and Windows shells', () => {
+  const labels = JSON.parse(readFileSync('i18n/catalog.json', 'utf8'))
+  for (const dir of ['src', 'mac', 'windows']) {
+    for (const name of readdirSync(dir).filter((f) => /\.(tsx?|swift|go)$/.test(f))) {
+      const file = dir + '/' + name
+      const source = readFileSync(file, 'utf8')
+      for (const match of source.matchAll(/\btr\(\s*(['"])([^'"\n]+)\1/g)) {
+        const key = match[2].trim()
+        assert.ok(Object.hasOwn(labels, key), file + ' – ' + key)
+      }
     }
   }
 })

@@ -177,7 +177,7 @@ export async function transferGithub(
     await verifyGithub(target, request)
     const saved = z.object({ content: z.object({ sha }) }).parse(
       await request(prefix + '/contents/' + remotePath + '/' + name, {
-        message: 'Sync Argus AI Usage usage [skip ci]',
+        message: 'Sync Argus AI Usage records [skip ci]',
         content: bytes.toString('base64'),
         ...(old ? { sha: old } : {}),
       }),

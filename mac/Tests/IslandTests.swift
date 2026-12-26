@@ -167,12 +167,14 @@ import SwiftUI
     owner.preview()
     owner.expand()
     precondition(model.active.isEmpty && !model.hasCompactPanel && model.phase == .idle)
+    precondition(!owner.hasAttachedContent)
     owner.expand(manual: true)
     precondition(model.phase == .expanded && model.providers.count == 2)
     owner.collapse()
     sample.activeTools = [.init(platform: "Claude Code", until: ms + 30000)]
     bar.summary = sample
     precondition(model.active == [.claude] && model.hasCompactPanel)
+    precondition(owner.hasAttachedContent)
     precondition(model.bounds.minX == 731 && model.bounds.maxX > 956.5)
     try render("solo", bar, model)
     owner.preview()
@@ -181,6 +183,7 @@ import SwiftUI
     try render("solo-expanded", bar, model)
     owner.updateTools(sample, now: clock.addingTimeInterval(31))
     precondition(model.active.isEmpty && model.phase == .idle && !model.hasCompactPanel)
+    precondition(!owner.hasAttachedContent)
     sample.activeTools = [.init(platform: "Gemini CLI", until: ms + 60000)]
     bar.summary = sample
     precondition(model.active == [.gemini] && model.pages == [.tokens, .cost])
@@ -247,7 +250,7 @@ import SwiftUI
     owner.expand()
     precondition(model.phase == .idle)
     owner.stop()
-    precondition(bar.island == nil)
+    precondition(bar.island == nil && !owner.hasAttachedContent)
     print(
       "Verified hover, click, chart cycle, keyboard pages, Escape, account navigation, disabling and teardown"
     )

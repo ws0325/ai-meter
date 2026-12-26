@@ -66,7 +66,9 @@ function General({ v }: { v: View }) {
           <Field title={tr('统计时区')}>
             <select name="zone" defaultValue={p.zone}>
               {zones.map((t) => (
-                <option key={t}>{t}</option>
+                <option key={t} value={t}>
+                  {tr(t)}
+                </option>
               ))}
             </select>
           </Field>
@@ -487,7 +489,7 @@ function Gateway({ v }: { v: View }) {
           <>
             <Facts
               list={[
-                [tr('目标服务'), g.target],
+                [tr('目标服务'), tr(g.target)],
                 [tr('进行中'), g.active],
               ]}
             />
@@ -525,8 +527,10 @@ function Gateway({ v }: { v: View }) {
                   agree(false)
                 }}
               >
-                {['OpenAI', 'DeepSeek', 'OpenRouter', 'SiliconFlow', tr('百炼'), 'Kimi'].map((t) => (
-                  <option key={t}>{t}</option>
+                {['OpenAI', 'DeepSeek', 'OpenRouter', 'SiliconFlow', '百炼', 'Kimi'].map((t) => (
+                  <option key={t} value={t}>
+                    {tr(t)}
+                  </option>
                 ))}
               </select>
             </Field>
@@ -535,7 +539,7 @@ function Gateway({ v }: { v: View }) {
             </p>
             <label className="check">
               <input type="checkbox" checked={accept} onChange={(e) => agree(e.target.checked)} />
-              {tr('我确认将客户端提交的请求正文和 Bearer 密钥转发至')} {target}
+              {tr('我确认将客户端提交的请求正文和 Bearer 密钥转发至')} {tr(target)}
               {tr('。本机仅保存用量元数据，退出时停止。')}
             </label>
             <button

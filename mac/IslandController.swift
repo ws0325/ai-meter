@@ -20,7 +20,7 @@ import SwiftUI
   let model: IslandModel
   private let bar: MeterBar
   private let panel: IslandPanel
-  private let host: NSHostingView<IslandView>
+  private var host: NSHostingView<IslandView>?
   private var edge: NSTrackingArea?
   private var buttonEdge: NSTrackingArea?
   private var hoverTask: DispatchWorkItem?
@@ -71,7 +71,6 @@ import SwiftUI
     self.test = test
     let state = IslandModel(placement: placement, preferences: test ? nil : .standard)
     model = state
-    host = NSHostingView(rootView: IslandView(data: bar, model: state))
     panel = IslandPanel(
       contentRect: placement.rect(.idle),
       styleMask: [.borderless, .nonactivatingPanel],
@@ -91,12 +90,6 @@ import SwiftUI
     panel.collectionBehavior = [
       .canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle,
     ]
-    host.sizingOptions = []
-    host.autoresizingMask = [.width, .height]
-    panel.contentView = host
-    let tracking = makeTracking()
-    host.addTrackingArea(tracking)
-    edge = tracking
     bar.island = self
     if test {
       if let value = bar.summary { receive(value) }
@@ -118,6 +111,27 @@ import SwiftUI
     relocate()
   }
 
+  // Don't retain a SwiftUI view tree while the island is hidden. Menu-bar-only
+  // launches and Macs without a notch pay for a view only after an actual reveal.
+  private func attachContent() {
+    guard host == nil else { return }
+    let host = NSHostingView(rootView: IslandView(data: bar, model: model))
+    self.host = host
+    host.sizingOptions = []
+    host.autoresizingMask = [.width, .height]
+    panel.contentView = host
+    let tracking = makeTracking()
+    host.addTrackingArea(tracking)
+    edge = tracking
+  }
+  private func releaseContent() {
+    guard let host else { return }
+    if let edge { host.removeTrackingArea(edge) }
+    self.edge = nil
+    self.host = nil
+    panel.contentView = nil
+  }
+  var hasAttachedContent: Bool { host != nil }
   private func makeTracking() -> NSTrackingArea {
     NSTrackingArea(
       rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
@@ -126,7 +140,6 @@ import SwiftUI
   func stop() {
     shuttingDown = true
     orderOut()
-    if let edge { host.removeTrackingArea(edge) }
     if let buttonEdge { bar.islandButton?.removeTrackingArea(buttonEdge) }
     NSWorkspace.shared.notificationCenter.removeObserver(self)
     NotificationCenter.default.removeObserver(self)
@@ -144,6 +157,7 @@ import SwiftUI
     model.phase = .idle
     removeMonitors()
     panel.orderOut(nil)
+    releaseContent()
   }
   @objc func relocate() {
     guard !test, !shuttingDown else { return }
@@ -295,8 +309,10 @@ import SwiftUI
     panel.hasShadow = phase != .idle || !model.placement.hasNotch
     if phase == .idle && !model.hasCompactPanel {
       panel.orderOut(nil)
+      releaseContent()
       return
     }
+    attachContent()
     if animate && wasVisible && !reduceMotion && target != panel.frame {
       NSAnimationContext.runAnimationGroup { context in
         context.duration = phase == .expanded ? 0.24 : 0.17

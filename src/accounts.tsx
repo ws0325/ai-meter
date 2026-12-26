@@ -52,7 +52,7 @@ function UsageBar({ v, w }: { v: View; w: WindowInfo }) {
     <div
       className="meter"
       role="meter"
-      aria-label={limitName(w) + display.label + tr('额度')}
+      aria-label={tr('{0} · {1} 额度', limitName(w), display.label)}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={display.value}
@@ -97,7 +97,7 @@ export function AccountOverview({
                 {actual[0]?.plan && <span className="plan-name">{planName(actual[0].plan)}</span>}
               </div>
               <button className="link" onClick={() => open(provider)}>
-                {provider === 'claude' ? tr('登录与同步') : a?.linked ? tr('管理账号') : tr('登录 Codex')}
+                {a?.linked ? tr('管理账号') : provider === 'claude' ? tr('登录与同步') : tr('登录 Codex')}
                 <ChevronRight size={14} />
               </button>
             </div>
@@ -109,19 +109,16 @@ export function AccountOverview({
                     <button
                       key={w.id}
                       onClick={() => open(provider)}
-                      title={v.ctx.when(w.reset) + tr(' 重置 · ') + q.alternate}
+                      title={tr('{0} 重置', v.ctx.when(w.reset)) + ' · ' + q.alternate}
                     >
                       <span className="between">
                         <span>
-                          {limitName(w)}
-                          {q.label}
+                          {limitName(w)} · {q.label}
                         </span>
                         <b>{q.value}%</b>
                       </span>
                       <UsageBar w={w} v={v} />
-                      <small>
-                        {v.ctx.when(w.reset).slice(5, 16).replace('-', '/')} {tr('重置')}
-                      </small>
+                      <small>{tr('{0} 重置', v.ctx.when(w.reset).slice(5, 16).replace('-', '/'))}</small>
                     </button>
                   )
                 })}
@@ -153,7 +150,7 @@ export function AccountOverview({
               )}
               {actual.length > 0 && a && (
                 <small title={tr('核实时间 ') + v.ctx.when(a.checked)}>
-                  {v.ctx.when(a.checked).slice(11, 16)} {tr('核实')}
+                  {tr('{0} 核实', v.ctx.when(a.checked).slice(11, 16))}
                 </small>
               )}
             </div>
@@ -227,10 +224,7 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
           return (
             <div className="quota-window" key={w.id}>
               <div className="between">
-                <strong>
-                  {limitName(w)}
-                  {tr('额度')}
-                </strong>
+                <strong>{tr('{0}额度', limitName(w))}</strong>
                 <span>
                   {q.label} <b>{q.value}%</b>
                 </span>
@@ -238,9 +232,7 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
               <UsageBar v={v} w={w} />
               <div className="between">
                 <small>{q.alternate}</small>
-                <small>
-                  {v.ctx.when(w.reset).slice(5, 16).replace('-', '/')} {tr('重置')}
-                </small>
+                <small>{tr('{0} 重置', v.ctx.when(w.reset).slice(5, 16).replace('-', '/'))}</small>
               </div>
               <small className="reset">
                 <Clock3 size={12} />
@@ -252,7 +244,7 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
       </div>
       {valid && (
         <small className="check-date">
-          {tr('官方客户端 ·')} {v.ctx.when(a!.checked).slice(5)} {tr('核实')}
+          {tr('官方客户端 ·')} {tr('{0} 核实', v.ctx.when(a!.checked).slice(5))}
         </small>
       )}
       {older.length > 0 && (

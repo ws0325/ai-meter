@@ -43,15 +43,18 @@ export function openStore(dir = root) {
   db.exec(`PRAGMA busy_timeout=5000;PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
  CREATE TABLE IF NOT EXISTS events(rev INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS bytime ON events(at);
+ CREATE INDEX IF NOT EXISTS byClaudeTime ON events(at)
+   WHERE source IN ('claude','claude-import');
  CREATE INDEX IF NOT EXISTS byClaudeRequest ON events(json_extract(body,'$.request'))
    WHERE source IN ('claude','claude-import','orcaClaude');
  CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS cursors(file TEXT PRIMARY KEY, value TEXT NOT NULL);`)
   const getKV = db.prepare('SELECT v FROM kv WHERE k=?'),
     setKV = db.prepare('INSERT OR REPLACE INTO kv VALUES(?,?)')
+  const rawValue = (key: string) => getKV.get(key)?.v as string | undefined
   const get = <T>(key: string, def: T): T => {
-    const r = getKV.get(key)
-    return r ? JSON.parse(r.v as string) : def
+    const value = rawValue(key)
+    return value === undefined ? def : JSON.parse(value)
   }
   const set = (key: string, value: unknown) => setKV.run(key, JSON.stringify(value))
   const tx = <T>(fn: () => T) => {
@@ -164,7 +167,8 @@ export function openStore(dir = root) {
     `SELECT max(at) AS latest FROM events WHERE source IN ('claude','claude-import')`,
   )
   const lastClaude = () => Number(lastClaudeStmt.get()?.latest || 0)
-  const version = () => Number(db.prepare('SELECT max(rev) as n FROM events').get()?.n || 0)
+  const lastRevision = db.prepare('SELECT max(rev) as n FROM events')
+  const version = () => Number(lastRevision.get()?.n || 0)
   return {
     dir,
     visible,
@@ -172,6 +176,7 @@ export function openStore(dir = root) {
     quotaDisplay,
     db,
     lastClaude,
+    rawValue,
     get,
     set,
     tx,

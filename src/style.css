@@ -228,11 +228,12 @@ i.bad {
 .word {
   height: 80px;
   flex: none;
-  font-size: 22px;
-  letter-spacing: -0.85px;
+  font-size: 18px;
+  white-space: nowrap;
+  letter-spacing: -0.62px;
   font-weight: 600;
   padding: 0 10px;
-  gap: 11px;
+  gap: 9px;
 }
 .word img {
   width: 34px;
@@ -1138,7 +1139,7 @@ dd {
 }
 @media (max-width: 1060px) {
   :root {
-    --side: 166px;
+    --side: 180px;
     --pad: 15px;
     --gap: 12px;
   }
@@ -1146,7 +1147,18 @@ dd {
     padding: 0 9px;
   }
   .word {
-    font-size: 19px;
+    font-size: 16px;
+    gap: 8px;
+    padding: 0 6px;
+  }
+  .app > aside .nav {
+    gap: 9px;
+    padding-inline: 9px;
+  }
+  header .left > span,
+  header .left > svg,
+  header .left > .divider {
+    display: none;
   }
   .kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
