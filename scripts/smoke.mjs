@@ -2,14 +2,19 @@ import { spawnSync } from 'node:child_process'
 import { DatabaseSync, backup } from 'node:sqlite'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import assert from 'node:assert/strict'
-const dir = mkdtempSync(join(tmpdir(), 'ai-meter-smoke-'))
+const dir = mkdtempSync(join(tmpdir(), 'argus-ai-usage-smoke-'))
 try {
   if (!process.argv.includes('--fixture')) {
-    const db = new DatabaseSync(join(homedir(), 'Library/Application Support/AI Meter/usage.sqlite'), {
-      readOnly: true,
-    })
+    const db = new DatabaseSync(
+      ['Argus AI Usage', 'AI Meter']
+        .map((name) => join(homedir(), 'Library/Application Support', name, 'usage.sqlite'))
+        .find((file) => existsSync(file)) || '',
+      {
+        readOnly: true,
+      },
+    )
     await backup(db, join(dir, 'usage.sqlite'))
     db.close()
     const clone = new DatabaseSync(join(dir, 'usage.sqlite'))
@@ -19,7 +24,7 @@ try {
   }
   const args = process.argv.slice(2)
   const executable =
-    args.find((arg) => !arg.startsWith('--')) || 'release/AI Meter.app/Contents/MacOS/AI Meter'
+    args.find((arg) => !arg.startsWith('--')) || 'release/Argus AI Usage.app/Contents/MacOS/Argus AI Usage'
   const arch = args.find((arg) => arg.startsWith('--arch='))?.split('=')[1]
   if (arch && !['arm64', 'x86_64'].includes(arch)) throw Error('Unsupported architecture')
   const out = spawnSync(

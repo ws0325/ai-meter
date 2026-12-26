@@ -124,7 +124,7 @@ const cloud = z.object({
 })
 export const budget = z.object({ id: text, currency: c, amount: money.positive() })
 export const backup = z.object({
-  format: z.literal('ai-meter-v1'),
+  format: z.enum(['ai-meter-v1', 'argus-ai-usage-v1']),
   prefs,
   budgets: z.array(budget).default([]),
   events: z.array(usage),
@@ -157,6 +157,18 @@ function safeNumber(v: any) {
   const str = String(v).trim().replace(/^[¥$]/, '').replaceAll(',', '')
   return str ? Number(str) : undefined
 }
+// Map exported labels to the original storage keys before deriving deduplication IDs.
+const kindNames = [
+  ['subscription', 'サブスクリプション', '구독'],
+  ['api', 'api spend', 'api usage', 'api 利用料', 'api 지출'],
+  ['quota', 'quota purchase', '使用枠の購入', '한도 구매'],
+  ['top-up', 'top up', 'topup', 'チャージ', '충전'],
+  ['credit', '割引', '차감'],
+  ['grant', '付与', '지급'],
+] as const
+const importKinds = new Map(
+  kinds.flatMap((kind, i) => [kind, ...kindNames[i]].map((name) => [name, kind] as [string, typeof kind])),
+)
 function imported(r: any, device: string) {
   const row: any = Object.create(null)
   for (const [k, v] of Object.entries(r))
@@ -194,12 +206,14 @@ function imported(r: any, device: string) {
   const currency =
     str('currency', 'amountcurrency', '币种')?.toUpperCase() ??
     (cursor || row.amountusd != null || row.costusd != null ? 'USD' : undefined)
-  const kind = cursor ? undefined : str('kind', '类别', '费用类型')
+  const category = cursor ? undefined : str('kind', '类别', '费用类型')
+  const kind = category ? (importKinds.get(category.toLowerCase()) ?? category) : undefined
   const account = str('account', 'accountid', '账户')
   const external = str('id', 'billid', '交易号', 'invoiceid')
   if (r.id && r.kind && r.day && r.platform && r.displayCurrency) {
     return expense.parse({
       ...Object.fromEntries(Object.entries(r).filter(([, v]) => v !== '')),
+      kind,
       amount: number('amount'),
     })
   }

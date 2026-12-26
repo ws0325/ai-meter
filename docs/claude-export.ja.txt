@@ -1,0 +1,7 @@
+この Claude Code セッションで確認できる過去のトークン使用量を、Argus AI Usage にインポートできる形式で出力してください。
+
+このセッションで参照権限のある元の使用記録だけを読み取り専用で確認し、圧縮前の記録が残っていれば含めてください。他のセッションや認証情報へのアクセス、プロジェクトの変更、ブランチの切り替え、Git へのコミット、外部への送信はしないでください。リクエストごとの元の message.usage がない場合は理由を説明して終了してください。コンテキストの大きさ、使用率、請求書、会話の長さから推測せず、サンプルや架空の記録も作らないでください。
+
+type が assistant で実際の使用量があるレコードをプログラムで抽出し、<synthetic> を除外してください。元の階層と値を保ち、1 行に 1 つの JSON を出力します。項目は type、timestamp、sessionId、requestId、uuid、message.id、message.model、および message.usage 内の input_tokens、output_tokens、cache_read_input_tokens、cache_creation_input_tokens、cache_creation.ephemeral_1h_input_tokens、output_tokens_details.thinking_tokens のみです。欠落項目、会話、プロンプト、ツールの引数、パス、アカウント情報やキーは含めないでください。重複排除のため元のリクエスト ID とメッセージ ID を保ち、複数のリクエストをまとめないでください。
+
+添付可能ならプロジェクトの外にダウンロードできる一時ファイル argus-ai-usage-claude.jsonl を作成してください。添付できない場合はコードブロックに JSONL を出力し、必要なら行単位で分割してください。途中で切り捨てたり、クラウド上のパスのみを返したりしないでください。行数、最初と最後の日時、確認できる欠落箇所も別途報告してください。

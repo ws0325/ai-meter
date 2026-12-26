@@ -20,54 +20,79 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   private var verifiedDownload = false
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    if !smoke, let identifier = Bundle.main.bundleIdentifier,
+      NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+        .contains(where: {
+          $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && !$0.isTerminated
+        })
+    {
+      error(tr("另一个版本正在运行。请先保存并退出旧版，然后再打开 Argus AI Usage。"))
+      NSApp.terminate(nil)
+      return
+    }
+    configureMenu()
+    setupWindow()
+  }
+  private func configureMenu() {
     let main = NSMenu()
     let app = NSMenu()
     app.addItem(
-      withTitle: "关于 AI Meter", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+      withTitle: tr("关于 Argus AI Usage"),
+      action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
       keyEquivalent: "")
     app.addItem(.separator())
     app.addItem(
-      withTitle: "隐藏 AI Meter", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+      withTitle: tr("隐藏 Argus AI Usage"), action: #selector(NSApplication.hide(_:)),
+      keyEquivalent: "h")
     app.addItem(
-      withTitle: "退出 AI Meter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    main.addItem(withTitle: "AI Meter", action: nil, keyEquivalent: "").submenu = app
-    let edit = NSMenu(title: "编辑")
+      withTitle: tr("退出 Argus AI Usage"), action: #selector(NSApplication.terminate(_:)),
+      keyEquivalent: "q")
+    main.addItem(withTitle: "Argus AI Usage", action: nil, keyEquivalent: "").submenu = app
+    let edit = NSMenu(title: tr("编辑"))
     for (name, selector, key) in [
-      ("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"),
-      ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a"),
+      (tr("撤销"), "undo:", "z"), (tr("重做"), "redo:", "Z"), (tr("剪切"), "cut:", "x"),
+      (tr("复制"), "copy:", "c"),
+      (tr("粘贴"), "paste:", "v"), (tr("全选"), "selectAll:", "a"),
     ] {
       edit.addItem(withTitle: name, action: Selector(selector), keyEquivalent: key)
     }
     main.addItem(withTitle: edit.title, action: nil, keyEquivalent: "").submenu = edit
-    let view = NSMenu(title: "显示")
-    view.addItem(withTitle: "放大", action: #selector(larger), keyEquivalent: "=").target = self
-    view.addItem(withTitle: "缩小", action: #selector(smaller), keyEquivalent: "-").target = self
-    let original = view.addItem(withTitle: "实际大小", action: #selector(resetZoom), keyEquivalent: "0")
+    let view = NSMenu(title: tr("显示"))
+    view.addItem(withTitle: tr("放大"), action: #selector(larger), keyEquivalent: "=").target = self
+    view.addItem(withTitle: tr("缩小"), action: #selector(smaller), keyEquivalent: "-").target = self
+    let original = view.addItem(
+      withTitle: tr("实际大小"), action: #selector(resetZoom), keyEquivalent: "0")
     original.keyEquivalentModifierMask = [.command, .option]
     original.target = self
     view.addItem(.separator())
-    let islandItem = view.addItem(withTitle: "切换灵动岛", action: #selector(toggleIsland), keyEquivalent: "i")
+    let islandItem = view.addItem(
+      withTitle: tr("切换灵动岛"), action: #selector(toggleIsland), keyEquivalent: "i")
     islandItem.keyEquivalentModifierMask = [.option, .command]
     islandItem.target = self
     main.addItem(withTitle: view.title, action: nil, keyEquivalent: "").submenu = view
-    let windows = NSMenu(title: "窗口")
-    windows.addItem(withTitle: "显示 AI Meter", action: #selector(reopen), keyEquivalent: "0")
-      .target = self
-    windows.addItem(withTitle: "定位菜单栏图标", action: #selector(locateBar), keyEquivalent: "M").target =
+    let windows = NSMenu(title: tr("窗口"))
+    windows.addItem(
+      withTitle: tr("显示 Argus AI Usage"), action: #selector(reopen), keyEquivalent: "0"
+    )
+    .target = self
+    windows.addItem(withTitle: tr("定位菜单栏图标"), action: #selector(locateBar), keyEquivalent: "M")
+      .target =
       self
     windows.addItem(
-      withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+      withTitle: tr("最小化"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     windows.addItem(
-      withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+      withTitle: tr("关闭窗口"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
     main.addItem(withTitle: windows.title, action: nil, keyEquivalent: "").submenu = windows
     NSApp.mainMenu = main
+  }
+  private func setupWindow() {
     let bounds = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 960)
     window = NSWindow(
       contentRect: NSRect(
         x: 0, y: 0, width: min(1440, bounds.width * 0.93), height: min(980, bounds.height * 0.91)),
       styleMask: [.closable, .miniaturizable, .titled, .resizable], backing: .buffered, defer: false
     )
-    window.title = "AI Meter"
+    window.title = "Argus AI Usage"
     window.isReleasedWhenClosed = false
     window.delegate = self
     window.minSize = NSSize(width: 760, height: 560)
@@ -172,7 +197,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       return
     }
     let alert = NSAlert()
-    alert.messageText = "AI Meter"
+    alert.messageText = "Argus AI Usage"
     alert.informativeText = text
     alert.runModal()
   }
@@ -193,6 +218,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     ]
     if !smoke {
       env["AIMETER_DESKTOP"] = "1"
+      env["AIMETER_LOCALE"] = Locale.preferredLanguages.first
       let enabled = UserDefaults.standard.object(forKey: "islandEnabled") as? Bool ?? true
       env["AIMETER_ISLAND"] = enabled ? "1" : "0"
     }
@@ -205,12 +231,12 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     proc.standardError = FileHandle.nullDevice
     proc.terminationHandler = { _ in
       DispatchQueue.main.async {
-        if !self.closing { self.error("本地服务已停止，请退出后重新打开应用。") }
+        if !self.closing { self.error(tr("本地服务已停止，请退出后重新打开应用。")) }
       }
     }
     service = proc
     do { try proc.run() } catch {
-      self.error("无法启动随附的本地服务。")
+      self.error(tr("无法启动随附的本地服务。"))
       return
     }
     pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -230,11 +256,16 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       channel.removeSubrange(...end)
       if address != nil {
         if raw == "first-scan" && !smoke { reopen() }
-        if raw == "changed" { bar?.poll(afterChange: true) }
+        if raw == "changed" {
+          bar?.poll(afterChange: true)
+          if ready && window.isVisible && window.occlusionState.contains(.visible) {
+            web?.evaluateJavaScript("window.dispatchEvent(new Event('meter-data'))")
+          }
+        }
         continue
       }
       guard let url = URL(string: raw), url.host == "127.0.0.1", url.fragment?.count == 64 else {
-        self.error("本地地址不可用")
+        self.error(tr("本地地址不可用"))
         return
       }
       self.address = url
@@ -247,6 +278,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
           self?.pendingTarget = target
           self?.reopen()
         })
+      self.bar?.languageChanged = { [weak self] in self?.configureMenu() }
       if !self.smoke, let meter = self.bar, let placement = MeterIsland.placement(for: meter) {
         self.island = MeterIsland(bar: meter, placement: placement)
       }
@@ -314,23 +346,25 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     }
     if message.name == "claudeCLI" {
       guard !smoke, let op = message.body as? String,
-        ["login", "teleport", "codex-login","github-login"].contains(op)
+        ["login", "teleport", "codex-login", "github-login"].contains(op)
       else {
         return
       }
       let task =
-        op == "github-login" ? "GitHubLogin" : op == "codex-login" ? "CodexLogin" : op == "login" ? "ClaudeLogin" : "ClaudeTeleport"
+        op == "github-login"
+        ? "GitHubLogin"
+        : op == "codex-login" ? "CodexLogin" : op == "login" ? "ClaudeLogin" : "ClaudeTeleport"
       guard let command = Bundle.main.url(forResource: task, withExtension: "command"),
         let terminal = NSWorkspace.shared.urlForApplication(
           withBundleIdentifier: "com.apple.Terminal")
       else {
-        error("未找到终端或登录脚本。")
+        error(tr("未找到终端或登录脚本。"))
         return
       }
       NSWorkspace.shared.open(
         [command], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()
       ) { _, err in
-        if err != nil { DispatchQueue.main.async { self.error("未能打开终端，请检查客户端安装。") } }
+        if err != nil { DispatchQueue.main.async { self.error(tr("未能打开终端，请检查客户端安装。")) } }
       }
       return
     }
@@ -361,7 +395,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     save.beginSheetModal(for: window) { res in
       guard res == .OK, let url = save.url else { return }
       do { try body.write(to: url, atomically: true, encoding: .utf8) } catch {
-        self.error("写入失败，请选择其他位置。")
+        self.error(tr("写入失败，请选择其他位置。"))
       }
     }
   }

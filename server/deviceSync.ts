@@ -99,17 +99,23 @@ export function googleDriveFolders(home = homedir(), win = process.platform === 
   }
   return [...result]
 }
-function directory(folder: string, db: string) {
+// A saved pre-rename connection must not start a second exchange on upgrade.
+function directory(folder: string, db: string, name?: DeviceSync['syncName']) {
   if (!isAbsolute(folder) || !existsSync(folder))
     throw Error('找不到同步目录，请先登录网盘，或选择已有的本机文件夹')
   const root = realpathSync(folder)
   if (!lstatSync(root).isDirectory() || root === dirname(root) || root === realpathSync(db))
     throw Error('请选择单独的同步目录')
-  const path = join(root, 'AI Meter Sync')
+  const syncName =
+    name ??
+    (existsSync(join(root, 'AI Meter Sync')) && !existsSync(join(root, 'Argus AI Usage Sync'))
+      ? 'AI Meter Sync'
+      : 'Argus AI Usage Sync')
+  const path = join(root, syncName)
   if (!existsSync(path)) mkdirSync(path, { recursive: true, mode: 0o700 })
   if (!lstatSync(path).isDirectory() || realpathSync(path) !== path)
     throw Error('同步子目录不可用，请检查路径')
-  return path
+  return { path, syncName }
 }
 export function configure(s: Store, b: unknown) {
   const op = z
@@ -128,8 +134,8 @@ export function configure(s: Store, b: unknown) {
     if (!folder || !isAbsolute(folder)) throw Error('请填写已存在的绝对路径')
     if (op.service === 'onedrive' && process.platform === 'darwin' && !existsSync(folder))
       folder = join(homedir(), 'Library/CloudStorage/OneDrive-Personal')
-    directory(folder, s.dir)
-    config = { enabled: true, service: op.service, folder: resolve(folder), peers: [] }
+    const { syncName } = directory(folder, s.dir)
+    config = { enabled: true, service: op.service, folder: resolve(folder), syncName, peers: [] }
   }
   replaceSync(s, config)
 }
@@ -297,7 +303,7 @@ export function exchange(s: Store, force = false, os: string = systemName) {
   const config = syncState(s)
   if (!config.enabled || !config.folder) return
   try {
-    const dir = directory(config.folder, s.dir),
+    const { path: dir } = directory(config.folder, s.dir, config.syncName || 'AI Meter Sync'),
       files = readdirSync(dir)
     publish(s, dir, files, os)
     receive(s, dir, files, config, force)

@@ -1,4 +1,4 @@
-# AI Meter 的桌面设计约定
+# Argus AI Usage 的桌面设计约定
 
 ## 阅读顺序
 

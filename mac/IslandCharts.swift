@@ -61,7 +61,7 @@ struct IslandGauge: View, Animatable {
       case .history:
         guard let first = points.first, let last = points.last else { return }
         if points.count == 1 {
-          let label = Text("已核实 1 次").font(.system(size: 11, weight: .medium)).foregroundColor(
+          let label = Text(tr("已核实 1 次")).font(.system(size: 11, weight: .medium)).foregroundColor(
             color)
           context.draw(label, at: CGPoint(x: width / 2, y: height / 2))
           return

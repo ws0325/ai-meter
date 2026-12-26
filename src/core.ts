@@ -1,3 +1,4 @@
+import { tr } from './i18n'
 import type { State, Usage, Expense, Currency } from '../shared/types'
 import { pricing } from '../shared/pricing'
 import Papa from 'papaparse'
@@ -12,14 +13,16 @@ export async function api<T = any>(op: string, data: unknown = {}): Promise<T> {
     body: JSON.stringify(data),
     headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
   })
-  if (res.status === 403) throw Error('本次访问已失效，请从 AI Meter 重新打开')
+  if (res.status === 403) throw Error(tr('本次访问已失效，请从 Argus AI Usage 重新打开'))
   const json = await res.json()
   if (!res.ok) throw Error(json.error)
   return json
 }
 export const full = (v?: number) =>
   v == null ? '—' : v.toLocaleString('en-US', { maximumFractionDigits: 4 })
-export { compactTokens as compact } from '../shared/tokenUnits'
+import { compactTokens } from '../shared/tokenUnits'
+import { locale } from './i18n'
+export const compact = (n?: number, precision = 2) => compactTokens(n, precision, locale)
 export function compactAmount(v?: number, d = 2) {
   if (v == null) return '—'
   const n = Math.abs(v),
@@ -79,12 +82,12 @@ export function calendar(zone: string) {
   }
 }
 export function countdown(ms: number) {
-  if (ms <= 0) return '已过期'
+  if (ms <= 0) return tr('已过期')
   return [
-    ms >= 864e5 ? Math.floor(ms / 864e5) + ' 天' : '',
-    ms >= 36e5 ? (Math.floor(ms / 36e5) % 24) + ' 小时' : '',
-    (Math.floor(ms / 6e4) % 60) + ' 分',
-    ms < 36e5 ? (Math.floor(ms / 1000) % 60) + ' 秒' : '',
+    ms >= 864e5 ? tr('{0} 天', Math.floor(ms / 864e5)) : '',
+    ms >= 36e5 ? tr('{0} 小时', Math.floor(ms / 36e5) % 24) : '',
+    tr('{0} 分', Math.floor(ms / 6e4) % 60),
+    ms < 36e5 ? tr('{0} 秒', Math.floor(ms / 1000) % 60) : '',
   ]
     .filter(Boolean)
     .join(' ')
@@ -108,7 +111,7 @@ export function sum<T>(rows: T[], value: (x: T) => number | undefined) {
 }
 export function projectName(u: Usage, names: State['names']) {
   const id = u.project
-  return names['s:' + u.session] || (id ? names[id] || '项目 ' + id.slice(0, 6) : '未归类')
+  return names['s:' + u.session] || (id ? names[id] || tr('项目 ') + id.slice(0, 6) : tr('未归类'))
 }
 export function enrich(u: Usage, ctx: ReturnType<typeof context>) {
   const day = u.recordedDay || ctx.day(u.timestamp),

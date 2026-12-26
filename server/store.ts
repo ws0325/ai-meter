@@ -16,11 +16,20 @@ import {
   type WindowInfo,
 } from '../shared/types'
 import { builtPrices, builtFX } from '../shared/pricing'
-export const root =
-  process.env.AI_METER_HOME ||
-  (process.platform === 'win32'
-    ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData/Local'), 'AI Meter')
-    : join(homedir(), process.platform === 'darwin' ? 'Library/Application Support/AI Meter' : '.ai-meter'))
+// Existing installations keep their ledger and Claude's trusted Quota directory in place.
+export function storageRoot(home = homedir(), platform = process.platform, local = process.env.LOCALAPPDATA) {
+  const base =
+    platform === 'win32'
+      ? local || join(home, 'AppData/Local')
+      : platform === 'darwin'
+        ? join(home, 'Library/Application Support')
+        : home
+  const desktop = platform === 'win32' || platform === 'darwin'
+  const current = join(base, desktop ? 'Argus AI Usage' : '.argus-ai-usage')
+  const old = join(base, desktop ? 'AI Meter' : '.ai-meter')
+  return !existsSync(join(current, 'usage.sqlite')) && existsSync(join(old, 'usage.sqlite')) ? old : current
+}
+export const root = process.env.AI_METER_HOME || storageRoot()
 export const defaults: Prefs = {
   theme: 'auto',
   zone: Intl.DateTimeFormat().resolvedOptions().timeZone,

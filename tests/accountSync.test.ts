@@ -15,7 +15,7 @@ import {
 } from '../server/deviceSync'
 import { githubAccess, verifyGithub, type GitHubAPI } from '../server/githubSync'
 import { importFile } from '../server/import'
-const repo = 'team/ai-meter-private'
+const repo = 'team/argus-ai-usage-private'
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'meter-accounts-'))
   const devices = ['Mac', 'Windows', 'Mac'].map((_, i) => openStore(join(dir, 'db' + i)))
@@ -79,7 +79,7 @@ function repository() {
           permissions: { push: config.push },
           archived: config.archived,
         }
-      if (path === base + '/contents/ai-meter-sync')
+      if (path === base + '/contents/argus-ai-usage-sync')
         return [...files].map(([name, sha]) => ({ name, sha, type: 'file', size: blobs.get(sha)!.length }))
       if (path.startsWith(base + '/git/blobs/')) {
         const sha = path.split('/').at(-1)!
@@ -91,7 +91,7 @@ function repository() {
       }
       assert.ok(put)
       assert.equal(config.public, false)
-      assert.match(path, /^repos\/team\/ai-meter-private\/contents\/ai-meter-sync\/[0-9a-f-]+\.\d+\.aim\.gz$/)
+      assert.match(path, /^repos\/team\/argus-ai-usage-private\/contents\/argus-ai-usage-sync\/[0-9a-f-]+\.\d+\.aim\.gz$/)
       const name = path.split('/').at(-1)!
       assert.equal(put.sha, files.get(name))
       const bytes = Buffer.from(put.content, 'base64')
@@ -120,7 +120,7 @@ test('Google Drive 多账号路径需确认，三台 Mac 和 Windows 合并后�
   for (const s of devices) configure(s, { service: 'gdrive', enabled: true, folder: folders[0] })
   for (let i = 0; i < 2; i++)
     for (const [k, s] of devices.entries()) await exchangeDesktop(s, true, k === 1 ? 'Windows' : 'Mac')
-  assert.equal(existsSync(join(folders[1], 'AI Meter Sync')), false)
+  assert.equal(existsSync(join(folders[1], 'Argus AI Usage Sync')), false)
   for (const s of devices) {
     assert.equal(total(s), 32 + 12 + 13 + 14)
     assert.equal(syncState(s).peers.length, 2)

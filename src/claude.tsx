@@ -1,9 +1,14 @@
+import { tr, systemText } from './i18n'
 import { useEffect, useState, useRef } from 'react'
 import { ArrowUpRight, Cloud, Monitor, Terminal, RefreshCw, FileUp } from 'lucide-react'
 import { type View, api, full } from './core'
 import { Logo, Modal } from './ui'
 import { AccountSlot, QuotaSwitch } from './accounts'
-import exportRequest from '../docs/Claude云端用量导出.txt?raw'
+import zh from '../docs/Claude云端用量导出.txt?raw'
+import en from '../docs/claude-export.en.txt?raw'
+import ja from '../docs/claude-export.ja.txt?raw'
+import ko from '../docs/claude-export.ko.txt?raw'
+import { locale } from './i18n'
 import { claudeMetadata } from '../shared/claudeImport'
 
 const handlers = () => (window as any).webkit?.messageHandlers
@@ -22,6 +27,7 @@ function info(v: View) {
 }
 
 function ImportClaude({ v }: { v: View }) {
+  const exportRequest = { 'zh-Hans': zh, en, ja, ko }[locale]
   const [preview, set] = useState<{
     content: string
     events: number
@@ -40,10 +46,10 @@ function ImportClaude({ v }: { v: View }) {
     try {
       await navigator.clipboard.writeText(exportRequest.trim())
       showPrompt(false)
-      tell('已复制，发给要补录的那条云端会话即可。')
+      tell(tr('已复制，发给要补录的那条云端会话即可。'))
     } catch {
       showPrompt(true)
-      tell('请选中下方指令并按 ⌘C 复制。')
+      tell(tr('请选中下方指令并按 ⌘C 复制。'))
     }
   }
   async function parse(f: Blob) {
@@ -68,13 +74,12 @@ function ImportClaude({ v }: { v: View }) {
     try {
       const result = await api('import', { content: preview.content, format: 'claude-jsonl', commit: true })
       tell(
-        '已添加 ' +
-          full(result.events) +
-          ' 条用量，' +
-          (result.updated ? '更新 ' + full(result.updated) + ' 条并重新计价，' : '') +
-          '跳过 ' +
-          full(result.duplicates) +
-          ' 条重复记录',
+        tr(
+          '已添加 {0} 条用量，更新 {1} 条并重新计价，跳过 {2} 条重复记录',
+          full(result.events),
+          full(result.updated || 0),
+          full(result.duplicates),
+        ),
       )
       set(undefined)
       await v.refresh()
@@ -88,7 +93,7 @@ function ImportClaude({ v }: { v: View }) {
     <>
       <div className="tools" data-draft={busy || preview || draft ? '1' : undefined}>
         <button className="btn" onClick={copyRequest}>
-          复制云端导出指令
+          {tr('复制云端导出指令')}
         </button>
         <input
           hidden
@@ -103,7 +108,7 @@ function ImportClaude({ v }: { v: View }) {
         />
         <button className="btn" disabled={busy} onClick={() => input.current?.click()}>
           <FileUp />
-          {busy ? '处理中…' : '导入 Claude JSONL'}
+          {busy ? tr('处理中…') : tr('导入 Claude JSONL')}
         </button>
         <button
           className="link"
@@ -115,12 +120,12 @@ function ImportClaude({ v }: { v: View }) {
             showPrompt(false)
           }}
         >
-          {paste ? '收起粘贴框' : '粘贴 JSONL'}
+          {paste ? tr('收起粘贴框') : tr('粘贴 JSONL')}
         </button>
       </div>
       {manual && (
         <textarea
-          aria-label="云端导出指令"
+          aria-label={tr('云端导出指令')}
           rows={5}
           readOnly
           value={exportRequest.trim()}
@@ -130,8 +135,8 @@ function ImportClaude({ v }: { v: View }) {
       {paste && (
         <div className="tools">
           <textarea
-            aria-label="云端用量 JSONL"
-            placeholder="仅粘贴逐行用量 JSON，不要粘贴对话或代码块标记。"
+            aria-label={tr('云端用量 JSONL')}
+            placeholder={tr('仅粘贴逐行用量 JSON，不要粘贴对话或代码块标记。')}
             spellCheck={false}
             rows={4}
             maxLength={25000000}
@@ -143,25 +148,30 @@ function ImportClaude({ v }: { v: View }) {
             }}
           />
           <button className="btn" disabled={busy || !draft.trim()} onClick={() => parse(new Blob([draft]))}>
-            预览用量
+            {tr('预览用量')}
           </button>
         </div>
       )}
       {preview && (
         <div className="tools import-result">
           <span>
-            新增 {full(preview.events)} 条 · {preview.updated > 0 && <>更新 {full(preview.updated)} 条 · </>}
-            重复 {full(preview.duplicates)} 条 · 无效 {full(preview.invalid)} 条
+            {tr('新增')} {full(preview.events)} {tr('条 ·')}{' '}
+            {preview.updated > 0 && (
+              <>
+                {tr('更新')} {full(preview.updated)} {tr('条 ·')}{' '}
+              </>
+            )}
+            {tr('重复')} {full(preview.duplicates)} {tr('条 · 无效')} {full(preview.invalid)} {tr('条')}
           </span>
           {preview.updated > 0 && (
             <small>
               {preview.tokenDelta === 0
-                ? '更新记录的总量不变，Token 明细有变。'
-                : '更新记录合计 ' +
+                ? tr('更新记录的总量不变，Token 明细有变。')
+                : tr('更新记录合计 ') +
                   (preview.tokenDelta > 0 ? '+' : '') +
                   full(preview.tokenDelta) +
                   ' Token。'}
-              确认后会覆盖这些请求的旧用量，重算 API 等效费用。
+              {tr('确认后会覆盖这些请求的旧用量，重算 API 等效费用。')}
             </small>
           )}
           <button
@@ -169,16 +179,16 @@ function ImportClaude({ v }: { v: View }) {
             disabled={busy || (!preview.events && !preview.updated)}
             onClick={commit}
           >
-            确认导入用量
+            {tr('确认导入用量')}
           </button>
           <button className="link" onClick={() => set(undefined)}>
-            取消
+            {tr('取消')}
           </button>
         </div>
       )}
       {message && (
         <div className="import-result" role="status">
-          {message}
+          {systemText(message)}
         </div>
       )}
     </>
@@ -193,7 +203,7 @@ export function ClaudeConnect({ v, close }: { v: View; close: () => void }) {
     current = useRef(v)
   current.current = v
   const native = !!handlers()?.claudeCLI
-  const lastText = last ? v.ctx.when(last) : '暂无'
+  const lastText = last ? v.ctx.when(last) : tr('暂无')
   const ids = new Set(desktop.desktopIds)
   const staleIndex = !!(desktop.latest && desktop.latest > last + 120_000 && logs.enabled && desktop.enabled)
   const todayDesktop = v.state.events.filter(
@@ -218,7 +228,7 @@ export function ClaudeConnect({ v, close }: { v: View; close: () => void }) {
   function launch(op: 'teleport') {
     request(false)
     pending.current = op
-    setHandoff('请在终端选取会话。Claude 写入日志后，AI Meter 会自动核对。')
+    setHandoff(tr('请在终端选取会话。Claude 写入日志后，Argus AI Usage 会自动核对。'))
     handlers()?.claudeCLI?.postMessage(op)
   }
   useEffect(() => {
@@ -236,18 +246,18 @@ export function ClaudeConnect({ v, close }: { v: View; close: () => void }) {
     try {
       for (const src of [logs, desktop])
         if (!src.enabled)
-          await v.act('source', { key: src.key, dir: src.dir, enabled: true }, '已检查本机目录')
+          await v.act('source', { key: src.key, dir: src.dir, enabled: true }, tr('已检查本机目录'))
     } finally {
       setBusy('')
     }
   }
   return (
-    <Modal wide title="Claude Code · 登录与同步" close={close}>
+    <Modal wide title={tr('Claude Code · 登录与同步')} close={close}>
       <div className="pad stack claude-dialog" data-draft={handoff ? '1' : undefined}>
         <div className="claude-summary">
           <Logo name="Claude" size={30} />
           <div>
-            <strong>最近一条用量</strong>
+            <strong>{tr('最近一条用量')}</strong>
             <div>{lastText}</div>
           </div>
           <button
@@ -256,7 +266,7 @@ export function ClaudeConnect({ v, close }: { v: View; close: () => void }) {
             disabled={!!busy || !logs.enabled}
           >
             <RefreshCw />
-            {busy === 'sync' ? '核对中…' : '重新核对用量'}
+            {busy === 'sync' ? tr('核对中…') : tr('重新核对用量')}
           </button>
         </div>
         <QuotaSwitch v={v} />
@@ -264,73 +274,77 @@ export function ClaudeConnect({ v, close }: { v: View; close: () => void }) {
         <section>
           <h3>
             <Cloud />
-            桌面版 Code · Cloud <span className="tag neutral">逐次 Token 需导入</span>
+            {tr('桌面版 Code · Cloud')} <span className="tag neutral">{tr('逐次 Token 需导入')}</span>
           </h3>
           <p>
-            复制指令发给原云端会话。如果它能读取逐次用量，导入返回的文件或粘贴
-            JSONL。相同用量会跳过，同一请求的 Token 有变化时，确认后按本次导入重算。
+            {tr(
+              '复制指令发给原云端会话。如果它能读取逐次用量，导入返回的文件或粘贴 JSONL。相同用量会跳过，同一请求的 Token 有变化时，确认后按本次导入重算。',
+            )}
           </p>
           <ImportClaude v={v} />
           <div className="tools">
             <a className="primary" target="_blank" rel="noreferrer" href={codeUrl}>
-              登录 Claude 云端 <ArrowUpRight />
+              {tr('登录 Claude 云端')} <ArrowUpRight />
             </a>
             {handlers()?.claudeDesktop && (
               <button className="btn" onClick={() => handlers().claudeDesktop.postMessage(true)}>
-                打开 Claude 桌面版
+                {tr('打开 Claude 桌面版')}
               </button>
             )}
             <a className="link" target="_blank" rel="noreferrer" href="https://claude.ai/settings/usage">
-              官方额度 <ArrowUpRight size={14} />
+              {tr('官方额度')} <ArrowUpRight size={14} />
             </a>
           </div>
         </section>
         <section>
           <h3>
             <Terminal />
-            Claude Code 终端{' '}
+            {tr('Claude Code 终端')}{' '}
             <span className={'tag ' + (active ? 'good' : 'neutral')}>
-              {auth ? loginStatus[auth.state] : '未检查'}
+              {auth ? tr(loginStatus[auth.state]) : tr('未检查')}
             </span>
           </h3>
           <p>
-            上方账号卡片可登录官方终端。使用与桌面版相同的订阅账号后，可在对应的 Git 仓库接回云端会话。AI
-            Meter 不接收密码、Cookie 或密钥。
+            {tr(
+              '上方账号卡片可登录官方终端。使用与桌面版相同的订阅账号后，可在对应的 Git 仓库接回云端会话。Argus AI Usage 不接收密码、Cookie 或密钥。',
+            )}
           </p>
           <div className="tools">
             {native && !missing && (
               <button className={active ? 'primary' : 'btn'} onClick={() => request(!confirm)}>
-                接回云端会话…
+                {tr('接回云端会话…')}
               </button>
             )}
             <button className="link" disabled={!!busy} onClick={() => action('claude-status')}>
-              {busy === 'claude-status' ? '检查中…' : '检查登录状态'}
+              {busy === 'claude-status' ? tr('检查中…') : tr('检查登录状态')}
             </button>
             {auth && <small>{v.ctx.when(auth.checked)}</small>}
           </div>
           {handoff && <p role="status">{handoff}</p>}
           {auth?.differentDir && (
             <p className="danger">
-              终端实际使用的目录与当前日志目录不同。请在「本地日志」中修改 Claude Code 目录。
+              {tr('终端实际使用的目录与当前日志目录不同。请在「本地日志」中修改 Claude Code 目录。')}
             </p>
           )}
           {(confirm || !native) && (
             <div className="claude-caution">
               <p>
-                官方 <code>claude --teleport</code> 会将所选会话复制到本机，可能切换 Git
-                分支。请先保存工作。压缩前的历史可能缺失，只有包含用量字段的记录能计入。
+                {tr('官方')} <code>claude --teleport</code>{' '}
+                {tr(
+                  '会将所选会话复制到本机，可能切换 Git 分支。请先保存工作。压缩前的历史可能缺失，只有包含用量字段的记录能计入。',
+                )}
               </p>
               <div className="tools">
                 {native &&
                   (active && auth?.method === 'claude.ai' ? (
                     <button className="primary" onClick={() => launch('teleport')}>
-                      选择仓库并打开终端
+                      {tr('选择仓库并打开终端')}
                     </button>
                   ) : (
-                    <span>请先登录 Claude 订阅账号，再检查登录状态。</span>
+                    <span>{tr('请先登录 Claude 订阅账号，再检查登录状态。')}</span>
                   ))}
                 <a className="link" target="_blank" rel="noreferrer" href={docs}>
-                  官方说明 <ArrowUpRight size={14} />
+                  {tr('官方说明')} <ArrowUpRight size={14} />
                 </a>
               </div>
             </div>
@@ -339,59 +353,62 @@ export function ClaudeConnect({ v, close }: { v: View; close: () => void }) {
         <section>
           <h3>
             <Monitor />
-            本机用量与会话索引
+            {tr('本机用量与会话索引')}
           </h3>
           <div className="claude-facts">
             <div>
-              用量日志{' '}
+              {tr('用量日志')}{' '}
               <b>
                 {logs.enabled
                   ? logs.status === '已检查'
-                    ? (logs.files ?? 0) + ' 个文件'
-                    : logs.status
-                  : '未授权'}
+                    ? (logs.files ?? 0) + tr(' 个文件')
+                    : systemText(logs.status)
+                  : tr('未授权')}
               </b>
             </div>
             <div>
-              最近检查 <b>{logs.enabled && logs.checked ? v.ctx.when(logs.checked).slice(5) : '—'}</b>
+              {tr('最近检查')} <b>{logs.enabled && logs.checked ? v.ctx.when(logs.checked).slice(5) : '—'}</b>
             </div>
             <div>
-              桌面会话{' '}
+              {tr('桌面会话')}{' '}
               <b>
                 {!desktop.enabled
-                  ? '未授权'
+                  ? tr('未授权')
                   : desktop.indexSize != null
                     ? desktop.matches == null
-                      ? desktop.indexSize + ' 个'
-                      : '匹配 ' + desktop.matches + ' / ' + desktop.indexSize
-                    : desktop.status}
+                      ? desktop.indexSize + tr(' 个')
+                      : tr('匹配 ') + desktop.matches + ' / ' + desktop.indexSize
+                    : systemText(desktop.status)}
               </b>
             </div>
             <div>
-              桌面最近活动{' '}
+              {tr('桌面最近活动')}{' '}
               <b>{desktop.enabled && desktop.latest ? v.ctx.when(desktop.latest).slice(5) : '—'}</b>
             </div>
           </div>
           {staleIndex && (
-            <p>桌面活动时间晚于本地用量。部分操作可能尚未写入用量日志，点击「重新核对用量」可复查。</p>
+            <p>
+              {tr('桌面活动时间晚于本地用量。部分操作可能尚未写入用量日志，点击「重新核对用量」可复查。')}
+            </p>
           )}
           {desktop.enabled && todayDesktop.length > 0 && (
             <p>
-              <strong>今天的桌面版 Code</strong>　{full(todayDesktop.length)} 条 ·{' '}
-              {full(todayDesktop.reduce((n, r) => n + r.total, 0))} Token，已包含在 Claude Code 总量中。
+              <strong>{tr('今天的桌面版 Code')}</strong>　{full(todayDesktop.length)} {tr('条 ·')}{' '}
+              {full(todayDesktop.reduce((n, r) => n + r.total, 0))}{' '}
+              {tr('Token，已包含在 Claude Code 总量中。')}
             </p>
           )}
-          <p>本机日志与桌面版 Code 索引在这里核对。含 usage 的 JSONL 可从上方导入。</p>
+          <p>{tr('本机日志与桌面版 Code 索引在这里核对。含 usage 的 JSONL 可从上方导入。')}</p>
           {recovered.length > 0 && (
             <p>
-              <strong>Orca 历史补录</strong>　{full(recovered.length)} 条 ·{' '}
-              {full(recovered.reduce((n, r) => n + r.total, 0))} Token。已按请求去重，仅提供日期。
+              <strong>{tr('Orca 历史补录')}</strong>　{full(recovered.length)} {tr('条 ·')}{' '}
+              {full(recovered.reduce((n, r) => n + r.total, 0))} {tr('Token。已按请求去重，仅提供日期。')}
             </p>
           )}
           <div className="tools">
             {!localEnabled && (
               <button disabled={!!busy} className="btn" onClick={enable}>
-                授权读取本机日志和索引
+                {tr('授权读取本机日志和索引')}
               </button>
             )}
             <button
@@ -401,7 +418,7 @@ export function ClaudeConnect({ v, close }: { v: View; close: () => void }) {
                 v.go(1)
               }}
             >
-              管理本地来源
+              {tr('管理本地来源')}
             </button>
           </div>
         </section>

@@ -1,4 +1,4 @@
-module github.com/ws0325/ai-meter/windows
+module github.com/ws0325/argus-ai-usage/windows
 
 go 1.24
 

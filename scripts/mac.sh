@@ -13,18 +13,18 @@ trap cleanup EXIT
 
 version="$(plutil -extract CFBundleShortVersionString raw mac/Info.plist)"
 [[ "$version" == "$(node -p 'require("./package.json").version')" ]] || { echo 'Version mismatch'; exit 1; }
-prefix="AI-Meter-$version-macOS"
+prefix="Argus-AI-Usage-$version-macOS"
 for arch in arm64 x86_64; do
   target=darwin-arm64
   if [[ "$arch" == x86_64 ]]; then target=darwin-x64; fi
   node scripts/runtimes.mjs "$target" "$stage/$arch"
   swiftc -parse-as-library -swift-version 5 -target "$arch-apple-macos14.0" -O \
-    -framework WebKit -framework AppKit mac/App.swift mac/Status.swift mac/Island*.swift -o "$stage/$arch/AI Meter"
+    -framework WebKit -framework AppKit mac/App.swift mac/Status.swift mac/Localization.swift mac/Island*.swift -o "$stage/$arch/Argus AI Usage"
   echo "Compiled $arch"
 done
 cmp "$stage/arm64/LICENSE" "$stage/x86_64/LICENSE"
 mkdir -p "$stage/Universal/bin"
-for binary in 'AI Meter' bin/node; do
+for binary in 'Argus AI Usage' bin/node; do
   lipo -create "$stage/arm64/$binary" "$stage/x86_64/$binary" -output "$stage/Universal/$binary"
 done
 
@@ -34,6 +34,7 @@ cp "$stage/arm64/LICENSE" "$resources/Node-LICENSE.txt"
 cp LICENSE "$resources/LICENSE.txt"
 cp mac/Claude*.command mac/CodexLogin.command mac/GitHubLogin.command docs/THIRD_PARTY.md "$resources/"
 cp mac/CodexIsland-MIT.txt "$resources/"
+cp i18n/catalog.json "$resources/"
 cp -R dist "$resources/"
 for icon in claude codex kimi qwen gemini opencode; do
   svg="$icon-color"
@@ -57,11 +58,11 @@ for variant in arm64 x64 Universal; do
     x64)      arch=x86_64; expected=(x86_64) ;;
     Universal) arch=Universal; expected=(arm64 x86_64) ;;
   esac
-  app="$stage/$arch/AI Meter.app"
+  app="$stage/$arch/Argus AI Usage.app"
   mkdir -p "$app/Contents/MacOS"
   cp mac/Info.plist "$app/Contents/"
   ditto --norsrc "$resources" "$app/Contents/Resources"
-  cp "$stage/$arch/AI Meter" "$stage/$arch/bin/node" "$app/Contents/MacOS/"
+  cp "$stage/$arch/Argus AI Usage" "$stage/$arch/bin/node" "$app/Contents/MacOS/"
   codesign --force --sign - "$app/Contents/MacOS/node"
   codesign --force --sign - "$app"
   codesign --verify --all-architectures --deep --strict "$app"
@@ -69,29 +70,30 @@ for variant in arm64 x64 Universal; do
   ditto -c -k --norsrc --keepParent "$app" "$stage/$archive"
   check="$stage/check-$variant"
   ditto -x -k --norsrc "$stage/$archive" "$check"
-  codesign --verify --all-architectures --deep --strict "$check/AI Meter.app"
-  for binary in 'AI Meter' node; do
+  codesign --verify --all-architectures --deep --strict "$check/Argus AI Usage.app"
+  for binary in 'Argus AI Usage' node; do
     for slice in "${expected[@]}"; do
-      lipo "$check/AI Meter.app/Contents/MacOS/$binary" -verify_arch "$slice"
+      lipo "$check/Argus AI Usage.app/Contents/MacOS/$binary" -verify_arch "$slice"
     done
   done
   echo "Verified $archive"
 done
 
-app="$stage/Universal/AI Meter.app"
+app="$stage/Universal/Argus AI Usage.app"
 mkdir "$stage/disk"
-ditto --norsrc "$app" "$stage/disk/AI Meter.app"
+ditto --norsrc "$app" "$stage/disk/Argus AI Usage.app"
 ln -s /Applications "$stage/disk/Applications"
 dmg="$prefix-Universal.dmg"
-hdiutil create -quiet -volname 'AI Meter' -srcfolder "$stage/disk" -fs HFS+ -format UDZO "$stage/$dmg"
+hdiutil create -quiet -volname 'Argus AI Usage' -srcfolder "$stage/disk" -fs HFS+ -format UDZO "$stage/$dmg"
 hdiutil verify -quiet "$stage/$dmg"
 echo "Verified $dmg"
 mv "$stage/$prefix-"*.zip "$stage/$dmg" release/
+if [[ "${ARGUS_ARCHIVES_ONLY:-0}" == 1 ]]; then exit 0; fi
 incoming="$(mktemp -d .build/staged.XXXXXXXX)"
-ditto --norsrc "$app" "$incoming/AI Meter.app"
-codesign --verify --all-architectures --deep "$incoming/AI Meter.app"
-swift mac/Install.swift "$incoming/AI Meter.app" "release/AI Meter.app"
-if xattr -p com.apple.FinderInfo "release/AI Meter.app" >/dev/null 2>&1; then
-  xattr -d com.apple.FinderInfo "release/AI Meter.app"
+ditto --norsrc "$app" "$incoming/Argus AI Usage.app"
+codesign --verify --all-architectures --deep "$incoming/Argus AI Usage.app"
+swift mac/Install.swift "$incoming/Argus AI Usage.app" "release/Argus AI Usage.app"
+if xattr -p com.apple.FinderInfo "release/Argus AI Usage.app" >/dev/null 2>&1; then
+  xattr -d com.apple.FinderInfo "release/Argus AI Usage.app"
 fi
-codesign --verify --all-architectures --deep "release/AI Meter.app"
+codesign --verify --all-architectures --deep "release/Argus AI Usage.app"

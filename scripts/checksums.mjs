@@ -8,7 +8,7 @@ const files = [
   ...['Universal', 'arm64', 'x64', 'x86'].map((arch) => 'Windows-' + arch + '.exe'),
   'macOS-Universal.dmg',
   ...['Universal', 'arm64', 'x64'].map((arch) => 'macOS-' + arch + '.zip'),
-].map((name) => 'AI-Meter-' + version + '-' + name)
+].map((name) => 'Argus-AI-Usage-' + version + '-' + name)
 const lines = files.map((name) => {
   const path = join('release', name)
   if (!statSync(path).size) throw Error('Empty package: ' + name)

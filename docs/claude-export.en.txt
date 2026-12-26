@@ -1,0 +1,7 @@
+Export verified historical token usage for this Claude Code session in a format Argus AI Usage can import.
+
+Inspect only the original usage records available for this session, including any surviving pre-compaction records. Do not access other sessions or credentials, edit the project, switch branches, commit to Git, or upload to another service. If the original per-request message.usage is unavailable, explain what is missing and stop. Do not estimate from context size, quota percentages, bills or conversation length. Do not fabricate data or examples.
+
+Extract each real assistant record with usage programmatically, excluding <synthetic>. Write one JSON object per line. Preserve the original structure and values. Only include type, timestamp, sessionId, requestId, uuid, message.id, message.model and these message.usage fields: input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, cache_creation.ephemeral_1h_input_tokens, output_tokens_details.thinking_tokens. Omit absent fields, messages, prompts, tool arguments, file paths, account details and secrets. Keep original request and message IDs for deduplication. Do not merge requests.
+
+If attachments are supported, create a temporary downloadable argus-ai-usage-claude.jsonl outside the project. Otherwise put the JSONL in code blocks, splitting at complete lines when necessary. Do not truncate or provide only a remote path. Report the row count, first and last timestamps, and any known gaps separately.

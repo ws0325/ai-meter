@@ -32,7 +32,7 @@ export const identity = z.object({
   user: z.string().min(1).max(100),
   userId: z.int().positive(),
 })
-const remotePath = 'ai-meter-sync'
+const remotePath = 'argus-ai-usage-sync'
 export type GitHubAPI = (
   path: string,
   put?: { message: string; content: string; sha?: string },
@@ -91,7 +91,7 @@ const repoShape = z.object({
 const userShape = z.object({ id: z.int().positive(), login: z.string().min(1).max(100) })
 export async function githubAccess(repository: unknown, request: GitHubAPI = api): Promise<GitHubIdentity> {
   const name = slug.safeParse(repository)
-  if (!name.success) throw new SyncIssue('请填写 GitHub 所有者名和仓库名，例如 owner/ai-meter-private')
+  if (!name.success) throw new SyncIssue('请填写 GitHub 所有者名和仓库名，例如 owner/argus-ai-usage-private')
   const [user, repo] = await Promise.all([
     request('user').then((v) => userShape.parse(v)),
     request('repos/' + name.data).then((v) => repoShape.parse(v)),
@@ -177,7 +177,7 @@ export async function transferGithub(
     await verifyGithub(target, request)
     const saved = z.object({ content: z.object({ sha }) }).parse(
       await request(prefix + '/contents/' + remotePath + '/' + name, {
-        message: 'Sync AI Meter usage [skip ci]',
+        message: 'Sync Argus AI Usage usage [skip ci]',
         content: bytes.toString('base64'),
         ...(old ? { sha: old } : {}),
       }),

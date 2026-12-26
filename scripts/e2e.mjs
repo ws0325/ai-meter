@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, appendFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-const home = mkdtempSync(join(tmpdir(), 'ai-meter-e2e-'))
+const home = mkdtempSync(join(tmpdir(), 'argus-ai-usage-e2e-'))
 // Even a failed login test must never query the developer's actual accounts.
 const tools = join(home, '.local', 'bin')
 mkdirSync(tools, { recursive: true })
@@ -51,6 +51,7 @@ try {
   )
   assert.equal((await fetch(root + '/server.mjs')).status, 404)
   assert.equal((await post('state')).events.length, 0)
+  await post('language', { language: 'zh-Hans' })
   console.log('✓ loopback auth, no cross-origin, fresh database empty')
   browser = await chromium.launch({ channel: 'chrome' })
   page = await browser.newPage({ viewport: { width: 1410, height: 960 } })
@@ -203,7 +204,7 @@ try {
   const b = JSON.parse(backup)
   assert.equal(b.events.length, 1)
   assert.equal(b.expenses.length, 2)
-  assert.equal(b.format, 'ai-meter-v1')
+  assert.equal(b.format, 'argus-ai-usage-v1')
   assert.doesNotMatch(backup, /Bearer|sessions\/|\.codex\//)
   await file('backup.json', backup)
   await click('确认合并')

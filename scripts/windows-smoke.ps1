@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $native = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
 if ($native -notin @('x64', 'arm64')) { throw "Unexpected host $native" }
 $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-$app = Join-Path $env:LOCALAPPDATA 'Programs\AI Meter'
+$app = Join-Path $env:LOCALAPPDATA 'Programs\Argus AI Usage'
 if (Test-Path $app) { throw "An existing installation must not be touched" }
 $machines = @{ x64=0x8664; arm64=0xaa64; x86=0x014c }
 function Test-Executable([string]$file, [string]$arch) {
@@ -12,14 +12,16 @@ function Test-Executable([string]$file, [string]$arch) {
   if ($machine -ne $machines[$arch]) { throw "$file is not $arch" }
 }
 function Invoke-Setup([string]$variant, [bool]$expectSuccess) {
-  $file = Resolve-Path "release/AI-Meter-$version-Windows-$variant.exe"
+  $file = Resolve-Path "release/Argus-AI-Usage-$version-Windows-$variant.exe"
   $setup = Start-Process -FilePath $file.Path -ArgumentList '/S' -PassThru -Wait
   if (($setup.ExitCode -eq 0) -ne $expectSuccess) {
     throw "Unexpected $variant installer result ($($setup.ExitCode)) on $native"
   }
 }
 function Test-Installed([string]$arch) {
-  Test-Executable "$app\AI Meter.exe" $arch
+  Test-Executable "$app\Argus AI Usage.exe" $arch
+  $labels = Get-Content "$app\catalog.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+  if ($labels.'已用'[0] -ne 'Used') { throw 'Translation catalog missing' }
   Test-Executable "$app\node.exe" $arch
   $node = & "$app\node.exe" -p "require('node:sqlite').DatabaseSync && process.arch + '/' + process.versions.node"
   $expected = if ($arch -eq 'x86') { 'ia32/22.24.0' } else { "$arch/24.24.0" }
@@ -29,7 +31,7 @@ function Test-Installed([string]$arch) {
   if ($arch -eq $native) { $modes += '--smoke-test --window' }
   foreach ($mode in $modes) {
     $log = Join-Path $env:RUNNER_TEMP "meter-$arch.log"
-    $test = Start-Process -FilePath "$app\AI Meter.exe" -ArgumentList $mode -PassThru -RedirectStandardOutput $log
+    $test = Start-Process -FilePath "$app\Argus AI Usage.exe" -ArgumentList $mode -PassThru -RedirectStandardOutput $log
     if (!$test.WaitForExit(60000)) {
       $test.Kill($true)
       throw "Desktop check timed out for $arch ($mode)"
@@ -37,9 +39,9 @@ function Test-Installed([string]$arch) {
     $test.WaitForExit()
     if ($test.ExitCode -ne 0) { throw "Desktop check failed for $arch ($mode), exit $($test.ExitCode)" }
     $report = (Get-Content -Raw $log).Trim()
-    if ($report -notin @('AI Meter smoke: tray', 'AI Meter smoke: window')) { throw 'Missing desktop check result' }
-    if ($mode.EndsWith('--window') -and $report -ne 'AI Meter smoke: window') { throw 'Control window failed' }
-    if ($mode -eq '--smoke-test' -and $native -eq 'x64' -and $report -ne 'AI Meter smoke: tray') { throw 'Tray registration failed' }
+    if ($report -notin @('Argus AI Usage smoke: tray', 'Argus AI Usage smoke: window')) { throw 'Missing desktop check result' }
+    if ($mode.EndsWith('--window') -and $report -ne 'Argus AI Usage smoke: window') { throw 'Control window failed' }
+    if ($mode -eq '--smoke-test' -and $native -eq 'x64' -and $report -ne 'Argus AI Usage smoke: tray') { throw 'Tray registration failed' }
     Write-Host "$arch on $native ($mode) $report"
   }
   & "$app\node.exe" scripts/device-pair.mjs "$app\dist\server.mjs"
@@ -47,7 +49,7 @@ function Test-Installed([string]$arch) {
 }
 function Uninstall-Meter {
   $remove = Start-Process -FilePath "$app\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
-  if ($remove.ExitCode -ne 0 -or (Test-Path "$app\AI Meter.exe") -or (Test-Path "$app\node.exe")) {
+  if ($remove.ExitCode -ne 0 -or (Test-Path "$app\Argus AI Usage.exe") -or (Test-Path "$app\node.exe")) {
     throw 'Uninstall failed'
   }
 }

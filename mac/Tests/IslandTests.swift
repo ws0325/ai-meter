@@ -103,9 +103,11 @@ import SwiftUI
   static func main() throws {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.accessory)
+    let iconFolder =
+      ProcessInfo.processInfo.environment["ARGUS_TEST_RESOURCES"]
+      ?? "release/Argus AI Usage.app/Contents/Resources"
     for icon in ["claude", "codex", "gemini", "kimi", "qwen", "opencode"] {
-      if let image = NSImage(contentsOfFile: "release/AI Meter.app/Contents/Resources/\(icon).png")
-      {
+      if let image = NSImage(contentsOfFile: "\(iconFolder)/\(icon).png") {
         image.setName(icon)
       }
     }
@@ -125,7 +127,12 @@ import SwiftUI
     let claude = IslandProvider.claude
     let limits = claude.limits(data, at: clock)
     precondition(limits.count == 2 && limits[0].minutes == 300 && limits[1].minutes == 10080)
-    precondition(limits[0].shortReset(clock) == "1时25分")
+    let expected = ["zh-Hans": "120亿", "en": "12B", "ja": "120億", "ko": "120억"]
+    precondition(MeterSummary.compact(12_000_000_000) == expected[AppLanguage.language])
+    precondition(limits[0].shortReset(clock) == tr("{0}时", 1) + tr("{0}分", 25))
+    precondition(
+      AppLanguage.language == "zh-Hans" || tr("今日") != "今日" || AppLanguage.language == "ja")
+
     precondition(claude.limits(data, at: clock.addingTimeInterval(5100)).map(\.minutes) == [10080])
     precondition(claude.limits(data, at: clock.addingTimeInterval(400000)).isEmpty)
     precondition(claude.limits(fixture(verified: false), at: clock).isEmpty)

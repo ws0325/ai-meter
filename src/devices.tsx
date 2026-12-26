@@ -1,3 +1,4 @@
+import { tr, systemText } from './i18n'
 import { useState } from 'react'
 import { Cloud, Laptop, Monitor, RefreshCw } from 'lucide-react'
 import type { DeviceSync, State, GitHubIdentity } from '../shared/types'
@@ -7,7 +8,7 @@ import { Panel, Field } from './ui'
 export function deviceName(state: State, id: string) {
   const here = id === state.device
   const os = here ? state.os : state.deviceSync?.peers.find((p) => p.device === id)?.os
-  return (os || '设备') + (here ? ' · 本机' : ' · ' + id.slice(0, 4).toUpperCase())
+  return (os || tr('设备')) + (here ? tr(' · 本机') : ' · ' + id.slice(0, 4).toUpperCase())
 }
 const services = {
   onedrive: 'OneDrive',
@@ -42,7 +43,7 @@ export function Devices({ v }: { v: View }) {
         const { folders } = await api<{ folders: string[] }>('google-drive-folders')
         setCandidates(folders)
         if (folders.length === 1) change(folders[0])
-        else if (!folders.length) problem('没有找到 Google Drive。请登录桌面客户端或填写文件夹路径。')
+        else if (!folders.length) problem(tr('没有找到 Google Drive。请登录桌面客户端或填写文件夹路径。'))
         else change('')
       }
     } catch (e) {
@@ -58,7 +59,7 @@ export function Devices({ v }: { v: View }) {
     const bridge = (window as any).webkit?.messageHandlers?.claudeCLI
     if (state.os === 'Windows') void v.act('windows-login', { provider: 'gh' })
     else if (bridge) bridge.postMessage('github-login')
-    else problem('请在本机运行 gh auth login --web')
+    else problem(tr('请在本机运行 gh auth login --web'))
   }
   const [waiting, busy] = useState(false)
   const path = cfg.enabled
@@ -92,7 +93,7 @@ export function Devices({ v }: { v: View }) {
   }
   return (
     <div className="grid2 devices">
-      <Panel title="跨设备同步" tools={<Cloud size={20} />}>
+      <Panel title={tr('跨设备同步')} tools={<Cloud size={20} />}>
         <form
           className="pad stack"
           onSubmit={(e) => {
@@ -100,13 +101,15 @@ export function Devices({ v }: { v: View }) {
             void save(true, cfg.enabled)
           }}
         >
-          <p>在多台 Mac 和 Windows 上选择同一位置。每台设备独立记录，合并时自动去重。</p>
+          <p>{tr('在多台 Mac 和 Windows 上选择同一位置。每台设备独立记录，合并时自动去重。')}</p>
           {cfg.enabled ? (
-            <strong>{services[cfg.service!]} · 已开启</strong>
+            <strong>
+              {services[cfg.service!]} {tr('· 已开启')}
+            </strong>
           ) : (
-            <Field title="同步位置">
+            <Field title={tr('同步位置')}>
               <select
-                aria-label="同步位置"
+                aria-label={tr('同步位置')}
                 value={service}
                 disabled={waiting}
                 onChange={(e) => {
@@ -120,7 +123,7 @@ export function Devices({ v }: { v: View }) {
               >
                 {Object.entries(services).map(([k, name]) => (
                   <option key={k} value={k}>
-                    {name}
+                    {tr(name)}
                   </option>
                 ))}
               </select>
@@ -128,14 +131,16 @@ export function Devices({ v }: { v: View }) {
           )}
           {drive && !cfg.enabled && (
             <>
-              <p>在各设备上用同一账号登录 Google Drive 桌面版，选择「我的云端硬盘」内的同一私人文件夹。</p>
+              <p>
+                {tr('在各设备上用同一账号登录 Google Drive 桌面版，选择「我的云端硬盘」内的同一私人文件夹。')}
+              </p>
               <button type="button" className="btn" disabled={waiting} onClick={check}>
-                查找 Google Drive
+                {tr('查找 Google Drive')}
               </button>
               {candidates.length > 1 && (
-                <Field title="选择云端硬盘">
+                <Field title={tr('选择云端硬盘')}>
                   <select value={folder} onChange={(e) => change(e.target.value)}>
-                    <option value="">选择账号目录</option>
+                    <option value="">{tr('选择账号目录')}</option>
                     {candidates.map((x) => (
                       <option key={x} value={x}>
                         {x}
@@ -150,22 +155,26 @@ export function Devices({ v }: { v: View }) {
             <>
               {!cfg.enabled && (
                 <>
-                  <p>在各设备上登录 GitHub。不同账号可通过同一个专用私人仓库协作，每个账号都需要读写权限。</p>
+                  <p>
+                    {tr(
+                      '在各设备上登录 GitHub。不同账号可通过同一个专用私人仓库协作，每个账号都需要读写权限。',
+                    )}
+                  </p>
                   <div className="sync-actions">
                     <button type="button" className="btn" disabled={waiting} onClick={login}>
-                      登录 GitHub
+                      {tr('登录 GitHub')}
                     </button>
                     <a href="https://cli.github.com/" target="_blank" rel="noreferrer">
-                      安装 GitHub CLI
+                      {tr('安装 GitHub CLI')}
                     </a>
                     <a href="https://github.com/new" target="_blank" rel="noreferrer">
-                      新建仓库
+                      {tr('新建仓库')}
                     </a>
                   </div>
-                  <Field title="私人仓库">
+                  <Field title={tr('私人仓库')}>
                     <input
-                      aria-label="私人仓库"
-                      placeholder="owner/ai-meter-private"
+                      aria-label={tr('私人仓库')}
+                      placeholder="owner/argus-ai-usage-private"
                       autoComplete="off"
                       spellCheck={false}
                       value={repository}
@@ -185,7 +194,7 @@ export function Devices({ v }: { v: View }) {
                     disabled={waiting || !repository.trim()}
                     onClick={check}
                   >
-                    核实账号和仓库权限
+                    {tr('核实账号和仓库权限')}
                   </button>
                 </>
               )}
@@ -194,27 +203,27 @@ export function Devices({ v }: { v: View }) {
                   <strong>
                     @{target.user} · {target.repository}
                   </strong>
-                  <div>GitHub · 私人仓库 · ai-meter-sync/</div>
+                  <div>{tr('GitHub · 私人仓库 · argus-ai-usage-sync/')}</div>
                 </div>
               )}
-              <p>所有仓库读者都能查看同步数据。关闭同步不会清除 Git 历史。请勿将仓库转为公开。</p>
+              <p>{tr('所有仓库读者都能查看同步数据。关闭同步不会清除 Git 历史。请勿将仓库转为公开。')}</p>
               {!cfg.enabled && verified && (
                 <label className="check">
                   <input type="checkbox" checked={accepted} onChange={(e) => consent(e.target.checked)} />
-                  同意将此设备的历史和新增用量提交到上方私人仓库
+                  {tr('同意将此设备的历史和新增用量提交到上方私人仓库')}
                 </label>
               )}
             </>
           )}
           {error && (
             <div role="alert" className="error">
-              {error}
+              {systemText(error)}
             </div>
           )}
           {!cfg.enabled && (service === 'custom' || drive) && (
-            <Field title="已有文件夹的完整路径">
+            <Field title={tr('已有文件夹的完整路径')}>
               <input
-                aria-label="文件夹路径"
+                aria-label={tr('文件夹路径')}
                 value={folder}
                 onChange={(e) => change(e.target.value)}
                 placeholder={state.os === 'Windows' ? 'D:\\OneDrive' : '/Users/…/OneDrive'}
@@ -225,16 +234,18 @@ export function Devices({ v }: { v: View }) {
           {path && (
             <div className="sync-path">
               {path}
-              {state.os === 'Windows' ? '\\' : '/'}AI Meter Sync
+              {state.os === 'Windows' ? '\\' : '/'}
+              {cfg.enabled ? cfg.syncName || 'AI Meter Sync' : 'Argus AI Usage Sync'}
             </div>
           )}
           <p>
-            只交换时间、平台、模型、Token
-            分项和匿名标识。文件经过压缩，未另外加密。对话、代码、登录凭证、账单和账号额度都留在本机。
+            {tr(
+              '只交换时间、平台、模型、Token 分项和匿名标识。文件经过压缩，未另外加密。对话、代码、登录凭证、账单和账号额度都留在本机。',
+            )}
           </p>
           {cfg.error && (
             <div className="error" role="alert">
-              {cfg.error}
+              {systemText(cfg.error)}
             </div>
           )}
           <div className="sync-actions">
@@ -243,24 +254,24 @@ export function Devices({ v }: { v: View }) {
               disabled={waiting || (github && !cfg.enabled && (!verified || !accepted))}
             >
               {cfg.enabled && <RefreshCw size={15} />}
-              {waiting ? '处理中…' : cfg.enabled ? '立即同步设备' : '开启设备同步'}
+              {waiting ? tr('处理中…') : cfg.enabled ? tr('立即同步设备') : tr('开启设备同步')}
             </button>
             {cfg.enabled && (
               <button type="button" className="btn" disabled={waiting} onClick={() => save(false)}>
-                关闭同步
+                {tr('关闭同步')}
               </button>
             )}
           </div>
           <p className="sub">
             {cfg.enabled
-              ? '关闭后只显示本机记录，远端文件保留。'
+              ? tr('关闭后只显示本机记录，远端文件保留。')
               : github
-                ? '使用本机 GitHub CLI 授权，不需要 AI Meter 账号。'
-                : '请在各设备登录同一网盘。路径不匹配时可以选择自选文件夹。'}
+                ? tr('使用本机 GitHub CLI 授权，不需要 Argus AI Usage 账号。')
+                : tr('请在各设备登录同一网盘。路径不匹配时可以选择自选文件夹。')}
           </p>
         </form>
       </Panel>
-      <Panel title="同步对账" tools={<span className="sub">全部历史 · 去重后</span>}>
+      <Panel title={tr('同步对账')} tools={<span className="sub">{tr('全部历史 · 去重后')}</span>}>
         <div className="pad stack">
           <div className="sync-total">
             <span title={full(sum(v.all, (x) => x.total))}>{compact(sum(v.all, (x) => x.total) ?? 0)}</span>{' '}
@@ -269,13 +280,13 @@ export function Devices({ v }: { v: View }) {
           {cfg.enabled && (
             <div className="sync-counts">
               <span>
-                合并前 <b>{full(state.rawRecords)}</b> 条
+                {tr('合并前')} <b>{full(state.rawRecords)}</b> {tr('条')}
               </span>
               <span>
-                去重 <b>{full(Math.max(0, (state.rawRecords ?? 0) - v.all.length))}</b> 条
+                {tr('去重')} <b>{full(Math.max(0, (state.rawRecords ?? 0) - v.all.length))}</b> {tr('条')}
               </span>
               <span>
-                合计 <b>{full(v.all.length)}</b> 条
+                {tr('合计')} <b>{full(v.all.length)}</b> {tr('条')}
               </span>
             </div>
           )}
@@ -290,19 +301,19 @@ export function Devices({ v }: { v: View }) {
                   <strong>{deviceName(state, id)}</strong>
                   <small>
                     {peer
-                      ? '上次写入 ' + v.ctx.when(peer.updated)
+                      ? tr('上次写入 ') + v.ctx.when(peer.updated)
                       : id === state.device
-                        ? '本机采集'
-                        : '导入历史'}
+                        ? tr('本机采集')
+                        : tr('导入历史')}
                   </small>
-                  {peer && v.now - peer.updated > 864e5 && <small>已超过 24 小时无新记录</small>}
+                  {peer && v.now - peer.updated > 864e5 && <small>{tr('已超过 24 小时无新记录')}</small>}
                 </div>
                 <div>
                   <strong title={full(sum(rows, (r) => r.total))}>
                     {compact(sum(rows, (r) => r.total) ?? 0)} Token
                   </strong>
                   <small>
-                    {full(rows.length)} 条 · {v.ctx.fmt(sum(rows, (r) => r.equiv))}
+                    {full(rows.length)} {tr('条 ·')} {v.ctx.fmt(sum(rows, (r) => r.equiv))}
                   </small>
                 </div>
               </div>
@@ -310,14 +321,15 @@ export function Devices({ v }: { v: View }) {
           })}
           <p>
             {!cfg.enabled
-              ? '当前仅统计本机数据。'
+              ? tr('当前仅统计本机数据。')
               : cfg.peers.length
-                ? '已合并 ' + (1 + cfg.peers.length) + ' 台设备，费用按本机价格和汇率计算。'
-                : '正在等待其他设备。请在另一台电脑上开启同步，并选择相同位置。'}
+                ? tr('已合并 ') + (1 + cfg.peers.length) + tr(' 台设备，费用按本机价格和汇率计算。')
+                : tr('正在等待其他设备。请在另一台电脑上开启同步，并选择相同位置。')}
           </p>
           {cfg.checked && (
             <p className="sub">
-              上次成功检查 {v.ctx.when(cfg.checked)} · {github ? '每 5 分钟检查一次' : '每 90 秒检查一次'}
+              {tr('上次成功检查')} {v.ctx.when(cfg.checked)} ·{' '}
+              {github ? tr('每 5 分钟检查一次') : tr('每 90 秒检查一次')}
             </p>
           )}
         </div>

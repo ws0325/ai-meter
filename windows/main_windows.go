@@ -24,7 +24,7 @@ import (
 
 func wide(v string) *uint16 { p, _ := windows.UTF16PtrFromString(v); return p }
 func alert(message string) {
-	windows.MessageBox(0, wide(message), wide("AI Meter"), windows.MB_ICONERROR)
+	windows.MessageBox(0, wide(message), wide("Argus AI Usage"), windows.MB_ICONERROR)
 }
 
 var local = regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]{1,5}/#[a-f0-9]{64}$`)
@@ -53,9 +53,9 @@ func post(url, action string, dst any) error {
 }
 
 type summary struct {
-	Currency, QuotaDisplay string
-	DeviceCount            int
-	Periods                []struct {
+	Currency, QuotaDisplay, Language string
+	DeviceCount                      int
+	Periods                          []struct {
 		Tokens int64
 		Amount *float64
 		Rows   int
@@ -68,36 +68,25 @@ type summary struct {
 	}
 }
 
-func compact(n int64) string {
-	for _, d := range []struct {
-		n    int64
-		unit string
-	}{{1e12, "万亿"}, {1e8, "亿"}, {1e4, "万"}} {
-		if n >= d.n {
-			return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", float64(n)/float64(d.n)), "0"), ".") + d.unit
-		}
-	}
-	return fmt.Sprint(n)
-}
 func (s summary) quota(name string) string {
 	for _, w := range s.Windows {
-		if w.Platform != name || w.Origin != "账号" {
+		if w.Platform != name || w.Origin != "账号" || w.Reset <= time.Now().UnixMilli() {
 			continue
 		}
-		mode, n := "已用", w.Percent
+		mode, n := tr("已用"), w.Percent
 		if s.QuotaDisplay == "remaining" {
-			mode, n = "剩余", 100-n
+			mode, n = tr("剩余"), 100-n
 		}
-		label := fmt.Sprintf("%d 分钟", w.Minutes)
+		label := tr("{0} 分钟", w.Minutes)
 		if w.Minutes%60 == 0 {
-			label = fmt.Sprintf("%d 小时", w.Minutes/60)
+			label = tr("{0} 小时", w.Minutes/60)
 		}
 		if w.Minutes == 10080 {
-			label = "每周"
+			label = tr("每周")
 		}
-		return fmt.Sprintf("%s · %s%s %g%% · %s 重置", name, label, mode, n, time.UnixMilli(w.Reset).Format("01/02 15:04"))
+		return fmt.Sprintf("%s · %s %s %g%% · %s", name, label, mode, n, tr("{0} 重置", time.UnixMilli(w.Reset).Format("01/02 15:04")))
 	}
-	return name + " · 暂无已核实额度"
+	return name + " " + tr("· 暂无已核实额度")
 }
 
 // Only launch the discovered client with its provider's fixed interactive login verb.
@@ -134,7 +123,7 @@ func login(line, root string) {
 		return
 	}
 	if windows.ShellExecute(0, wide("open"), wide(tool.File), wide(command), wide(os.Getenv("USERPROFILE")), 1) != nil {
-		alert("无法启动官方登录，请检查命令行安装。")
+		alert(tr("无法启动官方登录，请检查命令行安装。"))
 	}
 }
 
@@ -153,16 +142,16 @@ func smokeService(url string) bool {
 
 func (s summary) today() string {
 	if len(s.Periods) == 0 {
-		return "暂时无法读取用量"
+		return tr("暂时无法读取用量")
 	}
 	p := s.Periods[0]
 	cost := "—"
 	if p.Amount != nil {
 		cost = fmt.Sprintf("%s %.2f", s.Currency, *p.Amount)
 	}
-	text := "今日 " + compact(p.Tokens) + " Token · API 等效 " + cost
+	text := tr("今日") + " " + compact(p.Tokens) + " " + tr("Token · API 等效") + " " + cost
 	if s.DeviceCount > 1 {
-		text += fmt.Sprintf(" · %d 台", s.DeviceCount)
+		text += " " + tr("· {0} 台", s.DeviceCount)
 	}
 	return text
 }
@@ -183,6 +172,10 @@ func run(smoke bool) error {
 		return err
 	}
 	root := filepath.Dir(exe)
+	langID, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetUserDefaultUILanguage").Call()
+	if err := loadLabels(root, langID); err != nil {
+		return err
+	}
 	cmd := exec.Command(filepath.Join(root, "node.exe"), "--optimize-for-size", filepath.Join(root, "dist", "server.mjs"))
 	cmd.Dir = root
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
@@ -191,10 +184,10 @@ func run(smoke bool) error {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
-	cmd.Env = append(cmd.Env, fmt.Sprintf("AIMETER_PARENT=%d", os.Getpid()), "AIMETER_DESKTOP=1")
+	cmd.Env = append(cmd.Env, fmt.Sprintf("AIMETER_PARENT=%d", os.Getpid()), "AIMETER_DESKTOP=1", "AIMETER_LOCALE="+systemLanguage)
 	if smoke {
 		// Self-test always uses synthetic history in a new private profile.
-		dir, err := os.MkdirTemp("", "AI-Meter-Test-")
+		dir, err := os.MkdirTemp("", "Argus-AI-Usage-Test-")
 		if err != nil {
 			return err
 		}
@@ -251,7 +244,7 @@ func run(smoke bool) error {
 	}()
 	open := func() {
 		if windows.ShellExecute(0, wide("open"), wide(url), nil, nil, 1) != nil {
-			alert("请先设置默认浏览器。")
+			alert(tr("请先设置默认浏览器。"))
 		}
 	}
 	if !smoke {
@@ -270,30 +263,30 @@ func run(smoke bool) error {
 	// even when Explorer rejects the icon, leaving the service unreachable.
 	icon := filepath.Join(root, "app.ico")
 	if smoke && len(os.Args) > 2 && os.Args[2] == "--window" {
-		return controlWindow(icon, url, open, stopped, true)
+		return controlWindow(icon, url, open, stopped, changes, true)
 	}
 	systray.Register(nil, func() { in.Close() })
 	if err := systray.SetIconFromFilePath(icon); err != nil {
-		return controlWindow(icon, url, open, stopped, smoke)
+		return controlWindow(icon, url, open, stopped, changes, smoke)
 	}
 	var failed atomic.Bool
-	systray.SetTooltip("AI Meter")
-	show := systray.AddMenuItem("打开 AI Meter", "")
+	systray.SetTooltip("Argus AI Usage")
+	show := systray.AddMenuItem(tr("打开 Argus AI Usage"), "")
 	systray.AddSeparator()
-	today := systray.AddMenuItem("正在读取用量…", "")
+	today := systray.AddMenuItem(tr("正在读取用量…"), "")
 	today.Disable()
 	claude := systray.AddMenuItem("Claude Code", "")
 	claude.Disable()
 	codex := systray.AddMenuItem("Codex", "")
 	codex.Disable()
 	systray.AddSeparator()
-	refresh := systray.AddMenuItem("立即同步", "")
-	exit := systray.AddMenuItem("退出 AI Meter", "")
+	refresh := systray.AddMenuItem(tr("立即同步"), "")
+	exit := systray.AddMenuItem(tr("退出 Argus AI Usage"), "")
 	go func() {
 		if smoke {
 			failed.Store(!smokeService(url))
 			if !failed.Load() {
-				fmt.Println("AI Meter smoke: tray")
+				fmt.Println("Argus AI Usage smoke: tray")
 			}
 			systray.Quit()
 			return
@@ -326,14 +319,14 @@ func run(smoke bool) error {
 				open()
 			case <-refresh.ClickedCh:
 				refresh.Disable()
-				refresh.SetTitle("正在同步…")
+				refresh.SetTitle(tr("正在同步…"))
 				go func() { syncing <- post(url, "sync", nil) }()
 			case err := <-syncing:
 				refresh.Enable()
 				if err != nil {
-					refresh.SetTitle("同步失败，点击重试")
+					refresh.SetTitle(tr("同步失败，点击重试"))
 				} else {
-					refresh.SetTitle("立即同步")
+					refresh.SetTitle(tr("立即同步"))
 				}
 				update()
 			case <-ticker.C:
@@ -347,12 +340,17 @@ func run(smoke bool) error {
 					update()
 				}
 				if s == nil {
-					today.SetTitle("暂时无法读取用量")
+					today.SetTitle(tr("暂时无法读取用量"))
 					continue
+				}
+				if selectLanguage(s.Language) {
+					show.SetTitle(tr("打开 Argus AI Usage"))
+					exit.SetTitle(tr("退出 Argus AI Usage"))
+					refresh.SetTitle(tr("立即同步"))
 				}
 				text := s.today()
 				today.SetTitle(text)
-				systray.SetTooltip("AI Meter · " + text)
+				systray.SetTooltip("Argus AI Usage · " + text)
 				claude.SetTitle(s.quota("Claude Code"))
 				codex.SetTitle(s.quota("Codex"))
 			case <-exit.ClickedCh:
@@ -377,7 +375,7 @@ func main() {
 	smoke := len(os.Args) > 1 && os.Args[1] == "--smoke-test"
 	if err := run(smoke); err != nil {
 		if !smoke {
-			alert("启动失败或本地服务已停止。请退出 AI Meter 后重新打开，或重新安装应用。")
+			alert(tr("启动失败或本地服务已停止。请退出 Argus AI Usage 后重新打开，或重新安装应用。"))
 		}
 		os.Exit(1)
 	}

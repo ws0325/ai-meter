@@ -124,7 +124,7 @@ export async function readClaude(auth: ClaudeAuth, root: string): Promise<Window
     )
       throw Error()
   } catch {
-    throw Error('AI Meter 用量查询目录不可用')
+    throw Error('Argus AI Usage 用量查询目录不可用')
   }
   return new Promise((done, fail) => {
     const child = execFile(

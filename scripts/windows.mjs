@@ -70,10 +70,10 @@ function payload(arch) {
     '-buildvcs=false',
     '-ldflags=-H windowsgui -s -w',
     '-o',
-    join(dir, 'AI Meter.exe'),
+    join(dir, 'Argus AI Usage.exe'),
     '.',
   )
-  for (const exe of ['AI Meter.exe', 'node.exe']) checkMachine(join(dir, exe), arch)
+  for (const exe of ['Argus AI Usage.exe', 'node.exe']) checkMachine(join(dir, exe), arch)
   let notices = readFileSync('docs/THIRD_PARTY.md', 'utf8')
     .replace(/macOS 应用内含 Node\.js [\d.]+，/, 'Windows ' + arch + ' 应用内含 Node.js ' + node + '，')
     .replace('Contents/Resources/', '')
@@ -88,6 +88,7 @@ function payload(arch) {
 try {
   cpSync('dist', join(common, 'dist'), { recursive: true })
   copyFileSync('LICENSE', join(common, 'LICENSE.txt'))
+  copyFileSync('i18n/catalog.json', join(common, 'catalog.json'))
   copyFileSync('windows/app.ico', join(common, 'app.ico'))
   copyFileSync('windows/setup.nsi', join(stage, 'setup.nsi'))
   go('x64', 'mod', 'download')
@@ -100,8 +101,8 @@ try {
       [flag + 'V2', flag + 'DVERSION=' + version, flag + 'DVARIANT=' + variant, 'setup.nsi'],
       { cwd: stage, stdio: 'inherit' },
     )
-    const out = resolve('release', 'AI-Meter-' + version + '-Windows-' + variant + '.exe')
-    renameSync(join(stage, 'AIMeter-' + variant + '.exe'), out)
+    const out = resolve('release', 'Argus-AI-Usage-' + version + '-Windows-' + variant + '.exe')
+    renameSync(join(stage, 'ArgusAIUsage-' + variant + '.exe'), out)
     console.log('Windows ' + variant + ' SHA256', digest(out))
   }
 } finally {

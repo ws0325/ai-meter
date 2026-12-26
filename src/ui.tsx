@@ -1,5 +1,5 @@
+import { quotaView, tr } from './i18n'
 import { useEffect, useRef, type ReactNode, type FormEvent } from 'react'
-import { quotaView } from '../shared/types'
 import { X, ChevronDown, Inbox, Box, ArrowRight, ChevronRight } from 'lucide-react'
 import { type Row, type View, compact, full, countdown } from './core'
 const icons = import.meta.glob<string>(
@@ -58,7 +58,7 @@ export function Brand({ name }: { name: string }) {
   return (
     <span className="brand">
       <Logo name={name} />
-      {name}
+      {tr(name)}
     </span>
   )
 }
@@ -85,7 +85,7 @@ export function Panel({
     </section>
   )
 }
-export function Empty({ children = '所选时段暂无记录' }: { children?: ReactNode }) {
+export function Empty({ children = tr('所选时段暂无记录') }: { children?: ReactNode }) {
   return (
     <div className="empty">
       <Inbox size={27} />
@@ -109,9 +109,11 @@ export function Select({
   return (
     <label className="select">
       {icon}
-      <select aria-label={label} value={value} onChange={(e) => set(e.target.value)}>
+      <select aria-label={tr(label)} value={value} onChange={(e) => set(e.target.value)}>
         {items.map((x) => (
-          <option key={x}>{x}</option>
+          <option key={x} value={x}>
+            {tr(x)}
+          </option>
         ))}
       </select>
       <ChevronDown size={14} />
@@ -123,7 +125,7 @@ export function Tabs({ items, value, set }: { items: string[]; value: string; se
     <div className="tabs">
       {items.map((x) => (
         <button key={x} aria-pressed={value === x} onClick={() => set(x)}>
-          {x}
+          {tr(x)}
         </button>
       ))}
     </div>
@@ -162,7 +164,7 @@ export function Modal({
       <div>
         <div className="panelhead">
           <h2>{title}</h2>
-          <button className="icon" aria-label="关闭" onClick={close}>
+          <button className="icon" aria-label={tr('关闭')} onClick={close}>
             <X />
           </button>
         </div>
@@ -185,7 +187,7 @@ export function form(fn: (o: Record<string, string>) => void) {
     fn(Object.fromEntries(new FormData(e.currentTarget).entries()) as Record<string, string>)
   }
 }
-export function Arrow({ onClick, label = '查看全部' }: { onClick: () => void; label?: string }) {
+export function Arrow({ onClick, label = tr('查看全部') }: { onClick: () => void; label?: string }) {
   return (
     <button onClick={onClick} className="link">
       {label}
@@ -200,7 +202,7 @@ export function Table({ cols, children }: { cols: string[]; children: ReactNode 
         <thead>
           <tr>
             {cols.map((c, i) => (
-              <th key={i}>{c}</th>
+              <th key={i}>{tr(c)}</th>
             ))}
           </tr>
         </thead>
@@ -216,8 +218,19 @@ export function Activity({ v, rows, small = false }: { v: View; rows: Row[]; sma
     <Table
       cols={
         small
-          ? ['平台 / 模型', '时间', 'Token', '等效费用', '']
-          : ['平台 / 模型', '项目', '时间', '输入', '缓存读', '输出', '总 Token', '时长', '等效费用', '']
+          ? [tr('平台 / 模型'), tr('时间'), 'Token', tr('等效费用'), '']
+          : [
+              tr('平台 / 模型'),
+              tr('项目'),
+              tr('时间'),
+              tr('输入'),
+              tr('缓存读'),
+              tr('输出'),
+              tr('总 Token'),
+              tr('时长'),
+              tr('等效费用'),
+              '',
+            ]
       }
     >
       {rows.map((r) => (
@@ -233,7 +246,7 @@ export function Activity({ v, rows, small = false }: { v: View; rows: Row[]; sma
           {!small && <td>{r.projectName}</td>}
           <td title={r.recordedDay || ctx.when(r.timestamp)}>
             {r.recordedDay
-              ? r.recordedDay + ' · 按日'
+              ? r.recordedDay + tr(' · 按日')
               : (r.day === v.today ? '' : r.day.slice(5) + ' ') + ctx.clock(r.timestamp)}
           </td>
           {!small && (
@@ -247,7 +260,7 @@ export function Activity({ v, rows, small = false }: { v: View; rows: Row[]; sma
           {!small && <td>{r.duration == null ? '—' : full(r.duration / 1000) + 's'}</td>}
           <td>{ctx.fmt(r.equiv, 4)}</td>
           <td>
-            <button className="icon tiny" aria-label="用量详情">
+            <button className="icon tiny" aria-label={tr('用量详情')}>
               <ChevronRight />
             </button>
           </td>
@@ -262,7 +275,7 @@ export function Facts({ list }: { list: [string, ReactNode][] }) {
       {list.map(([k, v]) => (
         <div key={k}>
           <dt>{k}</dt>
-          <dd>{v ?? '未知'}</dd>
+          <dd>{v ?? tr('未知')}</dd>
         </div>
       ))}
     </dl>
@@ -271,75 +284,85 @@ export function Facts({ list }: { list: [string, ReactNode][] }) {
 export function Detail({ row: r, v, close }: { row: Row; v: View; close: () => void }) {
   const q = v.ctx.quote(r)
   return (
-    <Modal title="用量详情" close={close}>
+    <Modal title={tr('用量详情')} close={close}>
       <div className="pad stack">
         <Brand name={r.client} />
         <Facts
           list={[
-            ['记录时间', r.recordedDay ? r.recordedDay + ' · 来源仅提供日期' : v.ctx.when(r.timestamp)],
-            ['模型', r.model],
-            ['模型厂商', r.vendor],
-            ['服务商', r.provider],
-            ['平台', r.platform],
             [
-              '来源',
-              (r.source === 'orcaClaude' ? 'Orca · Claude 用量历史' : r.source) + ' · ' + r.confidence,
+              tr('记录时间'),
+              r.recordedDay ? r.recordedDay + tr(' · 来源仅提供日期') : v.ctx.when(r.timestamp),
             ],
-            ['账户', r.account],
-            ['项目', r.projectName],
-            ['会话', r.session],
-            ['请求', r.request],
-            ['设备', r.device],
-            ['总 Token', full(r.total)],
-            ['输入（含缓存）', full(r.input)],
-            ['缓存读取 / 写入', full(r.read) + ' / ' + full(r.write)],
-            ['输出 / 其中推理', full(r.output) + ' / ' + full(r.reasoning)],
-            ['耗时 (ms)', full(r.duration)],
-            ['实际费用', r.actual == null ? '未记录' : r.actual + ' ' + r.currency],
-            ['来源估算', r.estimate == null ? '—' : r.estimate + ' ' + r.currency],
-            ['API 等效费用', v.ctx.fmt(r.equiv, 5)],
+            [tr('模型'), r.model],
+            [tr('模型厂商'), r.vendor],
+            [tr('服务商'), r.provider],
+            [tr('平台'), r.platform],
+            [
+              tr('来源'),
+              (r.source === 'orcaClaude' ? tr('Orca · Claude 用量历史') : r.source) +
+                ' · ' +
+                tr(r.confidence),
+            ],
+            [tr('账户'), r.account],
+            [tr('项目'), r.projectName],
+            [tr('会话'), r.session],
+            [tr('请求'), r.request],
+            [tr('设备'), r.device],
+            [tr('总 Token'), full(r.total)],
+            [tr('输入（含缓存）'), full(r.input)],
+            [tr('缓存读取 / 写入'), full(r.read) + ' / ' + full(r.write)],
+            [tr('输出 / 其中推理'), full(r.output) + ' / ' + full(r.reasoning)],
+            [tr('耗时 (ms)'), full(r.duration)],
+            [tr('实际费用'), r.actual == null ? tr('未记录') : r.actual + ' ' + r.currency],
+            [tr('来源估算'), r.estimate == null ? '—' : r.estimate + ' ' + r.currency],
+            [tr('API 等效费用'), v.ctx.fmt(r.equiv, 5)],
           ]}
         />
         {q ? (
           <>
             <h3>
-              计价明细 · {q.price.currency} {q.long ? '长上下文' : ''} {q.peak ? '高峰' : ''}
+              {tr('计价明细 ·')} {q.price.currency} {q.long ? tr('长上下文') : ''} {q.peak ? tr('高峰') : ''}
             </h3>
             <Facts
               list={[
-                ['未缓存输入', q.input.toFixed(6)],
-                ['缓存读', q.read.toFixed(6)],
-                ['缓存写', q.write.toFixed(6)],
-                ['输出', q.output.toFixed(6)],
-                ['价格版本', q.price.from + (q.reference ? ' · 参考价回算' : '')],
-                ['定价来源', q.price.source],
+                [tr('未缓存输入'), q.input.toFixed(6)],
+                [tr('缓存读'), q.read.toFixed(6)],
+                [tr('缓存写'), q.write.toFixed(6)],
+                [tr('输出'), q.output.toFixed(6)],
+                [tr('价格版本'), q.price.from + (q.reference ? tr(' · 参考价回算') : '')],
+                [tr('定价来源'), q.price.source],
                 [
-                  '汇率',
+                  tr('汇率'),
                   q.fx
                     ? q.fx.day + ' · 1 USD = ' + q.fx.CNY + ' CNY / ' + q.fx.MYR + ' MYR'
-                    : '无需换算或缺汇率',
+                    : tr('无需换算或缺汇率'),
                 ],
               ]}
             />
-            {q.approx && <p>缓存细分或高峰日历不完整，采用近似计价。</p>}
+            {q.approx && <p>{tr('缓存细分或高峰日历不完整，采用近似计价。')}</p>}
           </>
         ) : (
-          <p>缺少匹配价格或可靠的 Token 拆分，未计入等效费用。</p>
+          <p>{tr('缺少匹配价格或可靠的 Token 拆分，未计入等效费用。')}</p>
         )}
       </div>
     </Modal>
   )
 }
 export const windowLabel = (m: number) =>
-  (({ 300: '5 小时', 1440: '每日', 10080: '每周', 43200: '每月' }) as Record<number, string>)[m] ||
-  m + ' 分钟'
+  tr(({ 300: '5 小时', 1440: '每日', 10080: '每周', 43200: '每月' } as Record<number, string>)[m] || '') ||
+  tr('{0} 分钟', m)
 export function Limits({ v, mini = false }: { v: View; mini?: boolean }) {
   const list = v.state.windows
     .slice()
     .sort((a, b) => b.at - a.at)
     .filter((w) => !mini || w.reset > v.now)
   if (!list.length)
-    return <Empty>暂无有效额度快照{mini && <Arrow onClick={() => v.go(4)} label="管理订阅" />}</Empty>
+    return (
+      <Empty>
+        {tr('暂无有效额度快照')}
+        {mini && <Arrow onClick={() => v.go(4)} label={tr('管理订阅')} />}
+      </Empty>
+    )
   return (
     <div className="limits">
       {list.slice(0, mini ? 3 : undefined).map((w) => {
@@ -359,8 +382,8 @@ export function Limits({ v, mini = false }: { v: View; mini?: boolean }) {
               </span>
             </div>
             <div className="between">
-              <span>{windowLabel(w.minutes)}额度</span>
-              <strong>{expired ? '快照已过期' : q.text}</strong>
+              <span>{tr('{0}额度', windowLabel(w.minutes))}</span>
+              <strong>{expired ? tr('快照已过期') : q.text}</strong>
             </div>
             {!expired && (
               <>
@@ -371,31 +394,32 @@ export function Limits({ v, mini = false }: { v: View; mini?: boolean }) {
                   <span>
                     {q.alternate} {w.capacity ? '· ' + full(w.capacity * (q.other / 100)) : ''}
                   </span>
-                  <span>{countdown(w.reset - v.now)}后重置</span>
+                  <span>{tr('{0}后重置', countdown(w.reset - v.now))}</span>
                 </div>
               </>
             )}
             <small>
               {w.origin === '日志'
-                ? '日志快照'
+                ? tr('日志快照')
                 : w.origin === '手动'
-                  ? '手动记录'
+                  ? tr('手动记录')
                   : w.origin === 'Orca'
-                    ? 'Orca 账号快照'
-                    : '官方账号快照'}{' '}
+                    ? tr('Orca 账号快照')
+                    : tr('官方账号快照')}{' '}
               · {v.ctx.when(w.at).slice(0, 16)}
             </small>
             {!mini && (
               <>
                 <small>
-                  重置时间 {v.ctx.when(w.reset)} · 快照{q.text}
+                  {tr('重置时间')} {v.ctx.when(w.reset)} {tr('· 快照')}
+                  {q.text}
                 </small>
                 {w.origin === '手动' && (
                   <button
                     className="link danger"
                     onClick={() => v.act('remove', { kind: 'windows', id: w.id })}
                   >
-                    移除额度
+                    {tr('移除额度')}
                   </button>
                 )}
               </>

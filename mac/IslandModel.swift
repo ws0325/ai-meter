@@ -11,11 +11,11 @@ enum IslandChart: String, CaseIterable {
   case rail, ring, grid, steps, history
   var title: String {
     switch self {
-    case .rail: return "进度条"
-    case .ring: return "圆环"
-    case .grid: return "点阵"
-    case .steps: return "刻度"
-    case .history: return "实测曲线"
+    case .rail: return tr("进度条")
+    case .ring: return tr("圆环")
+    case .grid: return tr("点阵")
+    case .steps: return tr("刻度")
+    case .history: return tr("实测曲线")
     }
   }
   var symbol: String {
@@ -92,9 +92,9 @@ enum IslandProvider: String, CaseIterable {
     return picked.sorted { $0.minutes < $1.minutes }
   }
   func missing(_ data: MeterSummary?) -> String {
-    guard let data else { return "读取中" }
-    guard let link = account(data), link.linked else { return "未连接" }
-    return data.checking ? "核实中" : "待核实"
+    guard let data else { return tr("读取中") }
+    guard let link = account(data), link.linked else { return tr("未连接") }
+    return data.checking ? tr("核实中") : tr("待核实")
   }
 }
 
@@ -102,25 +102,26 @@ extension MeterSummary.Limit {
   var islandKey: String { "\(platform)\u{1F}\(name)\u{1F}\(minutes)" }
   var islandTitle: String {
     if name == platform { return label }
-    return name + " " + ([300: "5h", 1440: "每日", 10080: "每周"][minutes] ?? "\(minutes) 分")
+    return name + " "
+      + ([300: "5h", 1440: tr("每日"), 10080: tr("每周")][minutes] ?? tr("{0} 分", minutes))
   }
   func shortReset(_ time: Date) -> String {
     let seconds = reset / 1000 - time.timeIntervalSince1970
-    guard seconds > 0 else { return "待核实" }
+    guard seconds > 0 else { return tr("待核实") }
     let m = Int(ceil(seconds / 60))
-    if m < 60 { return "\(m)分" }
+    if m < 60 { return tr("{0}分", m) }
     if m < 1440 {
-      return "\(m/60)时" + (m % 60 == 0 ? "" : "\(m%60)分")
+      return tr("{0}时", m / 60) + (m % 60 == 0 ? "" : tr("{0}分", m % 60))
     }
-    return "\(m/1440)天" + (m / 60 % 24 == 0 ? "" : "\(m/60%24)时")
+    return tr("{0}天", m / 1440) + (m / 60 % 24 == 0 ? "" : tr("{0}时", m / 60 % 24))
   }
 }
 
 // Keep only verified quota samples in memory, never prompts, project names or credentials.
 // A different reset is a different quota cycle, even when the percentage is identical.
-struct IslandHistory {
+struct IslandHistory: Equatable {
   struct Point: Equatable { let at, used: Double }
-  private struct Series {
+  private struct Series: Equatable {
     var reset: Double
     var points: [Point]
   }
@@ -191,7 +192,7 @@ struct IslandPlacement: Equatable {
       width = hasNotch ? cutout + 330 : 352
       height = hasNotch ? topBand + 6 : 40
     case .expanded:
-      width = count == 1 ? max(468, cutout + 256) : max(596, cutout + 342)
+      width = count == 1 ? max(508, cutout + 326) : max(596, cutout + 342)
       height = topBand + 220
     }
     // Borderless NSPanel rounds its frame to whole points, even on Retina.

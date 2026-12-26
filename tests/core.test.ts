@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { openStore, defaults } from '../server/store'
+import { openStore, defaults, storageRoot } from '../server/store'
 import { normalize, type Cursor } from '../server/parse'
 import { scanSource } from '../server/scan'
 import { builtPrices, builtFX, pricing } from '../shared/pricing'
@@ -312,8 +312,9 @@ test('CSV 导入预览、幂等、账单拆分、损坏数据与备份合并', (
   assert.equal(s.all()[0].total, 150)
   assert.equal(s.all()[0].actual, undefined)
   assert.equal(importFile(s, JSON.stringify(s.all()), 'json', true).duplicates, 1)
-  const b = { ...s.data(), prefs: defaults, format: 'ai-meter-v1' }
+  const b = { ...s.data(), prefs: defaults, format: 'argus-ai-usage-v1' }
   assert.equal(mergeBackup(s, b), 0)
+  assert.equal(mergeBackup(s, { ...b, format: 'ai-meter-v1' }), 0)
   assert.doesNotMatch(JSON.stringify(b), /secret/)
   assert.throws(() => mergeBackup(s, { ...b, events: [{ ...base, total: -1 }] }))
 })
@@ -386,4 +387,45 @@ test('仅累计值的 Codex 日志使用计数器差分，不虚构请求次数'
   assert.equal(next.output, 0)
   assert.equal(next.requests, undefined)
   assert.equal(usage('codex', snap(502), state), undefined)
+})
+test('Argus retains old desktop ledgers without moving them; clean installs use the new name', (t) => {
+  const { root } = fixture(t)
+  for (const platform of ['darwin', 'win32', 'linux'] as const) {
+    const local = join(root, 'Local')
+    const current = storageRoot(root, platform, local)
+    assert.match(current, /Argus AI Usage|\.argus-ai-usage/)
+    const old = current.replace('Argus AI Usage', 'AI Meter').replace('.argus-ai-usage', '.ai-meter')
+    const previous = openStore(old)
+    const id = previous.device
+    previous.db.close()
+    const reopened = openStore(storageRoot(root, platform, local))
+    assert.equal(reopened.device, id)
+    reopened.db.close()
+    openStore(current).db.close()
+    assert.equal(storageRoot(root, platform, local), current)
+  }
+})
+test('Four language billing labels resolve to the same entries and preserve unrecognized rows as invalid', (t) => {
+  const { store: s } = fixture(t)
+  const importCharges = (categories: string[]) =>
+    importFile(
+      s,
+      'date,platform,kind,amount,currency\n' +
+        categories.map((kind, i) => '2026-12-01,Example,' + kind + ',' + (i + 1) + ',USD').join('\n'),
+      'csv',
+      true,
+    )
+  assert.equal(
+    importCharges(['Subscription', 'API spend', 'Quota purchase', 'Top-up', 'Credit', 'Grant']).expenses,
+    6,
+  )
+  for (const kinds of [
+    ['订阅', 'API 消费', '额度购买', '充值', '抵扣', '赠送'],
+    ['サブスクリプション', 'API 利用料', '使用枠の購入', 'チャージ', '割引', '付与'],
+    ['구독', 'API 지출', '한도 구매', '충전', '차감', '지급'],
+    ['subscription', 'api', 'quota', 'topup', 'credit', 'grant'],
+  ])
+    assert.equal(importCharges(kinds).duplicates, 6)
+  assert.equal(importCharges(['not-a-billing-type']).invalid, 1)
+  assert.equal(s.data().expenses.length, 6)
 })

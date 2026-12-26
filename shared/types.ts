@@ -1,3 +1,4 @@
+import type { Language } from './locale'
 export const currencies = ['USD', 'CNY', 'MYR'] as const
 export type Currency = (typeof currencies)[number]
 export const adapters = {
@@ -178,11 +179,16 @@ export type DeviceSync = {
   service?: 'onedrive' | 'icloud' | 'gdrive' | 'github' | 'custom'
   github?: GitHubIdentity
   folder?: string
+  syncName?: 'AI Meter Sync' | 'Argus AI Usage Sync'
   checked?: number
   error?: string
   peers: { device: string; os: string; updated: number }[]
 }
 export type State = Data & {
+  language?: Language
+  storagePath?: string
+  systemLanguage?: string
+  welcome?: boolean
   deviceSync?: DeviceSync
   rawRecords?: number
   deviceFolders?: { onedrive: string; icloud: string; gdrive?: string }

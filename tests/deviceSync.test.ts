@@ -11,7 +11,7 @@ import {
   symlinkSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { importFile } from '../server/import'
 import { openStore, type Store } from '../server/store'
@@ -23,7 +23,7 @@ function pair(t: TestContext) {
   const a = openStore(join(path, 'a')),
     b = openStore(join(path, 'b'))
   const folder = join(path, 'Private Drive'),
-    shared = join(folder, 'AI Meter Sync')
+    shared = join(folder, 'Argus AI Usage Sync')
   mkdirSync(folder)
   t.after(() => {
     a.db.close()
@@ -184,4 +184,19 @@ test('在另一台设备导入已同步的修订版本，仍能替换原值', (t
       [14],
     )
   assert.equal(add(a, 'a', 11).duplicates, 1)
+})
+test('Argus joins an existing AI Meter Sync folder, including pre-upgrade device preferences', (t) => {
+  const { a, b, folder, shared, link, sync, add } = pair(t)
+  const legacy = join(folder, 'AI Meter Sync')
+  mkdirSync(legacy)
+  a.set('deviceSync', { enabled: true, service: 'custom', folder, peers: [] })
+  add(a, 'same', 70)
+  add(b, 'only-b', 50)
+  link(b)
+  sync()
+  assert.equal(syncState(b).syncName, 'AI Meter Sync')
+  assert.equal(a.data(0, true).events.length, 2)
+  assert.equal(b.data(0, true).events.length, 2)
+  assert.equal(readdirSync(folder).includes(basename(shared)), false)
+  assert.equal(readdirSync(legacy).length, 2)
 })

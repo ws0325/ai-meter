@@ -56,6 +56,7 @@ const (
 	idSync       = 101
 	idExit       = 102
 	idUsage      = 103
+	idHint       = 104
 	wmInitDialog = 0x0110
 	wmCommand    = 0x0111
 	wmClose      = 0x0010
@@ -73,7 +74,7 @@ func controlTemplate() []uint16 {
 	dword(0x80ca08c0)
 	dword(0)
 	words = append(words, 5, 0, 0, 275, 113, 0, 0)
-	label("AI Meter")
+	label("Argus AI Usage")
 	words = append(words, 9)
 	label("Segoe UI")
 	item := func(id, class, x, y, width, height uint16, style uint32, text string) {
@@ -86,17 +87,17 @@ func controlTemplate() []uint16 {
 		label(text)
 		words = append(words, 0)
 	}
-	item(0xffff, 0x82, 12, 10, 251, 25, 0, "系统托盘暂不可用。最小化此窗口后，AI Meter 会继续在后台统计用量。")
-	item(idUsage, 0x82, 12, 39, 251, 34, 0, "正在读取今日用量…")
-	item(idOpen, 0x80, 12, 81, 87, 20, 0x10001, "打开总览(&O)")
-	item(idSync, 0x80, 106, 81, 87, 20, 0x10000, "立即同步(&S)")
-	item(idExit, 0x80, 200, 81, 63, 20, 0x10000, "退出(&X)")
+	item(idHint, 0x82, 12, 10, 251, 25, 0, tr("系统托盘暂不可用。最小化此窗口后，Argus AI Usage 会继续在后台统计用量。"))
+	item(idUsage, 0x82, 12, 39, 251, 34, 0, tr("正在读取今日用量…"))
+	item(idOpen, 0x80, 12, 81, 87, 20, 0x10001, tr("打开总览(&O)"))
+	item(idSync, 0x80, 106, 81, 87, 20, 0x10000, tr("立即同步(&S)"))
+	item(idExit, 0x80, 200, 81, 63, 20, 0x10000, tr("退出(&X)"))
 	return words
 }
 
 // Some Windows desktops have an Explorer process but reject all notification
 // icons. Keep a visible way to reopen the dashboard, refresh and quit.
-func controlWindow(iconPath, url string, open func(), stopped <-chan struct{}, smoke bool) error {
+func controlWindow(iconPath, url string, open func(), stopped <-chan struct{}, changes <-chan struct{}, smoke bool) error {
 	template := controlTemplate()
 	icon, _, _ := loadImage.Call(0, uintptr(unsafe.Pointer(wide(iconPath))), 1, 0, 0, 0x50)
 	if icon != 0 {
@@ -117,11 +118,11 @@ func controlWindow(iconPath, url string, open func(), stopped <-chan struct{}, s
 		button, _, _ := dialogItem.Call(hwnd, idSync)
 		enableControl.Call(button, 0)
 		if sync {
-			set(hwnd, idSync, "正在同步…")
+			set(hwnd, idSync, tr("正在同步…"))
 		}
 		go func() {
 			var data summary
-			text := "暂时无法读取用量，请重试"
+			text := tr("暂时无法读取用量，请重试")
 			if smoke {
 				if smokeService(url) {
 					text = "ok"
@@ -129,6 +130,7 @@ func controlWindow(iconPath, url string, open func(), stopped <-chan struct{}, s
 					text = "failed"
 				}
 			} else if (!sync || post(url, "sync", nil) == nil) && post(url, "status", &data) == nil {
+				selectLanguage(data.Language)
 				text = data.today()
 			}
 			select {
@@ -166,6 +168,8 @@ func controlWindow(iconPath, url string, open func(), stopped <-chan struct{}, s
 						case <-stopped:
 							postMessage.Call(hwnd, wmStopped, 0, 0)
 							return
+						case <-changes:
+							postMessage.Call(hwnd, wmCommand, idUsage, 0)
 						case <-ticker.C:
 							postMessage.Call(hwnd, wmCommand, idUsage, 0)
 						}
@@ -193,8 +197,11 @@ func controlWindow(iconPath, url string, open func(), stopped <-chan struct{}, s
 			select {
 			case text := <-result:
 				busy = false
+				set(hwnd, idHint, tr("系统托盘暂不可用。最小化此窗口后，Argus AI Usage 会继续在后台统计用量。"))
+				set(hwnd, idOpen, tr("打开总览(&O)"))
+				set(hwnd, idExit, tr("退出(&X)"))
 				set(hwnd, idUsage, text)
-				set(hwnd, idSync, "立即同步(&S)")
+				set(hwnd, idSync, tr("立即同步(&S)"))
 				button, _, _ := dialogItem.Call(hwnd, idSync)
 				enableControl.Call(button, 1)
 				if smoke {
@@ -225,7 +232,7 @@ func controlWindow(iconPath, url string, open func(), stopped <-chan struct{}, s
 		return errors.New("control window or service unavailable")
 	}
 	if smoke {
-		fmt.Println("AI Meter smoke: window")
+		fmt.Println("Argus AI Usage smoke: window")
 	}
 	return nil
 }

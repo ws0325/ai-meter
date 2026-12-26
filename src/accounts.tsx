@@ -1,6 +1,7 @@
+import { quotaView, tr, systemText } from './i18n'
 import { useEffect, useState } from 'react'
 import { RefreshCw, Unplug, ArrowUpRight, LogIn, ChevronRight, CircleCheck, Clock3 } from 'lucide-react'
-import { quotaView, type QuotaProvider, type WindowInfo, type QuotaDisplay } from '../shared/types'
+import { type QuotaProvider, type WindowInfo, type QuotaDisplay } from '../shared/types'
 import { type View, compact, full, countdown, summarize } from './core'
 import { Logo, Modal, windowLabel } from './ui'
 const handlers = () => (window as any).webkit?.messageHandlers
@@ -27,8 +28,8 @@ export function QuotaSwitch({ v }: { v: View }) {
     }
   }
   return (
-    <div className="quota-switch" role="group" aria-label="额度显示">
-      <span>额度显示</span>
+    <div className="quota-switch" role="group" aria-label={tr('额度显示')}>
+      <span>{tr('额度显示')}</span>
       <div className="tabs">
         {(['used', 'remaining'] as const).map((key) => (
           <button
@@ -38,7 +39,7 @@ export function QuotaSwitch({ v }: { v: View }) {
             aria-pressed={v.state.quotaDisplay === key}
             onClick={() => void change(key)}
           >
-            {key === 'used' ? '已用' : '剩余'}
+            {key === 'used' ? tr('已用') : tr('剩余')}
           </button>
         ))}
       </div>
@@ -51,7 +52,7 @@ function UsageBar({ v, w }: { v: View; w: WindowInfo }) {
     <div
       className="meter"
       role="meter"
-      aria-label={limitName(w) + display.label + '额度'}
+      aria-label={limitName(w) + display.label + tr('额度')}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={display.value}
@@ -96,7 +97,7 @@ export function AccountOverview({
                 {actual[0]?.plan && <span className="plan-name">{planName(actual[0].plan)}</span>}
               </div>
               <button className="link" onClick={() => open(provider)}>
-                {provider === 'claude' ? '登录与同步' : a?.linked ? '管理账号' : '登录 Codex'}
+                {provider === 'claude' ? tr('登录与同步') : a?.linked ? tr('管理账号') : tr('登录 Codex')}
                 <ChevronRight size={14} />
               </button>
             </div>
@@ -108,7 +109,7 @@ export function AccountOverview({
                     <button
                       key={w.id}
                       onClick={() => open(provider)}
-                      title={v.ctx.when(w.reset) + ' 重置 · ' + q.alternate}
+                      title={v.ctx.when(w.reset) + tr(' 重置 · ') + q.alternate}
                     >
                       <span className="between">
                         <span>
@@ -118,7 +119,9 @@ export function AccountOverview({
                         <b>{q.value}%</b>
                       </span>
                       <UsageBar w={w} v={v} />
-                      <small>{v.ctx.when(w.reset).slice(5, 16).replace('-', '/')} 重置</small>
+                      <small>
+                        {v.ctx.when(w.reset).slice(5, 16).replace('-', '/')} {tr('重置')}
+                      </small>
                     </button>
                   )
                 })}
@@ -126,12 +129,12 @@ export function AccountOverview({
             ) : (
               <button className="pending-limit" onClick={() => open(provider)}>
                 {v.state.checking?.includes(provider)
-                  ? '正在核实账号额度…'
+                  ? tr('正在核实账号额度…')
                   : a?.linked
                     ? a.verified
-                      ? '额度窗口已结束，等待刷新'
-                      : a.message
-                    : '连接官方客户端，查看额度和重置时间'}
+                      ? tr('额度窗口已结束，等待刷新')
+                      : systemText(a.message)
+                    : tr('连接官方客户端，查看额度和重置时间')}
                 <ArrowUpRight size={14} />
               </button>
             )}
@@ -139,18 +142,18 @@ export function AccountOverview({
               {daily.total != null ? (
                 <button
                   className={provider === 'claude' ? 'claude-note' : 'codex-note'}
-                  title={'今日已记录 ' + full(daily.total) + ' Token'}
+                  title={tr('今日已记录 ') + full(daily.total) + ' Token'}
                   onClick={() => today(name)}
                 >
-                  今日 {compact(daily.total)} Token · 等效 {v.ctx.fmt(daily.equiv)}
+                  {tr('今日')} {compact(daily.total)} {tr('Token · 等效')} {v.ctx.fmt(daily.equiv)}
                   <ChevronRight size={13} />
                 </button>
               ) : (
-                <span>今日暂未记录 Token</span>
+                <span>{tr('今日暂未记录 Token')}</span>
               )}
               {actual.length > 0 && a && (
-                <small title={'核实时间 ' + v.ctx.when(a.checked)}>
-                  {v.ctx.when(a.checked).slice(11, 16)} 核实
+                <small title={tr('核实时间 ') + v.ctx.when(a.checked)}>
+                  {v.ctx.when(a.checked).slice(11, 16)} {tr('核实')}
                 </small>
               )}
             </div>
@@ -203,19 +206,19 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
         </div>
         <span className={'quota-status ' + (valid ? 'ok' : '')}>
           {valid && <CircleCheck size={13} />}
-          {checking ? '核实中' : valid ? '已连接' : a?.linked ? '等待核实' : '未连接'}
+          {checking ? tr('核实中') : valid ? tr('已连接') : a?.linked ? tr('等待核实') : tr('未连接')}
         </span>
       </div>
       {!a?.linked && (
         <p>
           {claude
-            ? '使用 Claude Code 的订阅账号，核实 5 小时和每周限额。'
-            : '使用 Codex 当前登录的账号，读取可用的额度窗口。'}
+            ? tr('使用 Claude Code 的订阅账号，核实 5 小时和每周限额。')
+            : tr('使用 Codex 当前登录的账号，读取可用的额度窗口。')}
         </p>
       )}
       {a?.linked && !valid && !checking && (
         <p role="status" className="danger">
-          {a.verified ? '上次额度已到重置时间，请重新核实。' : a.message}
+          {a.verified ? tr('上次额度已到重置时间，请重新核实。') : systemText(a.message)}
         </p>
       )}
       <div className="quota-list">
@@ -224,7 +227,10 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
           return (
             <div className="quota-window" key={w.id}>
               <div className="between">
-                <strong>{limitName(w)}额度</strong>
+                <strong>
+                  {limitName(w)}
+                  {tr('额度')}
+                </strong>
                 <span>
                   {q.label} <b>{q.value}%</b>
                 </span>
@@ -232,20 +238,26 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
               <UsageBar v={v} w={w} />
               <div className="between">
                 <small>{q.alternate}</small>
-                <small>{v.ctx.when(w.reset).slice(5, 16).replace('-', '/')} 重置</small>
+                <small>
+                  {v.ctx.when(w.reset).slice(5, 16).replace('-', '/')} {tr('重置')}
+                </small>
               </div>
               <small className="reset">
                 <Clock3 size={12} />
-                {countdown(w.reset - v.now)}后重置
+                {tr('{0}后重置', countdown(w.reset - v.now))}
               </small>
             </div>
           )
         })}
       </div>
-      {valid && <small className="check-date">官方客户端 · {v.ctx.when(a!.checked).slice(5)} 核实</small>}
+      {valid && (
+        <small className="check-date">
+          {tr('官方客户端 ·')} {v.ctx.when(a!.checked).slice(5)} {tr('核实')}
+        </small>
+      )}
       {older.length > 0 && (
         <details>
-          <summary>上次快照 · 仅供参考</summary>
+          <summary>{tr('上次快照 · 仅供参考')}</summary>
           {older.map((w) => (
             <div key={w.id}>
               {v.ctx.when(w.at).slice(5, 16)} · {limitName(w)}
@@ -254,11 +266,11 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
           ))}
         </details>
       )}
-      {loginPending && <p role="status">请在终端和官方页面完成登录，返回后自动核实。</p>}
+      {loginPending && <p role="status">{tr('请在终端和官方页面完成登录，返回后自动核实。')}</p>}
       <div className="tools">
         {missing ? (
           <a href="https://code.claude.com/docs/en/setup" target="_blank" className="btn" rel="noreferrer">
-            安装 Claude Code <ArrowUpRight />
+            {tr('安装 Claude Code')} <ArrowUpRight />
           </a>
         ) : (
           native && (
@@ -275,7 +287,7 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
               }}
             >
               <LogIn />
-              {signed ? '重新登录' : '登录 ' + name}
+              {signed ? tr('重新登录') : tr('登录 ') + name}
             </button>
           )
         )}
@@ -285,22 +297,22 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
           disabled={checking}
         >
           <RefreshCw />
-          {checking ? '核实中…' : a?.linked ? '刷新额度' : '连接并核实'}
+          {checking ? tr('核实中…') : a?.linked ? tr('刷新额度') : tr('连接并核实')}
         </button>
         {a?.linked && (
           <button
             className="link disconnect"
-            title="停止刷新，保留官方客户端登录"
+            title={tr('停止刷新，保留官方客户端登录')}
             onClick={() => check(true)}
           >
             <Unplug size={13} />
-            断开
+            {tr('断开')}
           </button>
         )}
       </div>
       {!native && !valid && (
         <small>
-          终端登录命令 <code>{claude ? 'claude auth login --claudeai' : 'codex login'}</code>
+          {tr('终端登录命令')} <code>{claude ? 'claude auth login --claudeai' : 'codex login'}</code>
         </small>
       )}
     </div>
@@ -308,19 +320,19 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
 }
 export function AccountPanel({ v, close }: { v: View; close: () => void }) {
   return (
-    <Modal title="账号额度" wide close={close}>
+    <Modal title={tr('账号额度')} wide close={close}>
       <div className="pad stack account-panel">
         <div className="between quota-controls">
           <QuotaSwitch v={v} />
           <label>
-            后台刷新
+            {tr('后台刷新')}
             <select
               value={v.state.quotaMinutes ?? 5}
               onChange={(e) => void v.act('quota-interval', { minutes: Number(e.target.value) })}
             >
               {[5, 15, 30, 0].map((m) => (
                 <option key={m} value={m}>
-                  {m ? '每 ' + m + ' 分钟' : '仅手动'}
+                  {m ? tr('每 ') + m + tr(' 分钟') : tr('仅手动')}
                 </option>
               ))}
             </select>
@@ -331,8 +343,10 @@ export function AccountPanel({ v, close }: { v: View; close: () => void }) {
           <AccountSlot v={v} provider="codex" />
         </div>
         <p>
-          时间按 {v.state.prefs.zone} 显示。Claude 额度包含同一订阅下的 Cloud 用量。API 等效费用只按已记录的
-          Token 计算。断开仅停止查询。
+          {tr('时间按')} {v.state.prefs.zone}{' '}
+          {tr(
+            '显示。Claude 额度包含同一订阅下的 Cloud 用量。API 等效费用只按已记录的 Token 计算。断开仅停止查询。',
+          )}
         </p>
       </div>
     </Modal>

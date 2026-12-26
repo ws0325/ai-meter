@@ -94,7 +94,7 @@ export function readCodex(): Promise<WindowInfo[]> {
     send({
       method: 'initialize',
       id: 1,
-      params: { clientInfo: { name: 'ai_meter', title: 'AI Meter', version: '1.5.0' }, capabilities: {} },
+      params: { clientInfo: { name: 'argus_ai_usage', title: 'Argus AI Usage', version: '1.5.0' }, capabilities: {} },
     })
   })
 }
@@ -175,7 +175,7 @@ export function accountManager(store: Store, reader?: Reader) {
           : '当前账号未返回有效额度'
       } catch (e) {
         message =
-          e instanceof Error && /^(Claude|Codex|请用|未安装|无法确认|AI Meter)/.test(e.message)
+          e instanceof Error && /^(Claude|Codex|请用|未安装|无法确认|Argus AI Usage)/.test(e.message)
             ? e.message
             : '无法核实账号额度，请检查登录及网络'
       }

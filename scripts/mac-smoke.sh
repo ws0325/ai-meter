@@ -9,7 +9,7 @@ case "$arch" in
   *) echo 'Unsupported architecture'; exit 1 ;;
 esac
 version="$(plutil -extract CFBundleShortVersionString raw mac/Info.plist)"
-prefix="release/AI-Meter-$version-macOS"
+prefix="release/Argus-AI-Usage-$version-macOS"
 stage="$(mktemp -d)"
 mounted=0
 cleanup() {
@@ -21,9 +21,9 @@ cleanup() {
 trap cleanup EXIT
 
 verify() {
-  local app="$1/AI Meter.app"
+  local app="$1/Argus AI Usage.app"
   local runtime="$app/Contents/MacOS/node"
-  local main="$app/Contents/MacOS/AI Meter"
+  local main="$app/Contents/MacOS/Argus AI Usage"
   codesign --verify --all-architectures --deep --strict "$app"
   [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$version" ]]
   for exe in "$main" "$runtime"; do

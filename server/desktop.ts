@@ -34,6 +34,7 @@ export function firstScan(s: Store, candidates = () => s.sources()) {
         /* Unavailable directories can be connected later. */
       }
     }
+    s.set('welcome', true)
     s.set('firstScan', { count })
     return true
   })

@@ -97,8 +97,10 @@ private struct IslandWing: View {
           Text(display.label(row.percent)).font(.system(size: 13, weight: .semibold))
             .foregroundStyle(tint)
         }
-        Text(time + (relative ? "后重置" : " 重置")).font(.system(size: 11, weight: .medium))
-          .foregroundStyle(Ink.soft)
+        Text(relative ? tr("{0}后重置", time) : tr("{0} 重置", time)).font(
+          .system(size: 11, weight: .medium)
+        )
+        .foregroundStyle(Ink.soft)
       }.minimumScaleFactor(0.82)
     } else {
       let entry = provider.group(data?.periods.first)
@@ -106,7 +108,7 @@ private struct IslandWing: View {
         Text(provider.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(
           provider.color)
         let value =
-          solo || entry == nil ? "本机活跃" : MeterSummary.compact(entry?.tokens ?? 0) + " Token"
+          solo || entry == nil ? tr("本机活跃") : MeterSummary.compact(entry?.tokens ?? 0) + " Token"
         Text(value).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.soft)
       }
     }
@@ -142,7 +144,8 @@ private struct QuotaCell: View {
     let high = row.percent >= summary.threshold
     let color = high ? Ink.warning : self.color
     let time =
-      model.relative ? row.shortReset(now) + "后重置" : summary.clock(row.reset, date: true) + " 重置"
+      model.relative
+      ? tr("{0}后重置", row.shortReset(now)) : tr("{0} 重置", summary.clock(row.reset, date: true))
     VStack(alignment: .leading, spacing: 4) {
       HStack(alignment: .firstTextBaseline, spacing: 3) {
         Text(row.islandTitle).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.soft)
@@ -172,7 +175,7 @@ private struct QuotaCell: View {
     )
     .help(
       row.label + " · " + display.label(row.percent) + " · " + summary.clock(row.reset, date: true)
-        + " 重置")
+        + tr(" 重置"))
   }
 }
 
@@ -188,16 +191,17 @@ private struct ValueCell: View {
     let count = entry?.rows ?? 0
     let missing = count - (entry?.priced ?? 0)
     VStack(alignment: .leading, spacing: 7) {
-      Text(period.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.soft)
+      Text(tr(period.name) + (cost ? "" : " · Token")).font(.system(size: 12, weight: .medium))
+        .foregroundStyle(Ink.soft)
       Text(verbatim: value).font(.system(size: 23, weight: .semibold, design: .rounded))
         .foregroundStyle(provider.color).monospacedDigit()
         .lineLimit(1).minimumScaleFactor(0.54).contentTransition(.numericText())
       if count == 0 {
-        Text("暂无记录").font(.system(size: 12)).foregroundStyle(Ink.soft)
+        Text(tr("暂无记录")).font(.system(size: 12)).foregroundStyle(Ink.soft)
       } else if cost && missing > 0 {
-        Text("\(missing) 条缺价").font(.system(size: 12)).foregroundStyle(Ink.warning)
+        Text(tr("{0} 条缺价", missing)).font(.system(size: 12)).foregroundStyle(Ink.warning)
       } else {
-        Text("\(count) 条记录").font(.system(size: 12)).foregroundStyle(Ink.soft)
+        Text(tr("{0} 条记录", count)).font(.system(size: 12)).foregroundStyle(Ink.soft)
       }
     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityElement(children: .combine)
@@ -227,13 +231,13 @@ private struct IslandColumn: View {
           if model.page == .quota, let checked = account?.checked, !limits.isEmpty {
             Text(verbatim: String(summary.clock(checked).prefix(5)))
               .font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.soft)
-              .help(summary.clock(checked, date: true) + " 核实")
+              .help(tr("{0} 核实", summary.clock(checked, date: true)))
           }
           Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
             .foregroundStyle(Ink.soft)
         }.lineLimit(1).contentShape(Rectangle())
       }.buttonStyle(.plain).help(
-        provider.supportsQuota ? "管理 " + provider.name + " 账号" : "打开 AI Meter 主窗口")
+        provider.supportsQuota ? tr("管理 {0} 账号", provider.name) : tr("打开 Argus AI Usage 主窗口"))
       Group {
         if model.page != .quota || !provider.supportsQuota {
           HStack(spacing: 14) {
@@ -247,11 +251,11 @@ private struct IslandColumn: View {
           }
         } else if limits.isEmpty {
           VStack(alignment: .leading, spacing: 8) {
-            Text(account?.linked == true ? "额度待核实" : "尚未连接账号")
+            Text(account?.linked == true ? tr("额度待核实") : tr("尚未连接账号"))
               .font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.soft)
             Button(action: reveal) {
               Label(
-                account?.linked == true ? "检查连接" : "连接 " + provider.name,
+                account?.linked == true ? tr("检查连接") : tr("连接 ") + provider.name,
                 systemImage: "arrow.up.right"
               )
               .font(.system(size: 13, weight: .semibold)).foregroundStyle(provider.color)
@@ -280,7 +284,7 @@ private struct IslandControls: View {
   var body: some View {
     HStack(spacing: 3) {
       ForEach(model.pages, id: \.self) { page in
-        Button(page.rawValue) { model.page = page }
+        Button(tr(page.rawValue)) { model.page = page }
           .buttonStyle(IslandChipStyle(selected: model.page == page))
           .accessibilityAddTraits(model.page == page ? .isSelected : [])
       }
@@ -297,13 +301,13 @@ private struct IslandControls: View {
         } label: {
           Image(systemName: model.relative ? "timer" : "clock")
         }.buttonStyle(IslandChipStyle(iconOnly: true))
-          .accessibilityLabel(model.relative ? "显示重置时刻" : "显示重置倒计时")
-          .help(model.relative ? "显示重置时刻" : "显示重置倒计时")
+          .accessibilityLabel(model.relative ? tr("显示重置时刻") : tr("显示重置倒计时"))
+          .help(model.relative ? tr("显示重置时刻") : tr("显示重置倒计时"))
       } else if let day = summary.periods.first {
         let total =
           model.page == .tokens
           ? MeterSummary.compact(day.tokens) + " Token" : summary.money(day.amount)
-        Text("今日全部平台  " + total).foregroundStyle(Ink.soft)
+        Text(tr("今日全部平台  ") + total).foregroundStyle(Ink.soft)
           .font(.system(size: 12, weight: .medium)).monospacedDigit().lineLimit(1)
       }
     }.frame(height: 29)
@@ -323,23 +327,24 @@ private struct IslandBottom: View {
           } label: {
             Image(systemName: chart.symbol).font(.system(size: 14, weight: .medium))
           }.buttonStyle(IslandChipStyle(selected: model.chart == chart, iconOnly: true))
-            .help(chart.title + " · ⌘ 点按图表循环切换")
+            .help(chart.title + tr(" · ⌘ 点按图表循环切换"))
             .accessibilityLabel(chart.title)
             .accessibilityAddTraits(model.chart == chart ? .isSelected : [])
         }
-        Text(model.chart == .history ? "本次运行 · 实测" : model.chart.title)
+        Text(model.chart == .history ? tr("本次运行 · 实测") : model.chart.title)
           .font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.soft).padding(.leading, 4)
       } else {
-        Text(model.page == .cost ? "按 API 单价折算 · 仅计已定价用量" : "按请求去重 · 含缓存 Token")
+        Text(model.page == .cost ? tr("按 API 单价折算 · 仅计已定价用量") : tr("按请求去重 · 含缓存 Token"))
           .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Ink.soft)
       }
       Spacer(minLength: 3)
       if data.failed {
-        Label("同步异常", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Ink.warning)
+        Label(tr("同步异常"), systemImage: "exclamationmark.triangle.fill").foregroundStyle(Ink.warning)
       } else if data.refreshing || summary.checking || summary.busy {
-        Text("正在同步…").foregroundStyle(Ink.soft)
+        Text(tr("正在同步…")).foregroundStyle(Ink.soft)
       } else {
-        let label = summary.at > 0 ? String(summary.clock(summary.at).prefix(5)) + " 扫描" : "尚未扫描"
+        let label =
+          summary.at > 0 ? tr("{0} 扫描", String(summary.clock(summary.at).prefix(5))) : tr("尚未扫描")
         HStack(spacing: 5) {
           Circle().fill(summary.at > 0 ? Ink.mint : Ink.soft).frame(width: 6, height: 6)
           Text(label).foregroundStyle(Ink.soft).monospacedDigit()
@@ -349,11 +354,11 @@ private struct IslandBottom: View {
         data.openWindow()
       } label: {
         HStack(spacing: 5) {
-          Text("主窗口")
+          Text(tr("主窗口"))
           Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .bold))
         }
       }.buttonStyle(IslandChipStyle(selected: true)).padding(.leading, 9)
-        .accessibilityLabel("打开 AI Meter 主窗口")
+        .accessibilityLabel(tr("打开 Argus AI Usage 主窗口"))
     }.font(.system(size: 12, weight: .medium)).lineLimit(1).frame(height: 29)
   }
 }
@@ -427,8 +432,8 @@ struct IslandView: View {
           IslandDetails(data: data, model: model, summary: summary, now: now)
         } else {
           VStack(spacing: 12) {
-            Text(data.failed ? "无法读取用量" : "正在读取用量…").foregroundStyle(Ink.soft)
-            Button("打开主窗口") { data.openWindow() }.buttonStyle(IslandChipStyle(selected: true))
+            Text(data.failed ? tr("无法读取用量") : tr("正在读取用量…")).foregroundStyle(Ink.soft)
+            Button(tr("打开主窗口")) { data.openWindow() }.buttonStyle(IslandChipStyle(selected: true))
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       } else {
@@ -438,7 +443,7 @@ struct IslandView: View {
           wings(now: now, layout: layout)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel("展开 AI Meter 灵动岛")
+        }.buttonStyle(.plain).accessibilityLabel(tr("展开 Argus AI Usage 灵动岛"))
           .accessibilityValue(spokenSummary(now))
       }
     }
@@ -494,9 +499,10 @@ struct IslandView: View {
           } else {
             let entry = first.group(data.summary?.periods.first)
             VStack(alignment: .leading, spacing: 1) {
-              Text(first.name + " · 今日").font(.system(size: 11, weight: .medium)).foregroundStyle(
-                Ink.soft)
-              let total = entry.map { MeterSummary.compact($0.tokens) + " Token" } ?? "等待用量"
+              Text(first.name + tr(" · 今日")).font(.system(size: 11, weight: .medium))
+                .foregroundStyle(
+                  Ink.soft)
+              let total = entry.map { MeterSummary.compact($0.tokens) + " Token" } ?? tr("等待用量")
               Text(total).font(.system(size: 13, weight: .semibold)).foregroundStyle(first.color)
             }.lineLimit(1).minimumScaleFactor(0.78).frame(width: slot, alignment: .leading)
           }
@@ -512,9 +518,9 @@ struct IslandView: View {
         HStack(spacing: 7) {
           Image(systemName: "chart.bar.fill").font(.system(size: 12, weight: .bold))
             .foregroundStyle(IslandProvider.codex.color)
-          Text("AI Meter").font(.system(size: 14, weight: .semibold)).tracking(-0.25)
+          Text("Argus AI Usage").font(.system(size: 14, weight: .semibold)).tracking(-0.25)
         }.frame(minHeight: 27)
-      }.buttonStyle(.plain).help("收起灵动岛")
+      }.buttonStyle(.plain).help(tr("收起灵动岛"))
       Spacer(minLength: 0)
       Button {
         data.sync()
@@ -524,13 +530,14 @@ struct IslandView: View {
       .buttonStyle(IslandChipStyle(iconOnly: true)).disabled(
         data.refreshing || data.summary?.checking == true
       )
-      .help("立即同步用量和账号").accessibilityLabel("立即同步用量和账号")
+      .help(tr("立即同步用量和账号")).accessibilityLabel(tr("立即同步用量和账号"))
       Button {
         data.island?.collapse()
       } label: {
         Image(systemName: "chevron.up")
       }
-      .buttonStyle(IslandChipStyle(iconOnly: true)).accessibilityLabel("收起灵动岛").help("收起 · Esc")
+      .buttonStyle(IslandChipStyle(iconOnly: true)).accessibilityLabel(tr("收起灵动岛")).help(
+        tr("收起 · Esc"))
     }.padding(.horizontal, model.placement.hasNotch ? 34 : 22)
       .frame(height: model.placement.topBand)
   }
@@ -542,7 +549,7 @@ struct IslandView: View {
           + " Token"
       }
       return provider.name + " " + s.quotaDisplay.label(row.percent) + "，" + row.shortReset(now)
-        + "后重置"
+        + tr("后重置")
     }.joined(separator: "。")
   }
 }

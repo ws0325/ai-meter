@@ -78,7 +78,7 @@ import SwiftUI
       backing: .buffered, defer: false)
     super.init()
     panel.owner = self
-    panel.title = "AI Meter 灵动岛"
+    panel.title = tr("Argus AI Usage 灵动岛")
     panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
     panel.isOpaque = false
     panel.backgroundColor = .clear
@@ -170,9 +170,13 @@ import SwiftUI
 
   func receive(_ value: MeterSummary) {
     guard bar.islandEnabled, !suspended, !shuttingDown else { return }
+    let title = tr("Argus AI Usage 灵动岛")
+    if panel.title != title { panel.title = title }
     let now = clock()
     updateTools(value, now: now)
-    model.history.observe(value, now: now)
+    var nextHistory = model.history
+    nextHistory.observe(value, now: now)
+    if model.history != nextHistory { model.history = nextHistory }
     guard let today = value.periods.first else { return }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: value.zone) ?? .current
@@ -195,7 +199,9 @@ import SwiftUI
     let list = IslandProvider.top(value, at: now)
     if list != model.active {
       let wasEmpty = model.active.isEmpty
+      let hadQuota = model.pages.contains(.quota)
       model.active = list
+      if !hadQuota && model.pages.contains(.quota) && model.page == .tokens { model.page = .quota }
       if !model.pages.contains(model.page) { model.page = .tokens }
       if !wasEmpty && list.isEmpty && !manuallyOpened {
         collapseToHidden()

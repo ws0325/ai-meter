@@ -1,14 +1,19 @@
 import { chromium } from 'playwright'
 import { DatabaseSync, backup } from 'node:sqlite'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-const dir = mkdtempSync(join(tmpdir(), 'ai-meter-preview-'))
-const db = new DatabaseSync(join(homedir(), 'Library/Application Support/AI Meter/usage.sqlite'), {
-  readOnly: true,
-})
+const dir = mkdtempSync(join(tmpdir(), 'argus-ai-usage-preview-'))
+const db = new DatabaseSync(
+  ['Argus AI Usage', 'AI Meter']
+    .map((name) => join(homedir(), 'Library/Application Support', name, 'usage.sqlite'))
+    .find((file) => existsSync(file)) || '',
+  {
+    readOnly: true,
+  },
+)
 await backup(db, join(dir, 'usage.sqlite'))
 db.close()
 const clone = new DatabaseSync(join(dir, 'usage.sqlite'))

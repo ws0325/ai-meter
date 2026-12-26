@@ -87,7 +87,7 @@ test('自动刷新遵守手动模式和间隔，跨过官方重置时立即重�
   assert(!due({ ...before, linked: false }, 5, reset + 300000))
 })
 function setup(t: any) {
-  const dir = mkdtempSync(join(tmpdir(), 'ai-meter-official-')),
+  const dir = mkdtempSync(join(tmpdir(), 'argus-ai-usage-official-')),
     s = openStore(dir)
   t.after(() => {
     s.db.close()

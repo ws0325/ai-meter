@@ -1,3 +1,4 @@
+import { languages, type Language } from '../shared/locale'
 import { Worker, isMainThread, parentPort } from 'node:worker_threads'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync, existsSync } from 'node:fs'
@@ -77,6 +78,7 @@ if (!isMainThread) {
   }
   pollAccounts()
   setInterval(pollAccounts, 30000).unref()
+  const language = () => store.get<Language>('language', 'auto')
   const preferences = () => store.get('prefs', defaults)
   type Resolve = (result: ScanResult) => void
   let current: Resolve[] = [],
@@ -205,6 +207,7 @@ if (!isMainThread) {
       case 'status':
         return {
           ...status(),
+          language: language(),
           activeTools: activity?.snapshot(enabled),
           busy,
           failed,
@@ -243,6 +246,10 @@ if (!isMainThread) {
             deviceFolders: presets(),
             device: store.device,
             os: systemName,
+            storagePath: store.dir,
+            language: language(),
+            systemLanguage: process.env.AIMETER_LOCALE,
+            welcome: store.get('welcome', false),
             firstScan: store.get('firstScan', undefined),
             lastSync: store.get('lastSync', 0),
             claudeAuth: store.get('claudeAuth', undefined),
@@ -347,6 +354,12 @@ if (!isMainThread) {
             ],
         }
       }
+      case 'language':
+        store.set('language', z.enum(languages).parse(b.language))
+        break
+      case 'dismiss-welcome':
+        store.set('welcome', false)
+        break
       case 'dismiss-scan':
         store.set('firstScan', null)
         break
@@ -474,7 +487,7 @@ if (!isMainThread) {
       case 'import':
         return importFile(store, z.string().parse(b.content), b.format, b.commit === true)
       case 'backup':
-        return { format: 'ai-meter-v1', prefs: preferences(), ...store.data() }
+        return { format: 'argus-ai-usage-v1', prefs: preferences(), ...store.data() }
       case 'restore':
         return { message: '合并完成，新增 ' + mergeBackup(store, b) + ' 条用量' }
       default:

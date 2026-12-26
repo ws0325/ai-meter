@@ -1,3 +1,4 @@
+import { tr } from './i18n'
 import { useState, useRef, useEffect, type ReactNode } from 'react'
 import {
   Coins,
@@ -103,7 +104,7 @@ export function KPI({
       <div className="cap">{caption}</div>
       {values && <Spark id={id} color={color} values={values} />}
       {onClick && (
-        <button className="icon" aria-label="添加账单" onClick={onClick}>
+        <button className="icon" aria-label={tr('添加账单')} onClick={onClick}>
           <Plus />
         </button>
       )}
@@ -128,7 +129,7 @@ function Trend({ v }: { v: View }) {
   const series = (
     groups.length <= 5
       ? groups
-      : [...groups.slice(0, 4), { name: '其他', items: groups.slice(4).flatMap((x) => x.items) }]
+      : [...groups.slice(0, 4), { name: tr('其他'), items: groups.slice(4).flatMap((x) => x.items) }]
   ).map(({ name, items }, i) => {
     const lookup = new Map(group(items, (r) => (single ? v.ctx.clock(r.timestamp).slice(0, 2) : r.day)))
     const vals = labels.map((l, j) =>
@@ -169,8 +170,14 @@ function Trend({ v }: { v: View }) {
       cls="trend"
       title={
         <>
-          用量趋势{single && v.rows.some((r) => r.recordedDay) && <small> · 按日记录仅计入总量</small>}
-          {step > 1 && <small> · 每 {step} 天</small>}
+          {tr('用量趋势')}
+          {single && v.rows.some((r) => r.recordedDay) && <small> {tr('· 按日记录仅计入总量')}</small>}
+          {step > 1 && (
+            <small>
+              {' '}
+              {tr('· 每')} {step} {tr('天')}
+            </small>
+          )}
         </>
       }
       tools={<Tabs items={['等效费用', 'Token']} value={metric} set={set} />}
@@ -185,14 +192,18 @@ function Trend({ v }: { v: View }) {
       </div>
       <div className="plot" ref={ref}>
         {!series.length || !series.some((s) => s.values.some((v) => v != null)) ? (
-          <Empty>暂无可用的{metric}数据</Empty>
+          <Empty>
+            {tr('暂无可用的')}
+            {metric}
+            {tr('数据')}
+          </Empty>
         ) : (
           <svg
             width="100%"
             height={height + 32}
             role="img"
             tabIndex={0}
-            aria-label="用量趋势，按方向键逐日查看"
+            aria-label={tr('用量趋势，按方向键逐日查看')}
             onBlur={() => hover(undefined)}
             onKeyDown={(e) => {
               if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
@@ -289,7 +300,7 @@ function Trend({ v }: { v: View }) {
 function Donut({ v }: { v: View }) {
   const platforms = ranked(v.rows, (x) => x.platform)
   const models = platforms.length === 1
-  const groups = models ? ranked(v.rows, (x) => x.model || '未知型号') : platforms,
+  const groups = models ? ranked(v.rows, (x) => x.model || tr('未知型号')) : platforms,
     total = sum(v.rows, (x) => x.total) ?? 0
   const [active, set] = useState<number>()
   let offset = 0
@@ -297,7 +308,7 @@ function Donut({ v }: { v: View }) {
   return (
     <Panel
       cls="share"
-      title={models ? '模型用量占比' : '平台用量占比'}
+      title={models ? tr('模型用量占比') : tr('平台用量占比')}
       tools={<span className="sub">Token</span>}
     >
       {total ? (
@@ -330,7 +341,7 @@ function Donut({ v }: { v: View }) {
             </svg>
             <div>
               <strong>{current ? pct((current.total ?? 0) / total) : groups.length}</strong>
-              <small>{current?.name || (models ? '活跃模型' : '活跃平台')}</small>
+              <small>{current?.name || (models ? tr('活跃模型') : tr('活跃平台'))}</small>
             </div>
           </div>
           <div className="breakdown">
@@ -359,14 +370,14 @@ function Donut({ v }: { v: View }) {
   )
 }
 function Delta({ curr, prev }: { curr?: number; prev?: number }) {
-  if (curr == null || !prev) return <span>暂无可比记录</span>
+  if (curr == null || !prev) return <span>{tr('暂无可比记录')}</span>
   return (
     <>
       <span className={curr >= prev ? 'up' : 'down'}>
         {curr >= prev ? <ArrowUpRight /> : <ArrowDownRight />}
         {pct(Math.abs(curr / prev - 1))}
       </span>
-      较上期
+      {tr('较上期')}
     </>
   )
 }
@@ -374,9 +385,9 @@ function PriceCoverage({ v }: { v: View }) {
   const [open, show] = useState(false)
   const gaps = v.rows.filter((r) => r.equiv == null && r.total > 0)
   const priced = summarize(v.rows)
-  const missing = ranked(gaps, (r) => r.model || '未记录型号')
+  const missing = ranked(gaps, (r) => r.model || tr('未记录型号'))
   function reason(r: View['rows'][number]) {
-    if (!r.model) return '缺少型号'
+    if (!r.model) return tr('缺少型号')
     if (
       r.input == null ||
       r.output == null ||
@@ -384,23 +395,23 @@ function PriceCoverage({ v }: { v: View }) {
       (r.read ?? r.cached ?? 0) + (r.write ?? 0) > r.input ||
       (r.writeLong ?? 0) > (r.write ?? 0)
     )
-      return 'Token 分项不完整'
-    if (v.ctx.quote(r)) return '缺少汇率'
+      return tr('Token 分项不完整')
+    if (v.ctx.quote(r)) return tr('缺少汇率')
     const day = new Date(r.timestamp).toISOString().slice(0, 10)
     return v.state.prices.some(
       (p) => p.model.toLowerCase() === r.model?.toLowerCase() && (p.reference || p.from <= day),
     )
-      ? '缺少缓存单价'
-      : '缺少适用单价'
+      ? tr('缺少缓存单价')
+      : tr('缺少适用单价')
   }
   const reasons = ranked(gaps, reason)
   return (
     <Panel
-      title="计价覆盖率"
+      title={tr('计价覆盖率')}
       tools={
         missing.length > 0 ? (
           <button className="link" onClick={() => show(true)}>
-            查看未计价模型
+            {tr('查看未计价模型')}
           </button>
         ) : undefined
       }
@@ -412,10 +423,13 @@ function PriceCoverage({ v }: { v: View }) {
         </div>
         <p>
           {!priced.total
-            ? '当前时段暂无 Token。'
+            ? tr('当前时段暂无 Token。')
             : missing.length
-              ? full(gaps.length) + ' 条记录共 ' + compact(sum(gaps, (r) => r.total)) + ' Token 未计入费用。'
-              : '所选时段的 Token 已全部按 API 价格计算。'}
+              ? full(gaps.length) +
+                tr(' 条记录共 ') +
+                compact(sum(gaps, (r) => r.total)) +
+                tr(' Token 未计入费用。')
+              : tr('所选时段的 Token 已全部按 API 价格计算。')}
         </p>
         {reasons.map((group) => (
           <div className="between" key={group.name}>
@@ -425,8 +439,8 @@ function PriceCoverage({ v }: { v: View }) {
         ))}
       </div>
       {open && (
-        <Modal title="未计入 API 等效费用" close={() => show(false)} wide>
-          <Table cols={['模型', '未计价 Token', '记录数', '原因']}>
+        <Modal title={tr('未计入 API 等效费用')} close={() => show(false)} wide>
+          <Table cols={[tr('模型'), tr('未计价 Token'), tr('记录数'), tr('原因')]}>
             {missing.map((g) => (
               <tr key={g.name}>
                 <td>{g.name}</td>
@@ -436,7 +450,9 @@ function PriceCoverage({ v }: { v: View }) {
               </tr>
             ))}
           </Table>
-          <p className="pad">单价与汇率可在设置中补充。缺少型号或 Token 分项时，请导入更完整的日志。</p>
+          <p className="pad">
+            {tr('单价与汇率可在设置中补充。缺少型号或 Token 分项时，请导入更完整的日志。')}
+          </p>
         </Modal>
       )}
     </Panel>
@@ -453,25 +469,27 @@ export function Overview({ v, children }: { v: View; children?: ReactNode }) {
     ledger = sum(expenses, (x) => paidValue(x, v.ctx))
   const actual = s.paid == null && ledger == null ? undefined : (s.paid ?? 0) + (ledger ?? 0)
   const map = (k: 'total' | 'count' | 'equiv') => data.map((d) => d[k] || 0)
-  const hint =
-    '按匹配的标准 API 价估算，含缓存折价，不扣减订阅费。覆盖 ' +
-    (s.coverage == null ? '—' : pct(s.coverage, 2)) +
-    ' 的 Token。'
+  const hint = tr(
+    '按匹配的标准 API 价估算，含缓存折价，不扣减订阅费。覆盖 {0} 的 Token。',
+    s.coverage == null ? '—' : pct(s.coverage, 2),
+  )
   return (
     <>
       {!v.all.length && (
         <div className="notice">
           <ShieldCheck />
           <span>
-            {v.state.busy ? '正在本机读取已授权的用量记录…' : '授权本地日志目录，或从文件导入历史账单。'}
+            {v.state.busy
+              ? tr('正在本机读取已授权的用量记录…')
+              : tr('授权本地日志目录，或从文件导入历史账单。')}
           </span>
-          <Arrow label="管理数据源" onClick={() => v.go(1)} />
+          <Arrow label={tr('管理数据源')} onClick={() => v.go(1)} />
         </div>
       )}
       <div className="kpis summary-band">
         <KPI
           id="equivalent"
-          title="API 等效费用"
+          title={tr('API 等效费用')}
           hint={hint}
           icon={<Coins />}
           color={palette[0]}
@@ -481,7 +499,7 @@ export function Overview({ v, children }: { v: View; children?: ReactNode }) {
         />
         <KPI
           id="total"
-          title="Token 总量"
+          title={tr('Token 总量')}
           icon={<Layers />}
           color={palette[2]}
           value={<span title={full(s.total)}>{compact(s.total)}</span>}
@@ -490,8 +508,8 @@ export function Overview({ v, children }: { v: View; children?: ReactNode }) {
         />
         <KPI
           id="calls"
-          title="请求次数"
-          hint="按去重用量事件统计。日志未记录的请求不会计入。"
+          title={tr('请求次数')}
+          hint={tr('按去重用量事件统计。日志未记录的请求不会计入。')}
           icon={<Pulse />}
           color="#707070"
           value={full(s.count)}
@@ -500,14 +518,14 @@ export function Overview({ v, children }: { v: View; children?: ReactNode }) {
         />
         <KPI
           id="actual"
-          title="实际支出"
-          hint="仅统计已录入的订阅、按量付费和额度购买，扣除抵扣。充值单列。"
+          title={tr('实际支出')}
+          hint={tr('仅统计已录入的订阅、按量付费和额度购买，扣除抵扣。充值单列。')}
           icon={<Wallet />}
           color="#707070"
           value={v.ctx.fmt(actual)}
           caption={
             <button className="link" onClick={() => v.go(4)}>
-              {actual == null ? '添加订阅或账单' : '查看支出明细'}
+              {actual == null ? tr('添加订阅或账单') : tr('查看支出明细')}
               <ArrowUpRight size={14} />
             </button>
           }
@@ -520,15 +538,15 @@ export function Overview({ v, children }: { v: View; children?: ReactNode }) {
         <Donut v={v} />
       </div>
       <div className="split lower">
-        <Panel title="最新活动" tools={<Arrow onClick={() => v.go(5)} />}>
+        <Panel title={tr('最新活动')} tools={<Arrow onClick={() => v.go(5)} />}>
           <Activity v={v} rows={v.rows.slice(0, 6)} small />
         </Panel>
         <PriceCoverage v={v} />
       </div>
       <div className="note">
         <Info size={14} />
-        {hint} {v.rows.some((x) => x.reference) && '早于首份报价的用量按参考价回算。'}{' '}
-        {v.rows.some((x) => x.approx) && '部分记录采用近似计价。'}
+        {hint} {v.rows.some((x) => x.reference) && tr('早于首份报价的用量按参考价回算。')}{' '}
+        {v.rows.some((x) => x.approx) && tr('部分记录采用近似计价。')}
       </div>
     </>
   )

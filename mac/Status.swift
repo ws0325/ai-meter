@@ -3,7 +3,7 @@ import SwiftUI
 
 enum QuotaDisplay: String, Decodable, CaseIterable {
   case used, remaining
-  var title: String { self == .used ? "已用" : "剩余" }
+  var title: String { self == .used ? tr("已用") : tr("剩余") }
   func amount(_ percent: Double) -> Double {
     self == .used ? percent : 100 - percent
   }
@@ -39,16 +39,19 @@ struct MeterSummary: Decodable {
     let name: String
     let plan: String?
     var label: String {
-      let kind = [300: "5 小时", 1440: "每日", 10080: "每周", 43200: "每月"][minutes] ?? "\(minutes) 分钟"
+      let kind =
+        [300: tr("5 小时"), 1440: tr("每日"), 10080: tr("每周"), 43200: tr("每月")][minutes]
+        ?? tr("{0} 分钟", minutes)
       return name == platform ? kind : name + " · " + kind
     }
     func until(_ now: Date) -> String {
       let delta = reset / 1000 - now.timeIntervalSince1970
-      if delta <= 0 { return "待核实" }
+      if delta <= 0 { return tr("待核实") }
       let min = Int(ceil(delta / 60))
       let days = min / 1440
       let hours = (min / 60) % 24
-      return (days > 0 ? "\(days) 天 " : "") + (hours > 0 ? "\(hours) 小时 " : "") + "\(min%60) 分后"
+      return (days > 0 ? tr("{0} 天", days) + " " : "")
+        + (hours > 0 ? tr("{0} 小时", hours) + " " : "") + tr("{0} 分", min % 60)
     }
 
     let platform: String
@@ -75,6 +78,7 @@ struct MeterSummary: Decodable {
     let platform: String
     let until: Double
   }
+  var language: String? = nil
   var activeTools: [ActiveTool]? = nil
   func quota(_ platform: String) -> [Limit] {
     windows.filter { $0.platform == platform && $0.origin == "账号" }
@@ -85,19 +89,29 @@ struct MeterSummary: Decodable {
     return unit + String(format: value > 0 && value < 0.01 ? "%.4f" : "%.2f", value)
   }
   func clock(_ ms: Double, date: Bool = false) -> String {
-    if ms == 0 { return "待同步" }
-    let f = DateFormatter()
-    f.timeZone = TimeZone(identifier: zone)
-    f.dateFormat = date ? "MM/dd HH:mm" : "HH:mm:ss"
+    if ms == 0 { return tr("待同步") }
+    let zoneID = TimeZone(identifier: zone) ?? .current
+    let f = date ? Self.dateClock : Self.timeClock
+    if f.timeZone != zoneID { f.timeZone = zoneID }
     return f.string(from: Date(timeIntervalSince1970: ms / 1000))
   }
+  private static let dateClock = formatter("MM/dd HH:mm")
+  private static let timeClock = formatter("HH:mm:ss")
+  private static func formatter(_ format: String) -> DateFormatter {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = format
+    return f
+  }
   static func compact(_ n: Double) -> String {
-    let locale = Locale(identifier: "zh_CN")
-    if n < 10000 { return n.formatted(.number.locale(locale).precision(.fractionLength(0))) }
-    let units = ["", "万", "亿", "万亿"]
-    var scale = n >= 1e12 ? 3 : n >= 1e8 ? 2 : 1
-    var amount = ((n / pow(10000.0, Double(scale))) * 100).rounded() / 100
-    if amount >= 10000 && scale < 3 {
+    let units = AppLanguage.tokenUnits
+    let locale = Locale(identifier: AppLanguage.language)
+    let base = AppLanguage.language == "en" ? 1000.0 : 10000.0
+    if n < base { return n.formatted(.number.locale(locale).precision(.fractionLength(0))) }
+    var scale = 1
+    while scale < units.count - 1 && n >= pow(base, Double(scale + 1)) { scale += 1 }
+    var amount = ((n / pow(base, Double(scale))) * 100).rounded() / 100
+    if amount >= base && scale < units.count - 1 {
       scale += 1
       amount = 1
     }
@@ -108,8 +122,16 @@ struct MeterSummary: Decodable {
 
 @MainActor
 final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
+  var languageChanged: (() -> Void)?
   @Published var summary: MeterSummary? {
-    didSet { if let summary { island?.receive(summary) } }
+    didSet {
+      guard let summary else { return }
+      if AppLanguage.select(summary.language) {
+        button?.setAccessibilityLabel(tr("Argus AI Usage 用量"))
+        languageChanged?()
+      }
+      island?.receive(summary)
+    }
   }
   weak var island: MeterIsland?
   var islandButton: NSStatusBarButton? { item?.button }
@@ -159,7 +181,8 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
     server: URL, test: Bool, quotaChanged: @escaping () -> Void, reveal: @escaping (String) -> Void
   ) {
     self.server = server
-    self.islandEnabled = test || (UserDefaults.standard.object(forKey: "islandEnabled") as? Bool ?? true)
+    self.islandEnabled =
+      test || (UserDefaults.standard.object(forKey: "islandEnabled") as? Bool ?? true)
     self.test = test
     self.reveal = reveal
     self.quotaChanged = quotaChanged
@@ -175,7 +198,7 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
     self.item = test ? nil : NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     super.init()
     #if ISLAND_TESTS
-    if test { return }
+      if test { return }
     #endif
     if let item {
       item.autosaveName = "AIMeterMain"
@@ -199,7 +222,7 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
       button.imagePosition = .imageLeading
       button.target = self
       button.action = #selector(toggle)
-      button.setAccessibilityLabel("AI Meter 用量")
+      button.setAccessibilityLabel(tr("Argus AI Usage 用量"))
     }
     popover.behavior = .transient
     popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -286,8 +309,9 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
           self.toggle()
         } else {
           let alert = NSAlert()
-          alert.messageText = "菜单栏暂时没有可用位置"
-          alert.informativeText = "已请求系统显示 AI Meter。请在系统设置的「菜单栏」中打开 AI Meter，并检查屏幕顶部是否有足够空间。"
+          alert.messageText = tr("菜单栏暂时没有可用位置")
+          alert.informativeText = tr(
+            "已请求系统显示 Argus AI Usage。请在系统设置的「菜单栏」中打开 Argus AI Usage，并检查屏幕顶部是否有足够空间。")
           alert.runModal()
         }
       }
@@ -305,8 +329,11 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
       DispatchQueue.main.async {
         guard let self else { return }
         self.updatingIsland = false
-        if self.islandEnabled != requested { self.updateIslandMonitor() }
-        else if (response as? HTTPURLResponse)?.statusCode != 200 { self.failed = true }
+        if self.islandEnabled != requested {
+          self.updateIslandMonitor()
+        } else if (response as? HTTPURLResponse)?.statusCode != 200 {
+          self.failed = true
+        }
         self.poll(afterChange: true)
       }
     }.resume()
@@ -370,10 +397,11 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
         self.refreshing = false
         self.feedback =
           missing
-          ? "未找到 Claude 日志目录"
+          ? tr("未找到 Claude 日志目录")
           : count.map {
-            "新增 \($0) 条" + (claude.map { " · Claude \($0) 条" } ?? "") + (bad ? " · 部分来源异常" : "")
-          } ?? "未完成，请在主窗口检查来源"
+            tr("新增 {0} 条", $0) + (claude.map { tr(" · Claude {0} 条", $0) } ?? "")
+              + (bad ? tr(" · 部分来源异常") : "")
+          } ?? tr("未完成，请在主窗口检查来源")
         self.poll()
       }
     }.resume()
@@ -395,7 +423,7 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
           self.render()
           self.quotaChanged()
         } else {
-          self.feedback = "未能保存额度显示设置，请重试"
+          self.feedback = tr("未能保存额度显示设置，请重试")
         }
         self.poll(afterChange: true)
       }
@@ -436,7 +464,8 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
       case 4, 5:
         let minutes = mode == 4 ? 300 : 10080
         let w = s.quota("Claude Code").first { $0.minutes == minutes && $0.name == "Claude Code" }
-        label = (mode == 4 ? "C·5h " : "C·周 ") + (w.map { s.quotaDisplay.label($0.percent) } ?? "—")
+        label =
+          (mode == 4 ? "C·5h " : tr("C·周 ")) + (w.map { s.quotaDisplay.label($0.percent) } ?? "—")
       case 6:
         label = "Codex " + (s.quota("Codex").first.map { s.quotaDisplay.label($0.percent) } ?? "—")
       default: break
@@ -444,19 +473,19 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
       let alert = s.windows.contains { $0.percent >= s.threshold }
       if alert && mode < 3 { label += " •" }
       b.toolTip =
-        "AI Meter · 今日 API 等效 " + s.money(day.amount) + " · "
+        tr("Argus AI Usage · 今日 API 等效 ") + s.money(day.amount) + " · "
         + (day.rows > 0 ? MeterSummary.compact(day.tokens) : "—") + " Token"
-        + (alert ? " · 额度提醒" : "")
+        + (alert ? tr(" · 额度提醒") : "")
       for w in s.windows.filter({ $0.origin == "账号" }).prefix(4) {
         b.toolTip =
           (b.toolTip ?? "") + "\n" + w.platform + " · " + w.label + " "
           + s.quotaDisplay.label(w.percent) + " · "
-          + s.clock(w.reset, date: true) + " 重置"
+          + tr("{0} 重置", s.clock(w.reset, date: true))
       }
     }
     if failed {
       label = "!"
-      b.toolTip = "AI Meter · 同步异常"
+      b.toolTip = tr("Argus AI Usage · 同步异常")
     }
     if compacted { label = "" }
     b.attributedTitle = NSAttributedString(
@@ -484,14 +513,16 @@ private struct MenuLimit: View {
     VStack(spacing: 6) {
       HStack(alignment: .firstTextBaseline, spacing: 5) {
         Text(w.label).font(.callout).lineLimit(1)
-        Text(due ? "待核实" : summary.quotaDisplay.label(w.percent)).font(
+        Text(due ? tr("待核实") : summary.quotaDisplay.label(w.percent)).font(
           .callout.weight(.semibold)
         )
         .foregroundStyle(w.percent >= summary.threshold ? ink : .primary)
         Spacer(minLength: 2)
         Text(
           due
-            ? "已到重置时间" : (relative ? w.until(now) : summary.clock(w.reset, date: true) + " ") + "重置"
+            ? tr("已到重置时间")
+            : relative
+              ? tr("{0}后重置", w.until(now)) : tr("{0} 重置", summary.clock(w.reset, date: true))
         )
         .font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
       }
@@ -503,7 +534,8 @@ private struct MenuLimit: View {
         }
       }.frame(height: 5)
     }.monospacedDigit().help(
-      summary.quotaDisplay.label(w.percent) + " · " + summary.clock(w.reset, date: true) + " 重置"
+      summary.quotaDisplay.label(w.percent) + " · "
+        + tr("{0} 重置", summary.clock(w.reset, date: true))
     )
   }
 }
@@ -538,18 +570,20 @@ private struct ProviderBlock: View {
           }
           Spacer(minLength: 2)
           if let last = account.checked, !rows.isEmpty {
-            Text(summary.clock(last) + " 核实").font(.caption).foregroundStyle(.secondary)
+            Text(tr("{0} 核实", summary.clock(last))).font(.caption).foregroundStyle(.secondary)
               .monospacedDigit()
           } else {
-            Text(account.linked ? "检查连接" : "登录与连接").font(.caption).foregroundStyle(.blue)
+            Text(account.linked ? tr("检查连接") : tr("登录与连接")).font(.caption).foregroundStyle(.blue)
           }
           Image(systemName: "chevron.right").font(.caption2.weight(.medium)).foregroundStyle(
             .secondary)
         }.contentShape(Rectangle())
-      }.buttonStyle(.plain).help(claude ? "Claude Code 登录与同步" : "管理 Codex 账号")
+      }.buttonStyle(.plain).help(claude ? tr("Claude Code 登录与同步") : tr("管理 Codex 账号"))
       if rows.isEmpty {
         if account.linked {
-          Text(account.verified ? "已到重置时间，等待核实" : (account.message ?? "暂时无法核实")).font(.caption)
+          Text(
+            account.verified ? tr("已到重置时间，等待核实") : (account.message.map { tr($0) } ?? tr("暂时无法核实"))
+          ).font(.caption)
             .foregroundStyle(.secondary).lineLimit(2)
         }
       } else {
@@ -562,16 +596,18 @@ private struct ProviderBlock: View {
         }
       }
       if let group {
-        let usage = "\(period.name) · \(group.rows) 次 · \(MeterSummary.compact(group.tokens)) Token"
+        let usage = tr(
+          "{0} · {1} 次 · {2} Token", tr(period.name), group.rows, MeterSummary.compact(group.tokens)
+        )
         Button(action: details) {
           HStack(spacing: 5) {
             Text(verbatim: usage)
             Spacer(minLength: 2)
-            Text("等效 " + summary.money(group.amount))
+            Text(tr("等效 ") + summary.money(group.amount))
             Image(systemName: "chevron.right").font(.caption2)
           }.lineLimit(1).minimumScaleFactor(0.87).font(.caption).foregroundStyle(.secondary)
             .monospacedDigit().contentShape(Rectangle())
-        }.buttonStyle(.plain).help("查看" + account.platform + "的模型明细")
+        }.buttonStyle(.plain).help(tr("查看{0}的模型明细", account.platform))
       }
     }.padding(13).background(
       MeterStyle.surface, in: RoundedRectangle(cornerRadius: 8)
@@ -594,24 +630,26 @@ private struct ModelBreakdown: View {
     let amount = rows.reduce(0.0) { $0 + ($1.amount ?? 0) }
     VStack(alignment: .leading, spacing: 11) {
       HStack {
-        Button(action: back) { Label("概览", systemImage: "chevron.left") }.buttonStyle(.borderless)
+        Button(action: back) { Label(tr("概览"), systemImage: "chevron.left") }.buttonStyle(
+          .borderless)
         Spacer()
-        Text("模型明细").font(.headline)
+        Text(tr("模型明细")).font(.headline)
         Spacer()
-        Text(String(count) + " 次").font(.caption).foregroundStyle(.secondary)
+        Text(tr("{0} 次", count)).font(.caption).foregroundStyle(.secondary)
       }
       HStack(alignment: .firstTextBaseline) {
         Text(MeterSummary.compact(total) + " Token").fontWeight(.medium)
         Spacer()
-        Text("API 等效 " + summary.money(priced > 0 ? amount : nil)).fontWeight(.semibold)
+        Text(tr("API 等效 ") + summary.money(priced > 0 ? amount : nil)).fontWeight(.semibold)
       }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
       if rows.isEmpty {
-        Text("这段时间没有用量记录").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 115)
+        Text(tr("这段时间没有用量记录")).foregroundStyle(.secondary).frame(
+          maxWidth: .infinity, minHeight: 115)
       } else {
         ScrollView {
           LazyVStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, item in
-              let name = item.model?.isEmpty == false ? item.model! : "未标明模型"
+              let name = item.model?.isEmpty == false ? item.model! : tr("未标明模型")
               VStack(alignment: .leading, spacing: 4) {
                 HStack {
                   Text(name).font(.callout.weight(.semibold)).truncationMode(.middle).help(name)
@@ -621,8 +659,10 @@ private struct ModelBreakdown: View {
                 HStack {
                   Text(item.platform).truncationMode(.tail)
                   Spacer(minLength: 2)
-                  Text(String(item.rows) + " 次 · " + MeterSummary.compact(item.tokens) + " Token")
-                    .fixedSize()
+                  Text(
+                    tr("{0} 次", item.rows) + " · " + MeterSummary.compact(item.tokens) + " Token"
+                  )
+                  .fixedSize()
                 }.font(.caption).foregroundStyle(.secondary)
                 GeometryReader { bounds in
                   Capsule().fill(Color.secondary.opacity(0.12)).overlay(alignment: .leading) {
@@ -639,7 +679,7 @@ private struct ModelBreakdown: View {
             in: RoundedRectangle(cornerRadius: 8))
       }
       if count > priced {
-        Text(String(count - priced) + " 条记录缺少价格，未计入费用").font(.caption).foregroundStyle(.secondary)
+        Text(tr("{0} 条记录缺少价格，未计入费用", count - priced)).font(.caption).foregroundStyle(.secondary)
       }
     }
   }
@@ -649,64 +689,68 @@ struct MeterPanel: View {
   @ObservedObject var model: MeterBar
   @AppStorage("relativeReset") var relative = true
   let labels = [
-    "今日等效费用", "今日 Token", "本月等效费用", "仅图标", "Claude 5 小时额度", "Claude 每周额度", "Codex 首个窗口额度",
+    tr("今日等效费用"), tr("今日 Token"), tr("本月等效费用"), tr("仅图标"), tr("Claude 5 小时额度"), tr("Claude 每周额度"),
+    tr("Codex 首个窗口额度"),
   ]
   var body: some View {
     VStack(alignment: .leading, spacing: 13) {
       HStack(spacing: 9) {
         Image(systemName: "chart.bar.fill").foregroundStyle(MeterStyle.signal)
-        Text("AI Meter").font(.system(size: 16, weight: .semibold)).tracking(-0.4)
+        Text("Argus AI Usage").font(.system(size: 16, weight: .semibold)).tracking(-0.4)
         Spacer()
         let updating = model.refreshing || model.summary?.checking == true
         if updating { ProgressView().controlSize(.small) }
-        if model.failed { Text("同步异常").font(.caption).foregroundStyle(.orange) }
+        if model.failed { Text(tr("同步异常")).font(.caption).foregroundStyle(.orange) }
         Button {
           model.sync()
         } label: {
           Image(systemName: "arrow.clockwise")
         }
-        .buttonStyle(.borderless).help("立即同步用量和账号").accessibilityLabel("立即同步用量和账号").disabled(
+        .buttonStyle(.borderless).help(tr("立即同步用量和账号")).accessibilityLabel(tr("立即同步用量和账号"))
+        .disabled(
           updating)
-        Button { model.showIsland() } label: {
+        Button {
+          model.showIsland()
+        } label: {
           Image(systemName: "capsule.tophalf.filled")
-        }.buttonStyle(.borderless).help("打开灵动岛 · ⌥ 点按菜单栏图标")
-          .accessibilityLabel("打开灵动岛")
+        }.buttonStyle(.borderless).help(tr("打开灵动岛 · ⌥ 点按菜单栏图标"))
+          .accessibilityLabel(tr("打开灵动岛"))
         Menu {
-          Toggle("启用灵动岛", isOn: $model.islandEnabled)
-          Button("展开灵动岛") { model.showIsland() }
+          Toggle(tr("启用灵动岛"), isOn: $model.islandEnabled)
+          Button(tr("展开灵动岛")) { model.showIsland() }
           Divider()
-          Picker("菜单栏显示", selection: $model.mode) {
+          Picker(tr("菜单栏显示"), selection: $model.mode) {
             ForEach(0..<labels.count, id: \.self) { i in Text(labels[i]).tag(i) }
           }
-          Toggle("显示重置倒计时", isOn: $relative)
-          Toggle("启动时仅显示菜单栏", isOn: $model.menuOnly)
+          Toggle(tr("显示重置倒计时"), isOn: $relative)
+          Toggle(tr("启动时仅显示菜单栏"), isOn: $model.menuOnly)
         } label: {
           Image(systemName: "slider.horizontal.3")
         }
-        .menuStyle(.borderlessButton).fixedSize().help("菜单栏偏好").accessibilityLabel("菜单栏偏好")
+        .menuStyle(.borderlessButton).fixedSize().help(tr("菜单栏偏好")).accessibilityLabel(tr("菜单栏偏好"))
       }
       if let s = model.summary, s.periods.count == 3 {
         HStack(spacing: 10) {
-          Picker("时间", selection: $model.period) {
-            ForEach(0..<3, id: \.self) { i in Text(s.periods[i].name).tag(i) }
+          Picker(tr("时间"), selection: $model.period) {
+            ForEach(0..<3, id: \.self) { i in Text(tr(s.periods[i].name)).tag(i) }
           }.labelsHidden().pickerStyle(.segmented)
           Spacer(minLength: 0)
           if model.browsing {
             let names = Set(s.periods.flatMap { $0.groups.map(\.platform) }).sorted()
-            Picker("平台", selection: $model.modelFilter) {
-              Text("全部平台").tag("")
+            Picker(tr("平台"), selection: $model.modelFilter) {
+              Text(tr("全部平台")).tag("")
               ForEach(names, id: \.self) { name in Text(name).tag(name) }
             }.labelsHidden().frame(width: 123)
           } else {
             Picker(
-              "额度显示",
+              tr("额度显示"),
               selection: Binding(
                 get: { model.summary?.quotaDisplay ?? .used }, set: { model.setQuotaDisplay($0) })
             ) {
               ForEach(QuotaDisplay.allCases, id: \.self) { choice in Text(choice.title).tag(choice)
               }
             }.labelsHidden().pickerStyle(.segmented).disabled(model.savingDisplay)
-              .accessibilityLabel("额度显示").help("切换全部账号的已用或剩余额度")
+              .accessibilityLabel(tr("额度显示")).help(tr("切换全部账号的已用或剩余额度"))
           }
         }
         let p = s.periods[model.period]
@@ -717,20 +761,23 @@ struct MeterPanel: View {
         } else {
           HStack(alignment: .bottom, spacing: 6) {
             VStack(alignment: .leading, spacing: 4) {
-              Text("API 等效费用 · " + s.currency).font(.caption).foregroundStyle(.secondary)
+              Text(tr("API 等效费用 · ") + s.currency).font(.caption).foregroundStyle(.secondary)
               Text(s.money(p.amount)).font(.system(size: 27, weight: .semibold))
                 .minimumScaleFactor(0.6)
             }
             Spacer(minLength: 2)
             VStack(alignment: .trailing, spacing: 5) {
-              Text((s.deviceCount ?? 1) > 1 ? "\(s.deviceCount ?? 1) 台合计 Token" : "已记录 Token").font(.caption).foregroundStyle(.secondary)
+              Text(
+                (s.deviceCount ?? 1) > 1 ? tr("{0} 台合计 Token", s.deviceCount ?? 1) : tr("已记录 Token")
+              ).font(.caption).foregroundStyle(.secondary)
               Text(p.rows > 0 ? MeterSummary.compact(p.tokens) : "—").font(
                 .system(size: 25, weight: .semibold)
               )
               .minimumScaleFactor(0.72)
               .help(
                 p.rows > 0
-                  ? p.tokens.formatted(.number.precision(.fractionLength(0))) + " Token" : "暂无记录")
+                  ? p.tokens.formatted(.number.precision(.fractionLength(0))) + " Token"
+                  : tr("暂无记录"))
             }
           }.lineLimit(1).monospacedDigit().padding(.horizontal, 3)
           VStack(spacing: 9) {
@@ -751,7 +798,7 @@ struct MeterPanel: View {
           }
           if !others.isEmpty {
             HStack {
-              Text(others.count == 1 ? others[0].platform : "其他 " + String(others.count) + " 个平台")
+              Text(others.count == 1 ? others[0].platform : tr("其他 {0} 个平台", others.count))
                 .lineLimit(1)
               Spacer()
               Text(MeterSummary.compact(others.reduce(0) { $0 + $1.tokens }) + " Token")
@@ -763,12 +810,12 @@ struct MeterPanel: View {
           }
           if let w = s.windows.first(where: { $0.origin != "账号" }) {
             let quota = s.quotaDisplay.label(w.percent)
-            let origin = w.origin ?? "快照"
+            let origin = w.origin.map { tr($0) } ?? tr("快照")
             Text(verbatim: "\(w.platform) · \(w.label) \(quota) · \(origin)")
               .font(.caption).foregroundStyle(.secondary).lineLimit(1)
           }
           if p.priced < p.rows {
-            Text("其中 " + String(p.rows - p.priced) + " 条记录缺少价格").font(.caption).foregroundStyle(
+            Text(tr("其中 {0} 条记录缺少价格", p.rows - p.priced)).font(.caption).foregroundStyle(
               .secondary)
           }
         }
@@ -776,13 +823,16 @@ struct MeterPanel: View {
           Text(model.feedback).font(.caption).foregroundStyle(.secondary)
         }
       } else {
-        Text("正在读取用量…").foregroundStyle(.secondary)
+        Text(tr("正在读取用量…")).foregroundStyle(.secondary)
       }
       Divider()
       HStack(spacing: 13) {
-        Button { model.openWindow() } label: {
-          Text("打开主窗口").font(.callout.weight(.medium)).foregroundStyle(.white)
-            .padding(.horizontal, 14).padding(.vertical, 7).background(MeterStyle.fill, in: Capsule())
+        Button {
+          model.openWindow()
+        } label: {
+          Text(tr("打开主窗口")).font(.callout.weight(.medium)).foregroundStyle(.white)
+            .padding(.horizontal, 14).padding(.vertical, 7).background(
+              MeterStyle.fill, in: Capsule())
         }.buttonStyle(.plain)
         if !model.browsing, let s = model.summary, s.periods.indices.contains(model.period) {
           Button {
@@ -790,7 +840,7 @@ struct MeterPanel: View {
             model.browsing = true
           } label: {
             HStack(spacing: 4) {
-              Text("模型明细 · " + String(s.periods[model.period].rows) + " 次")
+              Text(tr("模型明细 · ") + tr("{0} 次", s.periods[model.period].rows))
               Image(systemName: "chevron.right").font(.caption2)
             }
           }.buttonStyle(.borderless)
@@ -800,7 +850,8 @@ struct MeterPanel: View {
           NSApp.terminate(nil)
         } label: {
           Image(systemName: "power")
-        }.buttonStyle(.borderless).help("退出 AI Meter").accessibilityLabel("退出 AI Meter")
+        }.buttonStyle(.borderless).help(tr("退出 Argus AI Usage")).accessibilityLabel(
+          tr("退出 Argus AI Usage"))
       }
     }.padding(18).frame(width: 382).fixedSize(horizontal: true, vertical: true)
       .background(Color(nsColor: .windowBackgroundColor))

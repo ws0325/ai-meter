@@ -1,3 +1,4 @@
+import { tr } from './i18n'
 import { Budgets } from './budgets'
 import { useState, useMemo } from 'react'
 import {
@@ -31,11 +32,11 @@ import {
 } from './core'
 import { Panel, Select, Tabs, Empty, Table, Activity, Modal, form, Field, Brand, Logo } from './ui'
 import { KPI, palette } from './dashboard'
-const vendors = (x: Row) => x.vendor || '未知厂商'
+const vendors = (x: Row) => x.vendor || tr('未知厂商')
 const byProject = (x: Row) => x.projectName
-const byModel = (x: Row) => x.model || '未知型号'
+const byModel = (x: Row) => x.model || tr('未知型号')
 const byClient = (x: Row) => x.client
-const byService = (x: Row) => x.provider || '未知服务商'
+const byService = (x: Row) => x.provider || tr('未知服务商')
 function useFilters(v: View, project = true) {
   const [filters, set] = useState<Record<string, string>>({}),
     [search, find] = useState('')
@@ -45,7 +46,7 @@ function useFilters(v: View, project = true) {
     ['全部客户端', byClient],
     ...(project ? [['全部项目', byProject] as [string, (r: Row) => string]] : []),
     ['全部设备', (r) => r.device],
-    ['全部账户', (r) => r.account ?? '未标明账户'],
+    ['全部账户', (r) => r.account ?? tr('未标明账户')],
   ]
   const rows = v.rows.filter(
     (r) =>
@@ -59,7 +60,7 @@ function useFilters(v: View, project = true) {
       <label className="search">
         <Search size={15} />
         <input
-          placeholder="搜索模型、项目或会话"
+          placeholder={tr('搜索模型、项目或会话')}
           type="search"
           value={search}
           onChange={(e) => find(e.target.value)}
@@ -86,7 +87,7 @@ function useFilters(v: View, project = true) {
             set({})
           }}
         >
-          清除筛选
+          {tr('清除筛选')}
         </button>
       )}
     </div>
@@ -102,13 +103,20 @@ function Paging({ list, v }: { list: Row[]; v: View }) {
       <Activity v={v} rows={list.slice(current * 40, (current + 1) * 40)} />
       {pages > 1 && (
         <div className="paging">
-          <span>{full(list.length)} 条记录</span>
-          <button aria-label="上一页" className="icon" disabled={!current} onClick={() => jump(current - 1)}>
+          <span>
+            {full(list.length)} {tr('条记录')}
+          </span>
+          <button
+            aria-label={tr('上一页')}
+            className="icon"
+            disabled={!current}
+            onClick={() => jump(current - 1)}
+          >
             <ChevronLeft />
           </button>
           {current + 1} / {pages}
           <button
-            aria-label="下一页"
+            aria-label={tr('下一页')}
             className="icon"
             disabled={current >= pages - 1}
             onClick={() => jump(current + 1)}
@@ -128,7 +136,7 @@ function Distribution({ rows, v, model = true }: { rows: Row[]; v: View; model?:
   const max = (unit === 'Token' ? data[0]?.total : data[0]?.equiv) ?? 0
   return (
     <Panel
-      title={model ? '模型排名' : '项目排名'}
+      title={model ? tr('模型排名') : tr('项目排名')}
       tools={<Tabs items={['等效费用', 'Token']} value={unit} set={set} />}
     >
       {!rows.length ? (
@@ -164,20 +172,20 @@ function Breakdown({ rows, v }: { rows: Row[]; v: View }) {
     r.input == null ? undefined : Math.max(0, r.input - (r.read ?? 0) - (r.write ?? 0)),
   )
   return (
-    <Panel title="API 等效费用明细" tools={<strong className="blue">{v.ctx.fmt(data.equiv)}</strong>}>
-      <Table cols={['项目', 'Token', '等效费用']}>
+    <Panel title={tr('API 等效费用明细')} tools={<strong className="blue">{v.ctx.fmt(data.equiv)}</strong>}>
+      <Table cols={[tr('项目'), 'Token', tr('等效费用')]}>
         {(['input', 'read', 'write', 'output'] as const).map((k, i) => (
           <tr key={k}>
-            <td>{['输入（不含缓存）', '缓存读取', '缓存写入', '输出（含推理）'][i]}</td>
+            <td>{[tr('输入（不含缓存）'), tr('缓存读取'), tr('缓存写入'), tr('输出（含推理）')][i]}</td>
             <td>{compact([a, data.read, data.write, data.output][i])}</td>
             <td>{v.ctx.fmt(costs(k))}</td>
           </tr>
         ))}
       </Table>
       <p className="explain">
-        已计价 {full(data.coverageRows)} / {full(rows.length)} 条 · 计价覆盖{' '}
-        {data.coverage == null ? '—' : pct(data.coverage, 3)} 的 Token。
-        {rows.some((x) => x.reference) && '部分使用参考价回算。'}
+        {tr('已计价')} {full(data.coverageRows)} / {full(rows.length)} {tr('条 · 计价覆盖')}{' '}
+        {data.coverage == null ? '—' : pct(data.coverage, 3)} {tr('的 Token。')}
+        {rows.some((x) => x.reference) && tr('部分使用参考价回算。')}
       </p>
     </Panel>
   )
@@ -204,7 +212,7 @@ export function Models({ v }: { v: View }) {
         <Breakdown rows={rows} v={v} />
       </div>
       <Panel
-        title={'用量对比 · ' + data.length}
+        title={tr('用量对比 · ') + data.length}
         tools={<Tabs items={['模型', '厂商', '服务商', '客户端']} value={metric} set={set} />}
       >
         {!data.length ? (
@@ -213,13 +221,13 @@ export function Models({ v }: { v: View }) {
           <Table
             cols={[
               metric,
-              'API 等效',
-              'Token 总量',
-              '输入 / 输出',
-              '缓存读占比',
-              '请求次数',
-              '每次 Token',
-              '平均耗时',
+              tr('API 等效'),
+              tr('Token 总量'),
+              tr('输入 / 输出'),
+              tr('缓存读占比'),
+              tr('请求次数'),
+              tr('每次 Token'),
+              tr('平均耗时'),
               '',
             ]}
           >
@@ -247,7 +255,7 @@ export function Models({ v }: { v: View }) {
                   </td>
                   <td>{avg == null ? '—' : (avg / 1000).toFixed(2) + ' s'}</td>
                   <td>
-                    <button className="icon tiny" aria-label={'查看 ' + g.name}>
+                    <button className="icon tiny" aria-label={tr('查看 ') + g.name}>
                       <ChevronRight />
                     </button>
                   </td>
@@ -270,7 +278,7 @@ export function Projects({ v }: { v: View }) {
   const [mode, set] = useState('项目'),
     [editing, edit] = useState<{ id: string; name: string }>(),
     [focus, choose] = useState('')
-  const data = ranked(rows, mode === '项目' ? byProject : (r) => r.session || '未标明会话')
+  const data = ranked(rows, mode === '项目' ? byProject : (r) => r.session || tr('未标明会话'))
   const target = data.find((x) => x.name === focus)
   return (
     <>
@@ -281,16 +289,16 @@ export function Projects({ v }: { v: View }) {
       </div>
       <Budgets v={v} />
       <Panel
-        title={mode + '列表 · ' + data.length}
+        title={tr(mode) + tr('列表 · ') + data.length}
         tools={<Tabs items={['项目', '会话']} value={mode} set={set} />}
       >
         <p className="explain">
-          原始路径用匿名标识代替。将多个项目或会话命名为同一个名称即可合并统计。单独的会话归类优先。
+          {tr('原始路径用匿名标识代替。将多个项目或会话命名为同一个名称即可合并统计。单独的会话归类优先。')}
         </p>
         {!data.length ? (
           <Empty />
         ) : (
-          <Table cols={[mode, '工具', '模型', '会话数', 'Token', 'API 等效', '']}>
+          <Table cols={[mode, tr('工具'), tr('模型'), tr('会话数'), 'Token', tr('API 等效'), '']}>
             {data.map((x) => {
               const r = x.items[0],
                 ids = unique(
@@ -302,7 +310,10 @@ export function Projects({ v }: { v: View }) {
               return (
                 <tr className="click" key={x.name} onClick={() => choose(x.name)}>
                   <td>
-                    <button className="project-detail" aria-label={'查看' + mode + '明细 ' + x.name}>
+                    <button
+                      className="project-detail"
+                      aria-label={tr('查看') + tr(mode) + tr('明细 ') + x.name}
+                    >
                       <strong>{mode === '会话' ? r.projectName + ' · ' + x.name.slice(0, 8) : x.name}</strong>
                     </button>
                   </td>
@@ -333,10 +344,10 @@ export function Projects({ v }: { v: View }) {
                         }}
                       >
                         <Pencil size={13} />
-                        归类
+                        {tr('归类')}
                       </button>
                     ) : (
-                      <button className="link">明细</button>
+                      <button className="link">{tr('明细')}</button>
                     )}
                   </td>
                 </tr>
@@ -350,7 +361,7 @@ export function Projects({ v }: { v: View }) {
           <div className="pad stack">
             {unique(target.items.map((r) => r.project)).map((id) => (
               <div className="between" key={id}>
-                项目 {id.slice(0, 6)}
+                {tr('项目')} {id.slice(0, 6)}
                 <button
                   className="link"
                   onClick={() => {
@@ -358,7 +369,7 @@ export function Projects({ v }: { v: View }) {
                     edit({ id, name: v.state.names[id] || '' })
                   }}
                 >
-                  重新归类
+                  {tr('重新归类')}
                 </button>
               </div>
             ))}
@@ -367,14 +378,14 @@ export function Projects({ v }: { v: View }) {
         </Modal>
       )}
       {editing && (
-        <Modal title="项目归类" close={() => edit(undefined)}>
+        <Modal title={tr('项目归类')} close={() => edit(undefined)}>
           <form
             className="pad stack"
             onSubmit={form(async ({ name }) => {
               if (await v.act('rename', { id: editing.id, name })) edit(undefined)
             })}
           >
-            <Field title="项目名 · 清空可恢复默认">
+            <Field title={tr('项目名 · 清空可恢复默认')}>
               <input
                 name="name"
                 maxLength={60}
@@ -389,7 +400,7 @@ export function Projects({ v }: { v: View }) {
                 <option key={n}>{n}</option>
               ))}
             </datalist>
-            <button className="primary">保存归类</button>
+            <button className="primary">{tr('保存归类')}</button>
           </form>
         </Modal>
       )}
@@ -408,55 +419,59 @@ export function Live({ v }: { v: View }) {
       <div className="between">
         <span className="row">
           <i className={paused ? 'bad' : 'green'} />
-          {paused ? '列表已暂停' : '监听已授权来源'} · 每 {v.state.prefs.interval} 秒同步
+          {paused ? tr('列表已暂停') : tr('监听已授权来源')} {tr('· 每')} {v.state.prefs.interval}{' '}
+          {tr('秒同步')}
         </span>
         <div className="tools">
           <Select
             items={['全部客户端', ...unique(v.all.map(byClient))]}
             value={client}
             set={set}
-            label="选择客户端"
+            label={tr('选择客户端')}
           />
           <button className="btn" onClick={() => pause(paused ? undefined : v.all)}>
-            {paused ? '继续更新' : '暂停列表'}
+            {paused ? tr('继续更新') : tr('暂停列表')}
           </button>
         </div>
       </div>
       <div className="kpis">
         <KPI
           id="speed"
-          title="最近 60 秒"
+          title={tr('最近 60 秒')}
           value={compact(data.total)}
-          caption="Token / 分钟"
+          caption={tr('Token / 分钟')}
           icon={<Timer />}
           color={palette[0]}
         />
         <KPI
           id="recent"
-          title="分钟等效费用"
+          title={tr('分钟等效费用')}
           value={v.ctx.fmt(data.equiv, 4)}
-          caption="最近 60 秒"
+          caption={tr('最近 60 秒')}
           icon={<Coins />}
           color={palette[2]}
         />
         <KPI
           id="recentCount"
-          title="有活动的会话"
+          title={tr('有活动的会话')}
           value={data.sessions || '—'}
-          caption="最近 60 秒"
+          caption={tr('最近 60 秒')}
           icon={<Clock />}
           color={palette[1]}
         />
         <KPI
           id="active"
-          title="网关进行中"
+          title={tr('网关进行中')}
           value={active ?? '—'}
-          caption={active == null ? '网关未启用' : '当前转发请求'}
+          caption={active == null ? tr('网关未启用') : tr('当前转发请求')}
           icon={<Radio />}
           color={palette[3]}
         />
       </div>
-      <Panel title="最近用量记录" tools={<small>按记录时间排序 · 日志无法确认 Agent 是否持续运行</small>}>
+      <Panel
+        title={tr('最近用量记录')}
+        tools={<small>{tr('按记录时间排序 · 日志无法确认 Agent 是否持续运行')}</small>}
+      >
         <Paging v={v} list={rows} />
       </Panel>
     </>
@@ -476,7 +491,7 @@ export function Reports({ v }: { v: View }) {
           ? byModel(r)
           : mode === '项目'
             ? r.projectName
-            : (r.session ?? '未标明会话')
+            : (r.session ?? tr('未标明会话'))
   const report = useMemo(() => {
     const data = ranked(v.rows, pick)
     const keys = time
@@ -538,56 +553,56 @@ export function Reports({ v }: { v: View }) {
             }
           })
         : report
-    exportRows('AI-Meter-' + mode + '-' + v.from + '_' + v.to, records, format)
+    exportRows('Argus-AI-Usage-' + tr(mode) + '-' + v.from + '_' + v.to, records, format)
   }
   const insights = useMemo(() => {
     const a: string[] = []
     const high = ranked(v.rows, byModel)
       .filter((x) => x.equiv != null)
       .sort((a, b) => b.equiv! - a.equiv!)[0]
-    if (high) a.push(high.name + ' 的 API 等效费用最高，为 ' + v.ctx.fmt(high.equiv) + '。')
+    if (high) a.push(tr('{0} 的 API 等效费用最高，为 {1}。', high.name, v.ctx.fmt(high.equiv)))
     const session = ranked(
       v.rows.filter((x) => x.session != null),
       (r) => r.session!,
     )[0]
     if (session)
       a.push(
-        session.items[0].projectName +
-          ' 的会话 ' +
-          session.name.slice(0, 8) +
-          ' 累计用量最高，达到 ' +
-          compact(session.total) +
-          ' Token。',
+        tr(
+          '{0} 的会话 {1} 累计用量最高，达到 {2} Token。',
+          session.items[0].projectName,
+          session.name.slice(0, 8),
+          compact(session.total),
+        ),
       )
     const project = ranked(v.rows, byProject)
     if (project.length >= 3 && project[0].total! > 3 * project[Math.floor(project.length / 2)].total!)
-      a.push(project[0].name + ' 的用量超过项目中位数的 3 倍。')
+      a.push(tr('{0} 的用量超过项目中位数的 3 倍。', project[0].name))
     for (const x of ranked(
       v.rows.filter((r) => r.input != null && r.read != null),
       byClient,
     ))
       if (x.input && x.read != null && x.read / x.input < 0.3)
-        a.push(x.name + ' 的缓存读取占输入 ' + pct(x.read / x.input) + '，低于 30%。')
+        a.push(tr('{0} 的缓存读取占输入 {1}，低于 30%。', x.name, pct(x.read / x.input)))
     const duplicate = group(
       v.expenses.filter((e) => e.kind === '订阅'),
       (x) => [x.platform, x.account, x.day.slice(0, 7)].join('|'),
     ).find(([, rs]) => rs.length > 1)
-    if (duplicate) a.push(duplicate[1][0].platform + ' 同月有多笔订阅付款，请核对是否重复。')
+    if (duplicate) a.push(tr('{0} 同月有多笔订阅付款，请核对是否重复。', duplicate[1][0].platform))
     return a
   }, [v.rows, v.expenses, v.ctx])
   const empty = invoices ? !v.expenses.length : details ? !v.rows.length : !report.length
   return (
     <>
-      <Panel title="本地分析" tools={<Lightbulb size={18} className="blue" />}>
+      <Panel title={tr('本地分析')} tools={<Lightbulb size={18} className="blue" />}>
         <div className="pad observations">
-          {insights.length ? insights.map((x) => <p key={x}>{x}</p>) : <p>暂无足够数据。</p>}
+          {insights.length ? insights.map((x) => <p key={x}>{x}</p>) : <p>{tr('暂无足够数据。')}</p>}
         </div>
       </Panel>
       <Panel
         title={v.from + ' – ' + v.to}
         tools={
           <div className="tools">
-            <Select label="报告维度" items={dimensions} value={mode} set={set} />
+            <Select label={tr('报告维度')} items={dimensions} value={mode} set={set} />
             <button className="btn" disabled={empty} onClick={() => save('csv')}>
               <FileSpreadsheet />
               CSV
@@ -602,12 +617,12 @@ export function Reports({ v }: { v: View }) {
         {empty ? (
           <Empty />
         ) : invoices ? (
-          <Table cols={['日期', '平台', '类型', '原币金额', '折算']}>
+          <Table cols={[tr('日期'), tr('平台'), tr('类型'), tr('原币金额'), tr('折算')]}>
             {v.expenses.map((e) => (
               <tr key={e.id}>
                 <td>{e.day}</td>
                 <td>{e.platform}</td>
-                <td>{e.kind}</td>
+                <td>{tr(e.kind)}</td>
                 <td>
                   {e.currency} {e.amount}
                 </td>
@@ -621,15 +636,15 @@ export function Reports({ v }: { v: View }) {
           <Table
             cols={[
               mode,
-              'API 等效',
+              tr('API 等效'),
               'Token',
-              '请求次数',
-              '输入',
-              '缓存读',
-              '输出',
-              '实际支出',
-              '充值',
-              '覆盖率',
+              tr('请求次数'),
+              tr('输入'),
+              tr('缓存读'),
+              tr('输出'),
+              tr('实际支出'),
+              tr('充值'),
+              tr('覆盖率'),
             ]}
           >
             {report.map((x) => (
@@ -649,7 +664,9 @@ export function Reports({ v }: { v: View }) {
           </Table>
         )}
         <p className="explain">
-          按所选时区汇总，周一为周起点。订阅实付只在日期和平台报告汇总，不分摊进模型、会话或项目。导出「用量明细」可在其他设备合并。
+          {tr(
+            '按所选时区汇总，周一为周起点。订阅实付只在日期和平台报告汇总，不分摊进模型、会话或项目。导出「用量明细」可在其他设备合并。',
+          )}
         </p>
       </Panel>
     </>

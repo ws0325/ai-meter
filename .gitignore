@@ -49,3 +49,9 @@ ai-meter-*.json
 AI Meter Sync/
 *.aim.gz
 *.exe
+
+# Current product exports and sync folders
+Argus-AI-Usage-*.json
+argus-ai-usage-*.json
+/.argus-ai-usage/
+Argus AI Usage Sync/

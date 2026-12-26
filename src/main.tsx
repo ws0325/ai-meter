@@ -1,3 +1,5 @@
+import { Welcome } from './welcome'
+import { applyLanguage, quotaView, tr, systemText } from './i18n'
 import { monthlyBudgets } from '../shared/budgets'
 import { deviceName } from './devices'
 import { createRoot } from 'react-dom/client'
@@ -42,7 +44,7 @@ import {
   full,
   unique,
 } from './core'
-import { quotaView, readIssue, type State, type Usage } from '../shared/types'
+import { readIssue, type State, type Usage } from '../shared/types'
 import { Detail, Select, Modal, Field, form } from './ui'
 import { AccountPanel, AccountOverview } from './accounts'
 import { ClaudeConnect } from './claude'
@@ -64,6 +66,8 @@ const periods = [
   '自定义',
 ]
 function App() {
+  const [guide, showGuide] = useState(false)
+  const [settingsTab, setSettingsTab] = useState(0)
   const [device, chooseDevice] = useState('')
   const [scope, filter] = useState('全部平台')
   const [state, update] = useState<State>(),
@@ -107,6 +111,7 @@ function App() {
             return
           }
         }
+        applyLanguage(s.language, s.systemLanguage)
         data.current = s
         update(s)
         fail('')
@@ -131,7 +136,19 @@ function App() {
     const quotaChanged = refreshAfterChange
     window.addEventListener('meter-quota', quotaChanged)
     document.addEventListener('visibilitychange', onVisible)
-    const id = setInterval(onVisible, 4000),
+    // On Mac the service forwards commits through WebKit. Coalesce bursts and retain
+    // a slow recovery poll for a missed notification or a previously hidden window.
+    const native = !!(window as any).webkit?.messageHandlers?.dashboardReady
+    let followUp: ReturnType<typeof setTimeout> | undefined
+    const onCommit = () => {
+      if (document.hidden || followUp) return
+      followUp = setTimeout(() => {
+        followUp = undefined
+        if (!document.hidden) void refreshAfterChange()
+      }, 250)
+    }
+    window.addEventListener('meter-data', onCommit)
+    const id = setInterval(onVisible, native ? 60000 : 4000),
       timer = setInterval(
         () => {
           if (!document.hidden) tick(Date.now())
@@ -140,6 +157,8 @@ function App() {
       )
     return () => {
       clearInterval(id)
+      clearTimeout(followUp)
+      window.removeEventListener('meter-data', onCommit)
       window.removeEventListener('meter-quota', quotaChanged)
       document.removeEventListener('visibilitychange', onVisible)
       clearInterval(timer)
@@ -159,6 +178,8 @@ function App() {
       if ((e.metaKey || e.ctrlKey) && /^[1-8]$/.test(e.key) && !document.querySelector('dialog'))
         go(+e.key - 1)
     }
+    const openGuide = () => showGuide(true)
+    window.addEventListener('meter-guide', openGuide)
     const claude = () => showMenu('claude')
     const accounts = () => showMenu('accounts')
     const markDraft = (event: Event) => {
@@ -173,12 +194,16 @@ function App() {
     ;(window as any).webkit?.messageHandlers?.dashboardReady?.postMessage(true)
     return () => {
       document.removeEventListener('input', markDraft)
+      window.removeEventListener('meter-guide', openGuide)
       window.removeEventListener('keydown', key)
       window.removeEventListener('meter-accounts', accounts)
       window.removeEventListener('meter-claude', claude)
     }
   }, [])
-  const ctx = useMemo(() => state && context(state), [state?.prices, state?.fx, state?.names, state?.prefs])
+  const ctx = useMemo(
+    () => state && context(state),
+    [state?.prices, state?.fx, state?.names, state?.prefs, state?.language, state?.systemLanguage],
+  )
   const cache = useMemo(() => new WeakMap<Usage, Row>(), [ctx])
   const all = useMemo(
     () =>
@@ -260,6 +285,7 @@ function App() {
       filter('全部平台')
       chooseDevice('')
     }
+    if (i !== 7) setSettingsTab(0)
     setPage(i)
     showMenu('')
     document.querySelector('main')?.scrollTo(0, 0)
@@ -269,7 +295,7 @@ function App() {
     try {
       const result = await api(op, b)
       await refreshAfterChange()
-      notify(result.message || message || '已保存')
+      notify(result.message || message || tr('已保存'))
       return true
     } catch (e) {
       notify((e as Error).message)
@@ -280,9 +306,9 @@ function App() {
     return (
       <div className="splash">
         <img src="/mark.svg" />
-        <strong>AI Meter</strong>
-        <p>{error || '正在连接本地数据库…'}</p>
-        {error && <button onClick={refresh}>重试</button>}
+        <strong>Argus AI Usage</strong>
+        <p>{systemText(error) || tr('正在连接本地数据库…')}</p>
+        {error && <button onClick={refresh}>{tr('重试')}</button>}
       </div>
     )
   const checkIssues = state.sources.filter(readIssue)
@@ -307,7 +333,7 @@ function App() {
       act,
       detail,
     }
-  const setPref = (p: object) => act('prefs', { ...prefs, ...p }, '偏好已更新')
+  const setPref = (p: object) => act('prefs', { ...prefs, ...p }, tr('偏好已更新'))
   const active = state.windows.filter(
     (w) => w.reset > now && (w.percent >= prefs.threshold || w.reset - now < 36e5),
   )
@@ -338,10 +364,10 @@ function App() {
         className={'nav ' + (i === page ? 'selected' : '')}
         aria-current={i === page ? 'page' : undefined}
         onClick={() => go(i)}
-        title={names[i] + (state.os === 'Windows' ? '  Ctrl+' : '  ⌘') + (i + 1)}
+        title={tr(names[i]) + (state.os === 'Windows' ? '  Ctrl+' : '  ⌘') + (i + 1)}
       >
         <Icon />
-        <span>{names[i]}</span>
+        <span>{tr(names[i])}</span>
         {i === 5 && state.gateway?.active ? <i className="green" /> : null}
       </button>
     )
@@ -351,19 +377,19 @@ function App() {
       <aside>
         <div className="word">
           <img src="/mark.svg" />
-          <span>AI Meter</span>
+          <span>Argus AI Usage</span>
         </div>
         <nav>
-          <small>工作空间</small>
+          <small>{tr('工作空间')}</small>
           {[0, 1, 2, 3].map(nav)}
-          <small>用量管理</small>
+          <small>{tr('用量管理')}</small>
           {[4, 5, 6].map(nav)}
         </nav>
         <div className="railbottom">
           <div className="quick">
             <span>
               <Clock3 size={14} />
-              {platform === '全部平台' ? 'Token 速览' : platform}
+              {platform === '全部平台' ? tr('Token 速览') : platform}
             </span>
             {[
               [today, '今日'],
@@ -383,65 +409,67 @@ function App() {
                   }}
                   title={full(n)}
                 >
-                  {label}
+                  {tr(label)}
                   <strong>{compact(n)}</strong>
                 </button>
               )
             })}
           </div>
           {nav(7)}
-          <button className="storage" title="查看隐私和本地存储" onClick={() => go(7)}>
+          <button className="storage" title={tr('查看隐私和本地存储')} onClick={() => go(7)}>
             <span className="db">
               <Database size={18} />
               <i className="green" />
             </span>
             <span>
-              {state.deviceSync?.enabled ? '跨设备同步' : '本地存储'}
+              {state.deviceSync?.enabled ? tr('跨设备同步') : tr('本地存储')}
               <small>
                 {state.deviceSync?.enabled
                   ? state.deviceSync.error
-                    ? '同步待检查'
-                    : state.deviceSync.peers.length + 1 + ' 台设备'
-                  : '仅保存在此设备'}
+                    ? tr('同步待检查')
+                    : state.deviceSync.peers.length + 1 + tr(' 台设备')
+                  : tr('仅保存在此设备')}
               </small>
             </span>
             <ChevronRight size={15} />
           </button>
         </div>
       </aside>
-      {small && <button aria-label="收起侧栏" className="shade mobile" onClick={() => collapse(false)} />}
+      {small && (
+        <button aria-label={tr('收起侧栏')} className="shade mobile" onClick={() => collapse(false)} />
+      )}
       <main key={'content'}>
         <header>
           <div className="left">
-            <button className="icon" aria-label="切换侧栏" onClick={() => collapse(!small)}>
+            <button className="icon" aria-label={tr('切换侧栏')} onClick={() => collapse(!small)}>
               <PanelLeft />
             </button>
             <b className="divider" />
-            <span>AI Meter</span>
+            <span>Argus AI Usage</span>
             <ChevronRight size={14} />
             <strong>
-              {page === 0 ? from.split('-').join('.') + ' – ' + to.split('-').join('.') : names[page]}
+              {page === 0 ? from.split('-').join('.') + ' – ' + to.split('-').join('.') : tr(names[page])}
             </strong>
           </div>
           <div className="right">
             {(window as any).webkit?.messageHandlers?.locateMeter && (
               <button
                 className="link bar-locator"
-                title="定位菜单栏图标并打开用量面板 · ⇧⌘M"
+                title={tr('定位菜单栏图标并打开用量面板 · ⇧⌘M')}
                 onClick={() => (window as any).webkit.messageHandlers.locateMeter.postMessage(true)}
               >
                 <PanelTop size={15} />
-                定位菜单栏图标
+                {tr('定位菜单栏图标')}
               </button>
             )}
             <button className="link account-link" onClick={() => showMenu('accounts')}>
-              账号额度
+              {tr('账号额度')}
             </button>
             <span
               className="sync"
               title={
                 checkIssues.length
-                  ? checkIssues.map((s) => s.key + ' · ' + s.status).join(' / ')
+                  ? checkIssues.map((s) => s.key + ' · ' + systemText(s.status)).join(' / ')
                   : state.lastSync
                     ? ctx.when(state.lastSync)
                     : ''
@@ -449,38 +477,38 @@ function App() {
             >
               <i className={error || checkIssues.length || state.deviceSync?.error ? 'bad' : 'green'} />
               {error
-                ? '已断开'
+                ? tr('已断开')
                 : state.busy
-                  ? '检查中'
+                  ? tr('检查中')
                   : checkIssues.length || state.deviceSync?.error
-                    ? '同步待检查'
+                    ? tr('同步待检查')
                     : state.sources.some((x) => x.enabled)
-                      ? '上次检查 ' + (state.lastSync ? ctx.clock(state.lastSync) : '—')
-                      : '手动模式'}
+                      ? tr('上次检查 ') + (state.lastSync ? ctx.clock(state.lastSync) : '—')
+                      : tr('手动模式')}
             </span>
             <button
               className={'icon ' + (state.busy ? 'spin' : '')}
               onClick={() => act('sync')}
-              title="立即同步"
+              title={tr('立即同步')}
               aria-busy={state.busy}
-              aria-label="立即同步"
+              aria-label={tr('立即同步')}
             >
               <RefreshCw />
             </button>
             <b className="divider" />
             <button
               className="icon"
-              title="切换主题"
-              aria-label="切换主题"
+              title={tr('切换主题')}
+              aria-label={tr('切换主题')}
               onClick={() => setPref({ theme: dark ? 'light' : 'dark' })}
             >
               {dark ? <Sun /> : <Moon />}
             </button>
             <button
               className="icon"
-              title={alertCount ? alertCount + ' 项提醒' : '提醒'}
-              aria-label="提醒"
-              aria-description={alertCount ? alertCount + ' 项待查看' : '当前没有提醒'}
+              title={alertCount ? alertCount + tr(' 项提醒') : tr('提醒')}
+              aria-label={tr('提醒')}
+              aria-description={alertCount ? alertCount + tr(' 项待查看') : tr('当前没有提醒')}
               onClick={() => showMenu('alerts')}
             >
               <Bell />
@@ -498,29 +526,36 @@ function App() {
               <div>
                 <strong>
                   {state.busy
-                    ? '正在补扫这台电脑的历史用量…'
+                    ? tr('正在补扫这台电脑的历史用量…')
                     : state.firstScan.count
-                      ? '已检查 ' + state.firstScan.count + ' 个本地日志目录'
-                      : '没有找到已支持的本机日志目录'}
+                      ? tr('已检查 ') + state.firstScan.count + tr(' 个本地日志目录')
+                      : tr('没有找到已支持的本机日志目录')}
                 </strong>
                 <p>
-                  已识别 {full(state.events.filter((r) => r.source !== 'device-sync').length)}{' '}
-                  条本机用量。默认只读本机工具的标准目录，设置 → 数据源可检查路径或断开。云盘同步需单独开启。
+                  {tr('已识别')} {full(state.events.filter((r) => r.source !== 'device-sync').length)}{' '}
+                  {tr(
+                    '条本机用量。默认只读本机工具的标准目录，设置 → 数据源可检查路径或断开。云盘同步需单独开启。',
+                  )}
                 </p>
               </div>
-              <button className="btn" onClick={() => act('dismiss-scan', {}, '已收起首次扫描提示')}>
-                知道了
+              <button className="btn" onClick={() => act('dismiss-scan', {}, tr('已收起首次扫描提示'))}>
+                {tr('知道了')}
               </button>
             </div>
           )}
           <div className="title">
-            <h1>{names[page]}</h1>
+            <h1>{tr(names[page])}</h1>
             <div className="tools">
               {page === 0 && all.length > 0 && (
-                <Select label="筛选平台" items={['全部平台', ...available]} value={scope} set={filter} />
+                <Select
+                  label={tr('筛选平台')}
+                  items={['全部平台', ...available]}
+                  value={scope}
+                  set={filter}
+                />
               )}
               <Select
-                label="显示币种"
+                label={tr('显示币种')}
                 value={prefs.currency}
                 set={(currency) => setPref({ currency })}
                 items={['USD', 'CNY', 'MYR']}
@@ -529,7 +564,7 @@ function App() {
                 <div className="anchor">
                   <button className="btn" onClick={() => showMenu('date')} aria-expanded={menu === 'date'}>
                     <CalendarDays />
-                    {preset === '自定义' ? from + ' – ' + to : preset}
+                    {preset === '自定义' ? from + ' – ' + to : tr(preset)}
                     <ChevronDown size={14} />
                   </button>
                   {menu === 'date' && (
@@ -544,7 +579,7 @@ function App() {
                               showMenu(p === '自定义' ? 'custom' : '')
                             }}
                           >
-                            {p}
+                            {tr(p)}
                             {preset === p && <Check size={15} />}
                           </button>
                         ))}
@@ -555,11 +590,11 @@ function App() {
               )}
             </div>
           </div>
-          {error && <div className="error">{error}</div>}
+          {error && <div className="error">{systemText(error)}</div>}
           {page === 0 && state.deviceSync?.enabled && (
             <div className="device-filter">
               <button aria-pressed={!selected} onClick={() => chooseDevice('')}>
-                全部设备
+                {tr('全部设备')}
               </button>
               {deviceIds.map((id) => (
                 <button key={id} aria-pressed={selected === id} onClick={() => chooseDevice(id)}>
@@ -567,8 +602,8 @@ function App() {
                 </button>
               ))}
               <span className="sub">
-                {state.deviceSync.error ||
-                  (state.deviceSync.peers.length ? '相同请求只计一次' : '等待另一台设备')}
+                {systemText(state.deviceSync.error) ||
+                  (state.deviceSync.peers.length ? tr('相同请求只计一次') : tr('等待另一台设备'))}
               </span>
             </div>
           )}
@@ -577,20 +612,34 @@ function App() {
           ) : (
             <>
               {page === 1 && overview}
-              <Page v={v} />
+              {page === 7 ? <SettingsPage key={settingsTab} v={v} initial={settingsTab} /> : <Page v={v} />}
             </>
           )}
         </div>
       </main>
+      {(guide || state.welcome) && (
+        <Welcome
+          v={v}
+          close={async (target) => {
+            if (state.welcome && !(await act('dismiss-welcome'))) return
+            showGuide(false)
+            if (target === 'sync') {
+              setSettingsTab(1)
+              go(7)
+            } else if (target === 'accounts') showMenu('accounts')
+            else if (!guide) go(0)
+          }}
+        />
+      )}
       {menu === 'accounts' && <AccountPanel v={v} close={() => showMenu('')} />}
       {menu === 'claude' && <ClaudeConnect v={v} close={() => showMenu('')} />}
       {menu === 'custom' && (
-        <Modal title="自定义日期" close={() => showMenu('')}>
+        <Modal title={tr('自定义日期')} close={() => showMenu('')}>
           <form
             className="pad stack"
             onSubmit={form(({ a, b }) => {
               if (a > b || Date.parse(b) - Date.parse(a) > 3659 * 864e5) {
-                notify('请选择先后顺序正确、十年以内的日期')
+                notify(tr('请选择先后顺序正确、十年以内的日期'))
                 return
               }
               range([a, b])
@@ -598,45 +647,50 @@ function App() {
               showMenu('')
             })}
           >
-            <Field title="开始日期">
+            <Field title={tr('开始日期')}>
               <input type="date" name="a" defaultValue={from} required />
             </Field>
-            <Field title="结束日期">
+            <Field title={tr('结束日期')}>
               <input type="date" name="b" defaultValue={to} required />
             </Field>
-            <button className="primary">应用日期</button>
+            <button className="primary">{tr('应用日期')}</button>
           </form>
         </Modal>
       )}
       {menu === 'alerts' && (
-        <Modal title="用量与续费提醒" close={() => showMenu('')}>
+        <Modal title={tr('用量与续费提醒')} close={() => showMenu('')}>
           <div className="pad stack">
             {active.map((x) => (
               <p key={x.id}>
-                {x.platform} · {quotaView(x.percent, state.quotaDisplay).text} · {ctx.when(x.reset)} 重置
+                {x.platform} · {quotaView(x.percent, state.quotaDisplay).text} · {ctx.when(x.reset)}{' '}
+                {tr('重置')}
               </p>
             ))}
             {renew.map((x) => (
               <p key={x.id}>
-                {x.plan || x.platform} 将在 {x.renew} 续费
+                {x.plan || x.platform} {tr('将在')} {x.renew} {tr('续费')}
               </p>
             ))}
             {overBudget.map((b) => (
               <p key={b.id}>
-                {state.names[b.id] || '项目 ' + b.id.slice(0, 6)} · 本月等效费用 {money(b.spent, b.currency)}
-                ，已用预算 {pct(b.ratio)}
+                {state.names[b.id] || tr('项目 ') + b.id.slice(0, 6)} {tr('· 本月等效费用')}{' '}
+                {money(b.spent, b.currency)}
+                {tr('，已用预算')} {pct(b.ratio)}
               </p>
             ))}
             {overBudget.length > 0 && (
               <button className="btn" onClick={() => go(3)}>
-                查看项目预算
+                {tr('查看项目预算')}
               </button>
             )}
             {!active.length && !renew.length && !overBudget.length && (
-              <p>当前没有达到 {prefs.threshold}% 的有效额度快照、1 小时内的重置或 3 天内的续费。</p>
+              <p>
+                {tr('当前没有达到')} {prefs.threshold}
+                {tr('% 的有效额度快照、1 小时内的重置或 3 天内的续费。')}
+              </p>
             )}
             <button className="btn" onClick={() => go(4)}>
-              查看订阅与账单
+              {tr('查看订阅与账单')}
             </button>
           </div>
         </Modal>
@@ -651,8 +705,8 @@ function App() {
             if (el && !el.matches(':popover-open')) el.showPopover()
           }}
         >
-          {toast}
-          <button aria-label="关闭提示" onClick={() => notify('')}>
+          {systemText(toast)}
+          <button aria-label={tr('关闭提示')} onClick={() => notify('')}>
             <X size={16} />
           </button>
         </div>
