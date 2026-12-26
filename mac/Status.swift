@@ -1,6 +1,32 @@
 import AppKit
 import SwiftUI
 
+// Coalesce service notifications without waking an occluded or parked WebView.
+// The close snapshot is asynchronous. Only its original window session may release it.
+struct DashboardLifecycle {
+  private var revision: UInt = 0
+  private var pendingRefresh = false
+
+  mutating func opened() { revision &+= 1 }
+
+  mutating func beginClose() -> UInt {
+    revision &+= 1
+    return revision
+  }
+
+  func canRelease(_ token: UInt, visible: Bool) -> Bool {
+    token == revision && !visible
+  }
+
+  mutating func changed() { pendingRefresh = true }
+
+  mutating func takeRefresh(ready: Bool, visible: Bool) -> Bool {
+    guard pendingRefresh, ready, visible else { return false }
+    pendingRefresh = false
+    return true
+  }
+}
+
 enum QuotaDisplay: String, Decodable, CaseIterable {
   case used, remaining
   var title: String { self == .used ? tr("已用") : tr("剩余") }
@@ -155,6 +181,7 @@ final class MeterBar: NSObject, ObservableObject {
   private let server: URL
   private var timer: Timer?
   private var previous: Data?
+  private var stopped = false
   private var polling = false
   private var pollAgain = false
   @Published private(set) var savingDisplay = false
@@ -273,7 +300,7 @@ final class MeterBar: NSObject, ObservableObject {
   }
   private var updatingIsland = false
   private func updateIslandMonitor() {
-    guard !updatingIsland else { return }
+    guard !stopped, !updatingIsland else { return }
     updatingIsland = true
     let requested = islandEnabled
     var r = request("island")
@@ -281,7 +308,7 @@ final class MeterBar: NSObject, ObservableObject {
     r.httpBody = try? JSONSerialization.data(withJSONObject: ["enabled": requested])
     net.dataTask(with: r) { [weak self] _, response, _ in
       DispatchQueue.main.async {
-        guard let self else { return }
+        guard let self, !self.stopped else { return }
         self.updatingIsland = false
         if self.islandEnabled != requested {
           self.updateIslandMonitor()
@@ -366,7 +393,7 @@ final class MeterBar: NSObject, ObservableObject {
     reveal(target)
   }
   func refreshForIsland() {
-    guard !test else { return }
+    guard !stopped, !test else { return }
     poll()
     // The service checks only due accounts and pushes any resulting changes.
     if summary?.checking != true { net.dataTask(with: request("refresh-linked")).resume() }
@@ -381,7 +408,7 @@ final class MeterBar: NSObject, ObservableObject {
     return r
   }
   func sync() {
-    guard !refreshing else { return }
+    guard !stopped, !refreshing else { return }
     refreshing = true
     feedback = ""
     net.dataTask(with: request("sync")) { [weak self] data, response, _ in
@@ -391,7 +418,7 @@ final class MeterBar: NSObject, ObservableObject {
       let bad = (stats?["issues"] as? Int ?? 0) > 0
       let missing = stats?["claudeMissing"] as? Bool == true
       DispatchQueue.main.async {
-        guard let self else { return }
+        guard let self, !self.stopped else { return }
         self.refreshing = false
         self.feedback =
           missing
@@ -405,7 +432,7 @@ final class MeterBar: NSObject, ObservableObject {
     }.resume()
   }
   func setQuotaDisplay(_ display: QuotaDisplay) {
-    guard !savingDisplay, display != summary?.quotaDisplay else { return }
+    guard !stopped, !savingDisplay, display != summary?.quotaDisplay else { return }
     savingDisplay = true
     var req = request("quota-display")
     req.timeoutInterval = 8
@@ -413,7 +440,7 @@ final class MeterBar: NSObject, ObservableObject {
     net.dataTask(with: req) { [weak self] _, response, _ in
       let saved = (response as? HTTPURLResponse)?.statusCode == 200
       DispatchQueue.main.async {
-        guard let self else { return }
+        guard let self, !self.stopped else { return }
         self.savingDisplay = false
         if saved {
           self.summary?.quotaDisplay = display
@@ -427,7 +454,21 @@ final class MeterBar: NSObject, ObservableObject {
       }
     }.resume()
   }
+  // A terminated service cannot recover on its old, ephemeral loopback port.
+  // Prevent outstanding callbacks from replacing the error with stale values.
+  func serviceStopped() {
+    guard !stopped else { return }
+    stopped = true
+    timer?.invalidate()
+    timer = nil
+    net.invalidateAndCancel()
+    refreshing = false
+    savingDisplay = false
+    failed = true
+    render()
+  }
   func poll(afterChange: Bool = false) {
+    guard !stopped else { return }
     if polling {
       pollAgain = pollAgain || afterChange
       return
@@ -436,7 +477,7 @@ final class MeterBar: NSObject, ObservableObject {
     net.dataTask(with: request("status")) { [weak self] data, _, _ in
       let value = data.flatMap { try? JSONDecoder().decode(MeterSummary.self, from: $0) }
       DispatchQueue.main.async {
-        guard let self else { return }
+        guard let self, !self.stopped else { return }
         self.polling = false
         if self.pollAgain {
           self.pollAgain = false

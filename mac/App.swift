@@ -5,7 +5,7 @@ import WebKit
 
 @MainActor
 final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate,
-  WKScriptMessageHandler, WKScriptMessageHandlerWithReply, NSWindowDelegate
+  WKScriptMessageHandler, WKScriptMessageHandlerWithReply, NSWindowDelegate, NSMenuItemValidation
 {
   private var updater: SPUStandardUpdaterController?
   private var bar: MeterBar?
@@ -13,6 +13,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   private var window: NSWindow!
   private var web: WKWebView!
   private var ready = false
+  private var dashboard = DashboardLifecycle()
   private var pendingTarget = ""
   private var previousPane: [String: String]?
   private var channel = Data()
@@ -54,7 +55,14 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       updater.updater.automaticallyChecksForUpdates
         && updater.updater.automaticallyDownloadsUpdates ? .on : .off
   }
+  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    if item.action == #selector(checkUpdates) {
+      return updater?.updater.canCheckForUpdates == true
+    }
+    return true
+  }
   @objc private func checkUpdates() {
+    guard updater?.updater.canCheckForUpdates == true else { return }
     island?.collapse()
     updater?.checkForUpdates(nil)
   }
@@ -151,7 +159,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   @objc private func smaller() { setZoom(zoomPercent - 10) }
   @objc private func resetZoom() { setZoom(100) }
   private func loadDashboard() {
-    guard web == nil, let url = address else { return }
+    guard web == nil, service != nil, let url = address else { return }
     ready = false
     let config = WKWebViewConfiguration()
     config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "icloudStatus")
@@ -187,8 +195,20 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     pendingTarget = ""
     web.evaluateJavaScript("window.dispatchEvent(new Event('\(event)'))")
   }
+  private func flushDashboardChanges() {
+    guard !closing, let web,
+      dashboard.takeRefresh(
+        ready: ready, visible: window.isVisible && !window.isMiniaturized
+          && window.occlusionState.contains(.visible))
+    else { return }
+    web.evaluateJavaScript("window.dispatchEvent(new Event('meter-data'))")
+  }
+  func windowDidChangeOcclusionState(_ notification: Notification) {
+    flushDashboardChanges()
+  }
   private func releaseDashboard() {
     guard let page = web else { return }
+    let token = dashboard.beginClose()
     // Keep real edits and import previews alive. An unconfirmed choice of
     // storage provider needs only two fixed identifiers, never form content.
     page.evaluateJavaScript(
@@ -200,7 +220,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       })()
       """
     ) { [weak self, weak page] value, error in
-      guard let self, let page, self.web === page, !self.window.isVisible, error == nil,
+      guard let self, !self.closing, let page, self.web === page,
+        self.dashboard.canRelease(token, visible: self.window.isVisible), error == nil,
         let snapshot = value as? [String: String], let pane = snapshot["pane"]
       else { return }
       let panes = [
@@ -229,8 +250,21 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   }
   @objc func toggleIsland() { bar?.showIsland() }
   @objc func locateBar() { bar?.locate() }
+  func applicationDidChangeScreenParameters(_ notification: Notification) {
+    // A disconnected display can take the only menu item with it. Give macOS
+    // time to relocate the item before falling back to a reachable Dock icon.
+    guard !smoke, !closing else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in
+      guard let self, !self.closing, let bar = self.bar, self.window?.isVisible == false,
+        NSApp.activationPolicy() == .accessory
+      else { return }
+      bar.ensureVisible()
+      if !bar.visibleOnScreen { NSApp.setActivationPolicy(.regular) }
+    }
+  }
   func applicationDidBecomeActive(_ notification: Notification) {
-    guard !smoke, web != nil else { return }
+    guard !smoke, !closing, web != nil else { return }
+    flushDashboardChanges()
     web.evaluateJavaScript("window.dispatchEvent(new Event('meter-active'))")
   }
   func windowWillClose(_ notification: Notification) {
@@ -240,13 +274,21 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     releaseDashboard()
   }
   @objc func reopen() {
+    guard !closing, let window else { return }
+    if service == nil, bar != nil, web == nil {
+      error(tr("本地服务已停止，请退出后重新打开应用。"))
+      return
+    }
+    dashboard.opened()
     island?.collapse()
     NSApp.setActivationPolicy(.regular)
     bar?.poll()
     loadDashboard()
     deliverTarget()
+    if window.isMiniaturized { window.deminiaturize(nil) }
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
+    flushDashboardChanges()
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
@@ -258,6 +300,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     closing = true
     island?.stop()
     island = nil
+    bar?.serviceStopped()
     if let child = service, child.isRunning { child.terminate() }
   }
   private func error(_ text: String) {
@@ -273,6 +316,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   }
   private func start() {
     guard let resources = Bundle.main.resourceURL, let executable = Bundle.main.executableURL else {
+      error(tr("无法启动随附的本地服务。"))
+      if !smoke { NSApp.terminate(nil) }
       return
     }
     let proc = Process()
@@ -299,14 +344,22 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     proc.standardOutput = pipe
     proc.standardInput = Pipe()
     proc.standardError = FileHandle.nullDevice
-    proc.terminationHandler = { _ in
-      DispatchQueue.main.async {
-        if !self.closing { self.error(tr("本地服务已停止，请退出后重新打开应用。")) }
+    proc.terminationHandler = { [weak self] child in
+      DispatchQueue.main.async { [weak self] in
+        guard let self, !self.closing, self.service === child else { return }
+        self.service = nil
+        self.bar?.serviceStopped()
+        self.dashboard.changed()
+        self.flushDashboardChanges()
+        if !self.smoke { NSApp.setActivationPolicy(.regular) }
+        self.error(tr("本地服务已停止，请退出后重新打开应用。"))
       }
     }
     service = proc
     do { try proc.run() } catch {
+      service = nil
       self.error(tr("无法启动随附的本地服务。"))
+      if !smoke { NSApp.terminate(nil) }
       return
     }
     pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -320,6 +373,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   }
   // The first line carries the private loopback URL. Subsequent lines only invalidate the status.
   private func receive(_ bytes: Data) {
+    guard !closing, service != nil else { return }
     channel.append(bytes)
     while let end = channel.firstIndex(of: 10) {
       let raw = String(decoding: channel[..<end], as: UTF8.self)
@@ -328,8 +382,9 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         if raw == "first-scan" && !smoke { reopen() }
         if raw == "changed" {
           bar?.poll(afterChange: true)
-          if ready && window.isVisible && window.occlusionState.contains(.visible) {
-            web?.evaluateJavaScript("window.dispatchEvent(new Event('meter-data'))")
+          if web != nil {
+            dashboard.changed()
+            flushDashboardChanges()
           }
         }
         continue
@@ -375,7 +430,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     decisionHandler(.cancel)
   }
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    if let url = address, webView === web {
+    if !closing, service != nil, let url = address, webView === web {
       ready = false
       webView.load(URLRequest(url: url))
     }
@@ -402,8 +457,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
     replyHandler: @escaping @MainActor (Any?, String?) -> Void
   ) {
-    guard message.name == "icloudStatus", !smoke, message.frameInfo.isMainFrame,
-      message.webView === web, local(message.frameInfo.request.url),
+    guard message.name == "icloudStatus", !smoke, !closing, message.frameInfo.isMainFrame,
+      let web, message.webView === web, local(message.frameInfo.request.url),
       let fields = message.body as? [String: String],
       let device = fields["device"], let name = fields["name"]
     else { replyHandler(nil, "Unavailable"); return }
@@ -418,10 +473,12 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   func userContentController(
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
   ) {
-    guard message.frameInfo.isMainFrame, local(message.frameInfo.request.url) else { return }
-    if message.name == "dashboardReady", message.webView === web {
+    guard !closing, let web, message.webView === web, message.frameInfo.isMainFrame,
+      local(message.frameInfo.request.url) else { return }
+    if message.name == "dashboardReady" {
       ready = true
       deliverTarget()
+      flushDashboardChanges()
       return
     }
     if message.name == "quotaChanged" {

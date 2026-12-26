@@ -240,7 +240,32 @@ import SwiftUI
     window.close()
   }
 
+  static func dashboardLifecycle() {
+    var state = DashboardLifecycle()
+    precondition(!state.takeRefresh(ready: true, visible: true))
+    for _ in 0..<100 {
+      state.changed()
+      precondition(!state.takeRefresh(ready: true, visible: false))
+    }
+    precondition(!state.takeRefresh(ready: false, visible: true))
+    precondition(state.takeRefresh(ready: true, visible: true))
+    precondition(!state.takeRefresh(ready: true, visible: true))
+
+    let first = state.beginClose()
+    state.changed()
+    state.opened()
+    precondition(state.takeRefresh(ready: true, visible: true))
+    let second = state.beginClose()
+    precondition(!state.canRelease(first, visible: false))
+    precondition(!state.canRelease(second, visible: true))
+    precondition(state.canRelease(second, visible: false))
+    state.opened()
+    precondition(!state.canRelease(second, visible: false))
+    print("Verified coalesced dashboard updates and stale close callbacks")
+  }
+
   static func main() throws {
+    dashboardLifecycle()
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.accessory)
     let iconFolder =
@@ -411,6 +436,19 @@ import SwiftUI
       try exerciseMotion(bar, model)
     }
     precondition(bar.island == nil && !owner.hasAttachedContent)
+    let quit = menu.item(withTitle: tr("退出 Argus AI Usage"))
+    precondition(quit?.target === NSApp && quit?.action == #selector(NSApplication.terminate(_:)))
+    precondition(bar.rendered)
+    bar.refreshing = true
+    bar.serviceStopped()
+    bar.serviceStopped()
+    bar.sync()
+    bar.poll(afterChange: true)
+    bar.setQuotaDisplay(.used)
+    precondition(bar.failed && !bar.rendered && !bar.refreshing && !bar.savingDisplay)
+    menu.performActionForItem(at: menu.indexOfItem(withTitle: tr("打开主窗口")))
+    precondition(target == "")
+    print("Verified Quit target, service shutdown and menu access")
     print(
       "Verified hover, click, chart cycle, keyboard pages, Escape, account navigation, disabling and teardown"
     )
