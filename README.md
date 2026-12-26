@@ -35,9 +35,11 @@ Mac builds are ad hoc signed and have no Apple notarization. Windows installers 
 
 ![Usage overview with token history, costs and account limits](docs/images/usage-en.png)
 
+**Six sections keep the sidebar short.** Open Overview for live activity, Usage Analysis for models and project budgets, or Cost for subscriptions and billing. Sign in under Accounts & limits. Data management handles imports, backup and sync. Settings covers appearance, language and alerts. Press **⌘F** on Mac to jump straight to a feature such as budgets, FX rates or GitHub.
+
 | Question | Where to look |
 | --- | --- |
-| When can I use my allocation again? | **Account limits** shows used or remaining quota and reset times reported by Claude Code and Codex. Connect through their official clients. Orca is optional. |
+| When can I use my allocation again? | **Accounts & limits** shows used or remaining quota and reset times reported by Claude Code and Codex. Connect through their official clients. Orca is optional. |
 | How much work did I do? | **Tokens** counts the usage found in logs and imports. Filter by model, project or device. Exact repeats are skipped. A corrected import with the same stable request ID replaces the counts and updates pricing. |
 | What would the API have cost? | **API equivalent** applies model rates to recorded token categories, including caching where supported. Missing prices reduce pricing coverage. A subscription payment stays in the separate spending ledger. |
 
@@ -46,19 +48,20 @@ A context meter, quota percentage or five-hour window cannot recover missing clo
 ## Set up once
 
 1. On a fresh desktop profile, Argus scans supported local history, including archived Codex sessions. No account is required to view local usage. Return to **Settings → General → Quick tour** at any time. Choose English, 简体中文, 日本語 or 한국어.
-2. For verified quotas, sign in using the official Claude Code or Codex client, then select **Connect & check**. You can leave both disconnected.
-3. **Optional device sync** is off by default. In **Settings → Device sync**, choose the same private OneDrive, iCloud Drive, Google Drive or custom folder on every machine. Or sign in with [GitHub CLI](https://cli.github.com/) and give each account write access to a dedicated, initialized private repository. No Argus server to run.
+2. For verified quotas, sign in using the official Claude Code or Codex client, then select **Accounts & limits → Connect & check**. You can leave both disconnected.
+3. **Optional device sync** is off by default. In **Data management → Device sync**, choose the same private OneDrive, iCloud Drive, Google Drive or custom folder on every machine. Or sign in with [GitHub CLI](https://cli.github.com/) and give each account write access to a dedicated, initialized private repository. No Argus server to run.
 
 Sync sends timestamps, model and tool names, token counts and pseudonymous identifiers. Conversation text, code, credentials, project names, bills and quotas stay out of sync files. Files are compressed without additional encryption. Repository collaborators can read them and Git history remains after disconnecting. Keep your live database out of sync folders.
 
 ## Measured on a Mac
 
-Argus 1.5.0 preview (build 12) on an M1 Pro with 32 GB of memory, macOS 27.2.1. One three-minute sample per state with local coding activity. These are averages.
+Averages on an Apple M1 Pro with 32 GB running macOS 27.2.1. Each idle run used the same 1,000 synthetic logs for six minutes with account checks and sync off. The third row is a separate three-minute sample of the installed 1.5.0 preview with a real local ledger and coding activity.
 
 | State | CPU | Memory | CPU power |
 | --- | ---: | ---: | ---: |
-| Menu bar and notch, dashboard closed | 2.30% | 109.2 MiB | 16.9 mW |
-| Dashboard open | 1.80% | 262.4 MiB | 14.4 mW |
+| Idle menu bar, before | 0.159% | 61.2 MiB | 1.981 mW |
+| Idle menu bar, after | 0.057% | 55.8 MiB | 0.515 mW |
+| Dashboard open, build 13 | 0.826% | 257.65 MiB | 3.769 mW |
 
 100% CPU means one logical core. Totals include the local service and any WebKit helpers. Power is based on [macOS CPU energy counters](https://github.com/apple-oss-distributions/xnu/blob/main/doc/observability/recount.md). It excludes display and GPU power and cannot predict battery life. Large imports, account checks and unsaved drafts can increase resource use. [Method and measurements](docs/PERFORMANCE.md)
 

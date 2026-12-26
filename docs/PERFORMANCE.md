@@ -1,15 +1,29 @@
 # Mac resource use · Mac 资源占用
 
-**Argus AI Usage 1.5.0 (12)** · Apple M1 Pro · 10 logical cores · 32 GB · macOS 27.2.1 · arm64
+**Argus AI Usage 1.5.0** · Apple M1 Pro · 10 logical cores · 32 GB · macOS 27.2.1 · arm64
 
-The figures below come from the installed preview on one Mac, with a real local ledger and local coding activity. We took one sample per state. There were 170 roughly one-second intervals for the menu bar and 180 for the dashboard. The menu bar and notch remained enabled. The dashboard sample includes the application, its Node.js service and three dedicated WebKit helpers. The menu bar sample includes the application and the service plus a WebKit GPU helper while it remained alive.
+## Menu bar at idle
+
+The [idle test](../scripts/mac-idle.sh) uses a temporary profile with 500 synthetic Claude Code logs and 500 synthetic Codex logs. Their last write was a day earlier. There was no dashboard, active tool, open popover, linked account or device sync. The [test host](../mac/Tests/Idle.swift) used the same native menu and island code for both runs. We let the initial import and scan worker finish, then measured 360 intervals per run. The baseline used the service shipped with build 12. The second run used the service in build 13.
+
+| Service | Time | Processes | CPU | Cores | Mean / peak footprint | CPU energy | Mean CPU power |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Build 12 | 364.97 s | 2 | 0.1588% | 0.001588 | 61.2 / 79.6 MiB | 0.7229 J | 1.981 mW |
+| Build 13 | 365.08 s | 2 | 0.0574% | 0.000574 | 55.8 / 59.8 MiB | 0.1880 J | 0.515 mW |
+
+In this comparison, mean CPU use fell by 63.8%. The new service skips redundant scans on quiet watched directories. File change notifications still trigger an early check. There was one run per version. Activity, missing file notifications, account refreshes and other hardware can change the result.
+
+## Installed app during coding activity
+
+The installed preview used a real local ledger, with the menu bar and notch enabled. Each row is one sample. The runs occurred at different times with different workloads. Only the idle comparison above used matched inputs.
 
 | State | Time | Processes | CPU | Cores | Mean / peak footprint | CPU energy | Mean CPU power |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Menu bar + notch | 171.76 s | 3 → 2 | 2.30% | 0.0230 | 109.2 / 125.0 MiB | 2.894 J | 16.85 mW |
-| Dashboard open | 181.56 s | 5 | 1.80% | 0.0180 | 262.4 / 362.3 MiB | 2.620 J | 14.43 mW |
+| Dashboard open · build 13 | 181.61 s | 5 | 0.8256% | 0.008256 | 257.65 / 305.37 MiB | 0.6845 J | 3.769 mW |
+| Dashboard open · build 12 | 181.56 s | 5 | 1.80% | 0.0180 | 262.4 / 362.3 MiB | 2.620 J | 14.43 mW |
+| Menu bar + notch · build 12 | 171.76 s | 3 → 2 | 2.30% | 0.0230 | 109.2 / 125.0 MiB | 2.894 J | 16.85 mW |
 
-The GPU helper exited during the menu bar run. Its CPU time and energy were counted up to its last observed sample. Its final fraction of a second may be missing. The two runs capture different workloads. They do not isolate the cost of any one animation. Startup, a manual refresh, an import or a different number of active tools can produce very different readings. The app keeps an edited form in memory when its window closes to protect unfinished work.
+The dashboard samples include the app, its local service and three dedicated WebKit processes. The GPU helper exited during the earlier menu bar run. Its final fraction of a second may be missing. Large initial imports, manual refreshes and unfinished forms can increase resource use.
 
 ## Measurement method
 
@@ -20,6 +34,8 @@ A diagnostic recording tracked the WebKit process exit. For a steady process gro
 - **CPU power** uses the increase in `ri_energy_nj`, divided by elapsed seconds and by 1,000,000 to obtain milliwatts. See [Apple's XNU Recount documentation](https://github.com/apple-oss-distributions/xnu/blob/main/doc/observability/recount.md). This is an OS estimate of CPU energy attributed to these processes. It excludes display power, GPU hardware, the WindowServer and other applications. It does not measure wall power or total battery drain.
 
 ## Repeat on macOS
+
+To reproduce the synthetic idle run, build the app first with `npm run build`, then run `bash scripts/mac-idle.sh 360` in a logged-in graphical session. To compare a previous build, set `ARGUS_IDLE_SERVICE` to the path of its bundled `dist/server.mjs`. The script constructs the logs in a temporary folder. It never scans your personal history.
 
 Use a Mac with Xcode command line tools and supported energy counters. Start one installed copy of Argus. Let the desired view settle before measuring. For the menu bar measurement, close the main window with no pending edits and let the WebKit process count stabilize. To compare like with like, use the same machine, view and activity.
 
@@ -33,7 +49,9 @@ The average is printed to the terminal. The CSV contains elapsed time, process c
 
 ## 中文说明
 
-在同一台 Mac 上各取一次样本，分别采样 170 和 180 个约 1 秒的区间，使用实际账本，期间有本机编程工具活动。菜单栏和刘海均开启。主窗口关闭时合计应用、本地服务，并计入窗口关闭后短暂保留的 WebKit GPU 辅助进程，打开时再计入所属的三个 WebKit 进程。统计不包含外部 Claude 或 Codex 客户端。辅助进程退出前最后不足一秒的 CPU 能耗可能未计入。两段负载不同，不能将差值归因于单项动画。
+前两次静置测试使用相同的原生菜单栏和刘海测试程序，分别加载构建 12、13 的本地服务。各有 500 份 Claude Code 和 500 份 Codex 模拟日志，均在一天前写入。关闭账号核实和设备同步，无活动工具，主窗口和菜单弹窗均未打开。补扫完成并等待扫描线程退出后，每版采 360 个约一秒的区间。这个固定场景下，平均 CPU 下降约 64%。
+
+第二张表记录了实际使用时的样本。主窗口打开时包含应用、本地服务和三个 WebKit 进程。两版实测期间的日志写入和账号刷新情况不同，不能据此推断哪一版的主窗口更省电。旧版菜单栏采样中有一个 WebKit 辅助进程退出，最后不足一秒的能耗可能未计入。
 
 CPU 按进程用户态和系统态时间增量除以实际经过时间计算，100% 代表占满一个逻辑核心。内存是各进程物理占用之和的时间加权平均，峰值为采样期间观测到的最大值。CPU 平均功率来自系统记录的进程 CPU 能量增量，未计入显示屏、GPU 硬件、窗口服务器或其他应用的耗电。所列毫瓦数不能代表整机电池消耗。
 
