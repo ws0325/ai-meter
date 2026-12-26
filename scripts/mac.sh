@@ -31,6 +31,7 @@ done
 resources="$stage/Resources"
 mkdir -p "$resources" "$stage/AppIcon.iconset"
 cp "$stage/arm64/LICENSE" "$resources/Node-LICENSE.txt"
+cp LICENSE "$resources/LICENSE.txt"
 cp mac/Claude*.command mac/CodexLogin.command docs/THIRD_PARTY.md "$resources/"
 cp -R dist "$resources/"
 for icon in claude codex; do

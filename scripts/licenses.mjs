@@ -15,9 +15,7 @@ for (const name of [
   const base = 'node_modules/' + name + '/'
   const p = JSON.parse(fs.readFileSync(base + 'package.json', 'utf8'))
   const license = name.startsWith('@lobehub/')
-    ? fs
-        .readFileSync('node_modules/react/LICENSE', 'utf8')
-        .replace(/Copyright .*/, 'Copyright © 2023 LobeHub')
+    ? fs.readFileSync('docs/licenses/LobeHub-MIT.txt', 'utf8')
     : fs.readFileSync(base + 'LICENSE', 'utf8')
   parts.push('## ' + name + ' ' + p.version, license)
 }

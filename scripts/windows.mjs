@@ -87,6 +87,7 @@ function payload(arch) {
 }
 try {
   cpSync('dist', join(common, 'dist'), { recursive: true })
+  copyFileSync('LICENSE', join(common, 'LICENSE.txt'))
   copyFileSync('windows/app.ico', join(common, 'app.ico'))
   copyFileSync('windows/setup.nsi', join(stage, 'setup.nsi'))
   go('x64', 'mod', 'download')
