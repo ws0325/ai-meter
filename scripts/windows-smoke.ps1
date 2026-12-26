@@ -58,6 +58,11 @@ function Uninstall-Meter {
 $incompatible = if ($native -eq 'x64') { 'arm64' } else { 'x64' }
 Invoke-Setup $incompatible $false
 if (Test-Path $app) { throw 'Incompatible installer wrote files' }
+$foreign = Join-Path $env:RUNNER_TEMP 'Unrelated files'
+New-Item -ItemType Directory -Path $foreign | Out-Null
+Set-Content "$foreign\LICENSE.txt" 'keep'
+Invoke-Setup $native $false $foreign
+if ((Get-Content "$foreign\LICENSE.txt") -ne 'keep' -or (Test-Path "$foreign\node.exe")) { throw 'Non-empty destination modified' }
 Invoke-Setup $native $true
 Test-Installed $native
 # A running instance must prevent an update, even when installing silently.
@@ -91,4 +96,11 @@ if ((Get-ItemProperty $reg).InstallLocation -ne $app) { throw "Custom install lo
 if ($replay.ExitCode -eq 0) { throw "Update replay was accepted" }
 Test-Installed $native
 Write-Host 'Verified on-quit installation and replay protection'
+Set-Content "$app\dist\assets\other.js" 'keep'
+Copy-Item "$app\Uninstall.exe" "$foreign\Uninstall.exe"
+$foreignRemoval = Start-Process "$foreign\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
+if ((Get-Content "$foreign\LICENSE.txt") -ne 'keep' -or !(Test-Path "$app\node.exe") -or !(Test-Path $reg)) {
+  throw 'Foreign uninstaller damaged files or registry'
+}
 Uninstall-Meter
+if ((Get-Content "$app\dist\assets\other.js") -ne 'keep') { throw 'Uninstall deleted an unrelated file' }

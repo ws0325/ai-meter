@@ -72,9 +72,14 @@ do {
 } while ($true)
 # Retain a handle so ExitCode remains available if the app exits immediately.
 $null = $process.Handle
-if (![RestartProbe]::Quit($process.Id, $window) -or !$process.WaitForExit(15000) -or $process.ExitCode -ne 0) {
-  throw 'Relaunched app did not exit cleanly'
+if (![RestartProbe]::Quit($process.Id, $window)) { throw 'Unable to request shutdown' }
+if (!$process.WaitForExit(15000)) {
+  foreach ($cls in @('SystrayClass','ArgusUsageDashboard','#32770')) {
+    Write-Host "$cls handle $([RestartProbe]::Find($process.Id,$cls,$false))"
+  }
+  throw 'Relaunched app remained running after exit request'
 }
+if ($process.ExitCode -ne 0) { throw "Relaunched app exited with $($process.ExitCode)" }
 $remove = Start-Process "$app\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
 if ($remove.ExitCode -ne 0 -or (Test-Path $reg) -or (Test-Path $exe)) { throw 'Cleanup failed' }
 Write-Host "Verified $version in-place installation, automatic dashboard relaunch and clean exit."

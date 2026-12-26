@@ -14,6 +14,11 @@ BrandingText "Argus AI Usage ${VERSION} · ${VARIANT}"
 !include "x64.nsh"
 !include "FileFunc.nsh"
 !include "WordFunc.nsh"
+!include "StrFunc.nsh"
+${StrStr}
+; The uninstaller deletes only the asset names embedded in this very build.
+!searchparse /file "common/dist/index.html" 'src="/assets/' ARGUS_JS '"'
+!searchparse /file "common/dist/index.html" 'href="/assets/' ARGUS_CSS '"'
 !define MUI_ICON "common\app.ico"
 !define MUI_UNICON "common\app.ico"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AIMeter"
@@ -60,6 +65,20 @@ LangString WrongCPU ${LANG_ENGLISH} "This package is for ${VARIANT}. Use the Uni
 LangString WrongCPU ${LANG_SIMPCHINESE} "此安装包适用于 ${VARIANT}。请改用 Universal 通用安装包。"
 LangString WrongCPU ${LANG_JAPANESE} "このパッケージは ${VARIANT} 用です。Universal 版をご使用ください。"
 LangString WrongCPU ${LANG_KOREAN} "이 파일은 ${VARIANT}용입니다. Universal 설치 파일을 이용하세요."
+
+LangString InstallFailed ${LANG_ENGLISH} "The update could not finish. Reopen Argus AI Usage and try again. If it cannot open, run the installer again."
+LangString InstallFailed ${LANG_SIMPCHINESE} "更新未完成，请重新打开 Argus AI Usage 后重试。若无法打开，请重新运行安装程序。"
+LangString InstallFailed ${LANG_JAPANESE} "更新が完了しませんでした。Argus AI Usage を開いて再試行してください。開けない場合はインストーラを再実行してください。"
+LangString InstallFailed ${LANG_KOREAN} "업데이트하지 못했습니다. Argus AI Usage를 다시 열고 시도하세요. 열리지 않으면 설치 프로그램을 다시 실행하세요."
+LangString RelaunchFailed ${LANG_ENGLISH} "The update is installed. Open Argus AI Usage from the Start menu."
+LangString RelaunchFailed ${LANG_SIMPCHINESE} "更新已安装。请从开始菜单重新打开 Argus AI Usage。"
+LangString RelaunchFailed ${LANG_JAPANESE} "更新が完了しました。スタートメニューから Argus AI Usage を開いてください。"
+LangString RelaunchFailed ${LANG_KOREAN} "업데이트가 설치되었습니다. 시작 메뉴에서 Argus AI Usage를 여세요."
+
+LangString Recovery ${LANG_ENGLISH} "Automatic recovery failed. Your previous installation is in:$\r$\n$Previous$\r$\nRestore it to:$\r$\n$INSTDIR"
+LangString Recovery ${LANG_SIMPCHINESE} "自动恢复失败。旧版本保留在以下位置，请将该文件夹恢复到原安装路径。$\r$\n旧版本：$Previous$\r$\n原路径：$INSTDIR"
+LangString Recovery ${LANG_JAPANESE} "自動復元に失敗しました。旧バージョンを元の場所に戻してください。$\r$\n保存先：$Previous$\r$\n元の場所：$INSTDIR"
+LangString Recovery ${LANG_KOREAN} "자동 복구에 실패했습니다. 이전 버전을 원래 위치에 복원하세요.$\r$\n이전 버전: $Previous$\r$\n원래 위치: $INSTDIR"
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "Argus AI Usage"
@@ -143,14 +162,16 @@ Function .onInit
   ReadRegStr $0 HKCU "${KEY}" "UninstallString"
   ${If} $0 == '"$LOCALAPPDATA\Programs\AI Meter\Uninstall.exe"'
     StrCpy $INSTDIR "$LOCALAPPDATA\Programs\AI Meter"
+    StrCpy $Original "$INSTDIR"
   ${EndIf}
   ReadRegStr $1 HKCU "${KEY}" "InstallLocation"
   ${If} $1 != ""
   ${AndIf} $0 == '"$1\Uninstall.exe"'
-    IfFileExists "$1\Argus AI Usage.exe" 0 +2
-    StrCpy $INSTDIR "$1"
+    ${If} ${FileExists} "$1\Argus AI Usage.exe"
+      StrCpy $INSTDIR "$1"
+      StrCpy $Original "$1"
+    ${EndIf}
   ${EndIf}
-  StrCpy $Original "$INSTDIR"
   ; This bootstrap runs as x86. Select by native OS architecture even under emulation.
   ${If} ${IsNativeARM64}
     StrCpy $NativeTarget "arm64"
@@ -199,6 +220,9 @@ Function .onInit
       Sleep 250
       Goto waitForTray
       timedOut:
+      ${If} $Relaunch == "yes"
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(InstallFailed)"
+      ${EndIf}
       Abort
     ${EndIf}
   ${EndIf}
@@ -209,6 +233,71 @@ Function un.onInit
   !insertmacro RequireStopped
 FunctionEnd
 
+; Refuse to follow a junction/symlink into another directory during cleanup.
+!macro CheckTree DIR
+  !insertmacro CheckNode "${DIR}"
+  !insertmacro CheckNode "${DIR}\dist"
+  !insertmacro CheckNode "${DIR}\dist\assets"
+!macroend
+
+!macro CheckNode DIR
+  StrCpy $7 "${DIR}"
+  System::Call 'kernel32::GetFileAttributesW(w r7) i.r8'
+  ${If} $8 != -1
+    IntOp $8 $8 & 0x410
+    ${If} $8 != 16
+      Abort
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; Old bundles have different hashes. Only remove a Vite entry explicitly
+; linked by the old product HTML. Never use the HTML itself as a path.
+!macro RemoveOldAsset EXT ATTR
+  FindFirst $4 $5 "$Previous\dist\assets\index-????????.${EXT}"
+  ${DoWhile} $5 != ""
+    ; Windows can match '?' with fewer characters. Require all eight
+    ; Vite hash characters and an exact suffix before checking the HTML.
+    StrCpy $9 "$5" "" 14
+    ${If} $9 != ".${EXT}"
+      FindNext $4 $5
+      ${Continue}
+    ${EndIf}
+    StrCpy $9 6
+    ${DoWhile} $9 < 14
+      StrCpy $7 "$5" 1 $9
+      ${StrStr} $8 "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-" "$7"
+      ${If} $8 == ""
+        ${ExitDo}
+      ${EndIf}
+      IntOp $9 $9 + 1
+    ${Loop}
+    ${If} $9 != 14
+      FindNext $4 $5
+      ${Continue}
+    ${EndIf}
+    ClearErrors
+    FileOpen $6 "$Previous\dist\index.html" r
+    ${IfNot} ${Errors}
+      ${Do}
+        FileRead $6 $7
+        ${If} ${Errors}
+          ${ExitDo}
+        ${EndIf}
+        ${StrStr} $8 $7 '${ATTR}="/assets/$5"'
+        ${If} $8 != ""
+          Delete "$Previous\dist\assets\$5"
+          ${ExitDo}
+        ${EndIf}
+      ${Loop}
+      FileClose $6
+    ${EndIf}
+    FindNext $4 $5
+  ${Loop}
+  FindClose $4
+  ClearErrors
+!macroend
+
 !macro RemoveProgram DIR
   Delete "${DIR}\Argus AI Usage.exe"
   Delete "${DIR}\node.exe"
@@ -218,9 +307,6 @@ FunctionEnd
   Delete "${DIR}\THIRD_PARTY.md"
   Delete "${DIR}\Node-LICENSE.txt"
   Delete "${DIR}\LICENSE.txt"
-  Delete "${DIR}\dist\assets\*.js"
-  Delete "${DIR}\dist\assets\*.css"
-  Delete "${DIR}\dist\assets\*.svg"
   Delete "${DIR}\dist\index.html"
   Delete "${DIR}\dist\mark.svg"
   Delete "${DIR}\dist\server.mjs"
@@ -230,8 +316,35 @@ FunctionEnd
   RMDir "${DIR}"
 !macroend
 
+; WebView2 and virus scanners can briefly hold an open file after the
+; single-instance event disappears. Retry each same-volume rename, including
+; rollback, with a bounded wait. Never overwrite an occupied destination.
+!macro RetryRename From To
+  StrCpy $R9 12
+  ${Do}
+    ClearErrors
+    Rename "${From}" "${To}"
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    IntOp $R9 $R9 - 1
+    ${If} $R9 == 0
+      SetErrors
+      ${ExitDo}
+    ${EndIf}
+    Sleep 250
+  ${Loop}
+!macroend
+
 Section
   !insertmacro RequireStopped
+  ; Silent /D installs skip the interactive directory page. Only a known
+  ; registered installation may be updated in a nonempty directory.
+  ${If} ${Silent}
+  ${AndIf} $AutoUpdate != "yes"
+    Call CheckDirectory
+  ${EndIf}
+  !insertmacro CheckTree "$INSTDIR"
   SetShellVarContext current
   Call EnsureWebView
   StrCpy $Staged "$INSTDIR"
@@ -242,6 +355,9 @@ Section
     StrCpy $GuardEvent $0
     ${If} $0 == 0
     ${OrIf} $1 == 183
+      Abort
+    ${EndIf}
+    ${If} $Original != "$INSTDIR"
       Abort
     ${EndIf}
     ReadRegStr $0 HKCU "${KEY}" "DisplayVersion"
@@ -258,6 +374,11 @@ Section
     Abort
     ClearErrors
     ${GetParent} "$INSTDIR" $3
+    ; GetParent of D:\Argus returns D:, which is drive-relative.
+    ${GetRoot} "$INSTDIR" $4
+    ${If} $3 == $4
+      StrCpy $3 "$3\"
+    ${EndIf}
     GetTempFileName $Staged "$3"
     GetTempFileName $Previous "$3"
     IfErrors 0 +2
@@ -291,16 +412,21 @@ Section
   ${EndIf}
   ${If} $AutoUpdate == "yes"
     SetOutPath "$TEMP"
-    ClearErrors
-    Rename "$INSTDIR" "$Previous"
+    !insertmacro RetryRename "$INSTDIR" "$Previous"
     IfErrors 0 +2
     Abort
-    Rename "$Staged" "$INSTDIR"
+    !insertmacro RetryRename "$Staged" "$INSTDIR"
     ${If} ${Errors}
-      Rename "$Previous" "$INSTDIR"
+      !insertmacro RetryRename "$Previous" "$INSTDIR"
+      ${If} ${Errors}
+        StrCpy $Relaunch "no"
+        MessageBox MB_OK|MB_ICONSTOP "$(Recovery)"
+      ${EndIf}
       Abort
     ${EndIf}
     ; Delete only the known application files, never an arbitrary directory tree.
+    !insertmacro RemoveOldAsset js src
+    !insertmacro RemoveOldAsset css href
     !insertmacro RemoveProgram "$Previous"
   ${EndIf}
   ${If} $INSTDIR == "$LOCALAPPDATA\Programs\AI Meter"
@@ -324,16 +450,44 @@ Function .onInstSuccess
     System::Call 'kernel32::CloseHandle(p $GuardEvent)'
     StrCpy $GuardEvent 0
     SetOutPath "$INSTDIR"
+    ClearErrors
     Exec '"$INSTDIR\Argus AI Usage.exe"'
+    ${If} ${Errors}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(RelaunchFailed)"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function .onInstFailed
+  ${If} $Relaunch == "yes"
+    ${If} $GuardEvent != ""
+    ${AndIf} $GuardEvent != 0
+      System::Call 'kernel32::CloseHandle(p $GuardEvent)'
+    ${EndIf}
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(InstallFailed)"
   ${EndIf}
 FunctionEnd
 
 Section "Uninstall"
   SetShellVarContext current
   ReadRegStr $0 HKCU "${KEY}" "UninstallString"
-  ${If} $0 == '"$INSTDIR\Uninstall.exe"'
-    Delete "$SMPROGRAMS\Argus AI Usage.lnk"
-    DeleteRegKey HKCU "${KEY}"
+  ReadRegStr $1 HKCU "${KEY}" "InstallLocation"
+  ReadRegStr $2 HKCU "${KEY}" "DisplayVersion"
+  ${un.GetRoot} "$INSTDIR" $3
+  ${If} $3 == ""
+  ${OrIf} $3 == "$INSTDIR"
+  ${OrIf} "$3\" == "$INSTDIR"
+  ${OrIf} $0 != '"$INSTDIR\Uninstall.exe"'
+  ${OrIf} $1 != "$INSTDIR"
+  ${OrIf} $2 != "${VERSION}"
+  ${OrIfNot} ${FileExists} "$INSTDIR\Argus AI Usage.exe"
+  ${OrIfNot} ${FileExists} "$INSTDIR\installer.txt"
+    Abort
   ${EndIf}
+  !insertmacro CheckTree "$INSTDIR"
+  Delete "$SMPROGRAMS\Argus AI Usage.lnk"
+  DeleteRegKey HKCU "${KEY}"
+  Delete "$INSTDIR\dist\assets\${ARGUS_JS}"
+  Delete "$INSTDIR\dist\assets\${ARGUS_CSS}"
   !insertmacro RemoveProgram "$INSTDIR"
 SectionEnd
