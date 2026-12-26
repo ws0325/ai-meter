@@ -51,6 +51,17 @@ A context meter, quota percentage or five-hour window cannot recover missing clo
 
 Sync sends timestamps, model and tool names, token counts and pseudonymous identifiers. Conversation text, code, credentials, project names, bills and quotas stay out of sync files. Files are compressed without additional encryption. Repository collaborators can read them and Git history remains after disconnecting. Keep your live database out of sync folders.
 
+## Measured on a Mac
+
+Argus 1.5.0 preview (build 12) on an M1 Pro with 32 GB of memory, macOS 27.2.1. One three-minute sample per state with local coding activity. These are averages.
+
+| State | CPU | Memory | CPU power |
+| --- | ---: | ---: | ---: |
+| Menu bar and notch, dashboard closed | 2.30% | 109.2 MiB | 16.9 mW |
+| Dashboard open | 1.80% | 262.4 MiB | 14.4 mW |
+
+100% CPU means one logical core. Totals include the local service and any WebKit helpers. Power is based on [macOS CPU energy counters](https://github.com/apple-oss-distributions/xnu/blob/main/doc/observability/recount.md). It excludes display and GPU power and cannot predict battery life. Large imports, account checks and unsaved drafts can increase resource use. [Method and measurements](docs/PERFORMANCE.md)
+
 ## Build and contribute
 
 Use Node.js 24.24, then run `npm ci`, `npm run check` and `npm test`. Build on macOS with Xcode command line tools and `npm run mac`. Windows installers require Go and NSIS with `npm run windows`. Quit the previous version before switching applications. Existing ledgers are recognized in place.

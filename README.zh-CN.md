@@ -51,6 +51,17 @@ Mac 版采用本机签名，尚未经 Apple 公证。Windows 安装包未签名�
 
 同步文件只包含时间、工具、模型、Token 分项和用于去重的标识等用量信息。对话、代码、凭证、项目名称、账单和账号额度不会写入同步文件。数据经压缩，未额外加密。仓库协作者可以读取，断开后 Git 历史仍会保留。不要把运行中的账本直接放进网盘。
 
+## Mac 实测占用
+
+Argus 1.5.0 预览版（构建 12），M1 Pro，32 GB 内存，macOS 27.2.1。测试期间有本机编程工具活动，每种状态各采样约 3 分钟。表内均为平均值。
+
+| 使用状态 | CPU | 内存 | CPU 功率 |
+| --- | ---: | ---: | ---: |
+| 菜单栏和刘海，主窗口关闭 | 2.30% | 109.2 MiB | 16.9 mW |
+| 主窗口打开 | 1.80% | 262.4 MiB | 14.4 mW |
+
+CPU 100% 代表一个逻辑核心。统计包含本地服务和关联的 WebKit 进程。功率由 [macOS 的 CPU 能耗计数器](https://github.com/apple-oss-distributions/xnu/blob/main/doc/observability/recount.md)计算，未计入屏幕或 GPU，不能直接换算整机续航。大批量导入、账号核实和保留编辑草稿都会影响占用。[实测方法与详细结果](docs/PERFORMANCE.md)
+
 ## 从源码构建
 
 建议使用 Node.js 24.24。依次执行 `npm ci`、`npm run check` 和 `npm test`。Mac 需要 Xcode 命令行工具，用 `npm run mac` 打包。Windows 需要 Go 和 NSIS，用 `npm run windows` 打包。切换版本前先退出旧版，新版会识别原账本。
