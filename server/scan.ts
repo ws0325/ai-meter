@@ -35,13 +35,14 @@ export function files(key: Adapter, dir: string) {
         continue
       }
       if (!f.isFile()) continue
+      const portable = path.replaceAll('\\', '/')
       const match =
         key === 'claudeDesktop'
           ? /^local_[a-zA-Z0-9_-]+\.json$/.test(f.name)
           : key === 'gemini'
-            ? /\/chats\/[^/]+\.jsonl?$/.test(path)
+            ? /\/chats\/[^/]+\.jsonl?$/.test(portable)
             : key === 'qwen'
-              ? /\/chats\/(archive\/)?[^/]+\.jsonl$/.test(path)
+              ? /\/chats\/(archive\/)?[^/]+\.jsonl$/.test(portable)
               : key === 'kimi'
                 ? f.name === 'wire.jsonl'
                 : f.name.endsWith('.jsonl')
@@ -227,7 +228,7 @@ export function scanSource(store: Store, src: Source, force = false, sessions?: 
           skipped += prev.skipped
           continue
         }
-        const parts = relative(dir, file).split('/')
+        const parts = relative(dir, file).split(/[\\/]/)
         const cp: Checkpoint = {
           offset: 0,
           mtime,

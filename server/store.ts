@@ -1,3 +1,4 @@
+import { sourceDir, cliTool } from './desktop'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -16,7 +17,9 @@ import {
 import { builtPrices, builtFX } from '../shared/pricing'
 export const root =
   process.env.AI_METER_HOME ||
-  join(homedir(), process.platform === 'darwin' ? 'Library/Application Support/AI Meter' : '.ai-meter')
+  (process.platform === 'win32'
+    ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData/Local'), 'AI Meter')
+    : join(homedir(), process.platform === 'darwin' ? 'Library/Application Support/AI Meter' : '.ai-meter'))
 export const defaults: Prefs = {
   theme: 'auto',
   zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -60,19 +63,25 @@ export function openStore(dir = root) {
   const sources = (): Source[] =>
     directoryKeys.map((key) => {
       const cfg = get<Partial<Source>>('src:' + key, {})
-      const dir = cfg.dir || join(homedir(), adapters[key].path)
+      const dir = cfg.dir || sourceDir(key)
       const cli = key === 'archive' ? 'codex' : key
       const name = key === 'claude' || key === 'claudeDesktop' ? 'Claude' : adapters[key].name
       const installed =
-        ['/Applications', join(homedir(), 'Applications')].some((p) => existsSync(join(p, name + '.app'))) ||
-        [
-          '/opt/homebrew/bin',
-          '/usr/local/bin',
-          '/usr/bin',
-          join(homedir(), '.local/bin'),
-          join(homedir(), '.opencode/bin'),
-          join(homedir(), '.bun/bin'),
-        ].some((p) => existsSync(join(p, cli)))
+        process.platform === 'win32'
+          ? cli === 'codex' || cli === 'claude'
+            ? !!cliTool(cli)
+            : existsSync(dir)
+          : ['/Applications', join(homedir(), 'Applications')].some((p) =>
+              existsSync(join(p, name + '.app')),
+            ) ||
+            [
+              '/opt/homebrew/bin',
+              '/usr/local/bin',
+              '/usr/bin',
+              join(homedir(), '.local/bin'),
+              join(homedir(), '.opencode/bin'),
+              join(homedir(), '.bun/bin'),
+            ].some((p) => existsSync(join(p, cli)))
       return {
         key,
         dir,

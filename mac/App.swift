@@ -161,6 +161,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
       "AIMETER_PARENT": String(ProcessInfo.processInfo.processIdentifier),
     ]
+    if !smoke { env["AIMETER_DESKTOP"]="1" }
     if smoke, let dir = ProcessInfo.processInfo.environment["AI_METER_HOME"] {
       env["AI_METER_HOME"] = dir
     }
@@ -194,6 +195,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       let raw = String(decoding: channel[..<end], as: UTF8.self)
       channel.removeSubrange(...end)
       if address != nil {
+        if raw == "first-scan" && !smoke { reopen() }
         if raw == "changed" { bar?.poll(afterChange: true) }
         continue
       }

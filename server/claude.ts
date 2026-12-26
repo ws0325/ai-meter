@@ -1,19 +1,18 @@
 import { execFile } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
-import { homedir, userInfo } from 'node:os'
+import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { hash } from './parse'
 import type { ClaudeAuth, WindowInfo } from '../shared/types'
 
-const home = homedir()
-const bins = [join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']
-const cli = () => bins.map((bin) => join(bin, 'claude')).find((path) => existsSync(path))
+import { cliEnv, cliTool } from './desktop'
+const home = cliEnv.HOME!
+const cli = () => cliTool('claude')
 // macOS Claude Code looks up its own login by USER. Apps launched by Finder may lack that variable.
 const env = {
-  HOME: home,
+  ...cliEnv,
   USER: userInfo().username,
-  PATH: [...bins, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'),
   TERM: 'dumb',
   NO_COLOR: '1',
   LANG: 'en_US.UTF-8',
@@ -46,9 +45,9 @@ export async function checkClaude(dir: string): Promise<ClaudeAuth> {
   if (!path) return { state: 'missing', checked: Date.now() }
   return new Promise((done) => {
     execFile(
-      path,
-      ['auth', 'status', '--json'],
-      { cwd: home, env, timeout: 12000, maxBuffer: 65536, encoding: 'utf8' },
+      path.file,
+      [...path.args, 'auth', 'status', '--json'],
+      { cwd: home, env, windowsHide: true, timeout: 12000, maxBuffer: 65536, encoding: 'utf8' },
       (_err, out) => done(decodeAuth(out, dir)),
     ) // signed-out status may exit with code 1
   })
@@ -120,8 +119,7 @@ export async function readClaude(auth: ClaudeAuth, root: string): Promise<Window
     const st = lstatSync(cwd)
     if (
       !st.isDirectory() ||
-      st.uid !== userInfo().uid ||
-      (st.mode & 0o077) !== 0 ||
+      (process.platform !== 'win32' && (st.uid !== userInfo().uid || (st.mode & 0o077) !== 0)) ||
       realpathSync(cwd) !== join(realpathSync(root), 'Quota')
     )
       throw Error()
@@ -130,8 +128,9 @@ export async function readClaude(auth: ClaudeAuth, root: string): Promise<Window
   }
   return new Promise((done, fail) => {
     const child = execFile(
-      path,
+      path.file,
       [
+        ...path.args,
         '--safe-mode',
         '--no-session-persistence',
         '--strict-mcp-config',
@@ -144,7 +143,15 @@ export async function readClaude(auth: ClaudeAuth, root: string): Promise<Window
         '--',
         '/usage',
       ],
-      { cwd, env, timeout: 22000, killSignal: 'SIGKILL', maxBuffer: 256 * 1024, encoding: 'utf8' },
+      {
+        cwd,
+        env,
+        windowsHide: true,
+        timeout: 22000,
+        killSignal: 'SIGKILL',
+        maxBuffer: 256 * 1024,
+        encoding: 'utf8',
+      },
       (error, out, err) => {
         if (/(?:too many requests|rate limit error|status code 429)/i.test(out + '\n' + err))
           return fail(Error('Claude 查询过于频繁，请稍后再试'))

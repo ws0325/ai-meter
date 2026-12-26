@@ -18,6 +18,7 @@ import { official, fxToday } from './publicRates'
 import { hash } from './parse'
 import { statusProvider } from './status'
 import { accountManager, visibleWindows, migrateAccounts } from './accounts'
+import { firstScan, systemName } from './desktop'
 import { checkClaude } from './claude'
 type ScanResult = ReturnType<typeof scanAll> | null
 if (!isMainThread) {
@@ -40,6 +41,7 @@ if (!isMainThread) {
     worker: Worker | undefined,
     gateway: Awaited<ReturnType<typeof launch>> | undefined
   const status = statusProvider(store)
+  const fresh = process.env.AIMETER_DESKTOP === '1' && firstScan(store)
   migrateAccounts(store)
   const accounts = accountManager(store)
   function changed() {
@@ -192,6 +194,8 @@ if (!isMainThread) {
             busy,
             prefs: preferences(),
             device: store.device,
+            os: systemName,
+            firstScan: store.get('firstScan', undefined),
             lastSync: store.get('lastSync', 0),
             claudeAuth: store.get('claudeAuth', undefined),
             sources: store.sources(),
@@ -247,6 +251,9 @@ if (!isMainThread) {
             ],
         }
       }
+      case 'dismiss-scan':
+        store.set('firstScan', null)
+        break
       case 'source': {
         const key = z.enum(directoryKeys).parse(b.key)
         const dir = resolve(
@@ -443,6 +450,7 @@ if (!isMainThread) {
   server.listen(0, '127.0.0.1', () => {
     host = '127.0.0.1:' + (server.address() as { port: number }).port
     console.log('http://' + host + '/#' + secret)
+    if (fresh && process.env.AIMETER_PARENT) console.log('first-scan')
   })
   if (process.env.AIMETER_PARENT) {
     // The native owner holds the write end of this pipe for its lifetime.

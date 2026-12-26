@@ -171,6 +171,8 @@ export type Data = {
   cloud: Cloud[]
 }
 export type State = Data & {
+  os?: string
+  firstScan?: { count: number } | null
   sources: Source[]
   prefs: Prefs
   version: number

@@ -1,20 +1,12 @@
 import { spawn } from 'node:child_process'
 import { checkClaude, readClaude } from './claude'
-import { existsSync } from 'node:fs'
+import { cliEnv, cliTool } from './desktop'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { hash, stamp, anon } from './parse'
 import type { AccountLinks, AccountReading, QuotaProvider, WindowInfo } from '../shared/types'
 import type { Store } from './store'
 const home = homedir()
-const bins = [join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']
-const env = { HOME: home, PATH: [...bins, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':') }
-function client(name: 'codex') {
-  const path = bins.map((bin) => join(bin, name)).find((x) => existsSync(x))
-  if (!path) throw Error('未安装 Codex 命令行')
-  return path
-}
 function measurement(source: any, minutes: unknown, at: number) {
   const percent = source?.usedPercent,
     reset = stamp(source?.resetsAt)
@@ -57,11 +49,13 @@ export function codexLimits(data: any, now = Date.now()): WindowInfo[] {
   return records
 }
 export function readCodex(): Promise<WindowInfo[]> {
-  const bin = client('codex')
+  const bin = cliTool('codex')
+  if (!bin) throw Error('未安装 Codex 命令行')
   return new Promise((resolve, reject) => {
-    const p = spawn(bin, ['app-server', '--stdio', '-c', 'analytics.enabled=false'], {
+    const p = spawn(bin.file, [...bin.args, 'app-server', '--stdio', '-c', 'analytics.enabled=false'], {
       cwd: home,
-      env,
+      env: cliEnv,
+      windowsHide: true,
       stdio: ['pipe', 'pipe', 'ignore'],
     })
     let ended = false

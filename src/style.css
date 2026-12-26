@@ -1968,3 +1968,21 @@ a {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.first-scan {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--panel);
+}
+.first-scan p {
+  font-size: 13px;
+  color: var(--secondary);
+  margin: 6px 0 0;
+  line-height: 1.55;
+}

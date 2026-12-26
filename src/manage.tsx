@@ -74,7 +74,14 @@ function General({ v }: { v: View }) {
           <Facts
             list={[
               ['设备标识', v.state.device],
-              ['存储位置', '~/Library/Application Support/AI Meter'],
+              [
+                '存储位置',
+                v.state.os === 'Windows'
+                  ? '%LOCALAPPDATA%\\AI Meter'
+                  : v.state.os === 'Mac'
+                    ? '~/Library/Application Support/AI Meter'
+                    : '~/.ai-meter',
+              ],
               ['元数据记录', full(v.all.length)],
               ['本地网关', v.state.gateway ? '已启用' : '已关闭'],
               ['远程遥测', '关闭'],
@@ -83,7 +90,11 @@ function General({ v }: { v: View }) {
           <p>
             本地数据库保存用量和匿名标识。项目名、平台别名及账单由你管理。仅在主动查询官方接口、更新公开价格或汇率、启用转发时访问相应服务。密钥不落盘。
           </p>
-          <p>macOS 关闭窗口后仍可同步，使用 ⌘Q 退出。快捷键 ⌘1 至 ⌘8 切换页面。</p>
+          <p>
+            {v.state.os === 'Windows'
+              ? '关闭浏览器后仍可同步。右键单击系统托盘图标可退出。'
+              : 'macOS 关闭窗口后仍可同步，使用 ⌘Q 退出。快捷键 ⌘1 至 ⌘8 切换页面。'}
+          </p>
         </div>
       </Panel>
     </div>

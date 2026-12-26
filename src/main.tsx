@@ -407,6 +407,26 @@ function App() {
           </div>
         </header>
         <div className="content">
+          {state.firstScan && page === 0 && (
+            <div className="first-scan">
+              <div>
+                <strong>
+                  {state.busy
+                    ? '正在补扫这台电脑的历史用量…'
+                    : state.firstScan.count
+                      ? '已检查 ' + state.firstScan.count + ' 个本地日志目录'
+                      : '没有找到已支持的本机日志目录'}
+                </strong>
+                <p>
+                  已识别 {full(state.events.length)} 条用量。默认只读本机工具的标准目录，设置 →
+                  数据源可检查路径或断开。云盘同步需单独开启。
+                </p>
+              </div>
+              <button className="btn" onClick={() => act('dismiss-scan', {}, '已收起首次扫描提示')}>
+                知道了
+              </button>
+            </div>
+          )}
           <div className="title">
             <h1>{names[page]}</h1>
             <div className="tools">
