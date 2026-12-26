@@ -99,12 +99,25 @@ export function Devices({ v }: { v: View }) {
           </p>
         </form>
       </Panel>
-      <Panel title="设备用量" tools={<span className="sub">全部历史 · 去重后</span>}>
+      <Panel title="同步对账" tools={<span className="sub">全部历史 · 去重后</span>}>
         <div className="pad stack">
           <div className="sync-total">
             <span title={full(sum(v.all, (x) => x.total))}>{compact(sum(v.all, (x) => x.total) ?? 0)}</span>{' '}
             Token
           </div>
+          {cfg.enabled && (
+            <div className="sync-counts">
+              <span>
+                合并前 <b>{full(state.rawRecords)}</b> 条
+              </span>
+              <span>
+                去重 <b>{full(Math.max(0, (state.rawRecords ?? 0) - v.all.length))}</b> 条
+              </span>
+              <span>
+                合计 <b>{full(v.all.length)}</b> 条
+              </span>
+            </div>
+          )}
           {ids.map((id) => {
             const rows = records.get(id) ?? [],
               peer = cfg.peers.find((p) => p.device === id)
@@ -115,14 +128,21 @@ export function Devices({ v }: { v: View }) {
                 <div>
                   <strong>{deviceName(state, id)}</strong>
                   <small>
-                    {peer ? v.ctx.when(peer.updated) : id === state.device ? '本机采集' : '导入历史'}
+                    {peer
+                      ? '上次写入 ' + v.ctx.when(peer.updated)
+                      : id === state.device
+                        ? '本机采集'
+                        : '导入历史'}
                   </small>
+                  {peer && v.now - peer.updated > 864e5 && <small>已超过 24 小时无新记录</small>}
                 </div>
                 <div>
                   <strong title={full(sum(rows, (r) => r.total))}>
                     {compact(sum(rows, (r) => r.total) ?? 0)} Token
                   </strong>
-                  <small>{v.ctx.fmt(sum(rows, (r) => r.equiv))}</small>
+                  <small>
+                    {full(rows.length)} 条 · {v.ctx.fmt(sum(rows, (r) => r.equiv))}
+                  </small>
                 </div>
               </div>
             )

@@ -25,7 +25,7 @@ import {
   costKind,
   paidValue,
 } from './core'
-import { Panel, Empty, Activity, Arrow, Limits, Tabs, Logo } from './ui'
+import { Panel, Empty, Activity, Arrow, Tabs, Logo, Modal, Table } from './ui'
 export const palette = ['#2997ff', 'var(--series-secondary)', '#91caff', '#888b93', '#0066cc', '#c8c9cc']
 export function points(
   values: number[],
@@ -370,6 +370,78 @@ function Delta({ curr, prev }: { curr?: number; prev?: number }) {
     </>
   )
 }
+function PriceCoverage({ v }: { v: View }) {
+  const [open, show] = useState(false)
+  const gaps = v.rows.filter((r) => r.equiv == null && r.total > 0)
+  const priced = summarize(v.rows)
+  const missing = ranked(gaps, (r) => r.model || '未记录型号')
+  function reason(r: View['rows'][number]) {
+    if (!r.model) return '缺少型号'
+    if (
+      r.input == null ||
+      r.output == null ||
+      r.input + r.output !== r.total ||
+      (r.read ?? r.cached ?? 0) + (r.write ?? 0) > r.input ||
+      (r.writeLong ?? 0) > (r.write ?? 0)
+    )
+      return 'Token 分项不完整'
+    if (v.ctx.quote(r)) return '缺少汇率'
+    const day = new Date(r.timestamp).toISOString().slice(0, 10)
+    return v.state.prices.some(
+      (p) => p.model.toLowerCase() === r.model?.toLowerCase() && (p.reference || p.from <= day),
+    )
+      ? '缺少缓存单价'
+      : '缺少适用单价'
+  }
+  const reasons = ranked(gaps, reason)
+  return (
+    <Panel
+      title="计价覆盖率"
+      tools={
+        missing.length > 0 ? (
+          <button className="link" onClick={() => show(true)}>
+            查看未计价模型
+          </button>
+        ) : undefined
+      }
+    >
+      <div className="pad stack price-coverage">
+        <strong>{priced.coverage == null ? '—' : pct(priced.coverage, 2)}</strong>
+        <div className="meter">
+          <i style={{ width: (priced.coverage ?? 0) * 100 + '%', background: 'var(--signal)' }} />
+        </div>
+        <p>
+          {!priced.total
+            ? '当前时段暂无 Token。'
+            : missing.length
+              ? full(gaps.length) + ' 条记录共 ' + compact(sum(gaps, (r) => r.total)) + ' Token 未计入费用。'
+              : '所选时段的 Token 已全部按 API 价格计算。'}
+        </p>
+        {reasons.map((group) => (
+          <div className="between" key={group.name}>
+            <span>{group.name}</span>
+            <b>{compact(group.total)} Token</b>
+          </div>
+        ))}
+      </div>
+      {open && (
+        <Modal title="未计入 API 等效费用" close={() => show(false)} wide>
+          <Table cols={['模型', '未计价 Token', '记录数', '原因']}>
+            {missing.map((g) => (
+              <tr key={g.name}>
+                <td>{g.name}</td>
+                <td>{full(g.total)}</td>
+                <td>{full(g.items.length)}</td>
+                <td>{[...new Set(g.items.map(reason))].join('、')}</td>
+              </tr>
+            ))}
+          </Table>
+          <p className="pad">单价与汇率可在设置中补充。缺少型号或 Token 分项时，请导入更完整的日志。</p>
+        </Modal>
+      )}
+    </Panel>
+  )
+}
 export function Overview({ v, children }: { v: View; children?: ReactNode }) {
   const s = summarize(v.rows),
     ds = dates(v.from, v.to)
@@ -451,9 +523,7 @@ export function Overview({ v, children }: { v: View; children?: ReactNode }) {
         <Panel title="最新活动" tools={<Arrow onClick={() => v.go(5)} />}>
           <Activity v={v} rows={v.rows.slice(0, 6)} small />
         </Panel>
-        <Panel title="订阅额度" tools={<Arrow label="管理" onClick={() => v.go(4)} />}>
-          <Limits v={v} mini />
-        </Panel>
+        <PriceCoverage v={v} />
       </div>
       <div className="note">
         <Info size={14} />

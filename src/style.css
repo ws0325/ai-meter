@@ -2264,3 +2264,21 @@ dialog {
     font-size: 11px;
   }
 }
+.sync-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.price-coverage > strong {
+  font-size: 34px;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+.price-coverage .between {
+  font-size: 13px;
+}
+.price-coverage p {
+  color: var(--secondary);
+}

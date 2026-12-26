@@ -203,6 +203,13 @@ if (!isMainThread) {
             busy,
             prefs: preferences(),
             deviceSync: syncState(store),
+            rawRecords: syncState(store).enabled
+              ? Number(
+                  store.db
+                    .prepare('SELECT (SELECT count(*) FROM events)+(SELECT count(*) FROM peer_events) AS n')
+                    .get()?.n,
+                )
+              : undefined,
             deviceFolders: presets(),
             device: store.device,
             os: systemName,

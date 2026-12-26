@@ -180,6 +180,7 @@ export type DeviceSync = {
 }
 export type State = Data & {
   deviceSync?: DeviceSync
+  rawRecords?: number
   deviceFolders?: { onedrive: string; icloud: string }
   os?: string
   firstScan?: { count: number } | null
