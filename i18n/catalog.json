@@ -1,4 +1,15 @@
 {
+  "检测失败，请重试": ["Detection failed. Try again.", "検出に失敗しました。もう一度お試しください。", "감지하지 못했습니다. 다시 시도하세요."],
+  "暂未找到额度查询工具": ["No helper for account limits found", "使用枠の確認ツールが見つかりません", "한도 조회 도구를 찾을 수 없습니다"],
+  "已找到桌面版内置工具": ["Desktop helper detected", "デスクトップ版のツールを検出", "데스크톱 도우미 감지됨"],
+  "本机用量已接入": ["Local usage tracking on", "ローカルの使用量を記録中", "이 기기의 사용량 기록 중"],
+  "已发现用量目录，尚未启用": ["Usage folder found. Tracking is off.", "使用量のフォルダを検出。記録はオフです", "사용량 폴더를 찾았습니다. 기록이 꺼져 있습니다."],
+  "暂未发现本机用量日志": ["No local usage logs found yet", "ローカルの使用ログがまだありません", "로컬 사용량 로그가 아직 없습니다"],
+  "统计本机 Token 无需安装命令行。请在桌面应用完成一次本地会话，再重新检测。": ["Local token tracking works without a CLI. Complete a local session in the desktop app, then scan again.", "ローカルのトークン集計に CLI は不要です。デスクトップ版でローカルセッションを実行してから、再検出してください。", "로컬 토큰은 CLI 없이도 집계됩니다. 데스크톱 앱에서 로컬 세션을 완료한 뒤 다시 감지하세요."],
+  "其他额度查询方式": ["Other ways to check limits", "使用枠を確認する他の方法", "다른 한도 확인 방법"],
+  "我已完成登录": ["I’ve signed in", "ログインしました", "로그인 완료"],
+  "统计本机 Token 无需安装命令行。": ["Local token tracking works without a CLI.", "ローカルのトークン集計に CLI は不要です。", "로컬 토큰은 CLI 없이도 집계됩니다."],
+  "本机用量": ["Local usage", "ローカル使用量", "이 기기 사용량"],
   "账号": ["Account", "アカウント", "계정"],
   "额度显示": ["Quota display", "使用枠の表示", "한도 표시"],
   "已用": ["Used", "使用済み", "사용"],
@@ -1253,5 +1264,12 @@
   "下载时可以继续使用。校验完成后再重启应用。": ["Keep working while the update downloads. Restart the app after verification.", "ダウンロード中も利用できます。検証が完了したらアプリを再起動してください。", "다운로드 중에도 앱을 사용할 수 있습니다. 확인이 끝나면 앱을 다시 시작하세요."],
   "检测到文件变化时同步，每分钟复查一次": ["Syncs on file changes and rechecks every minute", "ファイルの変更時に同期し、毎分再確認します", "파일 변경 시 동기화하고 1분마다 다시 확인합니다"],
   "OneDrive 使用压缩历史包和增量文件。请将所有设备升级到 1.5.4 或更高版本。": ["OneDrive uses compressed history archives and incremental updates. Update every device to 1.5.4 or later.", "OneDrive は圧縮した履歴と差分ファイルを使用します。すべての端末を 1.5.4 以降に更新してください。", "OneDrive는 압축된 기록과 증분 파일을 사용합니다. 모든 기기를 1.5.4 이상으로 업데이트하세요."],
-  "Windows 默认从 GitHub 检查新版本，点击下载后获取安装包。可在通用设置中关闭自动检查。": ["Windows checks GitHub for new versions by default and downloads the installer when you choose Download update. Turn off automatic checks in General.", "Windows は既定で GitHub の新しいバージョンを確認し、ダウンロードを選んだときにインストーラを取得します。「一般」で自動確認を無効にできます。", "Windows는 기본적으로 GitHub에서 새 버전을 확인하며 다운로드를 누르면 설치 파일을 받습니다. 일반 설정에서 자동 확인을 끌 수 있습니다."]
+  "Windows 默认从 GitHub 检查新版本，点击下载后获取安装包。可在通用设置中关闭自动检查。": ["Windows checks GitHub for new versions by default and downloads the installer when you choose Download update. Turn off automatic checks in General.", "Windows は既定で GitHub の新しいバージョンを確認し、ダウンロードを選んだときにインストーラを取得します。「一般」で自動確認を無効にできます。", "Windows는 기본적으로 GitHub에서 새 버전을 확인하며 다운로드를 누르면 설치 파일을 받습니다. 일반 설정에서 자동 확인을 끌 수 있습니다."],
+  "Codex 尚未登录或登录已过期，请用 ChatGPT 账号登录": ["Sign in to Codex with your ChatGPT account. Your session is missing or has expired.", "Codex に未ログインか、セッションの有効期限が切れています。ChatGPT アカウントでログインしてください。", "Codex에 로그인하지 않았거나 세션이 만료되었습니다. ChatGPT 계정으로 로그인하세요."],
+  "Codex 使用 API 密钥登录，查看订阅额度请改用 ChatGPT 账号": ["Codex is using an API key. Sign in with ChatGPT to see subscription limits.", "Codex は API キーを使用中です。プランの使用枠を見るには ChatGPT アカウントでログインしてください。", "Codex에서 API 키를 사용 중입니다. 구독 한도를 보려면 ChatGPT 계정으로 로그인하세요."],
+  "Codex 命令行启动失败，请检查安装或重新检测": ["Could not start the Codex CLI. Check the installation or scan again.", "Codex CLI を起動できません。インストール状況を確認するか、再検出してください。", "Codex CLI를 시작하지 못했습니다. 설치 상태를 확인하거나 다시 검색하세요."],
+  "Codex 命令行不支持额度查询，请更新官方客户端": ["This Codex CLI cannot read limits. Update the official client.", "この Codex CLI では使用枠を取得できません。公式クライアントを更新してください。", "이 Codex CLI에서는 한도를 확인할 수 없습니다. 공식 클라이언트를 업데이트하세요."],
+  "Codex 额度查询超时，请检查网络或代理后重试": ["The Codex usage check timed out. Check your network or proxy and retry.", "Codex の使用枠の取得がタイムアウトしました。ネットワークやプロキシを確認して再試行してください。", "Codex 한도 조회 시간이 초과되었습니다. 네트워크 또는 프록시를 확인한 후 다시 시도하세요."],
+  "Codex 无法连接额度服务，请检查网络或代理后重试": ["Codex could not reach the usage service. Check your network or proxy and retry.", "Codex の使用枠サービスに接続できません。ネットワークやプロキシを確認して再試行してください。", "Codex 한도 서비스에 연결할 수 없습니다. 네트워크 또는 프록시를 확인한 후 다시 시도하세요."],
+  "Codex 额度服务暂不可用，请稍后重试": ["Codex usage limits are temporarily unavailable. Try again later.", "Codex の使用枠を一時的に取得できません。しばらくしてから再試行してください。", "일시적으로 Codex 한도를 확인할 수 없습니다. 잠시 후 다시 시도하세요."]
 }

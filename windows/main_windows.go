@@ -86,12 +86,11 @@ func login(line, root string) {
 		return
 	}
 	if len(tool.Args) == 1 {
-		expected := filepath.Join(os.Getenv("APPDATA"), "npm", "node_modules", entry)
-		if !strings.EqualFold(tool.File, filepath.Join(root, "node.exe")) || !strings.EqualFold(tool.Args[0], expected) {
+		if !strings.EqualFold(tool.File, filepath.Join(root, "node.exe")) || !validNpmEntry(tool.Args[0], entry) {
 			return
 		}
-		command = syscall.EscapeArg(expected) + " " + command
-	} else if len(tool.Args) != 0 || !strings.EqualFold(filepath.Base(tool.File), tool.Provider+".exe") {
+		command = syscall.EscapeArg(tool.Args[0]) + " " + command
+	} else if len(tool.Args) != 0 || !validLoginExecutable(tool.Provider, tool.File) {
 		return
 	}
 	if windows.ShellExecute(0, wide("open"), wide(tool.File), wide(command), wide(os.Getenv("USERPROFILE")), 1) != nil {
@@ -158,11 +157,21 @@ func run(smoke bool) error {
 	}
 	cmd.Env = append(cmd.Env, fmt.Sprintf("AIMETER_PARENT=%d", os.Getpid()), "AIMETER_DESKTOP=1", "ARGUS_DESKTOP_PIPE=1", "AIMETER_LOCALE="+systemLanguage)
 	if !smoke {
+		// Forward only to the private service. Never serialize configuration
+		// paths or proxy settings into the dashboard state or diagnostic logs.
+		for _, key := range []string{"HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "CODEX_CLI_PATH", "NPM_CONFIG_PREFIX", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"} {
+			if value := os.Getenv(key); value != "" {
+				cmd.Env = append(cmd.Env, key+"="+value)
+			}
+		}
 		if folder := packageRoot("OpenAI.Codex_2p2nqsd0c76g0"); folder != "" {
 			cmd.Env = append(cmd.Env, "ARGUS_CODEX_PACKAGE="+folder)
 		}
-		if folder := packageRoot("Claude_pzs8sxrjxfjjc"); folder != "" {
-			cmd.Env = append(cmd.Env, "ARGUS_CLAUDE_PACKAGE="+folder)
+		for _, family := range []string{"Claude_pzs8sxrjxfjjc", "AnthropicPBC.Claude_fnn82j28hfe8t"} {
+			if folder := packageRoot(family); folder != "" {
+				cmd.Env = append(cmd.Env, "ARGUS_CLAUDE_PACKAGE="+folder)
+				break
+			}
 		}
 	}
 	if smoke {

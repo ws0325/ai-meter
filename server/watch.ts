@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, watch, type FSWatcher, type Stats } from 'node:fs'
 import { liveTools } from './activity'
+import { discoversLogs, logRoots } from './windowsLogs'
 import { files } from './scan'
 import type { Source, Adapter } from '../shared/types'
 
@@ -12,6 +13,11 @@ function signature(info: Stats) {
 // Read metadata only. A writer can hold a file open without sending a
 // directory notification. Also cover the SQLite write-ahead log on Mac.
 function reading(src: Source): Reading {
+  if (!discoversLogs(src)) return readRoot(src)
+  const readings = logRoots(src).map((dir) => readRoot({ ...src, dir }))
+  return { stamp: readings.map((r) => r.stamp).join('|'), latest: Math.max(...readings.map((r) => r.latest)) }
+}
+function readRoot(src: Source): Reading {
   try {
     const root = lstatSync(src.dir, { throwIfNoEntry: false })
     if (!root?.isDirectory()) return { stamp: 'missing', latest: 0 }
@@ -53,15 +59,17 @@ export function watchSources(
   mac = false,
   needsRetry: (key: Adapter) => boolean = () => false,
 ) {
-  const active = sources.filter((s) => s.enabled)
+  const active = sources.filter((s) => s.enabled || discoversLogs(s))
   if (!active.length) return () => {}
   const watchers = new Map<Adapter, FSWatcher>()
   const stamps = new Map<Adapter, Reading>()
   const dirty = new Set<Adapter>()
   const interval = seconds * 1000
   const sweepEvery = Math.max(quietAfter, interval)
-  const tracked = (key: Adapter) => checkMetadata.has(key) || (mac && key !== 'orcaClaude')
-  const listen = (key: Adapter) => mac || live || !checkMetadata.has(key)
+  const discovered = new Set(active.filter(discoversLogs).map((s) => s.key))
+  const tracked = (key: Adapter) =>
+    discovered.has(key) || checkMetadata.has(key) || (mac && key !== 'orcaClaude')
+  const listen = (key: Adapter) => mac || live || !tracked(key)
   let lastPass = Date.now()
   let pending: NodeJS.Timeout | undefined, timer: NodeJS.Timeout | undefined
   let lastPush = 0

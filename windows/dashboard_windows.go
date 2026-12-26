@@ -416,7 +416,7 @@ func (d *desktopWindow) message(text string, _ *edge.ICoreWebView2, args *edge.I
 				return
 			}
 			switch target.Host {
-			case "claude.ai", "code.claude.com", "github.com", "cli.github.com", "developers.openai.com", "learn.microsoft.com":
+			case "chatgpt.com", "claude.ai", "code.claude.com", "github.com", "cli.github.com", "developers.openai.com", "learn.microsoft.com":
 				if !d.smoke {
 					err = windows.ShellExecute(0, wide("open"), wide(link.URL), nil, nil, 1)
 				}

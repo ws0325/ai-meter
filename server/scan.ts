@@ -12,6 +12,7 @@ import { join, relative, basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { type Adapter, type Source, type Usage, type WindowInfo } from '../shared/types'
 import type { LocalActivity } from './activity'
+import { discoversLogs, logRoots } from './windowsLogs'
 import { scanOrca } from './orca'
 import { type Store } from './store'
 import { hash, normalize, anon, stamp, type Cursor } from './parse'
@@ -140,7 +141,7 @@ const indexCache = new WeakMap<Store, Map<string, IndexMeta>>()
 function readIndex(path: string): IndexMeta {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
-    const d = JSON.parse(readFileSync(fd, 'utf8'))
+    const d = JSON.parse(readFileSync(fd, 'utf8').replace(/^\uFEFF/, ''))
     const ids = [
       d.cliSessionId,
       d.lastAssistantCliSessionId,
@@ -204,19 +205,28 @@ export function scanSource(
     save = store.db.prepare('INSERT OR REPLACE INTO cursors VALUES(?,?)')
   const report = (status: string, details: Partial<Source> = {}) =>
     store.set('sync:' + key, { status, checked: Date.now(), files: count, skipped, added, ...details })
-  if (!existsSync(dir)) {
+  const roots = logRoots(src).filter((p) => existsSync(p))
+  if (!roots.length) {
     report('未找到目录')
     return { added, bytes }
   }
   try {
     if (!lstatSync(dir).isDirectory()) throw Error()
     if (key === 'orcaClaude') return scanOrca(store, src, force)
-    const list = files(key, dir)
+    const list = roots.flatMap((p) => {
+      try {
+        if (!lstatSync(p).isDirectory()) throw Error()
+        return files(key, p)
+      } catch {
+        errors++
+        return []
+      }
+    })
     count = list.length
     if (key === 'claudeDesktop') {
       const { errors: invalid, ...info } = desktopIndex(store, list, sessions, force)
-      skipped = invalid
-      report(invalid ? '部分索引无法读取' : count ? '已检查' : '暂无会话', info)
+      skipped = invalid + errors
+      report(skipped ? '部分索引无法读取' : count ? '已检查' : '暂无会话', info)
       return { added, bytes }
     }
     if (key === 'claude' && sessions) for (const file of list) sessions.add(hash(basename(file, '.jsonl')))
@@ -297,12 +307,15 @@ export function scanSource(
               tail: Buffer = Buffer.alloc(0)
             const parse = (line: Buffer, partial = false) => {
               if (!line.length) return true
+              // UTF-8 BOM and CRLF are common in Windows-generated logs.
+              if (line[0] === 0xef && line[1] === 0xbb && line[2] === 0xbf) line = line.subarray(3)
               const prefix = line.subarray(0, 240).toString()
               if (activity && key === 'codex') activity.codex(cp.state.session, prefix)
               if (
                 !partial &&
                 (((key === 'codex' || key === 'archive') &&
-                  !/token_count|session_meta|turn_context/.test(prefix)) ||
+                  !/token_count|session_meta|turn_context/.test(prefix) &&
+                  !(line.length > 240 && line.includes('"token_count"'))) ||
                   (key === 'claude' && !line.includes('"usage"')))
               )
                 return true
@@ -370,7 +383,17 @@ export function scanAll(store: Store, verifyClaude = false, keys?: Set<Adapter>,
     keys.add('claudeDesktop')
   }
   const results = [],
-    sources = store.sources().filter((src) => src.enabled && (!keys || keys.has(src.key)))
+    sources = store.sources().filter((src) => {
+      if (keys && !keys.has(src.key)) return false
+      if (src.enabled) return true
+      if (!discoversLogs(src) || !src.exists || !store.get('setup-v1', false)) return false
+      // A first request can create its log directory long after initial setup.
+      // A concurrent explicit opt-out always wins, even between worker reads.
+      const row = store.db
+        .prepare('INSERT OR IGNORE INTO kv(k,v) VALUES(?,?)')
+        .run('src:' + src.key, JSON.stringify({ enabled: true, dir: src.dir }))
+      return !!row.changes
+    })
   const sessions = sources.some((s) => s.key === 'claude') ? new Set<string>() : undefined
   for (const src of sources)
     results.push({

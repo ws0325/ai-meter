@@ -378,6 +378,18 @@ if (!isMainThread) {
           return null
         return { folder: cfg.exchangeFolder, device: store.device }
       }
+      case 'windows-rescan': {
+        if (process.platform !== 'win32' || process.env.ARGUS_DESKTOP_PIPE !== '1')
+          throw Error('Windows only')
+        const provider = z.enum(['claude', 'codex']).parse(b.provider)
+        const result = await sync(
+          false,
+          new Set<Adapter>(provider === 'claude' ? ['claude', 'claudeDesktop'] : ['codex', 'archive']),
+        )
+        if (!result) throw Error('读取中断，请重新检查')
+        schedule()
+        return { message: '已检查本机目录' }
+      }
       case 'windows-tools': {
         if (process.platform !== 'win32') return {}
         const detect = (provider: 'codex' | 'claude') => {
@@ -418,7 +430,7 @@ if (!isMainThread) {
           scheduleAccounts()
           return { message: '已停止核实，不会退出原账号' }
         }
-        const result = await accounts.check(provider)
+        const result = await accounts.check(provider, process.platform === 'win32' && b.afterLogin === true)
         scheduleAccounts()
         return { message: result.message }
       }

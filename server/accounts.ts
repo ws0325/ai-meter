@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
 import { checkClaude, readClaude } from './claude'
 import { cliEnv, cliTool } from './desktop'
@@ -23,7 +24,7 @@ function measurement(source: any, minutes: unknown, at: number) {
     return
   return { minutes, percent, reset, at }
 }
-// The official app server owns the credential. Use only its rate-limit RPC on stdio.
+// The official client owns authentication. Only retain validated rate-limit windows.
 export function codexLimits(data: any, now = Date.now()): WindowInfo[] {
   const records: WindowInfo[] = []
   const sets = data?.rateLimitsByLimitId
@@ -46,51 +47,129 @@ export function codexLimits(data: any, now = Date.now()): WindowInfo[] {
         })
     }
   }
+  // Some clients send an empty or expired multi-bucket snapshot alongside
+  // a valid legacy one. Never double-count the mirrored primary bucket.
+  if (!records.length && sets && data?.rateLimits) return codexLimits({ rateLimits: data.rateLimits }, now)
   return records
 }
-export function readCodex(): Promise<WindowInfo[]> {
-  const bin = cliTool('codex')
+const codexError = {
+  login: 'Codex 尚未登录或登录已过期，请用 ChatGPT 账号登录',
+  key: 'Codex 使用 API 密钥登录，查看订阅额度请改用 ChatGPT 账号',
+  launch: 'Codex 命令行启动失败，请检查安装或重新检测',
+  version: 'Codex 命令行不支持额度查询，请更新官方客户端',
+  timeout: 'Codex 额度查询超时，请检查网络或代理后重试',
+  network: 'Codex 无法连接额度服务，请检查网络或代理后重试',
+  service: 'Codex 额度服务暂不可用，请稍后重试',
+} as const
+
+// Do not forward raw RPC errors, stderr, IDs or other account details to the UI.
+function codexFailure(error: { code?: number; message?: unknown }) {
+  const text = typeof error.message === 'string' ? error.message : ''
+  if (error.code === -32601 || /method not found|unknown method/i.test(text)) return codexError.version
+  if (/api[-_ ]?key (?:login|auth)|using (?:an )?api[-_ ]?key/i.test(text)) return codexError.key
+  if (
+    /\b401\b|unauthori[sz]ed|not (?:signed|logged) in|auth(?:entication)? (?:is )?required|requires? .*auth|(?:invalid|expired|refresh)[ _-]token|token .*expired/i.test(
+      text,
+    )
+  )
+    return codexError.login
+  if (/timeout|timed out/i.test(text)) return codexError.timeout
+  if (/network|dns|tls|certificate|proxy|connection|sending request|connect error|unreachable/i.test(text))
+    return codexError.network
+  return codexError.service
+}
+
+type CodexTool = { file: string; args: string[] }
+export async function readCodex(bin = cliTool('codex'), timeout = 20000): Promise<WindowInfo[]> {
   if (!bin)
     throw Error(process.platform === 'win32' ? 'Codex 额度核实需要可用的官方命令行' : '未安装 Codex 命令行')
+  const until = Date.now() + timeout
+  // Default stdio works on releases predating --stdio. Some bundled clients
+  // need the explicit switch. Retry only pre-handshake exits, never a 401.
+  const result = await queryCodex(bin, false, until)
+  if (result) return result
+  const fallback = await queryCodex(bin, true, until)
+  if (!fallback) throw Error(codexError.launch)
+  return fallback
+}
+function queryCodex(bin: CodexTool, explicit: boolean, until: number): Promise<WindowInfo[] | undefined> {
   return new Promise((resolve, reject) => {
-    const p = spawn(bin.file, [...bin.args, 'app-server', '--stdio', '-c', 'analytics.enabled=false'], {
+    const args = [
+      ...bin.args,
+      'app-server',
+      ...(explicit ? ['--stdio'] : []),
+      '-c',
+      'analytics.enabled=false',
+    ]
+    const p = spawn(bin.file, args, {
       cwd: home,
       env: cliEnv,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'ignore'],
     })
-    let ended = false
-    const timer = setTimeout(() => finish(), 20000)
+    let ended = false,
+      stage = 1
+    let timer = setTimeout(
+      () => finish(undefined, stage === 3 ? codexError.login : codexError.timeout),
+      Math.max(1, until - Date.now()),
+    )
     const lines = createInterface({ input: p.stdout })
-    function finish(result?: WindowInfo[]) {
+    function finish(result?: WindowInfo[], message?: string) {
       if (ended) return
       ended = true
       clearTimeout(timer)
       lines.close()
       p.stdin.end()
       if (p.exitCode === null) p.kill()
-      if (result) resolve(result)
-      else reject(Error('Codex 账号未能返回额度，请检查登录或网络'))
+      if (message) reject(Error(message))
+      else resolve(result)
     }
     function send(body: object) {
       if (!ended) p.stdin.write(JSON.stringify(body) + '\n')
     }
-    p.once('error', () => finish())
-    p.once('exit', () => finish())
-    p.stdin.on('error', () => finish())
+    function closed() {
+      finish(undefined, stage === 1 ? undefined : stage === 3 ? codexError.login : codexError.service)
+    }
+    p.once('error', () => finish(undefined, codexError.launch))
+    // Wait for stdout to drain. On Windows "exit" can precede the final line.
+    p.once('close', closed)
+    p.stdin.on('error', closed)
+    lines.on('error', closed)
     lines.on('line', (line) => {
+      if (ended) return
+      let d
       try {
-        const d = JSON.parse(line)
-        if (d.id !== 1 && d.id !== 2) return
-        if (d.error) {
-          finish()
+        d = JSON.parse(line)
+      } catch {
+        return
+      }
+      if (d?.id !== stage || d.method || (!d.error && !d.result)) return
+      if (stage === 3) {
+        finish(undefined, /^apikey$/i.test(d.result?.authMethod) ? codexError.key : codexError.login)
+        return
+      }
+      if (d.error) {
+        const reason = codexFailure(d.error)
+        if (stage === 2 && reason === codexError.login) {
+          // Read the sign-in method only on auth failure. Do not request
+          // account/read (email) or access/refresh tokens.
+          stage = 3
+          clearTimeout(timer)
+          timer = setTimeout(
+            () => finish(undefined, codexError.login),
+            Math.min(1200, Math.max(1, until - Date.now())),
+          )
+          send({ id: 3, method: 'getAuthStatus', params: { includeToken: false, refreshToken: false } })
           return
         }
-        if (d.id === 1) {
-          send({ method: 'initialized' })
-          send({ id: 2, method: 'account/rateLimits/read' })
-        } else finish(codexLimits(d.result))
-      } catch {}
+        finish(undefined, reason)
+        return
+      }
+      if (stage === 1) {
+        stage = 2
+        send({ method: 'initialized' })
+        send({ id: 2, method: 'account/rateLimits/read' })
+      } else finish(codexLimits(d.result))
     })
     send({
       method: 'initialize',
@@ -169,9 +248,12 @@ export function accountManager(store: Store, reader?: Reader) {
     store.set('claudeAuth', auth)
     return readClaude(auth, store.dir)
   }
-  function check(provider: QuotaProvider) {
+  function check(provider: QuotaProvider, afterLogin = false) {
     const current = active.get(provider)
-    if (current) return current
+    // A refresh started before login may still belong to the previous account.
+    // Supersede it, without letting late results overwrite the new reading.
+    const signingIn = provider === 'codex' && afterLogin
+    if (current && !signingIn) return current
     const old = links()[provider]
     let task!: Promise<AccountReading>
     task = (async () => {
@@ -179,7 +261,25 @@ export function accountManager(store: Store, reader?: Reader) {
         message = '',
         verified = false
       try {
-        windows = await read(provider)
+        const started = Date.now()
+        for (let attempt = 0; ; attempt++) {
+          const retry = signingIn && attempt < 2 && Date.now() - started < 8000
+          try {
+            windows = await read(provider)
+            if (windows.length || !retry) break
+          } catch (e) {
+            if (
+              !retry ||
+              !(e instanceof Error) ||
+              ![codexError.login, codexError.key, codexError.service].some((m) => m === e.message)
+            )
+              throw e
+          }
+          // Windows may reactivate the dashboard before the official browser
+          // callback has persisted the new session. A fresh process re-reads it.
+          await wait(attempt ? 3000 : 1200)
+          if (active.get(provider) !== task) break
+        }
         verified = windows.some((w) => w.reset > Date.now())
         message = verified
           ? (provider === 'claude' ? 'Claude' : 'Codex') + ' 额度已更新'
@@ -193,7 +293,7 @@ export function accountManager(store: Store, reader?: Reader) {
       const item = {
         checked: Date.now(),
         message,
-        windows: verified ? windows : (old?.windows ?? []),
+        windows: verified ? windows : signingIn ? [] : (old?.windows ?? []),
         verified,
         linked: true,
       }
@@ -211,7 +311,7 @@ export function accountManager(store: Store, reader?: Reader) {
     return Promise.all(
       (['claude', 'codex'] as const)
         .filter((p) => (ifStale ? due(snapshots[p], interval()) : snapshots[p]?.linked))
-        .map(check),
+        .map((provider) => check(provider)),
     )
   }
   return { links, check, disconnect, refresh, interval, busy: () => Array.from(active.keys()) }

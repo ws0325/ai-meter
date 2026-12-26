@@ -1,5 +1,7 @@
+import { windowsLogSource } from './windowsLogs'
 import { combinedView } from './combined'
-import { sourceDir, cliTool } from './desktop'
+import { sourceDir } from './desktop'
+import { windowsTool } from './windowsTools'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -74,16 +76,25 @@ export function openStore(dir = root) {
   }
   const device = get('device', '')
   const { updated, visible, viewEpoch } = combinedView(db, device, get, set)
-  const sources = (): Source[] =>
-    directoryKeys.map((key) => {
+  const sources = (): Source[] => {
+    const detected = new Map<string, boolean>()
+    function installedOnWindows(provider: 'codex' | 'claude') {
+      if (!detected.has(provider)) {
+        const client = windowsTool(provider)
+        detected.set(provider, client.desktop || !!client.tool)
+      }
+      return detected.get(provider)!
+    }
+    return directoryKeys.map((key) => {
       const cfg = get<Partial<Source>>('src:' + key, {})
       const dir = cfg.dir || sourceDir(key)
-      const cli = key === 'archive' ? 'codex' : key
+      const cli =
+        key === 'archive' ? 'codex' : key === 'claudeDesktop' && process.platform === 'win32' ? 'claude' : key
       const name = key === 'claude' || key === 'claudeDesktop' ? 'Claude' : adapters[key].name
       const installed =
         process.platform === 'win32'
           ? cli === 'codex' || cli === 'claude'
-            ? !!cliTool(cli)
+            ? installedOnWindows(cli)
             : existsSync(dir)
           : ['/Applications', join(homedir(), 'Applications')].some((p) =>
               existsSync(join(p, name + '.app')),
@@ -96,7 +107,7 @@ export function openStore(dir = root) {
               join(homedir(), '.opencode/bin'),
               join(homedir(), '.bun/bin'),
             ].some((p) => existsSync(join(p, cli)))
-      return {
+      const source: Source = {
         key,
         dir,
         installed,
@@ -105,7 +116,11 @@ export function openStore(dir = root) {
         status: cfg.enabled ? '待扫描' : '未授权',
         ...get<Partial<Source>>('sync:' + key, {}),
       }
+      return process.platform === 'win32' && process.env.AIMETER_DESKTOP === '1'
+        ? windowsLogSource(source, cfg.enabled !== undefined)
+        : source
     })
+  }
   const quotaDisplay = () => get<QuotaDisplay>('quotaDisplay', 'used')
   const windows = () => get<WindowInfo[]>('windows', [])
   const saveWindow = (w: WindowInfo) => {

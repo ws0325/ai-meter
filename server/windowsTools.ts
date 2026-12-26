@@ -1,13 +1,18 @@
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { win32 as path } from 'node:path'
 
 type Provider = 'codex' | 'claude'
-type FileSystem = { file: (f: string) => boolean; entries: (f: string) => string[] }
+type FileSystem = {
+  file: (f: string) => boolean
+  entries: (f: string) => string[]
+  modified?: (f: string) => number
+}
 const disk: FileSystem = {
   file(f) {
     try {
-      return existsSync(f) && statSync(f).isFile()
+      const entry = statSync(f)
+      return entry.isFile() && entry.size > 0
     } catch {
       return false
     }
@@ -19,12 +24,26 @@ const disk: FileSystem = {
       return []
     }
   },
+  modified(f) {
+    try {
+      return statSync(f).mtimeMs
+    } catch {
+      return 0
+    }
+  },
 }
 
+export function drivePath(p?: string): p is string {
+  return !!p && /^[a-z]:[\\/]/i.test(p)
+}
 export function claudeRoots(home = homedir(), env = process.env) {
   const local = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
+  const families = ['Claude_pzs8sxrjxfjjc', 'AnthropicPBC.Claude_fnn82j28hfe8t']
+  // Desktop 3.x moved its runtime and session indexes out of the MSIX cache.
   return [
-    path.join(local, 'Packages', 'Claude_pzs8sxrjxfjjc', 'LocalCache', 'Roaming', 'Claude'),
+    ...families.map((id) => path.join(local, 'Claude-Data', id.toLowerCase())),
+    path.join(local, 'Claude-Data'),
+    ...families.map((id) => path.join(local, 'Packages', id, 'LocalCache', 'Roaming', 'Claude')),
     path.join(env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude'),
   ]
 }
@@ -34,12 +53,9 @@ export function claudeRoots(home = homedir(), env = process.env) {
 export function windowsTool(provider: Provider, home = homedir(), env = process.env, fs: FileSystem = disk) {
   const local = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
   const roaming = env.APPDATA || path.join(home, 'AppData', 'Roaming')
-  // A 32-bit host on a 64-bit OS sees a redirected ProgramFiles directory.
   const programs = [
     ...new Set(
-      [env.ProgramW6432, env.ProgramFiles || 'C:\\Program Files', env['ProgramFiles(x86)']].filter(
-        (p): p is string => !!p && /^[a-z]:[\\/]/i.test(p),
-      ),
+      [env.ProgramW6432, env.ProgramFiles || 'C:\\Program Files', env['ProgramFiles(x86)']].filter(drivePath),
     ),
   ]
   const claude = provider === 'claude'
@@ -48,36 +64,34 @@ export function windowsTool(provider: Provider, home = homedir(), env = process.
   const appRoots = [
     path.join(local, 'Programs', name),
     path.join(local, name),
+    claude ? path.join(local, 'AnthropicClaude') : path.join(local, 'OpenAI', 'Codex'),
     ...programs.map((root) => path.join(root, name)),
   ]
-  if (pkg) appRoots.unshift(path.join(pkg, 'app'))
+  if (drivePath(pkg)) appRoots.unshift(path.join(pkg, 'app'), pkg)
   const versions = (root: string, rx: RegExp) =>
-    fs
-      .entries(root)
-      .filter((n) => rx.test(n))
+    [...new Set(fs.entries(root).filter((n) => rx.test(n)))]
       .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
       .slice(0, 5)
   const gui = appRoots.flatMap((root) => [
     root,
     ...versions(root, /^app-\d+(?:\.\d+){1,4}$/).map((n) => path.join(root, n)),
   ])
-  const roots = claudeRoots(home, env)
-  const bundled = claude
-    ? roots.flatMap((root) => {
-        const cache = path.join(root, 'claude-code')
-        return versions(cache, /^\d+(?:\.\d+){1,4}$/).map((n) => path.join(cache, n, 'claude.exe'))
-      })
-    : []
-  const desktop = !!pkg || gui.some((p) => fs.file(path.join(p, name + '.exe'))) || bundled.some(fs.file)
   const exe = provider + '.exe'
+  const helper = (file: string) => ({ file, args: [] as string[] })
+  const desktop = !!pkg || gui.some((p) => fs.file(path.join(p, name + '.exe')))
+  const toolHome = drivePath(env.HOME) ? env.HOME : home
+  const codex = drivePath(env.CODEX_HOME) ? env.CODEX_HOME : path.join(toolHome, '.codex')
+  const packages = path.join(codex, 'packages')
+  const winApps = path.join(local, 'Microsoft', 'WindowsApps')
   const cliDirs = [
-    path.join(home, '.local', 'bin'),
-    path.join(home, '.cargo', 'bin'),
-    path.join(home, '.' + provider, 'bin'),
+    ...[...new Set([home, toolHome])].flatMap((p) => [
+      path.join(p, '.local', 'bin'),
+      path.join(p, '.cargo', 'bin'),
+      path.join(p, '.' + provider, 'bin'),
+    ]),
+    ...(claude ? [] : [path.join(codex, 'bin'), path.join(packages, 'standalone', 'current', 'bin')]),
     path.join(local, 'Microsoft', 'WinGet', 'Links'),
-    path.join(local, 'Microsoft', 'WindowsApps'),
     path.join(local, 'Programs', name, 'bin'),
-    path.join(local, 'OpenAI', 'Codex', 'bin'),
     path.join(local, 'Programs', name + (claude ? ' Code' : ' CLI')),
     ...programs.flatMap((root) => [
       path.join(root, name, 'bin'),
@@ -86,28 +100,101 @@ export function windowsTool(provider: Provider, home = homedir(), env = process.
     ...(env.PATH || '')
       .split(';')
       .map((s) => s.trim().replace(/^"|"$/g, ''))
-      .filter((dir) => /^[A-Za-z]:[\\/]/.test(dir)),
+      .filter(drivePath),
   ]
-  const packages = path.join(local, 'Microsoft', 'WinGet', 'Packages')
-  const winget = versions(packages, claude ? /^Anthropic\.ClaudeCode_[\w.-]+$/i : /^OpenAI\.Codex_[\w.-]+$/i)
+  // App execution aliases can open the Electron GUI instead of a login
+  // command, even when MSIX discovery did not return a package root.
   const blocked = new Set(gui.map((p) => path.join(p, exe).toLowerCase()))
-  const standalones = [
-    ...cliDirs.map((p) => path.join(p, exe)),
-    ...winget.map((p) => path.join(packages, p, exe)),
+  const allowed = (f: string) =>
+    !blocked.has(f.toLowerCase()) &&
+    !f.toLowerCase().startsWith(winApps.toLowerCase() + '\\') &&
+    !/\\WindowsApps\\(?:OpenAI\.Codex|Claude|AnthropicPBC\.Claude)_[^\\]+\\(?:app\\)?(?:codex|claude)\.exe$/i.test(
+      f,
+    )
+  if (!claude && drivePath(env.CODEX_CLI_PATH) && path.basename(env.CODEX_CLI_PATH).toLowerCase() === exe) {
+    const explicit = path.normalize(env.CODEX_CLI_PATH)
+    if (allowed(explicit) && fs.file(explicit)) return { desktop, tool: helper(explicit), source: 'cli' }
+  }
+  // Current desktop versions use content-addressed binary directories. Probe
+  // only the documented shapes, never recurse through user data or run a GUI.
+  const hashed = (root: string) =>
+    fs
+      .entries(root)
+      .filter((n) => /^[a-f0-9]{8,64}$/i.test(n))
+      .slice(0, 64)
+      .map((n) => path.join(root, n, exe))
+      .filter(fs.file)
+      .map((file) => ({ file, mtime: fs.modified?.(file) ?? 0 }))
+      .sort((a, b) => b.mtime - a.mtime)[0]?.file
+  let bundled: string | undefined
+  if (claude) {
+    const caches = claudeRoots(home, env).map((p) => path.join(p, 'claude-code'))
+    const builds = caches
+      .flatMap((root) => versions(root, /^\d+(?:\.\d+){1,4}$/).map((version) => ({ root, version })))
+      .sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }))
+    for (const { root, version } of builds) {
+      const dir = path.join(root, version)
+      bundled = hashed(dir) ?? [path.join(dir, exe)].find(fs.file)
+      if (bundled) break
+    }
+  } else {
+    const bin = path.join(local, 'OpenAI', 'Codex', 'bin')
+    bundled = hashed(bin) ?? [path.join(bin, exe)].find(fs.file)
+  }
+  bundled ??= gui
+    .flatMap((p) => [path.join(p, 'resources', exe), path.join(p, 'resources', 'bin', exe)])
+    .find(fs.file)
+  if (bundled) return { desktop: true, tool: helper(bundled), source: 'bundled' }
+  if (!claude) {
+    const daemon = path.join(packages, 'app-server-daemon')
+    const releases = path.join(daemon, 'releases')
+    const dirs = [
+      path.join(daemon, 'current'),
+      ...versions(releases, /^\d+\.\d+\.\d+(?:-[\w.]+)*-(?:x86_64|aarch64)-pc-windows-msvc$/i).map((n) =>
+        path.join(releases, n),
+      ),
+    ]
+    const runtime = dirs.map((p) => path.join(p, 'bin', exe)).find(fs.file)
+    if (runtime) return { desktop, tool: helper(runtime), source: 'bundled' }
+  }
+
+  const standalones = [...new Set(cliDirs.map((p) => path.join(p, exe)))]
+  const wingetRoots = [
+    path.join(local, 'Microsoft', 'WinGet', 'Packages'),
+    ...programs.map((p) => path.join(p, 'WinGet', 'Packages')),
   ]
-  const file = standalones.find((f) => !blocked.has(f.toLowerCase()) && fs.file(f))
-  if (file) return { desktop, tool: { file, args: [] as string[] }, source: 'cli' }
-  const js = path.join(
-    roaming,
-    'npm',
-    'node_modules',
-    claude ? '@anthropic-ai/claude-code/cli.js' : '@openai/codex/bin/codex.js',
-  )
-  if (fs.file(js)) return { desktop, tool: { file: process.execPath, args: [js] }, source: 'npm' }
-  for (const dir of gui)
-    bundled.push(path.join(dir, 'resources', exe), path.join(dir, 'resources', 'bin', exe))
-  const helper = bundled.find(fs.file)
-  return helper
-    ? { desktop: true, tool: { file: helper, args: [] as string[] }, source: 'bundled' }
-    : { desktop, tool: undefined, source: 'none' }
+  for (const root of wingetRoots) {
+    for (const p of versions(
+      root,
+      claude ? /^Anthropic\.ClaudeCode_[\w.-]+$/i : /^OpenAI\.Codex_[\w.-]+$/i,
+    )) {
+      standalones.push(path.join(root, p, exe))
+      if (!claude)
+        for (const arch of ['x86_64', 'aarch64'])
+          standalones.push(path.join(root, p, 'codex-' + arch + '-pc-windows-msvc.exe'))
+    }
+  }
+  const file = standalones.find((f) => allowed(f) && fs.file(f))
+  if (file) return { desktop, tool: helper(file), source: 'cli' }
+
+  // New Claude npm releases install a native executable. Retain the JS
+  // launcher for legacy versions and Codex without invoking a shell shim.
+  const prefixes = [
+    ...new Set(
+      [
+        env.NPM_CONFIG_PREFIX,
+        path.join(roaming, 'npm'),
+        ...programs.map((root) => path.join(root, 'nodejs')),
+      ].filter(drivePath),
+    ),
+  ]
+  for (const prefix of prefixes) {
+    const npm = path.join(prefix, 'node_modules', claude ? '@anthropic-ai/claude-code' : '@openai/codex')
+    const native = path.join(npm, 'bin', exe)
+    if (claude && fs.file(native)) return { desktop, tool: helper(native), source: 'npm' }
+    const js = path.join(npm, claude ? 'cli.js' : 'bin/codex.js')
+    if (fs.file(js)) return { desktop, tool: { file: process.execPath, args: [js] }, source: 'npm' }
+  }
+
+  return { desktop, tool: undefined, source: 'none' }
 }
