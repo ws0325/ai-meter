@@ -44,3 +44,8 @@ ai-meter-*.json
 /backups/
 /exports/
 /screenshots/
+
+# Device exchange and Windows installers
+AI Meter Sync/
+*.aim.gz
+*.exe

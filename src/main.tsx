@@ -1,3 +1,4 @@
+import { deviceName } from './devices'
 import { createRoot } from 'react-dom/client'
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import {
@@ -60,6 +61,7 @@ const periods = [
   '自定义',
 ]
 function App() {
+  const [device, chooseDevice] = useState('')
   const [scope, filter] = useState('全部平台')
   const [state, update] = useState<State>(),
     [error, fail] = useState(''),
@@ -192,9 +194,29 @@ function App() {
       ? [[all.at(-1)?.day ?? today, ...(state?.expenses.map((x) => x.day) ?? [])].sort()[0], today]
       : dateRange(preset, today, custom[0], custom[1])
   const platform = page === 0 ? scope : '全部平台'
+  const deviceIds = useMemo(
+    () =>
+      state?.deviceSync?.enabled
+        ? Array.from(
+            new Set([
+              state.device,
+              ...state.deviceSync.peers.map((p) => p.device),
+              ...all.map((r) => r.device),
+            ]),
+          )
+        : [],
+    [state?.deviceSync, all],
+  )
+  const selected = page === 0 && deviceIds.includes(device) ? device : ''
   const scoped = useMemo(
-    () => (platform === '全部平台' ? all : all.filter((r) => r.platform === platform)),
-    [platform, all],
+    () =>
+      !selected && platform === '全部平台'
+        ? all
+        : all.filter(
+            (r) =>
+              (!selected || r.device === selected) && (platform === '全部平台' || r.platform === platform),
+          ),
+    [platform, all, selected],
   )
   const rows = useMemo(() => scoped.filter((r) => r.day >= from && r.day <= to), [scoped, from, to])
   const expenses = useMemo(
@@ -208,7 +230,10 @@ function App() {
     [state?.expenses, from, to, platform],
   )
   function go(i: number) {
-    if (i !== 0) filter('全部平台')
+    if (i !== 0) {
+      filter('全部平台')
+      chooseDevice('')
+    }
     setPage(i)
     showMenu('')
     document.querySelector('main')?.scrollTo(0, 0)
@@ -332,7 +357,14 @@ function App() {
               <i className="green" />
             </span>
             <span>
-              本地存储<small>仅保存在此设备</small>
+              {state.deviceSync?.enabled ? '跨设备同步' : '本地存储'}
+              <small>
+                {state.deviceSync?.enabled
+                  ? state.deviceSync.error
+                    ? '同步待检查'
+                    : state.deviceSync.peers.length + 1 + ' 台设备'
+                  : '仅保存在此设备'}
+              </small>
             </span>
             <ChevronRight size={15} />
           </button>
@@ -418,8 +450,8 @@ function App() {
                       : '没有找到已支持的本机日志目录'}
                 </strong>
                 <p>
-                  已识别 {full(state.events.length)} 条用量。默认只读本机工具的标准目录，设置 →
-                  数据源可检查路径或断开。云盘同步需单独开启。
+                  已识别 {full(state.events.filter((r) => r.source !== 'device-sync').length)}{' '}
+                  条本机用量。默认只读本机工具的标准目录，设置 → 数据源可检查路径或断开。云盘同步需单独开启。
                 </p>
               </div>
               <button className="btn" onClick={() => act('dismiss-scan', {}, '已收起首次扫描提示')}>
@@ -470,6 +502,22 @@ function App() {
             </div>
           </div>
           {error && <div className="error">{error}</div>}
+          {page === 0 && state.deviceSync?.enabled && (
+            <div className="device-filter">
+              <button aria-pressed={!selected} onClick={() => chooseDevice('')}>
+                全部设备
+              </button>
+              {deviceIds.map((id) => (
+                <button key={id} aria-pressed={selected === id} onClick={() => chooseDevice(id)}>
+                  {deviceName(state, id)}
+                </button>
+              ))}
+              <span className="sub">
+                {state.deviceSync.error ||
+                  (state.deviceSync.peers.length ? '相同请求只计一次' : '等待另一台设备')}
+              </span>
+            </div>
+          )}
           {(page === 0 || page === 1) && (
             <AccountOverview
               v={v}

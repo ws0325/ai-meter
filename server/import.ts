@@ -1,3 +1,4 @@
+import { eventKey } from './combined'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import Papa from 'papaparse'
@@ -393,8 +394,14 @@ export function importFile(s: Store, content: string, format: string, commit: bo
     }
   }
   function apply() {
-    const get = s.db.prepare('SELECT body FROM events WHERE id=?')
+    const get = s.db.prepare(
+      'SELECT e.body,c.edited FROM events e LEFT JOIN sync_edits c ON c.id=e.id WHERE e.id=?',
+    )
+    const getPeer = s.db.prepare(
+      'SELECT body,edited FROM peer_events WHERE id=? ORDER BY edited DESC,part LIMIT 1',
+    )
     const replace = s.db.prepare('UPDATE events SET source=?,at=?,body=? WHERE id=?')
+    const markEdit = s.db.prepare('INSERT OR REPLACE INTO sync_edits VALUES(?,?)')
     let events = 0,
       updated = 0,
       tokenDelta = 0,
@@ -402,26 +409,46 @@ export function importFile(s: Store, content: string, format: string, commit: bo
     for (const item of candidates.values()) {
       const key = s.resolveId(item)
       const raw = get.get(key)
+      const peer = getPeer.get(eventKey(item))
+      const remote = peer ? (JSON.parse(String(peer.body)) as Usage) : undefined
       if (!raw) {
-        events++
-        if (commit) s.write(item)
+        if (!remote) {
+          events++
+          if (commit) s.write(item)
+        } else if (!changedTokens(remote, item)) skipped++
+        else {
+          updated++
+          tokenDelta += item.total - remote.total
+          if (commit) {
+            s.write(item)
+            markEdit.run(key, Date.now())
+          }
+        }
         continue
       }
-      const old = JSON.parse(String(raw.body)) as Usage
+      const local = JSON.parse(String(raw.body)) as Usage
+      const seen =
+        remote &&
+        (Number(peer?.edited) > Number(raw.edited) ||
+          (Number(peer?.edited) === Number(raw.edited) && remote.device < s.device))
+          ? remote
+          : local
+      const old = local
       if (
         item.platform !== old.platform ||
         item.account !== old.account ||
         (item.request && old.request && item.request !== old.request) ||
-        !changedTokens(old, item)
+        !changedTokens(seen, item)
       ) {
         skipped++
         continue
       }
       updated++
-      tokenDelta += item.total - old.total
+      tokenDelta += item.total - seen.total
       if (commit) {
         const next = corrected(old, item)
         replace.run(next.source, next.timestamp, JSON.stringify(next), key)
+        markEdit.run(key, Date.now())
       }
     }
     // In-place updates keep the row revision. Invalidate both incremental

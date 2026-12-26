@@ -352,6 +352,22 @@ try {
   console.log(
     '✓ Claude metadata-only import, native commands via test doubles, completed sync, concurrent refresh, duplicate replay',
   )
+  await nav(7)
+  await click('设备同步')
+  assert.equal((await post('state')).deviceSync.enabled, false)
+  const folder = join(home, 'Test Drive')
+  mkdirSync(folder)
+  await page.getByLabel('同步位置').selectOption('custom')
+  await page.getByLabel('文件夹路径').fill(folder)
+  await click('开启设备同步')
+  await wait('关闭同步')
+  const linked = await post('state')
+  assert.equal(linked.deviceSync.enabled, true)
+  assert.ok(linked.deviceSync.checked)
+  await click('关闭同步')
+  await wait('开启设备同步')
+  assert.equal((await post('state')).deviceSync.enabled, false)
+  console.log('✓ device sync off by default, explicit custom folder, disconnect')
   for (const size of [1440, 1100, 860, 390]) {
     await page.setViewportSize({ width: size, height: 880 })
     for (let i = 0; i < 8; i++) {

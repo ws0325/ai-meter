@@ -12,7 +12,8 @@ const db = new DatabaseSync(join(homedir(), 'Library/Application Support/AI Mete
 await backup(db, join(dir, 'usage.sqlite'))
 db.close()
 const clone = new DatabaseSync(join(dir, 'usage.sqlite'))
-clone.exec("DELETE FROM kv WHERE k LIKE 'src:%'")
+clone.exec("DELETE FROM kv WHERE k LIKE 'src:%' OR k='deviceSync'")
+clone.exec("INSERT OR REPLACE INTO kv(k,v) VALUES ('quotaMinutes','0')")
 clone.close()
 const child = spawn(process.execPath, ['dist/server.mjs'], {
   env: { ...process.env, AI_METER_HOME: dir },

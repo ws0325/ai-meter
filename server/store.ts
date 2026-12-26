@@ -1,3 +1,4 @@
+import { combinedView } from './combined'
 import { sourceDir, cliTool } from './desktop'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
@@ -60,6 +61,7 @@ export function openStore(dir = root) {
     set('epoch', randomUUID())
   }
   const device = get('device', '')
+  const { updated, visible, viewEpoch } = combinedView(db, device, get, set)
   const sources = (): Source[] =>
     directoryKeys.map((key) => {
       const cfg = get<Partial<Source>>('src:' + key, {})
@@ -131,6 +133,7 @@ export function openStore(dir = root) {
       refine.run(u.source, u.timestamp, body, u.id).changes
     )
       set('epoch', randomUUID())
+    if (added) updated(u)
     return added
   }
   const all = (after = 0): Usage[] =>
@@ -138,8 +141,8 @@ export function openStore(dir = root) {
       .prepare('SELECT body FROM events WHERE rev>? ORDER BY rev')
       .all(after)
       .map((x) => JSON.parse(String(x.body)))
-  const data = (after = 0): Data => ({
-    events: all(after),
+  const data = (after = 0, combined = false): Data => ({
+    events: combined ? Array.from(visible(after)) : all(after),
     prices: get('prices', builtPrices),
     fx: get('fx', builtFX),
     expenses: get('expenses', []),
@@ -154,6 +157,8 @@ export function openStore(dir = root) {
   const version = () => Number(db.prepare('SELECT max(rev) as n FROM events').get()?.n || 0)
   return {
     dir,
+    visible,
+    viewEpoch,
     quotaDisplay,
     db,
     lastClaude,

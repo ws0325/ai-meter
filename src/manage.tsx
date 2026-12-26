@@ -1,3 +1,4 @@
+import { Devices } from './devices'
 import { useState } from 'react'
 import {
   Download,
@@ -515,9 +516,11 @@ function Gateway({ v }: { v: View }) {
   )
 }
 export function SettingsPage({ v }: { v: View }) {
-  const items = ['通用', '数据源', 'API 授权', '模型价格', '汇率', '备份与恢复', '本地网关']
+  const items = ['通用', '设备同步', '数据源', 'API 授权', '模型价格', '汇率', '备份与恢复', '本地网关']
   const [tab, set] = useState(items[0])
-  const Component = [General, LocalSources, CloudSources, Prices, Rates, Backups, Gateway][items.indexOf(tab)]
+  const Component = [General, Devices, LocalSources, CloudSources, Prices, Rates, Backups, Gateway][
+    items.indexOf(tab)
+  ]
   return (
     <>
       <div className="settings">

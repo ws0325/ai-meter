@@ -1,3 +1,4 @@
+import { syncState } from './deviceSync'
 import { visibleWindows } from './accounts'
 import type { AccountLinks } from '../shared/types'
 import type { Store } from './store'
@@ -44,8 +45,9 @@ export function statusProvider(store: Store) {
       const month = today.slice(0, 8) + '01'
       const version = store.version()
       const { prices, fx, windows } = store.data(version)
-      const stamp = JSON.stringify([store.get('epoch', ''), prefs.zone, prefs.currency, today, prices, fx])
-      if (fingerprint !== stamp || version < rev) {
+      const stamp = JSON.stringify([store.viewEpoch(), prefs.zone, prefs.currency, today, prices, fx])
+      const reset = fingerprint !== stamp || version < rev
+      if (reset) {
         rev = 0
         periods = [today, week, month].map((from, i) => ({
           name: ['今日', '本周', '本月'][i],
@@ -56,12 +58,10 @@ export function statusProvider(store: Store) {
         }))
         fingerprint = stamp
       }
-      if (version > rev) {
+      if (reset || version > rev) {
         const cost = pricing(prices, fx, prefs.currency)
         const cutoff = Math.min(Date.parse(month), Date.parse(week)) - 864e5
-        const rows = store.db.prepare('SELECT body FROM events WHERE rev>? AND at>=? ORDER BY rev')
-        for (const row of rows.iterate(rev, cutoff)) {
-          const u = JSON.parse(String(row.body)) as Usage
+        for (const u of store.visible(rev, cutoff)) {
           const day = u.recordedDay || fmt.format(u.timestamp)
           if (day > today) continue
           const amount = cost.quote(u)?.value
@@ -79,6 +79,7 @@ export function statusProvider(store: Store) {
       }
       const links = store.get<AccountLinks>('accounts', {})
       return {
+        deviceCount: syncState(store).peers.length + 1,
         quotaDisplay: store.quotaDisplay(),
         accounts: (['claude', 'codex'] as const).map((p) => {
           const a = links[p]

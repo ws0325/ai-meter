@@ -1986,3 +1986,62 @@ a {
   margin: 6px 0 0;
   line-height: 1.55;
 }
+.devices {
+  align-items: start;
+}
+.devices p {
+  line-height: 1.65;
+  color: var(--secondary);
+}
+.sync-actions,
+.device-filter,
+.device-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sync-actions,
+.device-filter {
+  flex-wrap: wrap;
+}
+.sync-path {
+  background: var(--soft);
+  padding: 12px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.sync-total span {
+  font-size: 36px;
+  letter-spacing: -0.035em;
+  font-weight: 600;
+}
+.device-line {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.device-line small {
+  display: block;
+  color: var(--dim);
+  margin-top: 4px;
+}
+.device-line div:last-child {
+  margin-left: auto;
+  text-align: right;
+}
+.device-filter {
+  gap: 6px;
+  margin-bottom: var(--gap);
+}
+.device-filter button {
+  padding: 7px 14px;
+  border-radius: 980px;
+  color: var(--secondary);
+}
+.device-filter button[aria-pressed='true'] {
+  background: var(--text);
+  color: var(--panel);
+}
+.device-filter span {
+  margin-left: auto;
+}

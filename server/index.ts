@@ -18,6 +18,7 @@ import { official, fxToday } from './publicRates'
 import { hash } from './parse'
 import { statusProvider } from './status'
 import { accountManager, visibleWindows, migrateAccounts } from './accounts'
+import { configure, exchange, syncState, presets } from './deviceSync'
 import { firstScan, systemName } from './desktop'
 import { checkClaude } from './claude'
 type ScanResult = ReturnType<typeof scanAll> | null
@@ -25,7 +26,9 @@ if (!isMainThread) {
   const store = openStore()
   parentPort!.on('message', ({ verify, keys }: { verify: boolean; keys?: Set<Adapter> }) => {
     try {
-      parentPort!.postMessage(scanAll(store, verify, keys))
+      const result = keys?.size === 0 ? [] : scanAll(store, verify, keys)
+      if (verify || !keys || !keys.size) exchange(store, verify)
+      parentPort!.postMessage(result)
     } catch {
       parentPort!.postMessage(null)
     }
@@ -114,7 +117,9 @@ if (!isMainThread) {
   async function manualScan() {
     const [results, checks] = await Promise.all([sync(true), accounts.refresh()])
     if (!results) throw Error('检查未完成，请重试')
-    if (!results.length && !checks.length) return { message: '尚未授权本地日志，请在平台管理中连接' }
+    const devices = syncState(store)
+    if (!results.length && !checks.length && !devices.enabled)
+      return { message: '尚未授权本地日志，请在平台管理中连接' }
     const added = results.reduce((n, x) => n + x.added, 0)
     const sources = store.sources().filter((s) => s.enabled)
     const errors = sources.filter(readIssue)
@@ -137,6 +142,7 @@ if (!isMainThread) {
       : '暂无'
     const message = [
       '本机新增 ' + added + ' 条',
+      devices.enabled && (devices.error || '已同步 ' + (devices.peers.length + 1) + ' 台设备'),
       claudeMissing ? '未找到 Claude 日志目录' : claude && 'Claude 新增 ' + claudeAdded + ' 条',
       claude && '最近用量 ' + time,
       errors.length ? errors.length + ' 个来源读取异常' : '',
@@ -162,6 +168,9 @@ if (!isMainThread) {
   }
   schedule()
   sync()
+  setInterval(() => {
+    if (!busy && syncState(store).enabled) void sync(false, new Set())
+  }, 90000).unref()
   const list = (k: string) => store.get<any[]>(k, [])
   function put(k: string, x: any) {
     const prev = store.data(store.version())[k as 'prices']
@@ -175,10 +184,10 @@ if (!isMainThread) {
         if (failed) throw Error('同步进程出错，请重新同步')
         store.db.exec('BEGIN')
         try {
-          const epoch = store.get('epoch', ''),
+          const epoch = store.viewEpoch(),
             version = store.version(),
             full = b.epoch !== epoch || b.version > version || !Number.isSafeInteger(b.version)
-          const data = store.data(full ? 0 : b.version),
+          const data = store.data(full ? 0 : b.version, full || b.version > 0),
             links = accounts.links()
           return {
             ...data,
@@ -193,6 +202,8 @@ if (!isMainThread) {
             full,
             busy,
             prefs: preferences(),
+            deviceSync: syncState(store),
+            deviceFolders: presets(),
             device: store.device,
             os: systemName,
             firstScan: store.get('firstScan', undefined),
@@ -204,6 +215,17 @@ if (!isMainThread) {
         } finally {
           store.db.exec('COMMIT')
         }
+      }
+      case 'device-configure':
+      case 'device-refresh': {
+        if (busy) await new Promise<ScanResult>((resolve) => current.push(resolve))
+        if (busy) throw Error('正在读取日志，稍后重试')
+        if (op === 'device-configure') configure(store, b)
+        if (!syncState(store).enabled) return { message: '已停止同步，只显示本机记录。网盘文件已保留。' }
+        const done = await sync(true, new Set())
+        if (!done) throw Error('设备同步未完成，请重试')
+        const config = syncState(store)
+        return { message: config.error || '同步完成 · ' + (1 + config.peers.length) + ' 台设备' }
       }
       case 'prefs': {
         const oldInterval = preferences().interval

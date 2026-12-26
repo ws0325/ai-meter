@@ -58,6 +58,7 @@ struct MeterSummary: Decodable {
     let reset: Double
     let at: Double
   }
+  let deviceCount: Int?
   let busy: Bool
   let failed: Bool
   let currency: String
@@ -658,7 +659,7 @@ struct MeterPanel: View {
             }
             Spacer(minLength: 2)
             VStack(alignment: .trailing, spacing: 5) {
-              Text("已记录 Token").font(.caption).foregroundStyle(.secondary)
+              Text((s.deviceCount ?? 1) > 1 ? "\(s.deviceCount ?? 1) 台合计 Token" : "已记录 Token").font(.caption).foregroundStyle(.secondary)
               Text(p.rows > 0 ? MeterSummary.compact(p.tokens) : "—").font(
                 .system(size: 22, weight: .medium, design: .rounded)
               )

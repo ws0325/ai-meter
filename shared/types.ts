@@ -170,7 +170,17 @@ export type Data = {
   names: Record<string, string>
   cloud: Cloud[]
 }
+export type DeviceSync = {
+  enabled: boolean
+  service?: 'onedrive' | 'icloud' | 'custom'
+  folder?: string
+  checked?: number
+  error?: string
+  peers: { device: string; os: string; updated: number }[]
+}
 export type State = Data & {
+  deviceSync?: DeviceSync
+  deviceFolders?: { onedrive: string; icloud: string }
   os?: string
   firstScan?: { count: number } | null
   sources: Source[]
