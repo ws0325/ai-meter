@@ -3,7 +3,8 @@
 ## 进程和数据流
 
 - [mac/App.swift](../mac/App.swift) 负责 AppKit 窗口、非持久化 WKWebView、原生打开与保存对话框、启动和回收 Node 子进程。应用只接受本次本机服务地址，外部定价链接交给默认浏览器。命令行运行时没有 AppKit 外壳。
-- [mac/Status.swift](../mac/Status.swift) 使用 NSStatusItem、SwiftUI 和 NSPopover。本机服务通过管道通知用量及账号变化，原生面板通过临时 URLSession 读取日、周、月的平台与模型汇总，打开时重新核对，每分钟补查跨日与过期窗口。收起时销毁面板和倒计时。菜单偏好保存在本机 UserDefaults。关闭主窗口后在菜单栏运行，退出会同时结束服务。
+- [mac/Status.swift](../mac/Status.swift) 将 NSStatusItem 的点击交给同一个 MeterIsland。右键菜单提供导航、显示偏好、更新和退出。用量及账号变化由本机服务推送，每分钟补查跨日与过期窗口。无活动时释放面板内容。显示偏好保存在 UserDefaults。
+- Mac 使用 [Sparkle](https://sparkle-project.org/documentation/) 验证绑定应用标识的更新源和 Universal ZIP。Windows 在 [updates.go](../windows/updates.go) 验证签名、版本、架构、长度及 SHA-256，退出时再次锁定并核对文件。[setup.nsi](../windows/setup.nsi) 等待旧进程释放服务，先解包再替换。发布步骤见[更新指南](UPDATES.md)。
 - [server/index.ts](../server/index.ts) 在回环地址提供本地 HTTP 服务，打包后只依赖 Node 标准库和内嵌依赖。React 客户端按版本增量拉取新事件，页面不可见时停止定时拉取。目录扫描由 worker thread 串行执行，重复触发合并。Mac 启动扫描完成后空闲 12 秒即释放扫描线程，后续扫描及其他平台的等待时间为 55 秒。服务通过标准输入管道感知父进程退出。WebKit 按需加载，关闭主窗口时释放，编辑中的表单除外。
 - [server/watch.ts](../server/watch.ts) 监听已启用的目录。对长时间保持打开的活动日志，另按设置的间隔核对文件编号、大小和修改时间。只有发生变化的来源才会触发增量读取。Claude 日志与桌面索引一起检查。索引文件未变时复用内存中的匿名标识和活动时间，每次重新匹配当前日志。手动刷新会跳过该缓存。不支持监听的目录按原间隔重试。默认每 5 分钟重建监听并补查，若设置的扫描间隔更长则按该间隔补查。Mac 对有系统监听且静置满 5 分钟的目录将备用检查间隔延至至少 45 秒，文件事件会提前触发检查。未变更且无待重试任务的受监测来源跳过重复扫描。
 - [server/store.ts](../server/store.ts) 使用 SQLite WAL。events 存放单调修订号、稳定主键、来源、事件时间和结构化 JSON。kv 存放应用配置、费用、汇率、价格、快照与用户命名。cursors 按来源和文件路径摘要保存检查点。数据和游标按文件事务写入，失败可重试。删除或修正用量后在同一事务内更新 epoch，前端重新装载全量数据。
@@ -113,4 +114,4 @@ macOS 状态栏和 React 共用账号结果。已连接时本机日志和旧版�
 
 1. 在同一个提交上完成 [Windows 验证](../.github/workflows/windows.yml) 和 [macOS 验证](../.github/workflows/macos.yml)，取回通过安装测试的 `windows-installers` 与 `macos-installers` 中的文件放到 `release/`。
 2. 运行 `node scripts/checksums.mjs`，核对八个下载文件均来自当前版本。校验清单仅包含四个 Windows EXE、三个 Mac ZIP 和一个通用 DMG，不会选入旧版本或工作目录里的应用副本。
-3. 用 `shasum -a 256 -c SHA256SUMS-版本号.txt` 在发布目录复核文件。发布页附上对应标签的源码、八个安装文件和这一份校验清单，并核对发布页的文件摘要。
+3. 根据[桌面更新发布步骤](UPDATES.md)运行 `node scripts/sign-updates.mjs`，在发布目录复核文件。发布页应包含八个安装文件、校验清单和两份已签名的更新文件 `appcast.xml`、`windows.json`。
