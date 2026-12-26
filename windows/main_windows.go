@@ -265,9 +265,11 @@ func run(smoke bool) error {
 	if smoke && len(os.Args) > 2 && os.Args[2] == "--window" {
 		return controlWindow(icon, url, open, stopped, changes, true)
 	}
+	releases := newDesktopUpdates(root, smoke)
+	defer releases.stop()
 	systray.Register(nil, func() { in.Close() })
 	if err := systray.SetIconFromFilePath(icon); err != nil {
-		return controlWindow(icon, url, open, stopped, changes, smoke)
+		return releases.runWindow(func() error { return controlWindow(icon, url, open, stopped, changes, smoke) })
 	}
 	var failed atomic.Bool
 	systray.SetTooltip("Argus AI Usage")
@@ -281,6 +283,14 @@ func run(smoke bool) error {
 	codex.Disable()
 	systray.AddSeparator()
 	refresh := systray.AddMenuItem(tr("立即同步"), "")
+	systray.AddSeparator()
+	check := systray.AddMenuItem(releases.title(), "")
+	automatic := systray.AddMenuItemCheckbox(tr("自动下载并在退出时安装更新"), "", releases.automatic)
+	if releases.timer == nil {
+		check.Disable()
+		automatic.Disable()
+	}
+	systray.AddSeparator()
 	exit := systray.AddMenuItem(tr("退出 Argus AI Usage"), "")
 	go func() {
 		if smoke {
@@ -317,6 +327,30 @@ func run(smoke bool) error {
 			select {
 			case <-show.ClickedCh:
 				open()
+			case <-check.ClickedCh:
+				releases.check()
+				check.SetTitle(releases.title())
+				check.Disable()
+			case <-releases.tick():
+				releases.check()
+				check.SetTitle(releases.title())
+				check.Disable()
+			case r := <-releases.result:
+				releases.finish(r)
+				check.SetTitle(releases.title())
+				check.Enable()
+			case <-automatic.ClickedCh:
+				if releases.toggle() != nil {
+					alert(tr("无法保存自动更新设置。"))
+					continue
+				}
+				if releases.automatic {
+					automatic.Check()
+				} else {
+					automatic.Uncheck()
+				}
+				check.SetTitle(releases.title())
+				check.Enable()
 			case <-refresh.ClickedCh:
 				refresh.Disable()
 				refresh.SetTitle(tr("正在同步…"))
@@ -346,6 +380,8 @@ func run(smoke bool) error {
 				if selectLanguage(s.Language) {
 					show.SetTitle(tr("打开 Argus AI Usage"))
 					exit.SetTitle(tr("退出 Argus AI Usage"))
+					check.SetTitle(releases.title())
+					automatic.SetTitle(tr("自动下载并在退出时安装更新"))
 					refresh.SetTitle(tr("立即同步"))
 				}
 				text := s.today()
@@ -354,6 +390,9 @@ func run(smoke bool) error {
 				claude.SetTitle(s.quota("Claude Code"))
 				codex.SetTitle(s.quota("Codex"))
 			case <-exit.ClickedCh:
+				if releases.installOnQuit() != nil {
+					alert(tr("更新未安装，已保留当前版本。"))
+				}
 				systray.Quit()
 				return
 			case <-stopped:

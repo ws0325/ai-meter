@@ -69,4 +69,22 @@ if ($native -eq 'x64') {
 }
 Invoke-Setup 'Universal' $true
 Test-Installed $native
+# Alter only this throwaway runner's version marker. A normal auto-update
+# must wait for the tray event, replace the installation, and reject replays.
+$reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AIMeter'
+if ((Get-ItemProperty $reg).DisplayVersion -ne $version) { throw "Unexpected registry version" }
+if ((Get-Content "$app\installer.txt" -Raw).Trim() -ne 'Universal') { throw "Wrong update variant" }
+Set-ItemProperty $reg -Name DisplayVersion -Value '1.0.0'
+$installer = (Resolve-Path "release/Argus-AI-Usage-$version-Windows-Universal.exe").Path
+$event = [Threading.EventWaitHandle]::new($false, 'AutoReset', 'Local\AI-Meter-Open-v1')
+try {
+  $upgrade = Start-Process $installer -ArgumentList '/S /ARGUSUPDATE' -PassThru
+  if ($upgrade.WaitForExit(1500)) { throw "Update did not wait for the running instance" }
+} finally { $event.Dispose() }
+if (!$upgrade.WaitForExit(90000) -or $upgrade.ExitCode -ne 0) { throw "On-quit installation failed" }
+if ((Get-ItemProperty $reg).DisplayVersion -ne $version) { throw "Update did not finish" }
+$replay = Start-Process $installer -ArgumentList '/S /ARGUSUPDATE' -PassThru -Wait
+if ($replay.ExitCode -eq 0) { throw "Update replay was accepted" }
+Test-Installed $native
+Write-Host 'Verified on-quit installation and replay protection'
 Uninstall-Meter

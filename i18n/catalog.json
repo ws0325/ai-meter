@@ -976,7 +976,6 @@
   "Claude 5 小时额度": ["Claude 5h quota", "Claude 5 時間枠", "Claude 5시간 한도"],
   "Claude 每周额度": ["Claude weekly quota", "Claude 週間枠", "Claude 주간 한도"],
   "Codex 首个窗口额度": ["First Codex quota window", "Codex の最初の使用枠", "Codex 첫 사용 한도"],
-  "打开灵动岛 · ⌥ 点按菜单栏图标": ["Open notch · ⌥-click the menu bar icon", "ノッチを開く · メニューバーを ⌥ クリック", "노치 열기 · 메뉴 막대 아이콘 ⌥ 클릭"],
   "打开灵动岛": ["Open notch", "ノッチを開く", "노치 열기"],
   "启用灵动岛": ["Enable live notch", "ライブノッチを有効にする", "실시간 노치 켜기"],
   "展开灵动岛": ["Expand notch", "ノッチを展開", "노치 펼치기"],
@@ -1018,7 +1017,6 @@
   "{0} 的缓存读取占输入 {1}，低于 30%。": ["Cache reads are {1} of {0} input, below 30%.", "{0} のキャッシュ読み取りは入力の {1} で、30% 未満です。", "{0}의 캐시 읽기 비율이 입력의 {1}로 30% 미만입니다."],
   "{0} 同月有多笔订阅付款，请核对是否重复。": ["Check {0} for duplicate subscription payments in the same month.", "{0} で同じ月に複数の支払いがあります。重複をご確認ください。", "{0}에서 같은 달에 여러 구독 결제가 있습니다. 중복 여부를 확인하세요."],
   "按匹配的标准 API 价估算，含缓存折价，不扣减订阅费。覆盖 {0} 的 Token。": ["Based on standard API rates and cache discounts for {0} of tokens. Subscription fees are separate.", "全トークンの {0} を標準 API 単価とキャッシュ割引で計算。サブスク料金は別です。", "토큰의 {0}에 표준 API 단가와 캐시 할인을 적용했습니다. 구독료는 별도입니다."],
-  "本地数据库保存用量和匿名标识。项目名、平台别名及账单由你管理。只有主动启用的账号核实、跨设备同步、价格汇率更新和网关转发会访问相应服务。手动输入的 API 密钥不保存。": ["Usage and anonymous IDs stay on this device unless you enable sync. You control names and bills. Account checks, rate updates and gateway forwarding contact the services you enable. Manually entered API keys are never saved.", "使用量と匿名 ID は同期を有効にしない限り端末に保存されます。名前と請求は自分で管理できます。アカウント確認・単価や為替更新・転送は有効にしたサービスに接続します。手入力の API キーは保存しません。", "사용량과 익명 ID는 동기화를 켜기 전까지 이 기기에만 저장됩니다. 이름과 청구 내역은 직접 관리합니다. 계정 확인, 단가 및 환율 업데이트, 게이트웨이 전달은 활성화한 서비스에만 연결합니다. 직접 입력한 API 키는 저장하지 않습니다."],
   "已添加 {0} 条用量，更新 {1} 条并重新计价，跳过 {2} 条重复记录": ["Added {0}, updated and repriced {1}, skipped {2} duplicates.", "{0} 件追加、{1} 件を更新・再計算、{2} 件の重複をスキップしました。", "{0}건 추가, {1}건 업데이트 및 비용 재계산, 중복 {2}건 건너뜀."],
   "本机新增 {0} 条": ["{0} new local records", "新しいローカル記録 {0} 件", "새 로컬 기록 {0}건"],
   "已同步 {0} 台设备": ["Synced {0} devices", "{0} 台を同期しました", "기기 {0}대 동기화 완료"],
@@ -1175,5 +1173,16 @@
   "隐私": ["Privacy", "プライバシー", "개인정보"],
   "同步": ["Sync", "同期", "동기화"],
   "暂无订阅记录。在「添加账单」中选择「订阅」，就能对比实付金额和 API 等效费用。": ["To compare payments with API value, choose Subscription in Add bill.", "「支払いを追加」で「サブスク」を選ぶと、実際の支払額と API 換算額を比較できます。", "청구 추가에서 구독을 선택하면 실제 결제액과 API 환산액을 비교할 수 있습니다."],
-  "云端调用": ["Cloud usage", "クラウドの利用", "클라우드 사용량"]
+  "云端调用": ["Cloud usage", "クラウドの利用", "클라우드 사용량"],
+  "点按展开或收起刘海，右键打开菜单栏偏好": ["Click to toggle the notch. Right-click for menu bar preferences.", "クリックでノッチを開閉、右クリックでメニューバー設定を表示", "클릭하여 노치를 열거나 닫고 우클릭하여 메뉴 막대 설정 열기"],
+  "工具活跃时自动显示刘海": ["Show the notch when tools are active", "ツールの動作中にノッチを自動表示", "도구가 활성화되면 노치 자동 표시"],
+  "检查更新…": ["Check for Updates…", "アップデートを確認…", "업데이트 확인…"],
+  "自动下载并在退出时安装更新": ["Download updates and install on quit", "自動でダウンロードし終了時にインストール", "자동 다운로드 및 종료 시 업데이트 설치"],
+  "正在检查并下载更新…": ["Checking for and downloading updates…", "更新を確認してダウンロード中…", "업데이트 확인 및 다운로드 중…"],
+  "已是最新版 · 重新检查": ["Up to date · Check again", "最新です · 再確認", "최신 버전 · 다시 확인"],
+  "更新检查失败 · 重试": ["Update check failed · Retry", "更新の確認に失敗 · 再試行", "업데이트 확인 실패 · 다시 시도"],
+  "退出时安装 {0}": ["Installing {0} on quit", "終了時に {0} をインストール", "종료 시 {0} 설치"],
+  "无法保存自动更新设置。": ["Could not save update preferences.", "更新設定を保存できませんでした。", "업데이트 설정을 저장하지 못했습니다."],
+  "更新未安装，已保留当前版本。": ["Update not installed. Your current version is unchanged.", "更新できませんでした。現在のバージョンを維持します。", "업데이트가 설치되지 않아 현재 버전을 유지합니다."],
+  "用量和匿名标识保存在本机。桌面版默认从 GitHub 检查和下载更新，可在菜单栏或托盘关闭。账号核实、设备同步、价格汇率更新和网关按需联网。手动输入的 API 密钥不保存。": ["Usage and anonymous IDs stay local. Desktop apps check GitHub for updates and download them by default. Disable this in the menu bar or system tray. Account checks, device sync, pricing, exchange rates and the gateway connect as needed. Manually entered API keys are not saved.", "使用量と匿名 ID は端末に保存されます。デスクトップ版は既定で GitHub の更新を確認しダウンロードします。メニューバーまたはトレイで無効にできます。アカウント確認、端末同期、料金、為替、ゲートウェイは必要に応じて通信します。手入力の API キーは保存されません。", "사용량과 익명 ID는 기기에 저장됩니다. 데스크톱 앱은 기본적으로 GitHub에서 업데이트를 확인하고 다운로드합니다. 메뉴 막대나 트레이에서 끌 수 있습니다. 계정 확인, 기기 동기화, 요금, 환율과 게이트웨이는 필요할 때만 연결합니다. 직접 입력한 API 키는 저장하지 않습니다."]
 }

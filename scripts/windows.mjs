@@ -68,7 +68,7 @@ function payload(arch) {
     '-mod=readonly',
     '-trimpath',
     '-buildvcs=false',
-    '-ldflags=-H windowsgui -s -w',
+    '-ldflags=-H windowsgui -s -w -X main.releaseVersion=' + version,
     '-o',
     join(dir, 'Argus AI Usage.exe'),
     '.',

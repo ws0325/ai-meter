@@ -7,6 +7,8 @@ SetCompressor /SOLID lzma
 ShowInstDetails nevershow
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "FileFunc.nsh"
+!include "WordFunc.nsh"
 !define MUI_ICON "common\app.ico"
 !define MUI_UNICON "common\app.ico"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AIMeter"
@@ -60,6 +62,11 @@ VIAddVersionKey "LegalCopyright" "Argus AI Usage contributors"
 !macroend
 
 Var NativeTarget
+Var AutoUpdate
+Var Staged
+Var Previous
+Var GuardEvent
+
 Function .onInit
   ; Use the registered, known old directory when updating across the rename.
   ReadRegStr $0 HKCU "${KEY}" "UninstallString"
@@ -85,6 +92,25 @@ Function .onInit
       ${EndIf}
     !endif
   !endif
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/ARGUSUPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $AutoUpdate "yes"
+    ; Only the signed, staged auto-update waits. Manual installs keep the running-app guard.
+    StrCpy $1 120
+    waitForTray:
+    System::Call 'kernel32::OpenEventW(i 0x100000, i 0, w "Local\AI-Meter-Open-v1") p.r0'
+    ${If} $0 != 0
+      System::Call 'kernel32::CloseHandle(p r0)'
+      IntOp $1 $1 - 1
+      IntCmp $1 0 timedOut timedOut
+      Sleep 250
+      Goto waitForTray
+      timedOut:
+      Abort
+    ${EndIf}
+  ${EndIf}
   !insertmacro RequireStopped
 FunctionEnd
 
@@ -92,10 +118,65 @@ Function un.onInit
   !insertmacro RequireStopped
 FunctionEnd
 
+!macro RemoveProgram DIR
+  Delete "${DIR}\Argus AI Usage.exe"
+  Delete "${DIR}\node.exe"
+  Delete "${DIR}\app.ico"
+  Delete "${DIR}\catalog.json"
+  Delete "${DIR}\installer.txt"
+  Delete "${DIR}\THIRD_PARTY.md"
+  Delete "${DIR}\Node-LICENSE.txt"
+  Delete "${DIR}\LICENSE.txt"
+  Delete "${DIR}\dist\assets\*.js"
+  Delete "${DIR}\dist\assets\*.css"
+  Delete "${DIR}\dist\assets\*.svg"
+  Delete "${DIR}\dist\index.html"
+  Delete "${DIR}\dist\mark.svg"
+  Delete "${DIR}\dist\server.mjs"
+  RMDir "${DIR}\dist\assets"
+  RMDir "${DIR}\dist"
+  Delete "${DIR}\Uninstall.exe"
+  RMDir "${DIR}"
+!macroend
+
 Section
   !insertmacro RequireStopped
   SetShellVarContext current
-  SetOutPath "$INSTDIR"
+  StrCpy $Staged "$INSTDIR"
+  ${If} $AutoUpdate == "yes"
+    ; Hold the single-instance event until the swap and registry update finish.
+    System::Call 'kernel32::CreateEventW(p 0, i 0, i 0, w "Local\AI-Meter-Open-v1") p.r0 ?e'
+    Pop $1
+    StrCpy $GuardEvent $0
+    ${If} $0 == 0
+    ${OrIf} $1 == 183
+      Abort
+    ${EndIf}
+    ReadRegStr $0 HKCU "${KEY}" "DisplayVersion"
+    ReadRegStr $1 HKCU "${KEY}" "UninstallString"
+    ${If} $0 == ""
+    ${OrIf} $1 != '"$INSTDIR\Uninstall.exe"'
+      Abort
+    ${EndIf}
+    ${VersionCompare} "${VERSION}" "$0" $2
+    ${If} $2 != 1
+      Abort
+    ${EndIf}
+    IfFileExists "$INSTDIR\Argus AI Usage.exe" +2
+    Abort
+    ClearErrors
+    GetTempFileName $Staged "$LOCALAPPDATA\Programs"
+    GetTempFileName $Previous "$LOCALAPPDATA\Programs"
+    IfErrors 0 +2
+    Abort
+    Delete "$Staged"
+    Delete "$Previous"
+    CreateDirectory "$Staged"
+    IfErrors 0 +2
+    Abort
+  ${EndIf}
+  ClearErrors
+  SetOutPath "$Staged"
   !if "${VARIANT}" == "Universal"
     ${If} $NativeTarget == "x64"
       File "x64\*"
@@ -108,11 +189,31 @@ Section
     File "${VARIANT}\*"
   !endif
   File /r "common\*"
+  FileOpen $0 "$Staged\installer.txt" w
+  FileWrite $0 "${VARIANT}"
+  FileClose $0
+  WriteUninstaller "$Staged\Uninstall.exe"
+  ${If} ${Errors}
+    Abort
+  ${EndIf}
+  ${If} $AutoUpdate == "yes"
+    SetOutPath "$TEMP"
+    ClearErrors
+    Rename "$INSTDIR" "$Previous"
+    IfErrors 0 +2
+    Abort
+    Rename "$Staged" "$INSTDIR"
+    ${If} ${Errors}
+      Rename "$Previous" "$INSTDIR"
+      Abort
+    ${EndIf}
+    ; Delete only the known application files, never an arbitrary directory tree.
+    !insertmacro RemoveProgram "$Previous"
+  ${EndIf}
   ${If} $INSTDIR == "$LOCALAPPDATA\Programs\AI Meter"
     Delete "$INSTDIR\AI Meter.exe"
     Delete "$SMPROGRAMS\AI Meter.lnk"
   ${EndIf}
-  WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Argus AI Usage.lnk" "$INSTDIR\Argus AI Usage.exe" "" "$INSTDIR\app.ico"
   WriteRegStr HKCU "${KEY}" "DisplayName" "Argus AI Usage"
   WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
@@ -124,22 +225,6 @@ SectionEnd
 Section "Uninstall"
   SetShellVarContext current
   Delete "$SMPROGRAMS\Argus AI Usage.lnk"
-  Delete "$INSTDIR\Argus AI Usage.exe"
-  Delete "$INSTDIR\node.exe"
-  Delete "$INSTDIR\app.ico"
-  Delete "$INSTDIR\catalog.json"
-  Delete "$INSTDIR\THIRD_PARTY.md"
-  Delete "$INSTDIR\Node-LICENSE.txt"
-  Delete "$INSTDIR\LICENSE.txt"
-  Delete "$INSTDIR\dist\assets\*.js"
-  Delete "$INSTDIR\dist\assets\*.css"
-  Delete "$INSTDIR\dist\assets\*.svg"
-  Delete "$INSTDIR\dist\index.html"
-  Delete "$INSTDIR\dist\mark.svg"
-  Delete "$INSTDIR\dist\server.mjs"
-  RMDir "$INSTDIR\dist\assets"
-  RMDir "$INSTDIR\dist"
-  Delete "$INSTDIR\Uninstall.exe"
-  RMDir "$INSTDIR"
+  !insertmacro RemoveProgram "$INSTDIR"
   DeleteRegKey HKCU "${KEY}"
 SectionEnd

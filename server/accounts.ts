@@ -95,7 +95,7 @@ export function readCodex(): Promise<WindowInfo[]> {
       method: 'initialize',
       id: 1,
       params: {
-        clientInfo: { name: 'argus_ai_usage', title: 'Argus AI Usage', version: '1.5.0' },
+        clientInfo: { name: 'argus_ai_usage', title: 'Argus AI Usage', version: '1.5.1' },
         capabilities: {},
       },
     })
