@@ -15,7 +15,7 @@ import {
   paidValue,
   money,
 } from './core'
-import { Panel, Empty, Table, Modal, Limits, form, Field, Brand } from './ui'
+import { Panel, Empty, Table, Modal, form, Field, Brand } from './ui'
 import { KPI, palette } from './dashboard'
 export const tools = [
   'ChatGPT',
@@ -173,67 +173,6 @@ function ExpenseForm({ v, initial, close }: { v: View; initial: Partial<Expense>
     </Modal>
   )
 }
-function QuotaForm({ v, close }: { v: View; close: () => void }) {
-  return (
-    <Modal title={tr('记录额度快照')} close={close}>
-      <form
-        className="pad stack"
-        onSubmit={form(async (o) => {
-          const local = new Date(o.reset)
-          if (
-            await v.act(
-              'quota',
-              {
-                ...o,
-                minutes: +o.minutes,
-                reset: local.getTime(),
-                capacity: o.capacity ? +o.capacity : undefined,
-                percent: +o.percent,
-              },
-              tr('已更新手动额度'),
-            )
-          )
-            close()
-        })}
-      >
-        <div className="pair">
-          <Field title={tr('平台')}>
-            <input name="platform" required list="sourceNames" />
-          </Field>
-          <Field title={tr('窗口名称')}>
-            <input required name="name" placeholder={tr('如 Pro 主额度')} />
-          </Field>
-        </div>
-        <datalist id="sourceNames">
-          {suggestions(v).map((x) => (
-            <option key={x}>{x}</option>
-          ))}
-        </datalist>
-        <Field title={tr('限制窗口')}>
-          <select name="minutes">
-            <option value="300">{tr('5 小时')}</option>
-            <option value="1440">{tr('每日')}</option>
-            <option value="10080">{tr('每周')}</option>
-            <option value="43200">{tr('每月')}</option>
-          </select>
-        </Field>
-        <div className="pair">
-          <Field title={tr('平台显示的已用百分比')}>
-            <input name="percent" type="number" min="0" max="100" step="any" required />
-          </Field>
-          <Field title={tr('额度总数（可选）')}>
-            <input name="capacity" min="0.01" type="number" step="any" />
-          </Field>
-        </div>
-        <Field title={tr('重置时间 · 设备时区 ') + Intl.DateTimeFormat().resolvedOptions().timeZone}>
-          <input type="datetime-local" name="reset" required />
-        </Field>
-        <p>{tr('请填写平台提供的数值。再次填写同名窗口会更新快照，重置后等待新数据。')}</p>
-        <button className="primary">{tr('保存快照')}</button>
-      </form>
-    </Modal>
-  )
-}
 function matches(r: Row, x: Expense) {
   return (
     (x.client ? r.client === x.client : r.platform === x.platform) && (!x.account || x.account === r.account)
@@ -247,7 +186,6 @@ function nextMonth(day: string) {
 }
 export function Billing({ v }: { v: View }) {
   const [edit, open] = useState<Partial<Expense>>(),
-    [limit, quota] = useState(false),
     [remove, ask] = useState<Expense>()
   const subs = v.state.expenses.filter((e) => e.kind === '订阅').sort((a, b) => b.day.localeCompare(a.day))
   const subRows = v.expenses.filter((e) => e.kind === '订阅'),
@@ -287,23 +225,7 @@ export function Billing({ v }: { v: View }) {
           </button>
         </div>
       </div>
-      <div className="kpis">
-        <KPI
-          id="equivalent"
-          title={tr('API 等效费用')}
-          value={fmt(data.equiv)}
-          color={palette[0]}
-          icon={<Coins />}
-          caption={compact(data.total) + ' Token'}
-        />
-        <KPI
-          id="subscription"
-          title={tr('订阅实付')}
-          value={fmt(subPaid)}
-          color={palette[2]}
-          icon={<CreditCard />}
-          caption={subRows.length + tr(' 笔付款')}
-        />
+      <div className="kpis bill-summary">
         <KPI
           id="paid"
           title={tr('实际总支出')}
@@ -317,6 +239,14 @@ export function Billing({ v }: { v: View }) {
           }
         />
         <KPI
+          id="subscription"
+          title={tr('订阅实付')}
+          value={fmt(subPaid)}
+          color={palette[2]}
+          icon={<CreditCard />}
+          caption={subRows.length + tr(' 笔付款')}
+        />
+        <KPI
           id="topup"
           title={tr('充值金额')}
           value={fmt(top)}
@@ -324,96 +254,91 @@ export function Billing({ v }: { v: View }) {
           icon={<ArrowUpRight />}
           caption={tr('不计入消费')}
         />
+        <KPI
+          id="equivalent"
+          title={tr('API 等效费用')}
+          value={fmt(data.equiv)}
+          color={palette[0]}
+          icon={<Coins />}
+          caption={tr('按 {0} Token 估算，不计入支出', compact(data.total))}
+        />
       </div>
-      <div className="split lower">
-        <Panel
-          title={tr('订阅价值')}
-          tools={
-            <small>
-              {tr('本月实付')} {fmt(monthly)} {tr('· 本月全部等效')} {fmt(monthEq)}
-            </small>
-          }
-        >
-          {!cards.length ? (
-            <Empty>
-              {tr('当前时段还没有订阅记录')}
-              <button className="link" onClick={() => open({ kind: '订阅' })}>
-                {tr('添加第一笔订阅付款')}
-              </button>
-            </Empty>
-          ) : (
-            <div className="plans">
-              {cards.map((x) => {
-                const end = x.end || x.renew || nextMonth(x.day)
-                const use = v.all.filter((r) => matches(r, x) && r.day >= x.day && r.day < end),
-                  g = summarize(use),
-                  amount = paidValue(x, v.ctx)
-                const multiplier = amount && g.equiv != null ? g.equiv / amount : undefined
-                return (
-                  <div className="plan" key={x.id}>
-                    <div className="between">
-                      <Brand name={x.platform} />
-                      <span>
-                        {x.plan || tr('订阅')} · {money(x.amount, x.currency)}
-                      </span>
-                      <button className="icon" title={tr('编辑付款')} onClick={() => open(x)}>
-                        <Pencil />
-                      </button>
-                    </div>
-                    <div className="valuegrid">
-                      <div>
-                        <small>{tr('本期 API 等效')}</small>
-                        <strong className="blue">{fmt(g.equiv)}</strong>
-                      </div>
-                      <div>
-                        <small>{tr('本期实付')}</small>
-                        <strong>{fmt(amount)}</strong>
-                      </div>
-                      <div>
-                        <small>{tr('等效倍数')}</small>
-                        <strong>{multiplier == null ? '—' : +multiplier.toFixed(2) + '×'}</strong>
-                      </div>
-                    </div>
-                    <p>
-                      {x.client || x.platform} · {x.day} {tr('起 ·')}{' '}
-                      {x.end ? tr('终止 ') + x.end : x.renew ? tr('续费 ') + x.renew : tr('统计至当月月底')} ·{' '}
-                      {compact(g.total)} Token ·{' '}
-                      {g.coverage == null ? tr('无匹配用量') : tr('计价覆盖 ') + pct(g.coverage, 2)}
-                    </p>
-                    {x.renew && x.renew <= v.today && !x.end && (
-                      <button
-                        className="link"
-                        onClick={() => open({ ...x, id: undefined, day: x.renew, renew: undefined })}
-                      >
-                        {tr('登记下期付款')}
-                      </button>
-                    )}
-                    {multiplier != null && multiplier < 1 && end <= v.today && (
-                      <p>{tr('本期已匹配的用量折算低于实付，请核对日志覆盖。')}</p>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          )}
-          <p className="explain">
-            {tr(
-              '每个方案显示所选时段内最近一期。倍数 = 该期匹配用量的 API 等效费用 ÷ 实付，仅用于比较计价方式。未提供续费日时统计至当月月底。',
-            )}
-          </p>
-        </Panel>
-        <Panel
-          title={tr('额度窗口')}
-          tools={
-            <button className="link" onClick={() => quota(true)}>
-              <Plus size={14} />
-              {tr('记录额度')}
+      <Panel
+        title={tr('订阅价值')}
+        tools={
+          <small>
+            {tr('本月实付')} {fmt(monthly)} {tr('· 本月全部等效')} {fmt(monthEq)}
+          </small>
+        }
+      >
+        {!cards.length ? (
+          <Empty>
+            {tr('当前时段还没有订阅记录')}
+            <button className="link" onClick={() => open({ kind: '订阅' })}>
+              {tr('添加第一笔订阅付款')}
             </button>
-          }
-        >
-          {v.state.windows.length ? <Limits v={v} /> : <Empty>{tr('没有有效额度数据')}</Empty>}
-        </Panel>
-      </div>
+          </Empty>
+        ) : (
+          <div className="plans">
+            {cards.map((x) => {
+              const end = x.end || x.renew || nextMonth(x.day)
+              const use = v.all.filter((r) => matches(r, x) && r.day >= x.day && r.day < end),
+                g = summarize(use),
+                amount = paidValue(x, v.ctx)
+              const multiplier = amount && g.equiv != null ? g.equiv / amount : undefined
+              return (
+                <div className="plan" key={x.id}>
+                  <div className="between">
+                    <Brand name={x.platform} />
+                    <span>
+                      {x.plan || tr('订阅')} · {money(x.amount, x.currency)}
+                    </span>
+                    <button className="icon" title={tr('编辑付款')} onClick={() => open(x)}>
+                      <Pencil />
+                    </button>
+                  </div>
+                  <div className="valuegrid">
+                    <div>
+                      <small>{tr('本期实付')}</small>
+                      <strong>{fmt(amount)}</strong>
+                    </div>
+                    <div>
+                      <small>{tr('本期 API 等效')}</small>
+                      <strong className="estimate">{fmt(g.equiv)}</strong>
+                    </div>
+                    <div>
+                      <small>{tr('等效倍数')}</small>
+                      <strong>{multiplier == null ? '—' : +multiplier.toFixed(2) + '×'}</strong>
+                    </div>
+                  </div>
+                  <p>
+                    {x.client || x.platform} · {x.day} {tr('起 ·')}{' '}
+                    {x.end ? tr('终止 ') + x.end : x.renew ? tr('续费 ') + x.renew : tr('统计至当月月底')} ·{' '}
+                    {compact(g.total)} Token ·{' '}
+                    {g.coverage == null ? tr('无匹配用量') : tr('计价覆盖 ') + pct(g.coverage, 2)}
+                  </p>
+                  {x.renew && x.renew <= v.today && !x.end && (
+                    <button
+                      className="link"
+                      onClick={() => open({ ...x, id: undefined, day: x.renew, renew: undefined })}
+                    >
+                      {tr('登记下期付款')}
+                    </button>
+                  )}
+                  {multiplier != null && multiplier < 1 && end <= v.today && (
+                    <p>{tr('本期已匹配的用量折算低于实付，请核对日志覆盖。')}</p>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+        <p className="explain">
+          {tr(
+            '每个方案显示所选时段内最近一期。倍数 = 该期匹配用量的 API 等效费用 ÷ 实付，仅用于比较计价方式。未提供续费日时统计至当月月底。',
+          )}
+        </p>
+      </Panel>
       <Panel
         title={tr('收支明细')}
         tools={
@@ -464,7 +389,6 @@ export function Billing({ v }: { v: View }) {
         )}
       </Panel>
       {edit && <ExpenseForm v={v} initial={edit} close={() => open(undefined)} />}
-      {limit && <QuotaForm v={v} close={() => quota(false)} />}
       {remove && (
         <Modal title={tr('删除账单？')} close={() => ask(undefined)}>
           <div className="pad stack">

@@ -1,32 +1,10 @@
 import { Welcome } from './welcome'
 import { applyLanguage, quotaView, tr, systemText } from './i18n'
 import { monthlyBudgets } from '../shared/budgets'
-import { deviceName } from './devices'
+import { deviceName, previewService } from './devices'
 import { createRoot } from 'react-dom/client'
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
-import {
-  Activity,
-  LayoutGrid,
-  Blocks,
-  Boxes,
-  FolderKanban,
-  CreditCard,
-  ChartNoAxesCombined,
-  Settings,
-  PanelLeft,
-  PanelTop,
-  RefreshCw,
-  CalendarDays,
-  Check,
-  ChevronDown,
-  Database,
-  Sun,
-  Moon,
-  Bell,
-  ChevronRight,
-  X,
-  Clock3,
-} from 'lucide-react'
+import { RefreshCw, CalendarDays, Check, ChevronDown, Sun, Moon, Bell, ChevronRight, X } from 'lucide-react'
 import {
   api,
   names,
@@ -46,13 +24,15 @@ import {
 } from './core'
 import { readIssue, type State, type Usage } from '../shared/types'
 import { Detail, Select, Modal, Field, form } from './ui'
-import { AccountPanel, AccountOverview } from './accounts'
+import { AccountOverview, QuotaSwitch } from './accounts'
+import { isPane, panes, parentPane, type Pane } from './navigation'
+import { NavigationControls, Sidebar, useNavigation } from './sidebar'
 import { ClaudeConnect } from './claude'
 import { Overview } from './dashboard'
 import { Models, Projects, Live, Reports } from './analysis'
 import { Billing, Platforms, SettingsPage } from './manage'
 import './style.css'
-const icons = [LayoutGrid, Blocks, Boxes, FolderKanban, CreditCard, Activity, ChartNoAxesCombined, Settings]
+import './preferences.css'
 const pages = [Overview, Platforms, Models, Projects, Billing, Live, Reports, SettingsPage]
 const periods = [
   '今天',
@@ -67,15 +47,15 @@ const periods = [
 ]
 function App() {
   const [guide, showGuide] = useState(false)
-  const [settingsTab, setSettingsTab] = useState(0)
+  const nav = useNavigation()
+  const filters = useRef<View['filters']>({})
+  const { page, pane = 'general' } = nav.route
   const [device, chooseDevice] = useState('')
   const [scope, filter] = useState('全部平台')
   const [state, update] = useState<State>(),
     [error, fail] = useState(''),
     [toast, notify] = useState('')
-  const [page, setPage] = useState(0),
-    [small, collapse] = useState(false),
-    [menu, showMenu] = useState('')
+  const [menu, showMenu] = useState('')
   const [now, tick] = useState(Date.now()),
     [chosen, detail] = useState<Row>(),
     [preset, setPreset] = useState('最近 14 天'),
@@ -129,41 +109,53 @@ function App() {
     await refresh()
   }, [refresh])
   useEffect(() => {
-    refresh()
-    const onVisible = () => {
-      if (!document.hidden) void refresh()
-    }
-    const quotaChanged = refreshAfterChange
-    window.addEventListener('meter-quota', quotaChanged)
-    document.addEventListener('visibilitychange', onVisible)
-    // On Mac the service forwards commits through WebKit. Coalesce bursts and retain
-    // a slow recovery poll for a missed notification or a previously hidden window.
+    // Native commits arrive over the service pipe. Only schedule the fallback
+    // poll while visible and tear down both timers when a draft is parked.
     const native = !!(window as any).webkit?.messageHandlers?.dashboardReady
     let followUp: ReturnType<typeof setTimeout> | undefined
-    const onCommit = () => {
+    let safety: ReturnType<typeof setInterval> | undefined
+    function onCommit() {
       if (document.hidden || followUp) return
       followUp = setTimeout(() => {
         followUp = undefined
         if (!document.hidden) void refreshAfterChange()
       }, 250)
     }
+    function visibility() {
+      clearInterval(safety)
+      clearTimeout(followUp)
+      followUp = undefined
+      if (document.hidden) return
+      tick(Date.now())
+      void refreshAfterChange()
+      safety = setInterval(() => void refresh(), native ? 300000 : 4000)
+    }
+    void refresh()
+    if (!document.hidden) safety = setInterval(() => void refresh(), native ? 300000 : 4000)
+    window.addEventListener('meter-quota', onCommit)
     window.addEventListener('meter-data', onCommit)
-    const id = setInterval(onVisible, native ? 60000 : 4000),
-      timer = setInterval(
-        () => {
-          if (!document.hidden) tick(Date.now())
-        },
-        page === 5 ? 5000 : 30000,
-      )
+    document.addEventListener('visibilitychange', visibility)
     return () => {
-      clearInterval(id)
+      clearInterval(safety)
       clearTimeout(followUp)
       window.removeEventListener('meter-data', onCommit)
-      window.removeEventListener('meter-quota', quotaChanged)
-      document.removeEventListener('visibilitychange', onVisible)
-      clearInterval(timer)
+      window.removeEventListener('meter-quota', onCommit)
+      document.removeEventListener('visibilitychange', visibility)
     }
-  }, [refresh, page, refreshAfterChange])
+  }, [refresh, refreshAfterChange])
+  useEffect(() => {
+    let id: ReturnType<typeof setInterval> | undefined
+    function scheduleTime() {
+      clearInterval(id)
+      if (!document.hidden) id = setInterval(() => tick(Date.now()), page === 5 ? 5000 : 30000)
+    }
+    scheduleTime()
+    document.addEventListener('visibilitychange', scheduleTime)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', scheduleTime)
+    }
+  }, [page])
   useEffect(() => {
     if (!toast) return
     const id = setTimeout(() => notify(''), 4200)
@@ -181,11 +173,23 @@ function App() {
     const openGuide = () => showGuide(true)
     window.addEventListener('meter-guide', openGuide)
     const claude = () => showMenu('claude')
-    const accounts = () => showMenu('accounts')
+    const accounts = () => go(7, 'accounts')
+    const settings = () => {
+      if (!document.querySelector('dialog[open]')) nav.settings()
+    }
+    const resume = (event: Event) => {
+      const snapshot = (event as CustomEvent).detail
+      if (isPane(snapshot?.pane)) {
+        if (snapshot.pane === 'sync') previewService(snapshot.service)
+        go(7, snapshot.pane)
+      }
+    }
+    window.addEventListener('meter-restore', resume)
+    window.addEventListener('meter-settings', settings)
     const markDraft = (event: Event) => {
       if (!(event.target instanceof HTMLElement)) return
       const form = event.target.closest('form')
-      if (form) form.dataset.draft = '1'
+      if (form && !form.dataset.managedDraft) form.dataset.draft = '1'
     }
     document.addEventListener('input', markDraft)
     window.addEventListener('meter-accounts', accounts)
@@ -194,6 +198,8 @@ function App() {
     ;(window as any).webkit?.messageHandlers?.dashboardReady?.postMessage(true)
     return () => {
       document.removeEventListener('input', markDraft)
+      window.removeEventListener('meter-restore', resume)
+      window.removeEventListener('meter-settings', settings)
       window.removeEventListener('meter-guide', openGuide)
       window.removeEventListener('keydown', key)
       window.removeEventListener('meter-accounts', accounts)
@@ -280,16 +286,9 @@ function App() {
       ) ?? [],
     [state?.expenses, from, to, platform],
   )
-  function go(i: number) {
-    if (i !== 0) {
-      filter('全部平台')
-      chooseDevice('')
-    }
-    if (i !== 7) setSettingsTab(0)
-    setPage(i)
+  function go(i: number, pane?: Pane) {
     showMenu('')
-    document.querySelector('main')?.scrollTo(0, 0)
-    if (innerWidth < 820) collapse(false)
+    nav.go(i, pane)
   }
   async function act(op: string, b?: any, message?: string) {
     try {
@@ -315,10 +314,8 @@ function App() {
   const prefs = state.prefs,
     Page = pages[page],
     v: View = {
-      state:
-        platform === '全部平台'
-          ? state
-          : { ...state, windows: state.windows.filter((w) => w.platform === platform) },
+      state,
+      filters: filters.current,
       ctx,
       all: scoped,
       rows,
@@ -343,128 +340,31 @@ function App() {
   const alertCount = active.length + renew.length + overBudget.length
   const dark =
     prefs.theme === 'dark' || (prefs.theme === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches)
-  const isRange = [0, 2, 3, 4, 6].includes(page)
-  const overview = (
-    <AccountOverview
-      v={v}
-      platform={platform}
-      open={(p) => showMenu(p === 'claude' ? 'claude' : 'accounts')}
-      today={(name) => {
-        go(0)
-        filter(name)
-        setPreset('今天')
-      }}
-    />
-  )
-  const nav = (i: number) => {
-    const Icon = icons[i]
-    return (
-      <button
-        key={i}
-        className={'nav ' + (i === page ? 'selected' : '')}
-        aria-current={i === page ? 'page' : undefined}
-        onClick={() => go(i)}
-        title={tr(names[i]) + (state.os === 'Windows' ? '  Ctrl+' : '  ⌘') + (i + 1)}
-      >
-        <Icon />
-        <span>{tr(names[i])}</span>
-        {i === 5 && state.gateway?.active ? <i className="green" /> : null}
-      </button>
-    )
-  }
+  const isRange = [0, 1, 2, 3, 4, 6].includes(page)
+  const parent = nav.route.pane && parentPane[nav.route.pane]
+  const settings = page === 7
+  const title = tr(settings ? panes[pane].title : names[page])
   return (
-    <div className={'app ' + (small ? 'collapsed' : '')}>
-      <aside>
-        <div className="word">
-          <img src="/mark.svg" alt="" />
-          <span>Argus AI Usage</span>
-        </div>
-        <nav>
-          <small>{tr('工作空间')}</small>
-          {[0, 1, 2, 3].map(nav)}
-          <small>{tr('用量管理')}</small>
-          {[4, 5, 6].map(nav)}
-        </nav>
-        <div className="railbottom">
-          <div className="quick">
-            <span>
-              <Clock3 size={14} />
-              {platform === '全部平台' ? tr('Token 速览') : platform}
-            </span>
-            {[
-              [today, '今日'],
-              [monday(today), '本周'],
-              [today.slice(0, 8) + '01', '本月'],
-            ].map(([since, label]) => {
-              const n = sum(
-                scoped.filter((x) => x.day >= since && x.day <= today),
-                (x) => x.total,
-              )
-              return (
-                <button
-                  key={label}
-                  onClick={() => {
-                    setPreset(label === '今日' ? '今天' : label)
-                    go(0)
-                  }}
-                  title={full(n)}
-                >
-                  {tr(label)}
-                  <strong>{compact(n)}</strong>
-                </button>
-              )
-            })}
-          </div>
-          {nav(7)}
-          <button className="storage" title={tr('查看隐私和本地存储')} onClick={() => go(7)}>
-            <span className="db">
-              <Database size={18} />
-              <i className="green" />
-            </span>
-            <span>
-              {state.deviceSync?.enabled ? tr('设备同步') : tr('本地存储')}
-              <small>
-                {state.deviceSync?.enabled
-                  ? state.deviceSync.error
-                    ? tr('同步待检查')
-                    : tr('{0} 台设备', state.deviceSync.peers.length + 1)
-                  : tr('仅保存在此设备')}
-              </small>
-            </span>
-            <ChevronRight size={15} />
-          </button>
-        </div>
-      </aside>
-      {small && (
-        <button aria-label={tr('收起侧栏')} className="shade mobile" onClick={() => collapse(false)} />
+    <div className={'app ' + (nav.small ? 'collapsed ' : '') + (settings ? 'in-settings' : '')}>
+      <Sidebar nav={nav} v={v} />
+      {nav.small && (
+        <button aria-label={tr('收起侧栏')} className="shade mobile" onClick={() => nav.collapse(false)} />
       )}
-      <main key={'content'}>
+      <main key={'content'} data-page={page} data-settings={settings ? pane : undefined}>
         <header>
           <div className="left">
-            <button className="icon" aria-label={tr('切换侧栏')} onClick={() => collapse(!small)}>
-              <PanelLeft />
-            </button>
-            <b className="divider" />
-            <span>Argus AI Usage</span>
-            <ChevronRight size={14} />
-            <strong>
-              {page === 0 ? from.split('-').join('.') + ' – ' + to.split('-').join('.') : tr(names[page])}
-            </strong>
+            <NavigationControls nav={nav} />
+            {parent && (
+              <>
+                <button className="link parent-pane" onClick={() => go(7, parent)}>
+                  {tr(panes[parent].title)}
+                </button>
+                <ChevronRight size={14} />
+              </>
+            )}
+            <h1 tabIndex={-1}>{title}</h1>
           </div>
           <div className="right">
-            {(window as any).webkit?.messageHandlers?.locateMeter && (
-              <button
-                className="link bar-locator"
-                title={tr('定位菜单栏图标并打开用量面板 · ⇧⌘M')}
-                onClick={() => (window as any).webkit.messageHandlers.locateMeter.postMessage(true)}
-              >
-                <PanelTop size={15} />
-                {tr('定位菜单栏图标')}
-              </button>
-            )}
-            <button className="link account-link" onClick={() => showMenu('accounts')}>
-              {tr('账号额度')}
-            </button>
             <span
               className="sync"
               title={
@@ -533,64 +433,113 @@ function App() {
                 </strong>
                 <p>
                   {tr('已识别')} {full(state.events.filter((r) => r.source !== 'device-sync').length)}{' '}
-                  {tr(
-                    '条本机用量。默认只读本机工具的标准目录，设置 → 数据源可检查路径或断开。云盘同步需单独开启。',
-                  )}
+                  {tr('条本机用量。可在「数据来源」检查路径或断开。设备同步默认关闭。')}
                 </p>
+                <button className="link" onClick={() => go(7, 'sources')}>
+                  {tr('管理数据源')}
+                </button>
               </div>
               <button className="btn" onClick={() => act('dismiss-scan', {}, tr('已收起首次扫描提示'))}>
                 {tr('知道了')}
               </button>
             </div>
           )}
-          <div className="title">
-            <h1>{tr(names[page])}</h1>
-            <div className="tools">
-              {page === 0 && all.length > 0 && (
-                <Select
-                  label={tr('筛选平台')}
-                  items={['全部平台', ...available]}
-                  value={scope}
-                  set={filter}
-                />
-              )}
-              <Select
-                label={tr('显示币种')}
-                value={prefs.currency}
-                set={(currency) => setPref({ currency })}
-                items={['USD', 'CNY', 'MYR']}
-              />
-              {isRange && (
-                <div className="anchor">
-                  <button className="btn" onClick={() => showMenu('date')} aria-expanded={menu === 'date'}>
-                    <CalendarDays />
-                    {preset === '自定义' ? from + ' – ' + to : tr(preset)}
-                    <ChevronDown size={14} />
-                  </button>
-                  {menu === 'date' && (
-                    <>
-                      <div className="shade" onClick={() => showMenu('')} />
-                      <div className="popover">
-                        {periods.map((p) => (
-                          <button
-                            key={p}
-                            onClick={() => {
-                              if (p !== '自定义') setPreset(p)
-                              showMenu(p === '自定义' ? 'custom' : '')
-                            }}
-                          >
-                            {tr(p)}
-                            {preset === p && <Check size={15} />}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
           {error && <div className="error">{systemText(error)}</div>}
+          {page === 0 && (
+            <section className="current-quotas" aria-labelledby="current-limits">
+              <div className="between">
+                <h2 id="current-limits">{tr('当前额度')}</h2>
+                <QuotaSwitch v={v} />
+              </div>
+              <AccountOverview
+                v={{ ...v, all }}
+                open={(p) =>
+                  p === 'claude' && !state.accounts?.claude?.linked ? showMenu('claude') : go(7, 'accounts')
+                }
+                today={(name) => {
+                  chooseDevice('')
+                  filter(name)
+                  setPreset('今天')
+                  document.getElementById('period-summary')?.scrollIntoView({ block: 'nearest' })
+                }}
+              />
+            </section>
+          )}
+          {!settings && (
+            <div className="title section-tools" id="period-summary">
+              {page === 0 ? (
+                <h2>{tr('用量统计')}</h2>
+              ) : isRange ? (
+                <span className="selected-dates">
+                  {from.replaceAll('-', '.')} – {to.replaceAll('-', '.')}
+                </span>
+              ) : (
+                <span />
+              )}
+              <div className="tools">
+                {page === 0 && all.length > 0 && (
+                  <Select
+                    label={tr('筛选平台')}
+                    items={['全部平台', ...available]}
+                    value={scope}
+                    set={filter}
+                  />
+                )}
+                <Select
+                  label={tr('显示币种')}
+                  value={prefs.currency}
+                  set={(currency) => setPref({ currency })}
+                  items={['USD', 'CNY', 'MYR']}
+                />
+                {isRange && (
+                  <div className="anchor">
+                    <button className="btn" onClick={() => showMenu('date')} aria-expanded={menu === 'date'}>
+                      <CalendarDays />
+                      {preset === '自定义' ? from + ' – ' + to : tr(preset)}
+                      <ChevronDown size={14} />
+                    </button>
+                    {menu === 'date' && (
+                      <>
+                        <div className="shade" onClick={() => showMenu('')} />
+                        <div className="popover">
+                          {periods.map((p) => {
+                            const since =
+                              p === '今天'
+                                ? today
+                                : p === '本周'
+                                  ? monday(today)
+                                  : p === '本月'
+                                    ? today.slice(0, 8) + '01'
+                                    : ''
+                            const total =
+                              page === 0 && since
+                                ? sum(
+                                    scoped.filter((x) => x.day >= since && x.day <= today),
+                                    (x) => x.total,
+                                  )
+                                : undefined
+                            return (
+                              <button
+                                key={p}
+                                onClick={() => {
+                                  if (p !== '自定义') setPreset(p)
+                                  showMenu(p === '自定义' ? 'custom' : '')
+                                }}
+                              >
+                                <span>{tr(p)}</span>
+                                {total != null && <small title={full(total)}>{compact(total)} Token</small>}
+                                {preset === p && <Check size={15} />}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
           {page === 0 && state.deviceSync?.enabled && (
             <div className="device-filter">
               <button aria-pressed={!selected} onClick={() => chooseDevice('')}>
@@ -603,17 +552,18 @@ function App() {
               ))}
               <span className="sub">
                 {systemText(state.deviceSync.error) ||
-                  (state.deviceSync.peers.length ? tr('相同请求只计一次') : tr('等待另一台设备'))}
+                  (selected && expenses.length
+                    ? tr('按设备筛选只影响用量。手动账单未按设备拆分。')
+                    : state.deviceSync.peers.length
+                      ? tr('相同请求只计一次')
+                      : tr('等待另一台设备'))}
               </span>
             </div>
           )}
           {page === 0 ? (
-            <Overview v={v}>{overview}</Overview>
+            <Overview v={v} />
           ) : (
-            <>
-              {page === 1 && overview}
-              {page === 7 ? <SettingsPage key={settingsTab} v={v} initial={settingsTab} /> : <Page v={v} />}
-            </>
+            <>{settings ? <SettingsPage key={pane} v={v} pane={pane} /> : <Page v={v} />}</>
           )}
         </div>
       </main>
@@ -624,14 +574,12 @@ function App() {
             if (state.welcome && !(await act('dismiss-welcome'))) return
             showGuide(false)
             if (target === 'sync') {
-              setSettingsTab(1)
-              go(7)
-            } else if (target === 'accounts') showMenu('accounts')
+              go(7, 'sync')
+            } else if (target === 'accounts') go(7, 'accounts')
             else if (!guide) go(0)
           }}
         />
       )}
-      {menu === 'accounts' && <AccountPanel v={v} close={() => showMenu('')} />}
       {menu === 'claude' && <ClaudeConnect v={v} close={() => showMenu('')} />}
       {menu === 'custom' && (
         <Modal title={tr('自定义日期')} close={() => showMenu('')}>
@@ -689,6 +637,9 @@ function App() {
                 {tr('% 的有效额度快照、1 小时内的重置或 3 天内的续费。')}
               </p>
             )}
+            <button className="btn" onClick={() => go(7, 'monitoring')}>
+              {tr('扫描与提醒')}
+            </button>
             <button className="btn" onClick={() => go(4)}>
               {tr('查看订阅与账单')}
             </button>

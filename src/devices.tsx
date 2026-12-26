@@ -17,10 +17,16 @@ const services = {
   github: 'GitHub',
   custom: '自选文件夹',
 }
+// The location selector alone is harmless to keep in memory across dashboard
+// reloads. Never copy folder names, repositories or consent into that state.
+let preview: DeviceSync['service']
+export function previewService(value: unknown) {
+  if (typeof value === 'string' && Object.hasOwn(services, value)) preview = value as DeviceSync['service']
+}
 export function Devices({ v }: { v: View }) {
   const { state } = v
   const cfg = state.deviceSync ?? ({ enabled: false, peers: [] } as DeviceSync)
-  const [service, pick] = useState(cfg.service || 'onedrive')
+  const [service, pick] = useState((!cfg.enabled && preview) || cfg.service || 'onedrive')
   const [folder, change] = useState(
     cfg.service === 'custom' || cfg.service === 'gdrive' ? cfg.folder || '' : '',
   )
@@ -95,6 +101,12 @@ export function Devices({ v }: { v: View }) {
     <div className="grid2 devices">
       <Panel title={tr('跨设备同步')} tools={<Cloud size={20} />}>
         <form
+          data-managed-draft="true"
+          data-draft={
+            waiting || (!cfg.enabled && (folder || repository || verified || accepted || candidates.length))
+              ? '1'
+              : undefined
+          }
           className="pad stack"
           onSubmit={(e) => {
             e.preventDefault()
@@ -109,11 +121,14 @@ export function Devices({ v }: { v: View }) {
           ) : (
             <Field title={tr('同步位置')}>
               <select
+                data-device-preview="true"
                 aria-label={tr('同步位置')}
                 value={service}
                 disabled={waiting}
                 onChange={(e) => {
+                  previewService(e.target.value)
                   pick(e.target.value as typeof service)
+                  setRepo('')
                   change('')
                   problem('')
                   setCandidates([])

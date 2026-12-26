@@ -74,12 +74,14 @@ function ImportClaude({ v }: { v: View }) {
     try {
       const result = await api('import', { content: preview.content, format: 'claude-jsonl', commit: true })
       tell(
-        tr(
-          '已添加 {0} 条用量，更新 {1} 条并重新计价，跳过 {2} 条重复记录',
-          full(result.events),
-          full(result.updated || 0),
-          full(result.duplicates),
-        ),
+        result.updated
+          ? tr(
+              '已添加 {0} 条用量，更新 {1} 条并重新计价，跳过 {2} 条重复记录',
+              full(result.events),
+              full(result.updated),
+              full(result.duplicates),
+            )
+          : tr('已添加 {0} 条用量，跳过 {1} 条重复记录', full(result.events), full(result.duplicates)),
       )
       set(undefined)
       await v.refresh()
@@ -415,7 +417,7 @@ export function ClaudeConnect({ v, close }: { v: View; close: () => void }) {
               className="link"
               onClick={() => {
                 close()
-                v.go(1)
+                v.go(7, 'sources')
               }}
             >
               {tr('管理本地来源')}

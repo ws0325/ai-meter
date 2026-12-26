@@ -1,5 +1,7 @@
 import { tr } from './i18n'
-import { LanguagePicker } from './welcome'
+import { General, Monitoring, Privacy } from './preferences'
+import { AccountSettings } from './accounts'
+import type { Pane } from './navigation'
 import { Devices } from './devices'
 import { useState } from 'react'
 import {
@@ -7,7 +9,7 @@ import {
   Upload,
   Plus,
   RefreshCw,
-  ShieldCheck,
+  AlertTriangle,
   Server,
   Trash2,
   Copy,
@@ -17,99 +19,10 @@ import {
 } from 'lucide-react'
 import { type Price, currencies } from '../shared/types'
 import { type View, api, download, unique, full } from './core'
-import { Panel, Tabs, Field, form, Modal, Table, Brand, Facts } from './ui'
+import { Panel, Field, form, Modal, Table, Brand, Facts } from './ui'
 import { LocalSources, CloudSources, ImportDialog } from './connections'
 export { Platforms } from './connections'
 export { Billing } from './billing'
-function General({ v }: { v: View }) {
-  const p = v.state.prefs
-  const zones = unique([
-    p.zone,
-    Intl.DateTimeFormat().resolvedOptions().timeZone,
-    'UTC',
-    ...Intl.supportedValuesOf('timeZone'),
-  ])
-  return (
-    <div className="grid2">
-      <Panel
-        title={tr('显示与同步')}
-        tools={
-          <button className="link" onClick={() => window.dispatchEvent(new Event('meter-guide'))}>
-            {tr('使用引导')}
-          </button>
-        }
-      >
-        <div className="pad" style={{ paddingBottom: 0 }}>
-          <LanguagePicker v={v} />
-        </div>
-        <form
-          key={JSON.stringify(p)}
-          className="pad stack"
-          onSubmit={form((x) => v.act('prefs', { ...x, threshold: +x.threshold, interval: +x.interval }))}
-        >
-          <div className="pair">
-            <Field title={tr('外观')}>
-              <select name="theme" defaultValue={p.theme}>
-                <option value="auto">{tr('跟随系统')}</option>
-                <option value="light">{tr('浅色')}</option>
-                <option value="dark">{tr('深色')}</option>
-              </select>
-            </Field>
-            <Field title={tr('显示币种')}>
-              <select name="currency" defaultValue={p.currency}>
-                {currencies.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          <Field title={tr('统计时区')}>
-            <select name="zone" defaultValue={p.zone}>
-              {zones.map((t) => (
-                <option key={t} value={t}>
-                  {tr(t)}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <div className="pair">
-            <Field title={tr('扫描间隔（秒）')}>
-              <input required type="number" name="interval" min="5" max="3600" defaultValue={p.interval} />
-            </Field>
-            <Field title={tr('额度提醒阈值（%）')}>
-              <input required name="threshold" type="number" min="1" max="100" defaultValue={p.threshold} />
-            </Field>
-          </div>
-          <p>{tr('授权目录每 5 至 3600 秒增量检查一次。额度提醒显示在右上角铃铛。')}</p>
-          <button className="primary">{tr('保存偏好')}</button>
-        </form>
-      </Panel>
-      <Panel title={tr('隐私与安全')} tools={<ShieldCheck size={19} className="blue" />}>
-        <div className="pad stack">
-          <Facts
-            list={[
-              [tr('设备标识'), v.state.device],
-              [tr('存储位置'), v.state.storagePath || '—'],
-              [tr('元数据记录'), full(v.all.length)],
-              [tr('本地网关'), v.state.gateway ? tr('已启用') : tr('已关闭')],
-              [tr('远程遥测'), tr('关闭')],
-            ]}
-          />
-          <p>
-            {tr(
-              '本地数据库保存用量和匿名标识。项目名、平台别名及账单由你管理。只有主动启用的账号核实、跨设备同步、价格汇率更新和网关转发会访问相应服务。手动输入的 API 密钥不保存。',
-            )}
-          </p>
-          <p>
-            {v.state.os === 'Windows'
-              ? tr('关闭浏览器后仍可同步。右键单击系统托盘图标可退出。')
-              : tr('macOS 关闭窗口后仍可同步，使用 ⌘Q 退出。快捷键 ⌘1 至 ⌘8 切换页面。')}
-          </p>
-        </div>
-      </Panel>
-    </div>
-  )
-}
 function PriceForm({ v, item, close }: { v: View; item: Partial<Price>; close: () => void }) {
   return (
     <Modal title={tr('添加价格版本')} close={close}>
@@ -234,9 +147,13 @@ function Prices({ v }: { v: View }) {
             )}
           </p>
           {missing.length > 0 && (
-            <p>
-              {tr('未完全计价 ·')} {missing.join('、')}
-            </p>
+            <div className="pref-warning">
+              <AlertTriangle size={17} />
+              <div>
+                <strong>{tr('有 {0} 个模型缺少价格', missing.length)}</strong>
+                <p>{missing.join('、')}</p>
+              </div>
+            </div>
           )}
           <input
             placeholder={tr('搜索价格表')}
@@ -348,7 +265,7 @@ function Rates({ v }: { v: View }) {
             <input required type="date" value={day} onChange={(e) => set(e.target.value)} />
           </Field>
           {(['CNY', 'MYR'] as const).map((c) => (
-            <Field title={c} key={c}>
+            <Field title={'1 USD → ' + c} key={c}>
               <input name={c} type="number" defaultValue={entry?.[c]} min=".000001" step="any" required />
             </Field>
           ))}
@@ -387,8 +304,23 @@ function Backups({ v }: { v: View }) {
     [busy, wait] = useState(false)
   return (
     <>
-      <Panel title={tr('备份与恢复')}>
+      <Panel title={tr('导入用量与账单')}>
         <div className="pad stack">
+          <p>{tr('从 CSV 或 JSON 文件导入用量和账单。确认前可以预览记录。')}</p>
+          <div className="tools">
+            <button className="primary" onClick={() => open(true)}>
+              <Upload />
+              {tr('导入文件')}
+            </button>
+          </div>
+        </div>
+      </Panel>
+      <Panel title={tr('本机备份')}>
+        <div className="pad stack">
+          <div className="pref-warning">
+            <AlertTriangle size={18} />
+            <strong>{tr('备份文件未加密，请保存在安全的位置。')}</strong>
+          </div>
           <p>
             {tr(
               'JSON 备份包含本机用量、账单、额度、对账结果、价格、汇率、项目别名、月预算和偏好。其他设备缓存和同步路径不导出。不含 API Key、原始日志、扫描路径或目录授权。文件未加密，请妥善保管。',
@@ -411,10 +343,6 @@ function Backups({ v }: { v: View }) {
             >
               <Download />
               {tr('导出备份')}
-            </button>
-            <button className="btn" onClick={() => open(true)}>
-              <Upload />
-              {tr('导入用量与账单')}
             </button>
           </div>
           <Field title={tr('选择要合并的 Argus AI Usage 备份')}>
@@ -480,6 +408,13 @@ function Gateway({ v }: { v: View }) {
       tools={<span className={'tag ' + (g ? 'good' : 'neutral')}>{g ? tr('运行中') : tr('已关闭')}</span>}
     >
       <div className="pad stack">
+        <div className="gateway-flow">
+          <span>{tr('客户端')}</span>
+          <span aria-hidden="true">→</span>
+          <span>{tr('本地网关')}</span>
+          <span aria-hidden="true">→</span>
+          <strong>{tr(g?.target || target)}</strong>
+        </div>
         <p>
           {tr(
             '仅转发主动指向以下本地地址的客户端请求。支持 OpenAI 格式的 /chat/completions 和 /responses。只有上游返回 usage 才能计入，流式请求请在客户端开启 include_usage。网关无法恢复之前的请求。',
@@ -558,18 +493,20 @@ function Gateway({ v }: { v: View }) {
     </Panel>
   )
 }
-export function SettingsPage({ v, initial = 0 }: { v: View; initial?: number }) {
-  const items = ['通用', '设备同步', '数据源', 'API 授权', '模型价格', '汇率', '备份与恢复', '本地网关']
-  const [tab, set] = useState(items[initial])
-  const Component = [General, Devices, LocalSources, CloudSources, Prices, Rates, Backups, Gateway][
-    items.indexOf(tab)
-  ]
-  return (
-    <>
-      <div className="settings">
-        <Tabs items={items} value={tab} set={set} />
-      </div>
-      <Component v={v} />
-    </>
-  )
+const components = {
+  general: General,
+  monitoring: Monitoring,
+  accounts: AccountSettings,
+  sources: LocalSources,
+  api: CloudSources,
+  sync: Devices,
+  prices: Prices,
+  rates: Rates,
+  privacy: Privacy,
+  backup: Backups,
+  gateway: Gateway,
+}
+export function SettingsPage({ v, pane = 'general' }: { v: View; pane?: Pane }) {
+  const Component = components[pane]
+  return <Component v={v} />
 }

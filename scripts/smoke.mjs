@@ -40,6 +40,8 @@ try {
   if (out.stdout.includes('FAILED:')) throw Error(out.stdout)
   const result = JSON.parse(out.stdout.trim())
   assert.equal(result.pages, 8)
+  assert.equal(result.links, 16)
+  assert.equal(result.search, true)
   assert.equal(result.cards, 4)
   assert.equal(result.bridge, true)
   assert.equal(result.claudeBridge, true)

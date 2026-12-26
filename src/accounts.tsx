@@ -1,9 +1,10 @@
 import { quotaView, tr, systemText } from './i18n'
 import { useEffect, useState } from 'react'
-import { RefreshCw, Unplug, ArrowUpRight, LogIn, ChevronRight, CircleCheck, Clock3 } from 'lucide-react'
+import { RefreshCw, Unplug, ArrowUpRight, LogIn, Plus, ChevronRight, CircleCheck, Clock3 } from 'lucide-react'
 import { type QuotaProvider, type WindowInfo, type QuotaDisplay } from '../shared/types'
 import { type View, compact, full, countdown, summarize } from './core'
-import { Logo, Modal, windowLabel } from './ui'
+import { Logo, windowLabel, Limits, Panel, Modal, form, Field } from './ui'
+import { suggestions } from './billing'
 const handlers = () => (window as any).webkit?.messageHandlers
 const products = { claude: 'Claude Code', codex: 'Codex' }
 function activeWindows(v: View, provider: QuotaProvider) {
@@ -68,21 +69,16 @@ function UsageBar({ v, w }: { v: View; w: WindowInfo }) {
 }
 export function AccountOverview({
   v,
-  platform,
   open,
   today,
 }: {
   v: View
-  platform: string
   open: (p: QuotaProvider) => void
   today: (p: string) => void
 }) {
-  const providers = (['claude', 'codex'] as const).filter(
-    (p) => platform === '全部平台' || products[p] === platform,
-  )
-  if (!providers.length) return null
+  const providers = ['claude', 'codex'] as const
   return (
-    <div className={'account-overview' + (providers.length === 1 ? ' one' : '')}>
+    <div className="account-overview">
       {providers.map((provider) => {
         const name = products[provider],
           a = v.state.accounts?.[provider]
@@ -310,37 +306,125 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
     </div>
   )
 }
-export function AccountPanel({ v, close }: { v: View; close: () => void }) {
+function QuotaForm({ v, close }: { v: View; close: () => void }) {
   return (
-    <Modal title={tr('账号额度')} wide close={close}>
-      <div className="pad stack account-panel">
-        <div className="between quota-controls">
-          <QuotaSwitch v={v} />
-          <label>
-            {tr('后台刷新')}
-            <select
-              value={v.state.quotaMinutes ?? 5}
-              onChange={(e) => void v.act('quota-interval', { minutes: Number(e.target.value) })}
-            >
-              {[5, 15, 30, 0].map((m) => (
-                <option key={m} value={m}>
-                  {m ? tr('每 ') + m + tr(' 分钟') : tr('仅手动')}
-                </option>
-              ))}
-            </select>
-          </label>
+    <Modal title={tr('记录额度快照')} close={close}>
+      <form
+        className="pad stack"
+        onSubmit={form(async (o) => {
+          const local = new Date(o.reset)
+          if (
+            await v.act(
+              'quota',
+              {
+                ...o,
+                minutes: +o.minutes,
+                reset: local.getTime(),
+                capacity: o.capacity ? +o.capacity : undefined,
+                percent: +o.percent,
+              },
+              tr('已更新手动额度'),
+            )
+          )
+            close()
+        })}
+      >
+        <div className="pair">
+          <Field title={tr('平台')}>
+            <input name="platform" required list="sourceNames" />
+          </Field>
+          <Field title={tr('窗口名称')}>
+            <input required name="name" placeholder={tr('如 Pro 主额度')} />
+          </Field>
         </div>
-        <div className="quota-grid">
-          <AccountSlot v={v} provider="claude" />
-          <AccountSlot v={v} provider="codex" />
+        <datalist id="sourceNames">
+          {suggestions(v).map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </datalist>
+        <Field title={tr('限制窗口')}>
+          <select name="minutes">
+            <option value="300">{tr('5 小时')}</option>
+            <option value="1440">{tr('每日')}</option>
+            <option value="10080">{tr('每周')}</option>
+            <option value="43200">{tr('每月')}</option>
+          </select>
+        </Field>
+        <div className="pair">
+          <Field title={tr('平台显示的已用百分比')}>
+            <input name="percent" type="number" min="0" max="100" step="any" required />
+          </Field>
+          <Field title={tr('额度总数（可选）')}>
+            <input name="capacity" min="0.01" type="number" step="any" />
+          </Field>
         </div>
-        <p>
-          {tr('时间按')} {v.state.prefs.zone}{' '}
-          {tr(
-            '显示。Claude 额度包含同一订阅下的 Cloud 用量。API 等效费用只按已记录的 Token 计算。断开仅停止查询。',
-          )}
-        </p>
-      </div>
+        <Field title={tr('重置时间 · 设备时区 ') + Intl.DateTimeFormat().resolvedOptions().timeZone}>
+          <input type="datetime-local" name="reset" required />
+        </Field>
+        <p>{tr('请填写平台提供的数值。再次填写同名窗口会更新快照，重置后等待新数据。')}</p>
+        <button className="primary">{tr('保存快照')}</button>
+      </form>
     </Modal>
+  )
+}
+export function AccountSettings({ v }: { v: View }) {
+  const [limit, quota] = useState(false)
+  // Keep historical and manually recorded windows without repeating the
+  // current account meters above.
+  const shown = new Set([...activeWindows(v, 'claude'), ...activeWindows(v, 'codex')].map((w) => w.id))
+  const others = v.state.windows.filter((w) => !shown.has(w.id))
+  return (
+    <div className="stack account-panel">
+      <div className="between quota-controls">
+        <QuotaSwitch v={v} />
+        <label>
+          {tr('后台刷新')}
+          <select
+            value={v.state.quotaMinutes ?? 5}
+            onChange={(e) => void v.act('quota-interval', { minutes: Number(e.target.value) })}
+          >
+            {[5, 15, 30, 0].map((m) => (
+              <option key={m} value={m}>
+                {m ? tr('每 ') + m + tr(' 分钟') : tr('仅手动')}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="quota-grid">
+        <AccountSlot v={v} provider="claude" />
+        <AccountSlot v={v} provider="codex" />
+      </div>
+      <button
+        className="pref-row pref-jump claude-tools"
+        onClick={() => window.dispatchEvent(new Event('meter-claude'))}
+      >
+        <Logo name="Claude Code" />
+        <span className="pref-label">{tr('Claude Code 登录与历史用量')}</span>
+        <ChevronRight size={17} />
+      </button>
+      <p>
+        {tr('时间按')} {v.state.prefs.zone}{' '}
+        {tr(
+          '显示。Claude 额度包含同一订阅下的 Cloud 用量。API 等效费用只按已记录的 Token 计算。断开仅停止查询。',
+        )}
+      </p>
+      <Panel
+        title={tr('其他额度快照')}
+        tools={
+          <button className="btn" onClick={() => quota(true)}>
+            <Plus size={14} />
+            {tr('记录额度')}
+          </button>
+        }
+      >
+        {others.length ? (
+          <Limits v={{ ...v, state: { ...v.state, windows: others } }} />
+        ) : (
+          <p className="explain">{tr('可以手动记录其他平台的已用百分比和重置时间。')}</p>
+        )}
+      </Panel>
+      {limit && <QuotaForm v={v} close={() => quota(false)} />}
+    </div>
   )
 }

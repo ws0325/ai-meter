@@ -44,7 +44,7 @@ try {
       await page.locator('.popover').getByText('本月', { exact: true }).click()
       console.log('Claude monthly equivalent', await page.locator('.kpi.equivalent .kvalue').innerText())
     } else if (pageID.startsWith('dark')) await page.getByLabel('切换主题').click()
-    else await page.locator('aside .nav').nth(+pageID).click()
+    else await page.locator('aside [data-page="' + Number(pageID) + '"]').click()
     for (const w of (process.argv[3] || '1400').split(',')) {
       await page.setViewportSize({ width: +w, height: w === '1400' ? 960 : 900 })
       await page.waitForTimeout(350)

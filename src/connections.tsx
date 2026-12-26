@@ -1,9 +1,11 @@
 import { tr, systemText } from './i18n'
+import { PreferenceLink } from './preferences'
+import { readIssue } from '../shared/types'
 import { useState } from 'react'
-import { CloudDownload, Upload, RefreshCw, ChevronRight, Trash2, Download } from 'lucide-react'
+import { CloudDownload, RefreshCw, ChevronRight, Trash2, Download } from 'lucide-react'
 import { adapters, type Source, type Adapter, type Cloud } from '../shared/types'
-import { api, type View, full, sum, summarize, compact, group, dayAdd, download, pct } from './core'
-import { Panel, Tabs, Table, Modal, form, Field, Brand, Facts, Logo, Arrow } from './ui'
+import { api, type View, full, sum, compact, ranked, group, dayAdd, download, pct } from './core'
+import { Panel, Table, Modal, form, Field, Brand, Facts, Logo, Arrow } from './ui'
 const apiOptions: Record<string, string> = {
   DeepSeek: '余额查询 · 普通 API Key',
   OpenAI: '组织用量和费用 · Admin API Key',
@@ -250,72 +252,85 @@ function Local({ src, v, close }: { src: Source; v: View; close: () => void }) {
 export function LocalSources({ v }: { v: View }) {
   const [picked, set] = useState<Adapter>()
   const src = v.state.sources.find((s) => s.key === picked)
+  const sources = [...v.state.sources].sort((a, b) => Number(b.enabled) - Number(a.enabled))
+  const bySource = new Map(group(v.all, (x) => x.source))
   return (
-    <Panel
-      title={tr('本地日志')}
-      tools={
-        <button className="btn" onClick={() => v.act('sync')}>
+    <div className="pref-stack">
+      <div className="between source-actions">
+        <span>{tr('已启用 {0} 个来源', sources.filter((s) => s.enabled).length)}</span>
+        <button className="btn" disabled={v.state.busy} onClick={() => v.act('sync')}>
           <RefreshCw />
           {tr('立即同步')}
         </button>
-      }
-    >
-      <Table
-        cols={[
-          tr('工具'),
-          tr('格式'),
-          tr('程序检测'),
-          tr('状态'),
-          tr('记录数'),
-          tr('历史范围'),
-          tr('上次扫描'),
-          '',
-        ]}
-      >
-        {v.state.sources.map((s) => {
-          const d = adapters[s.key],
-            rows = v.all.filter((r) => r.source === s.key)
-          return (
-            <tr key={s.key} className="click" onClick={() => set(s.key)}>
-              <td>
-                <Brand name={d.name} />
-              </td>
-              <td>{tr(d.format)}</td>
-              <td>{s.installed ? tr('已发现') : tr('未发现')}</td>
-              <td>
-                <span className={'tag ' + (s.enabled && s.status === '已检查' ? 'good' : 'neutral')}>
-                  {s.enabled ? systemText(s.status) : s.exists ? tr('待授权') : tr('未发现目录')}
-                </span>
-              </td>
-              <td>
-                {s.key === 'claudeDesktop' && s.indexSize != null
-                  ? s.indexSize + tr(' 个会话')
-                  : rows.length
-                    ? full(rows.length)
-                    : '—'}
-              </td>
-              <td>
-                {s.key === 'claudeDesktop' && s.latest
-                  ? tr('最近活动 ') + v.ctx.when(s.latest).slice(0, 16)
-                  : rows.length
-                    ? rows.at(-1)!.day +
-                      ' – ' +
-                      (rows[0].recordedDay || v.ctx.when(rows[0].timestamp).slice(0, 16))
-                    : '—'}
-              </td>
-              <td>{s.checked ? v.ctx.clock(s.checked) : '—'}</td>
-              <td>
-                <button className="link">
-                  {s.enabled ? tr('管理') : tr('配置')}
-                  <ChevronRight size={14} />
-                </button>
-              </td>
-            </tr>
-          )
-        })}
-      </Table>
+      </div>
+      {[true, false].map((enabled) => {
+        const items = sources.filter((x) => x.enabled === enabled)
+        if (!items.length) return null
+        return (
+          <section key={String(enabled)} className="pref-section">
+            <h2>{tr(enabled ? '已启用' : '未启用')}</h2>
+            <div className="pref-list">
+              {items.map((s) => {
+                const d = adapters[s.key],
+                  rows = bySource.get(s.key) || []
+                const label = s.key === 'archive' ? tr('Codex 归档') : tr(d.name)
+                const count =
+                  s.key === 'claudeDesktop' && s.indexSize != null
+                    ? s.indexSize + tr(' 个会话')
+                    : rows.length
+                      ? tr('{0} 条记录', full(rows.length))
+                      : ''
+                const dates =
+                  s.key === 'claudeDesktop' && s.latest
+                    ? tr('最近活动 ') + v.ctx.when(s.latest).slice(0, 16)
+                    : rows.length
+                      ? rows.at(-1)!.day +
+                        ' – ' +
+                        (rows[0].recordedDay || v.ctx.when(rows[0].timestamp).slice(0, 16))
+                      : ''
+                const status = enabled ? systemText(s.status) : s.exists ? tr('待授权') : tr('未发现目录')
+                return (
+                  <button
+                    key={s.key}
+                    data-source={s.key}
+                    className="pref-row source-row"
+                    onClick={() => set(s.key)}
+                  >
+                    <Logo name={d.name} size={29} />
+                    <span className="pref-label">
+                      <strong>{label}</strong>
+                      <small>
+                        {[tr(d.format), s.installed ? tr('已发现') : tr('未发现'), count]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </small>
+                      {dates && <small>{dates}</small>}
+                    </span>
+                    <span
+                      className={
+                        'source-state ' +
+                        (readIssue(s) ? 'attention' : enabled && s.status === '已检查' ? 'ok' : '')
+                      }
+                    >
+                      {status}
+                      {s.checked && <small>{v.ctx.clock(s.checked)}</small>}
+                    </span>
+                    <ChevronRight size={16} />
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+        )
+      })}
+      <section className="pref-section">
+        <h2>{tr('高级')}</h2>
+        <div className="pref-list">
+          <PreferenceLink v={v} pane="gateway" detail={tr(v.state.gateway ? '已启用' : '已关闭')} />
+        </div>
+      </section>
       {src && <Local src={src} v={v} close={() => set(undefined)} />}
-    </Panel>
+    </div>
   )
 }
 function AuthDialog({ v, initial, close }: { v: View; initial: Partial<Cloud>; close: () => void }) {
@@ -483,30 +498,28 @@ export function CloudSources({ v }: { v: View }) {
   )
 }
 export function Platforms({ v }: { v: View }) {
-  const [tab, set] = useState('全部来源'),
-    [show, open] = useState(false)
-  const groups = group(v.all, (x) => x.platform).sort((a, b) => b[1].length - a[1].length)
+  const groups = ranked(v.rows, (x) => x.platform)
   return (
     <>
-      <div className="between">
-        <Tabs items={['全部来源', '本地日志', '官方 API', '其他平台']} value={tab} set={set} />
-        <button className="primary" onClick={() => open(true)}>
-          <Upload />
-          {tr('导入文件')}
-        </button>
-      </div>
-      {tab === '全部来源' && groups.length > 0 && (
+      {!groups.length ? (
+        <div className="pref-stack">
+          <p className="pref-note">{tr('所选时段暂无平台记录。可以更改日期，或添加用量数据。')}</p>
+          <div className="pref-list">
+            <PreferenceLink v={v} pane="sources" />
+            <PreferenceLink v={v} pane="backup" />
+          </div>
+        </div>
+      ) : (
         <div className="platforms">
-          {groups.map(([name, items]) => {
-            const s = summarize(items),
-              sub = v.state.expenses.find(
-                (e) =>
-                  e.kind === '订阅' &&
-                  (e.platform === name || e.client === name) &&
-                  e.day <= v.today &&
-                  (!e.renew || e.renew > v.today) &&
-                  (!e.end || e.end > v.today),
-              )
+          {groups.map(({ name, items, ...s }) => {
+            const sub = v.state.expenses.find(
+              (e) =>
+                e.kind === '订阅' &&
+                (e.platform === name || e.client === name) &&
+                e.day <= v.today &&
+                (!e.renew || e.renew > v.today) &&
+                (!e.end || e.end > v.today),
+            )
             const source = v.state.sources.filter((x) => adapters[x.key].name === name)
             return (
               <Panel
@@ -524,16 +537,16 @@ export function Platforms({ v }: { v: View }) {
                 }
               >
                 <div className="pad">
-                  <strong className="big blue">{v.ctx.fmt(s.equiv)}</strong>
+                  <strong className="platform-total">{compact(s.total)} Token</strong>
                   <p>
-                    {compact(s.total)} Token · {full(items.length)} {tr('条')}
+                    {full(items.length)} {tr('条')} · {tr('API 等效费用')} {v.ctx.fmt(s.equiv)}
                   </p>
                   <small>
                     {tr('最近记录')} {items[0].recordedDay || v.ctx.when(items[0].timestamp).slice(5)}
                   </small>
                   <br />
                   <small>
-                    {tr('历史等效 · 计价')} {s.coverage == null ? '—' : pct(s.coverage, 2)}
+                    {tr('计价覆盖率')} {s.coverage == null ? '—' : pct(s.coverage, 2)}
                   </small>
                   <p>
                     {sub?.plan ||
@@ -547,25 +560,20 @@ export function Platforms({ v }: { v: View }) {
           })}
         </div>
       )}
-      {['全部来源', '本地日志'].includes(tab) && <LocalSources v={v} />}
-      {['全部来源', '官方 API'].includes(tab) && <CloudSources v={v} />}
-      {['全部来源', '其他平台'].includes(tab) && (
-        <Panel title={tr('其他平台')} tools={<small>{tr('未接入自动查询')}</small>}>
-          <div className="pad stack">
-            <p>{tr('以下平台可手动记账或按统一模板导入。OpenAI 兼容接口不代表可以读取历史账单。')}</p>
-            <div className="manual">
-              {manual.map((n) => (
-                <span key={n}>
-                  <Logo name={n} size={18} />
-                  {tr(n)}
-                </span>
-              ))}
-            </div>
-            <Arrow label={tr('手动记账')} onClick={() => v.go(4)} />
+      <Panel title={tr('其他平台')} tools={<small>{tr('未接入自动查询')}</small>}>
+        <div className="pad stack">
+          <p>{tr('以下平台可手动记账或按统一模板导入。OpenAI 兼容接口不代表可以读取历史账单。')}</p>
+          <div className="manual">
+            {manual.map((n) => (
+              <span key={n}>
+                <Logo name={n} size={18} />
+                {tr(n)}
+              </span>
+            ))}
           </div>
-        </Panel>
-      )}
-      {show && <ImportDialog v={v} close={() => open(false)} />}
+          <Arrow label={tr('手动记账')} onClick={() => v.go(4)} />
+        </div>
+      </Panel>
     </>
   )
 }

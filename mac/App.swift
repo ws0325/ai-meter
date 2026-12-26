@@ -12,6 +12,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   private var web: WKWebView!
   private var ready = false
   private var pendingTarget = ""
+  private var previousPane: [String: String]?
   private var channel = Data()
   private var service: Process?
   private var address: URL?
@@ -40,6 +41,9 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       withTitle: tr("关于 Argus AI Usage"),
       action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
       keyEquivalent: "")
+    app.addItem(.separator())
+    app.addItem(withTitle: tr("设置…"), action: #selector(openSettings), keyEquivalent: ",").target =
+      self
     app.addItem(.separator())
     app.addItem(
       withTitle: tr("隐藏 Argus AI Usage"), action: #selector(NSApplication.hide(_:)),
@@ -133,20 +137,48 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     web.load(URLRequest(url: url))
   }
   private func deliverTarget() {
-    guard ready, let web, ["accounts", "claude"].contains(pendingTarget) else { return }
-    let event = pendingTarget == "accounts" ? "meter-accounts" : "meter-claude"
+    let targets = [
+      "accounts": "meter-accounts", "claude": "meter-claude", "settings": "meter-settings",
+    ]
+    guard ready, let web else { return }
+    let previous = previousPane
+    previousPane = nil
+    if pendingTarget.isEmpty, let previous {
+      web.callAsyncJavaScript(
+        "window.dispatchEvent(new CustomEvent('meter-restore', {detail: snapshot}))",
+        arguments: ["snapshot": previous], in: nil, in: .page, completionHandler: nil)
+      return
+    }
+    guard let event = targets[pendingTarget] else { return }
     pendingTarget = ""
     web.evaluateJavaScript("window.dispatchEvent(new Event('\(event)'))")
   }
   private func releaseDashboard() {
     guard let page = web else { return }
-    // Keep in-progress edits and import previews alive if a window is reopened.
+    // Keep real edits and import previews alive. An unconfirmed choice of
+    // storage provider needs only two fixed identifiers, never form content.
     page.evaluateJavaScript(
-      "!!document.querySelector('dialog[open] form, dialog[open] input[type=file]:not([hidden]), [data-draft]')"
-    ) { [weak self, weak page] editing, error in
-      guard let self, let page, self.web === page, !self.window.isVisible,
-        error == nil, editing as? Bool == false
+      """
+      (() => {
+        if (document.querySelector('dialog[open] form, dialog[open] input[type=file]:not([hidden]), [data-draft]')) return null
+        return {pane: document.querySelector('main')?.dataset.settings ?? '',
+                service: document.querySelector('[data-device-preview]')?.value ?? ''}
+      })()
+      """
+    ) { [weak self, weak page] value, error in
+      guard let self, let page, self.web === page, !self.window.isVisible, error == nil,
+        let snapshot = value as? [String: String], let pane = snapshot["pane"]
       else { return }
+      let panes = [
+        "general", "monitoring", "accounts", "sources", "api", "sync",
+        "prices", "rates", "privacy", "backup", "gateway",
+      ]
+      self.previousPane = panes.contains(pane) ? ["pane": pane] : nil
+      if pane == "sync", let service = snapshot["service"],
+        ["onedrive", "icloud", "gdrive", "github", "custom"].contains(service)
+      {
+        self.previousPane?["service"] = service
+      }
       page.navigationDelegate = nil
       page.uiDelegate = nil
       page.configuration.userContentController.removeAllScriptMessageHandlers()
@@ -156,6 +188,10 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       self.ready = false
       self.pendingTarget = ""
     }
+  }
+  @objc private func openSettings() {
+    pendingTarget = "settings"
+    reopen()
   }
   @objc func toggleIsland() { bar?.showIsland() }
   @objc func locateBar() { bar?.locate() }
@@ -403,7 +439,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     guard smoke else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
       webView.evaluateJavaScript(
-        "window.webkit.messageHandlers.download.postMessage({filename:'probe.csv',body:'test'});JSON.stringify({pages:document.querySelectorAll('aside .nav').length,cards:document.querySelectorAll('.kpi').length,chart:!!document.querySelector('.plot svg'),rows:document.querySelectorAll('tbody tr').length,bridge:!!window.webkit.messageHandlers.download,claudeBridge:!!window.webkit.messageHandlers.claudeCLI && !!window.webkit.messageHandlers.claudeDesktop,locator:!!window.webkit.messageHandlers.locateMeter})"
+        "window.webkit.messageHandlers.download.postMessage({filename:'probe.csv',body:'test'});JSON.stringify({pages:document.querySelectorAll('aside .nav[data-page]').length,links:document.querySelectorAll('aside .nav').length,search:!!document.querySelector('aside input[type=search]'),cards:document.querySelectorAll('.kpi').length,chart:!!document.querySelector('.plot svg'),rows:document.querySelectorAll('tbody tr').length,bridge:!!window.webkit.messageHandlers.download,claudeBridge:!!window.webkit.messageHandlers.claudeCLI && !!window.webkit.messageHandlers.claudeDesktop,locator:!!window.webkit.messageHandlers.locateMeter})"
       ) { out, err in
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
           self.bar?.testPanel()

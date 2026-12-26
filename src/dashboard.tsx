@@ -112,7 +112,7 @@ export function KPI({
   )
 }
 function Trend({ v }: { v: View }) {
-  const [metric, set] = useState('等效费用'),
+  const [metric, set] = useState('Token'),
     [focus, hover] = useState<number>(),
     [width, resize] = useState(540)
   const ref = useRef<HTMLDivElement>(null)
@@ -180,7 +180,7 @@ function Trend({ v }: { v: View }) {
           )}
         </>
       }
-      tools={<Tabs items={['等效费用', 'Token']} value={metric} set={set} />}
+      tools={<Tabs items={['Token', '等效费用']} value={metric} set={set} />}
     >
       <div className="legend">
         {series.map((s) => (
@@ -447,14 +447,20 @@ function PriceCoverage({ v }: { v: View }) {
             ))}
           </Table>
           <p className="pad">
-            {tr('单价与汇率可在设置中补充。缺少型号或 Token 分项时，请导入更完整的日志。')}
+            {tr('缺少型号或 Token 分项时，请导入更完整的日志。')}
+            <button className="link" onClick={() => v.go(7, 'prices')}>
+              {tr('模型价格')}
+            </button>
+            <button className="link" onClick={() => v.go(7, 'rates')}>
+              {tr('汇率')}
+            </button>
           </p>
         </Modal>
       )}
     </Panel>
   )
 }
-export function Overview({ v, children }: { v: View; children?: ReactNode }) {
+export function Overview({ v }: { v: View }) {
   const s = summarize(v.rows),
     ds = dates(v.from, v.to)
   const last = dayAdd(v.from, -ds.length),
@@ -479,20 +485,10 @@ export function Overview({ v, children }: { v: View; children?: ReactNode }) {
               ? tr('正在本机读取已授权的用量记录…')
               : tr('授权本地日志目录，或从文件导入历史账单。')}
           </span>
-          <Arrow label={tr('管理数据源')} onClick={() => v.go(1)} />
+          <Arrow label={tr('管理数据源')} onClick={() => v.go(7, 'sources')} />
         </div>
       )}
       <div className="kpis summary-band">
-        <KPI
-          id="equivalent"
-          title={tr('API 等效费用')}
-          hint={hint}
-          icon={<Coins />}
-          color={palette[0]}
-          value={v.ctx.fmt(s.equiv)}
-          values={map('equiv')}
-          caption={<Delta prev={prior.equiv} curr={s.equiv} />}
-        />
         <KPI
           id="total"
           title={tr('Token 总量')}
@@ -513,6 +509,16 @@ export function Overview({ v, children }: { v: View; children?: ReactNode }) {
           caption={<Delta prev={prior.count} curr={s.count} />}
         />
         <KPI
+          id="equivalent"
+          title={tr('API 等效费用')}
+          hint={hint}
+          icon={<Coins />}
+          color={palette[0]}
+          value={v.ctx.fmt(s.equiv)}
+          values={map('equiv')}
+          caption={<Delta prev={prior.equiv} curr={s.equiv} />}
+        />
+        <KPI
           id="actual"
           title={tr('实际支出')}
           hint={tr('仅统计已录入的订阅、按量付费和额度购买，扣除抵扣。充值单列。')}
@@ -528,7 +534,6 @@ export function Overview({ v, children }: { v: View; children?: ReactNode }) {
           onClick={() => v.go(4)}
         />
       </div>
-      {children}
       <div className="split">
         <Trend v={v} />
         <Donut v={v} />

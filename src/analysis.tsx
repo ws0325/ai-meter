@@ -1,8 +1,9 @@
 import { tr } from './i18n'
 import { Budgets } from './budgets'
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import {
   Search,
+  SlidersHorizontal,
   Download,
   FileSpreadsheet,
   Pencil,
@@ -38,8 +39,15 @@ const byModel = (x: Row) => x.model || tr('未知型号')
 const byClient = (x: Row) => x.client
 const byService = (x: Row) => x.provider || tr('未知服务商')
 function useFilters(v: View, project = true) {
-  const [filters, set] = useState<Record<string, string>>({}),
-    [search, find] = useState('')
+  const key = project ? 'models' : 'projects'
+  const saved = v.filters[key]
+  const [filters, set] = useState<Record<string, string>>(saved?.values ?? {}),
+    [search, find] = useState(saved?.query ?? ''),
+    [expanded, expand] = useState(saved?.expanded ?? false)
+  useEffect(() => {
+    v.filters[key] = { values: filters, query: search, expanded }
+  }, [v.filters, key, filters, search, expanded])
+  const count = Object.values(filters).filter(Boolean).length
   const list: [string, (x: Row) => string][] = [
     ['全部厂商', vendors],
     ['全部服务商', byService],
@@ -56,41 +64,57 @@ function useFilters(v: View, project = true) {
       ),
   )
   const toolbar = (
-    <div className="tools">
-      <label className="search">
-        <Search size={15} />
-        <input
-          placeholder={tr('搜索模型、项目或会话')}
-          type="search"
-          value={search}
-          onChange={(e) => find(e.target.value)}
-        />
-      </label>
-      {list.map(([name, get]) => {
-        const options = unique(v.all.map(get))
-        if (options.length < 2 && ['全部设备', '全部账户'].includes(name)) return null
-        return (
-          <Select
-            key={name}
-            value={filters[name] || name}
-            items={[name, ...options]}
-            label={name}
-            set={(value) => set({ ...filters, [name]: value === name ? '' : value })}
+    <section className="analysis-filters" aria-label={tr('筛选条件')}>
+      <div className="tools">
+        <label className="search">
+          <Search size={15} />
+          <input
+            placeholder={tr('搜索模型、项目或会话')}
+            aria-label={tr('搜索模型、项目或会话')}
+            type="search"
+            value={search}
+            onChange={(e) => find(e.target.value)}
           />
-        )
-      })}
-      {(Object.values(filters).some(Boolean) || search) && (
+        </label>
         <button
-          className="link"
-          onClick={() => {
-            find('')
-            set({})
-          }}
+          aria-controls="filters"
+          aria-expanded={expanded}
+          className="btn"
+          onClick={() => expand(!expanded)}
         >
-          {tr('清除筛选')}
+          <SlidersHorizontal />
+          {tr('筛选')}
+          {count > 0 && ' · ' + count}
         </button>
-      )}
-    </div>
+        {(count > 0 || search) && (
+          <button
+            className="link"
+            onClick={() => {
+              find('')
+              set({})
+            }}
+          >
+            {tr('清除筛选')}
+          </button>
+        )}
+        <small>{tr('当前显示 {0} 条记录', full(rows.length))}</small>
+      </div>
+      <div className="more-filters" id="filters" hidden={!expanded}>
+        {list.map(([name, get]) => {
+          const options = unique(v.all.map(get))
+          if (options.length < 2 && ['全部设备', '全部账户'].includes(name)) return null
+          return (
+            <Select
+              key={name}
+              value={filters[name] || name}
+              items={[name, ...options]}
+              label={name}
+              set={(value) => set({ ...filters, [name]: value === name ? '' : value })}
+            />
+          )
+        })}
+      </div>
+    </section>
   )
   return { rows, toolbar }
 }
@@ -129,7 +153,7 @@ function Paging({ list, v }: { list: Row[]; v: View }) {
   )
 }
 function Distribution({ rows, v, model = true }: { rows: Row[]; v: View; model?: boolean }) {
-  const [unit, set] = useState('等效费用')
+  const [unit, set] = useState('Token')
   const data = ranked(rows, model ? byModel : byProject)
     .sort((a, b) => (unit === 'Token' ? 0 : (b.equiv ?? -1) - (a.equiv ?? -1)))
     .slice(0, 6)
@@ -137,7 +161,7 @@ function Distribution({ rows, v, model = true }: { rows: Row[]; v: View; model?:
   return (
     <Panel
       title={model ? tr('模型排名') : tr('项目排名')}
-      tools={<Tabs items={['等效费用', 'Token']} value={unit} set={set} />}
+      tools={<Tabs items={['Token', '等效费用']} value={unit} set={set} />}
     >
       {!rows.length ? (
         <Empty />
@@ -221,8 +245,8 @@ export function Models({ v }: { v: View }) {
           <Table
             cols={[
               metric,
-              tr('API 等效'),
               tr('Token 总量'),
+              tr('API 等效'),
               tr('输入 / 输出'),
               tr('缓存读占比'),
               tr('请求次数'),
@@ -241,8 +265,10 @@ export function Models({ v }: { v: View }) {
                   <td>
                     <Brand name={g.name} />
                   </td>
-                  <td className="blue">{v.ctx.fmt(g.equiv)}</td>
-                  <td title={full(g.total)}>{compact(g.total)}</td>
+                  <td title={full(g.total)}>
+                    <strong>{compact(g.total)}</strong>
+                  </td>
+                  <td>{v.ctx.fmt(g.equiv)}</td>
                   <td>
                     {compact(g.input)} / {compact(g.output)}
                   </td>
@@ -282,12 +308,12 @@ export function Projects({ v }: { v: View }) {
   const target = data.find((x) => x.name === focus)
   return (
     <>
+      <Budgets v={v} />
       {toolbar}
       <div className="grid2">
         <Distribution rows={rows} v={v} model={false} />
         <Breakdown v={v} rows={rows} />
       </div>
-      <Budgets v={v} />
       <Panel
         title={tr(mode) + tr('列表 · ') + data.length}
         tools={<Tabs items={['项目', '会话']} value={mode} set={set} />}
@@ -327,9 +353,7 @@ export function Projects({ v }: { v: View }) {
                     </div>
                   </td>
                   <td>
-                    <div className="ell" title={unique(x.items.map(byModel)).join(', ')}>
-                      {unique(x.items.map(byModel)).join(', ')}
-                    </div>
+                    <div className="models-used">{unique(x.items.map(byModel)).join(', ')}</div>
                   </td>
                   <td>{x.sessions || '—'}</td>
                   <td>{compact(x.total)}</td>
@@ -414,14 +438,20 @@ export function Live({ v }: { v: View }) {
   const recent = rows.filter((x) => !x.recordedDay && x.timestamp >= v.now - 60000 && x.timestamp <= v.now),
     data = summarize(recent)
   const active = v.state.gateway?.active
+  const watched = v.state.sources.some((x) => x.enabled)
   return (
     <>
-      <div className="between">
-        <span className="row">
-          <i className={paused ? 'bad' : 'green'} />
-          {paused ? tr('列表已暂停') : tr('监听已授权来源')} {tr('· 每')} {v.state.prefs.interval}{' '}
-          {tr('秒同步')}
-        </span>
+      <div className="between live-state">
+        <div>
+          <h2>{tr('实时监控')}</h2>
+          <span className="row" role="status">
+            <i className={paused ? 'bad' : watched ? 'green' : 'historydot'} />
+            {paused ? tr('列表已暂停') : watched ? tr('监听已授权的日志目录') : tr('当前没有启用的数据来源')}
+            <button className="link" onClick={() => v.go(7, 'sources')}>
+              {tr('管理数据源')}
+            </button>
+          </span>
+        </div>
         <div className="tools">
           <Select
             items={['全部客户端', ...unique(v.all.map(byClient))]}
@@ -594,12 +624,20 @@ export function Reports({ v }: { v: View }) {
   return (
     <>
       <Panel title={tr('本地分析')} tools={<Lightbulb size={18} className="blue" />}>
-        <div className="pad observations">
-          {insights.length ? insights.map((x) => <p key={x}>{x}</p>) : <p>{tr('暂无足够数据。')}</p>}
+        <div className="pad observations" role="list">
+          {insights.length ? (
+            insights.map((x) => (
+              <p key={x} role="listitem">
+                {x}
+              </p>
+            ))
+          ) : (
+            <p role="listitem">{tr('暂无足够数据。')}</p>
+          )}
         </div>
       </Panel>
       <Panel
-        title={v.from + ' – ' + v.to}
+        title={tr('用量和费用')}
         tools={
           <div className="tools">
             <Select label={tr('报告维度')} items={dimensions} value={mode} set={set} />
@@ -607,7 +645,7 @@ export function Reports({ v }: { v: View }) {
               <FileSpreadsheet />
               CSV
             </button>
-            <button className="primary" disabled={empty} onClick={() => save('json')}>
+            <button className="btn" disabled={empty} onClick={() => save('json')}>
               <Download />
               JSON
             </button>

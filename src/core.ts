@@ -191,18 +191,14 @@ export function exportRows(file: string, rows: object[], format: string) {
       : JSON.stringify(rows, null, 2),
   )
 }
-export const names = [
-  '总览',
-  '平台管理',
-  '模型分析',
-  '项目分析',
-  '订阅与账单',
-  '实时监控',
-  '报告中心',
-  '设置',
-]
+import type { Pane } from './navigation'
+export { names } from './navigation'
 export type View = {
   state: State
+  // Only in this Dashboard instance. Never persist searches or form contents.
+  filters: Partial<
+    Record<'models' | 'projects', { values: Record<string, string>; query: string; expanded: boolean }>
+  >
   ctx: ReturnType<typeof context>
   all: Row[]
   rows: Row[]
@@ -211,7 +207,7 @@ export type View = {
   from: string
   to: string
   now: number
-  go: (id: number) => void
+  go: (id: number, pane?: Pane) => void
   notify: (message: string) => void
   act: (op: string, data?: any, message?: string) => Promise<boolean>
   refresh: () => Promise<void>
