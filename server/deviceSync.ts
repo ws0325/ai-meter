@@ -1,3 +1,4 @@
+import { transferGithub, SyncIssue, type GitHubAPI } from './githubSync'
 import { randomUUID } from 'node:crypto'
 import {
   existsSync,
@@ -14,7 +15,7 @@ import { homedir } from 'node:os'
 import { join, isAbsolute, dirname, resolve } from 'node:path'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { z } from 'zod'
-import { vendorOf, type DeviceSync, type Usage } from '../shared/types'
+import { vendorOf, type DeviceSync, type Usage, type GitHubIdentity } from '../shared/types'
 import type { Store } from './store'
 import { systemName } from './desktop'
 import { eventKey } from './combined'
@@ -68,6 +69,36 @@ export function presets() {
     icloud: win ? join(home, 'iCloudDrive') : join(home, 'Library/Mobile Documents/com~apple~CloudDocs'),
   }
 }
+// Called only when the user asks to locate Google Drive. Detect mount points
+// without opening any documents or reading Drive's configuration or credentials.
+export function googleDriveFolders(home = homedir(), win = process.platform === 'win32') {
+  const roots = [join(home, 'Google Drive')]
+  if (win) roots.push('G:\\')
+  else {
+    const cloud = join(home, 'Library', 'CloudStorage')
+    try {
+      for (const entry of readdirSync(cloud, { withFileTypes: true }))
+        if (entry.isDirectory() && /^GoogleDrive(-|$)/.test(entry.name)) roots.push(join(cloud, entry.name))
+    } catch {
+      /* No File Provider mount. */
+    }
+  }
+  const result = new Set<string>()
+  for (const root of roots) {
+    let found = false
+    for (const name of ['My Drive', '我的云端硬盘', '我的雲端硬碟', 'マイドライブ', '내 드라이브']) {
+      const path = join(root, name)
+      try {
+        if (lstatSync(path).isDirectory()) {
+          result.add(path)
+          found = true
+        }
+      } catch {}
+    }
+    if (!found && root === roots[0] && existsSync(root)) result.add(root)
+  }
+  return [...result]
+}
 function directory(folder: string, db: string) {
   if (!isAbsolute(folder) || !existsSync(folder))
     throw Error('找不到同步目录，请先登录网盘，或选择已有的本机文件夹')
@@ -86,27 +117,44 @@ export function configure(s: Store, b: unknown) {
       z.object({ enabled: z.literal(false) }),
       z.object({
         enabled: z.literal(true),
-        service: z.enum(['onedrive', 'icloud', 'custom']),
+        service: z.enum(['onedrive', 'icloud', 'gdrive', 'custom']),
         folder: z.string().trim().max(1200).optional(),
       }),
     ])
     .parse(b)
   let config: DeviceSync = { enabled: false, peers: [] }
   if (op.enabled) {
-    let folder = op.service === 'custom' ? op.folder : presets()[op.service]
+    let folder = op.service === 'custom' || op.service === 'gdrive' ? op.folder : presets()[op.service]
     if (!folder || !isAbsolute(folder)) throw Error('请填写已存在的绝对路径')
     if (op.service === 'onedrive' && process.platform === 'darwin' && !existsSync(folder))
       folder = join(homedir(), 'Library/CloudStorage/OneDrive-Personal')
     directory(folder, s.dir)
     config = { enabled: true, service: op.service, folder: resolve(folder), peers: [] }
   }
+  replaceSync(s, config)
+}
+export function configureGithub(s: Store, github: GitHubIdentity) {
+  replaceSync(s, { enabled: true, service: 'github', github, peers: [] })
+}
+function replaceSync(s: Store, config: DeviceSync) {
+  const previous = s.get('githubCache', '')
   s.tx(() => {
+    s.set('githubCache', config.github ? randomUUID() : '')
+    s.set('githubAttempt', 0)
     s.db.exec('DELETE FROM peer_events')
     s.set('deviceSync', config)
     s.set('peerEpoch', randomUUID())
     s.set('peerFiles', {})
     s.set('exported', null)
   })
+  if (/^[a-f0-9-]{36}$/.test(previous)) {
+    const old = join(s.dir, 'github-' + previous)
+    try {
+      if (lstatSync(old).isDirectory()) rmSync(old, { recursive: true, force: true })
+    } catch {
+      /* A missing/offline cache must not block disconnection. */
+    }
+  }
 }
 // Build a new record explicitly. Never serialize the source object, original
 // request, local paths, account, project, session or billing metadata.
@@ -256,6 +304,33 @@ export function exchange(s: Store, force = false, os: string = systemName) {
     if (!config.error) config.checked = Date.now()
   } catch {
     config.error = '无法完成同步，请检查网盘目录、权限和可用空间。已保留本机记录。'
+  }
+  s.set('deviceSync', config)
+}
+
+// GitHub and drive folders share the same allow-listed, versioned exchange
+// format. Only this device's chunks can be uploaded, never peer data or SQLite.
+export async function exchangeDesktop(s: Store, force = false, os: string = systemName, request?: GitHubAPI) {
+  const config = syncState(s)
+  if (config.service !== 'github') return exchange(s, force, os)
+  if (!config.enabled || !config.github) return
+  const now = Date.now(),
+    last = s.get('githubAttempt', 0)
+  if (!force && now >= last && now - last < 300000) return
+  s.set('githubAttempt', now)
+  try {
+    const key = s.get('githubCache', '')
+    if (!/^[a-f0-9-]{36}$/.test(key)) throw Error()
+    const dir = join(s.dir, 'github-' + key)
+    if (!existsSync(dir)) mkdirSync(dir, { mode: 0o700 })
+    if (!lstatSync(dir).isDirectory()) throw Error()
+    publish(s, dir, readdirSync(dir), os)
+    const local = readdirSync(dir).filter((name) => namePattern.exec(name)?.[1] === s.device)
+    const files = await transferGithub(config.github, dir, s.device, local, namePattern, request)
+    receive(s, dir, files, config, force)
+    if (!config.error) config.checked = Date.now()
+  } catch (e) {
+    config.error = e instanceof SyncIssue ? e.message : 'GitHub 同步失败，已保留上次有效记录'
   }
   s.set('deviceSync', config)
 }

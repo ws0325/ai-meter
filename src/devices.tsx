@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Cloud, Laptop, Monitor, RefreshCw } from 'lucide-react'
-import type { DeviceSync, State } from '../shared/types'
-import { full, compact, sum, group, type View } from './core'
+import type { DeviceSync, State, GitHubIdentity } from '../shared/types'
+import { api, full, compact, sum, group, type View } from './core'
 import { Panel, Field } from './ui'
 
 export function deviceName(state: State, id: string) {
@@ -9,20 +9,83 @@ export function deviceName(state: State, id: string) {
   const os = here ? state.os : state.deviceSync?.peers.find((p) => p.device === id)?.os
   return (os || '设备') + (here ? ' · 本机' : ' · ' + id.slice(0, 4).toUpperCase())
 }
-const services = { onedrive: 'OneDrive', icloud: 'iCloud Drive', custom: '自选文件夹' }
+const services = {
+  onedrive: 'OneDrive',
+  icloud: 'iCloud Drive',
+  gdrive: 'Google Drive',
+  github: 'GitHub',
+  custom: '自选文件夹',
+}
 export function Devices({ v }: { v: View }) {
   const { state } = v
   const cfg = state.deviceSync ?? ({ enabled: false, peers: [] } as DeviceSync)
   const [service, pick] = useState(cfg.service || 'onedrive')
-  const [folder, change] = useState(cfg.service === 'custom' ? cfg.folder || '' : '')
+  const [folder, change] = useState(
+    cfg.service === 'custom' || cfg.service === 'gdrive' ? cfg.folder || '' : '',
+  )
+  const [candidates, setCandidates] = useState<string[]>([])
+  const [repository, setRepo] = useState(cfg.github?.repository || '')
+  const [verified, setVerified] = useState<GitHubIdentity>()
+  const [accepted, consent] = useState(false)
+  const [error, problem] = useState('')
+  const github = service === 'github'
+  const drive = service === 'gdrive'
+  const target = cfg.github || verified
+  async function check() {
+    busy(true)
+    problem('')
+    consent(false)
+    setVerified(undefined)
+    try {
+      if (github) setVerified(await api<GitHubIdentity>('github-check', { repository }))
+      else {
+        const { folders } = await api<{ folders: string[] }>('google-drive-folders')
+        setCandidates(folders)
+        if (folders.length === 1) change(folders[0])
+        else if (!folders.length) problem('没有找到 Google Drive。请登录桌面客户端或填写文件夹路径。')
+        else change('')
+      }
+    } catch (e) {
+      problem((e as Error).message)
+    } finally {
+      busy(false)
+    }
+  }
+  function login() {
+    setVerified(undefined)
+    consent(false)
+    problem('')
+    const bridge = (window as any).webkit?.messageHandlers?.claudeCLI
+    if (state.os === 'Windows') void v.act('windows-login', { provider: 'gh' })
+    else if (bridge) bridge.postMessage('github-login')
+    else problem('请在本机运行 gh auth login --web')
+  }
   const [waiting, busy] = useState(false)
-  const path = cfg.enabled ? cfg.folder : service === 'custom' ? folder : state.deviceFolders?.[service]
+  const path = cfg.enabled
+    ? cfg.folder
+    : service === 'github'
+      ? undefined
+      : service === 'custom' || drive
+        ? folder
+        : state.deviceFolders?.[service]
   const records = new Map(group(v.all, (r) => r.device))
   const ids = Array.from(new Set([state.device, ...cfg.peers.map((p) => p.device), ...records.keys()]))
   async function save(on: boolean, refresh = false) {
     busy(true)
     try {
-      await v.act(refresh ? 'device-refresh' : 'device-configure', { enabled: on, service, folder })
+      if (on && !refresh && github && (!verified || !accepted)) return
+      const ok = await v.act(refresh ? 'device-refresh' : 'device-configure', {
+        enabled: on,
+        service,
+        folder,
+        github: verified,
+        confirmed: accepted,
+      })
+      if (ok && !on) {
+        setVerified(undefined)
+        consent(false)
+        problem('')
+      }
     } finally {
       busy(false)
     }
@@ -37,7 +100,7 @@ export function Devices({ v }: { v: View }) {
             void save(true, cfg.enabled)
           }}
         >
-          <p>在 Mac 和 Windows 上选择同一个私人网盘目录。两台电脑各自记录用量，总览自动合并相同请求。</p>
+          <p>在多台 Mac 和 Windows 上选择同一位置。每台设备独立记录，合并时自动去重。</p>
           {cfg.enabled ? (
             <strong>{services[cfg.service!]} · 已开启</strong>
           ) : (
@@ -45,7 +108,15 @@ export function Devices({ v }: { v: View }) {
               <select
                 aria-label="同步位置"
                 value={service}
-                onChange={(e) => pick(e.target.value as typeof service)}
+                disabled={waiting}
+                onChange={(e) => {
+                  pick(e.target.value as typeof service)
+                  change('')
+                  problem('')
+                  setCandidates([])
+                  setVerified(undefined)
+                  consent(false)
+                }}
               >
                 {Object.entries(services).map(([k, name]) => (
                   <option key={k} value={k}>
@@ -55,7 +126,92 @@ export function Devices({ v }: { v: View }) {
               </select>
             </Field>
           )}
-          {!cfg.enabled && service === 'custom' && (
+          {drive && !cfg.enabled && (
+            <>
+              <p>在各设备上用同一账号登录 Google Drive 桌面版，选择「我的云端硬盘」内的同一私人文件夹。</p>
+              <button type="button" className="btn" disabled={waiting} onClick={check}>
+                查找 Google Drive
+              </button>
+              {candidates.length > 1 && (
+                <Field title="选择云端硬盘">
+                  <select value={folder} onChange={(e) => change(e.target.value)}>
+                    <option value="">选择账号目录</option>
+                    {candidates.map((x) => (
+                      <option key={x} value={x}>
+                        {x}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+            </>
+          )}
+          {github && (
+            <>
+              {!cfg.enabled && (
+                <>
+                  <p>在各设备上登录 GitHub。不同账号可通过同一个专用私人仓库协作，每个账号都需要读写权限。</p>
+                  <div className="sync-actions">
+                    <button type="button" className="btn" disabled={waiting} onClick={login}>
+                      登录 GitHub
+                    </button>
+                    <a href="https://cli.github.com/" target="_blank" rel="noreferrer">
+                      安装 GitHub CLI
+                    </a>
+                    <a href="https://github.com/new" target="_blank" rel="noreferrer">
+                      新建仓库
+                    </a>
+                  </div>
+                  <Field title="私人仓库">
+                    <input
+                      aria-label="私人仓库"
+                      placeholder="owner/ai-meter-private"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={repository}
+                      disabled={waiting}
+                      onChange={(e) => {
+                        setRepo(e.target.value)
+                        setVerified(undefined)
+                        consent(false)
+                        problem('')
+                      }}
+                      required
+                    />
+                  </Field>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={waiting || !repository.trim()}
+                    onClick={check}
+                  >
+                    核实账号和仓库权限
+                  </button>
+                </>
+              )}
+              {target && (
+                <div className="sync-path">
+                  <strong>
+                    @{target.user} · {target.repository}
+                  </strong>
+                  <div>GitHub · 私人仓库 · ai-meter-sync/</div>
+                </div>
+              )}
+              <p>所有仓库读者都能查看同步数据。关闭同步不会清除 Git 历史。请勿将仓库转为公开。</p>
+              {!cfg.enabled && verified && (
+                <label className="check">
+                  <input type="checkbox" checked={accepted} onChange={(e) => consent(e.target.checked)} />
+                  同意将此设备的历史和新增用量提交到上方私人仓库
+                </label>
+              )}
+            </>
+          )}
+          {error && (
+            <div role="alert" className="error">
+              {error}
+            </div>
+          )}
+          {!cfg.enabled && (service === 'custom' || drive) && (
             <Field title="已有文件夹的完整路径">
               <input
                 aria-label="文件夹路径"
@@ -82,7 +238,10 @@ export function Devices({ v }: { v: View }) {
             </div>
           )}
           <div className="sync-actions">
-            <button className="primary" disabled={waiting}>
+            <button
+              className="primary"
+              disabled={waiting || (github && !cfg.enabled && (!verified || !accepted))}
+            >
               {cfg.enabled && <RefreshCw size={15} />}
               {waiting ? '处理中…' : cfg.enabled ? '立即同步设备' : '开启设备同步'}
             </button>
@@ -94,8 +253,10 @@ export function Devices({ v }: { v: View }) {
           </div>
           <p className="sub">
             {cfg.enabled
-              ? '关闭后只显示本机记录，网盘中的文件保留。'
-              : '请先在两端登录网盘。路径不匹配时可以选择自选文件夹。'}
+              ? '关闭后只显示本机记录，远端文件保留。'
+              : github
+                ? '使用本机 GitHub CLI 授权，不需要 AI Meter 账号。'
+                : '请在各设备登录同一网盘。路径不匹配时可以选择自选文件夹。'}
           </p>
         </form>
       </Panel>
@@ -152,9 +313,13 @@ export function Devices({ v }: { v: View }) {
               ? '当前仅统计本机数据。'
               : cfg.peers.length
                 ? '已合并 ' + (1 + cfg.peers.length) + ' 台设备，费用按本机价格和汇率计算。'
-                : '正在等待另一台设备。请在另一台电脑上开启同步，并保持同步文件夹在本机可用。'}
+                : '正在等待其他设备。请在另一台电脑上开启同步，并选择相同位置。'}
           </p>
-          {cfg.checked && <p className="sub">上次成功检查 {v.ctx.when(cfg.checked)} · 每 90 秒检查一次</p>}
+          {cfg.checked && (
+            <p className="sub">
+              上次成功检查 {v.ctx.when(cfg.checked)} · {github ? '每 5 分钟检查一次' : '每 90 秒检查一次'}
+            </p>
+          )}
         </div>
       </Panel>
     </div>

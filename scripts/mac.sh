@@ -32,7 +32,7 @@ resources="$stage/Resources"
 mkdir -p "$resources" "$stage/AppIcon.iconset"
 cp "$stage/arm64/LICENSE" "$resources/Node-LICENSE.txt"
 cp LICENSE "$resources/LICENSE.txt"
-cp mac/Claude*.command mac/CodexLogin.command docs/THIRD_PARTY.md "$resources/"
+cp mac/Claude*.command mac/CodexLogin.command mac/GitHubLogin.command docs/THIRD_PARTY.md "$resources/"
 cp mac/CodexIsland-MIT.txt "$resources/"
 cp -R dist "$resources/"
 for icon in claude codex kimi qwen gemini opencode; do

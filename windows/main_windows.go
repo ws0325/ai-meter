@@ -116,6 +116,11 @@ func login(line, root string) {
 		command = "auth login --claudeai"
 		entry = `@anthropic-ai\claude-code\cli.js`
 	case "codex":
+	case "gh":
+		if len(tool.Args) != 0 {
+			return
+		}
+		command = "auth login --web --hostname github.com --git-protocol https --skip-ssh-key"
 	default:
 		return
 	}

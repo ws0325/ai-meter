@@ -314,12 +314,12 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     }
     if message.name == "claudeCLI" {
       guard !smoke, let op = message.body as? String,
-        ["login", "teleport", "codex-login"].contains(op)
+        ["login", "teleport", "codex-login","github-login"].contains(op)
       else {
         return
       }
       let task =
-        op == "codex-login" ? "CodexLogin" : op == "login" ? "ClaudeLogin" : "ClaudeTeleport"
+        op == "github-login" ? "GitHubLogin" : op == "codex-login" ? "CodexLogin" : op == "login" ? "ClaudeLogin" : "ClaudeTeleport"
       guard let command = Bundle.main.url(forResource: task, withExtension: "command"),
         let terminal = NSWorkspace.shared.urlForApplication(
           withBundleIdentifier: "com.apple.Terminal")

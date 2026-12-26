@@ -19,7 +19,15 @@ import { official, fxToday } from './publicRates'
 import { hash } from './parse'
 import { statusProvider } from './status'
 import { accountManager, visibleWindows, migrateAccounts } from './accounts'
-import { configure, exchange, syncState, presets } from './deviceSync'
+import {
+  configure,
+  configureGithub,
+  exchangeDesktop,
+  googleDriveFolders,
+  syncState,
+  presets,
+} from './deviceSync'
+import { githubAccess, githubCLI, verifyGithub } from './githubSync'
 import { cliTool, firstScan, systemName } from './desktop'
 import { checkClaude } from './claude'
 type ScanResult = ReturnType<typeof scanAll> | null
@@ -27,11 +35,11 @@ if (!isMainThread) {
   const store = openStore()
   parentPort!.on(
     'message',
-    ({ verify, keys, since }: { verify: boolean; keys?: Set<Adapter>; since?: number }) => {
+    async ({ verify, keys, since }: { verify: boolean; keys?: Set<Adapter>; since?: number }) => {
       try {
         const activity = since ? new LocalActivity(since) : undefined
         const result = keys?.size === 0 ? [] : scanAll(store, verify, keys, activity)
-        if (verify || !keys || !keys.size) exchange(store, verify)
+        if (verify || !keys || !keys.size) await exchangeDesktop(store, verify)
         parentPort!.postMessage({ result, edges: activity?.events() })
       } catch {
         parentPort!.postMessage({ result: null })
@@ -245,11 +253,22 @@ if (!isMainThread) {
           store.db.exec('COMMIT')
         }
       }
+      case 'google-drive-folders':
+        return { folders: googleDriveFolders() }
+      case 'github-check':
+        return githubAccess(b.repository)
       case 'device-configure':
       case 'device-refresh': {
         if (busy) await new Promise<ScanResult>((resolve) => current.push(resolve))
         if (busy) throw Error('正在读取日志，稍后重试')
-        if (op === 'device-configure') configure(store, b)
+        if (op === 'device-configure') {
+          if (b.enabled === true && b.service === 'github') {
+            if (b.confirmed !== true) throw Error('请确认私人仓库及协作者可见范围')
+            const github = await verifyGithub(b.github)
+            if (busy) throw Error('正在读取日志，稍后重试')
+            configureGithub(store, github)
+          } else configure(store, b)
+        }
         if (!syncState(store).enabled) return { message: '已停止同步，只显示本机记录。网盘文件已保留。' }
         const done = await sync(true, new Set())
         if (!done) throw Error('设备同步未完成，请重试')
@@ -291,6 +310,12 @@ if (!isMainThread) {
           process.env.AIMETER_DESKTOP !== '1'
         )
           throw Error('请在终端登录')
+        if (b.provider === 'gh') {
+          const file = githubCLI()
+          if (!file) throw Error('请先安装 GitHub CLI，然后登录 GitHub')
+          process.stdout.write('login ' + JSON.stringify({ file, provider: 'gh', args: [] }) + '\n')
+          return { message: '请在浏览器完成 GitHub 登录，然后核实私人仓库' }
+        }
         const provider = z.enum(['claude', 'codex']).parse(b.provider)
         const tool = cliTool(provider)
         if (!tool) throw Error('请先安装 ' + (provider === 'codex' ? 'Codex' : 'Claude Code') + ' 官方命令行')

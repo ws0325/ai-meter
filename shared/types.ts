@@ -172,9 +172,11 @@ export type Data = {
   names: Record<string, string>
   cloud: Cloud[]
 }
+export type GitHubIdentity = { repository: string; repoId: number; user: string; userId: number }
 export type DeviceSync = {
   enabled: boolean
-  service?: 'onedrive' | 'icloud' | 'custom'
+  service?: 'onedrive' | 'icloud' | 'gdrive' | 'github' | 'custom'
+  github?: GitHubIdentity
   folder?: string
   checked?: number
   error?: string
@@ -183,7 +185,7 @@ export type DeviceSync = {
 export type State = Data & {
   deviceSync?: DeviceSync
   rawRecords?: number
-  deviceFolders?: { onedrive: string; icloud: string }
+  deviceFolders?: { onedrive: string; icloud: string; gdrive?: string }
   os?: string
   firstScan?: { count: number } | null
   sources: Source[]
