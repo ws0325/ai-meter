@@ -1,3 +1,4 @@
+import { Budgets } from './budgets'
 import { useState, useMemo } from 'react'
 import {
   Search,
@@ -278,6 +279,7 @@ export function Projects({ v }: { v: View }) {
         <Distribution rows={rows} v={v} model={false} />
         <Breakdown v={v} rows={rows} />
       </div>
+      <Budgets v={v} />
       <Panel
         title={mode + '列表 · ' + data.length}
         tools={<Tabs items={['项目', '会话']} value={mode} set={set} />}

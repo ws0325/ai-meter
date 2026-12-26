@@ -150,6 +150,19 @@ try {
   await field('name').fill('QA project')
   await click('保存归类')
   await wait('QA project')
+  await click('设置预算')
+  await field('id').selectOption({ index: 1 })
+  await field('amount').fill('500')
+  await click('保存预算')
+  await wait('编辑预算')
+  await click('提醒')
+  await wait('查看项目预算')
+  await close()
+  await click('编辑预算')
+  await click('移除预算')
+  await wait('已移除预算')
+  assert.deepEqual((await post('state')).budgets, [])
+  console.log('✓ monthly project budget and threshold reminder')
   await nav(5)
   await click('暂停列表')
   await click('继续更新')
@@ -352,6 +365,18 @@ try {
   console.log(
     '✓ Claude metadata-only import, native commands via test doubles, completed sync, concurrent refresh, duplicate replay',
   )
+  await post('import', {
+    format: 'csv',
+    content:
+      'timestamp,model,platform,client,request_id,input_tokens,output_tokens\n' +
+      stamp +
+      ',missing-test-price,Test,Test,r-free,1,2',
+    commit: true,
+  })
+  await page.reload()
+  await click('查看未计价模型')
+  await wait('缺少适用单价')
+  await close()
   await nav(7)
   await click('设备同步')
   assert.equal((await post('state')).deviceSync.enabled, false)

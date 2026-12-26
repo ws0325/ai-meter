@@ -143,6 +143,7 @@ export function openStore(dir = root) {
       .map((x) => JSON.parse(String(x.body)))
   const data = (after = 0, combined = false): Data => ({
     events: combined ? Array.from(visible(after)) : all(after),
+    budgets: get('budgets', []),
     prices: get('prices', builtPrices),
     fx: get('fx', builtFX),
     expenses: get('expenses', []),

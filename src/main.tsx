@@ -1,3 +1,4 @@
+import { monthlyBudgets } from '../shared/budgets'
 import { deviceName } from './devices'
 import { createRoot } from 'react-dom/client'
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
@@ -36,6 +37,8 @@ import {
   monday,
   sum,
   compact,
+  money,
+  pct,
   full,
   unique,
 } from './core'
@@ -83,7 +86,16 @@ function App() {
         const s = await api<State>('state', { epoch: prev?.epoch, version: prev?.version })
         if (!s.full && prev) {
           s.events = s.events.length ? s.events.concat(prev.events) : prev.events
-          for (const k of ['prices', 'fx', 'names', 'prefs', 'expenses', 'windows', 'cloud'] as const)
+          for (const k of [
+            'prices',
+            'fx',
+            'names',
+            'prefs',
+            'expenses',
+            'windows',
+            'cloud',
+            'budgets',
+          ] as const)
             if (JSON.stringify(prev[k]) === JSON.stringify(s[k])) (s as any)[k] = prev[k]
         }
         // Keep the current tree if an incremental poll changed neither rows nor metadata.
@@ -185,6 +197,20 @@ function App() {
     [state?.events, ctx],
   )
   const today = ctx?.day(now) ?? new Date(now).toISOString().slice(0, 10)
+  const overBudget = useMemo(
+    () =>
+      state
+        ? monthlyBudgets(
+            state.budgets ?? [],
+            all,
+            today,
+            state.prices,
+            state.fx,
+            state.prefs.threshold,
+          ).filter((b) => b.alert)
+        : [],
+    [state?.budgets, all, today, state?.prefs.threshold],
+  )
   const available = useMemo(() => unique(all.map((x) => x.platform)), [all])
   useEffect(() => {
     if (scope !== '全部平台' && !available.includes(scope)) filter('全部平台')
@@ -448,7 +474,7 @@ function App() {
             </button>
             <button className="icon" title="提醒" aria-label="提醒" onClick={() => showMenu('alerts')}>
               <Bell />
-              {active.length + renew.length > 0 && <i />}
+              {active.length + renew.length + overBudget.length > 0 && <i />}
             </button>
           </div>
         </header>
@@ -581,7 +607,18 @@ function App() {
                 {x.plan || x.platform} 将在 {x.renew} 续费
               </p>
             ))}
-            {!active.length && !renew.length && (
+            {overBudget.map((b) => (
+              <p key={b.id}>
+                {state.names[b.id] || '项目 ' + b.id.slice(0, 6)} · 本月等效费用 {money(b.spent, b.currency)}
+                ，已用预算 {pct(b.ratio)}
+              </p>
+            ))}
+            {overBudget.length > 0 && (
+              <button className="btn" onClick={() => go(3)}>
+                查看项目预算
+              </button>
+            )}
+            {!active.length && !renew.length && !overBudget.length && (
               <p>当前没有达到 {prefs.threshold}% 的有效额度快照、1 小时内的重置或 3 天内的续费。</p>
             )}
             <button className="btn" onClick={() => go(4)}>

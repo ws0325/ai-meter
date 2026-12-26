@@ -122,9 +122,11 @@ const cloud = z.object({
   costs: z.array(z.object({ day, currency: text, value: z.number() })),
   usage: z.array(z.object({ day, model: t, input: opt, output: opt, read: opt, requests: opt, project: t })),
 })
+export const budget = z.object({ id: text, currency: c, amount: money.positive() })
 export const backup = z.object({
   format: z.literal('ai-meter-v1'),
   prefs,
+  budgets: z.array(budget).default([]),
   events: z.array(usage),
   prices: z.array(price),
   fx: z.array(fx),
@@ -139,7 +141,7 @@ export function mergeBackup(s: Store, raw: unknown) {
     let added = 0
     for (const x of b.events) added += s.write(x)
     for (const w of b.windows) s.saveWindow(w)
-    for (const k of ['expenses', 'prices', 'fx', 'cloud'] as const) {
+    for (const k of ['expenses', 'prices', 'fx', 'cloud', 'budgets'] as const) {
       const prev = s.data(s.version())[k]
       const merged = new Map<string, unknown>()
       for (const item of [...b[k], ...prev]) merged.set(item.id, item)

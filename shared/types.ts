@@ -161,7 +161,9 @@ export type Prefs = {
   interval: number
   threshold: number
 }
+export type Budget = { id: string; currency: Currency; amount: number }
 export type Data = {
+  budgets: Budget[]
   events: Usage[]
   expenses: Expense[]
   prices: Price[]

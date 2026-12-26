@@ -10,7 +10,7 @@ import { z } from 'zod'
 import { defaults, openStore } from './store'
 import { watchSources } from './watch'
 import { scanAll } from './scan'
-import { expense, price, quota, fx, prefs, mergeBackup, importFile } from './import'
+import { budget, expense, price, quota, fx, prefs, mergeBackup, importFile } from './import'
 import { directoryKeys, readIssue, type Adapter, type State } from '../shared/types'
 import { query } from './cloud'
 import { launch, readBody } from './gateway'
@@ -339,6 +339,9 @@ if (!isMainThread) {
         store.set('names', names)
         break
       }
+      case 'budget':
+        put('budgets', budget.parse(b))
+        break
       case 'expense':
         put('expenses', expense.parse({ ...b, id: b.id || randomUUID() }))
         break
@@ -376,7 +379,7 @@ if (!isMainThread) {
         return { message: '核验 ' + fresh.length + ' 个型号，新增 ' + next.length + ' 条报价' }
       }
       case 'remove': {
-        const k = z.enum(['expenses', 'windows', 'prices', 'cloud', 'fx']).parse(b.kind)
+        const k = z.enum(['expenses', 'windows', 'prices', 'cloud', 'fx', 'budgets']).parse(b.kind)
         const records = store.data(store.version())[k]
         store.set(
           k,

@@ -2282,3 +2282,7 @@ dialog {
 .price-coverage p {
   color: var(--secondary);
 }
+
+.budget-line .meter {
+  margin-top: 10px;
+}
