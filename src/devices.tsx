@@ -524,7 +524,7 @@ export function Devices({ v }: { v: View }) {
           {cfg.checked && (
             <p className="sub">
               {github ? tr('上次成功检查') : tr('上次检查本机目录')} {v.ctx.when(cfg.checked)} ·{' '}
-              {github ? tr('每 5 分钟检查一次') : tr('检测到文件变化时同步，每分钟复查一次')}
+              {github ? tr('约每 45 秒检查一次') : tr('检测到文件变化时同步，每分钟复查一次')}
             </p>
           )}
         </div>

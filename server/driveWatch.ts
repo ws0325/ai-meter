@@ -9,7 +9,12 @@ export function watchExchange(s: Store, exchange: () => Promise<unknown>) {
   const cfg = syncState(s)
   if (!cfg.enabled) return
   const github = cfg.service === 'github'
-  const exportKey = cfg.service === 'onedrive' ? 'drivePack' : 'exported'
+  const publication = () => {
+    type Revision = { version: number; epoch: string }
+    const packed =
+      (cfg.service === 'onedrive' || cfg.service === 'custom') && s.get<Revision | null>('drivePack', null)
+    return packed || s.get<Revision | null>('exported', null)
+  }
   let watcher: FSWatcher | undefined, folder: string | undefined
   let stopped = false,
     queued = false,
@@ -80,7 +85,7 @@ export function watchExchange(s: Store, exchange: () => Promise<unknown>) {
       lastEpoch = epoch
       lastVersion = version
       if (local) return
-      const published = s.get<{ version: number; epoch: string } | null>(exportKey, null)
+      const published = publication()
       if (published?.version === version && published.epoch === epoch) return
       // Batch sustained activity. Don't restart the timer on every event.
       const wait = github
@@ -90,7 +95,7 @@ export function watchExchange(s: Store, exchange: () => Promise<unknown>) {
         () => {
           local = undefined
           lastLocal = Date.now()
-          const saved = s.get<{ version: number; epoch: string } | null>(exportKey, null)
+          const saved = publication()
           if (saved?.version !== s.version() || saved.epoch !== s.get('epoch', '')) run()
         },
         Math.max(1500, wait),

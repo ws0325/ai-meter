@@ -9,7 +9,14 @@ import { type DeviceSync, type Usage, type GitHubIdentity } from '../shared/type
 import type { Store } from './store'
 import { systemName } from './desktop'
 import { row, exportRow, session, type Session, peerUsage, atomicPublish } from './syncRows'
-import { publishPacks, receivePacks, type Files } from './drivePacks'
+import {
+  publishPacks,
+  receivePacks,
+  type Files,
+  useDrivePacks,
+  PackConflict,
+  packConflictText,
+} from './drivePacks'
 import { selectedExchange } from '../shared/syncPath'
 
 const size = 2000,
@@ -34,12 +41,10 @@ type Exported = {
   sums?: Record<number, string>
 }
 export const syncState = (s: Store) => s.get<DeviceSync>('deviceSync', { enabled: false, peers: [] })
-export function presets() {
-  const home = homedir(),
-    win = process.platform === 'win32'
+export function presets(home = homedir(), win = process.platform === 'win32', env = process.env) {
   return {
     onedrive: win
-      ? process.env.OneDriveConsumer || process.env.OneDrive || join(home, 'OneDrive')
+      ? env.OneDriveConsumer || env.OneDrive || env.OneDriveCommercial || join(home, 'OneDrive')
       : join(home, 'OneDrive'),
     icloud: win ? join(home, 'iCloudDrive') : join(home, 'Library/Mobile Documents/com~apple~CloudDocs'),
   }
@@ -300,13 +305,21 @@ export function exchange(s: Store, force = false, os: string = systemName) {
   const run = session(s)
   const config = syncState(s)
   if (!config.enabled || !config.folder) return
+  // Ignore event bursts during a conflict. Keep the regular one-minute check
+  // and let the user retry immediately after resolving it.
+  if (
+    !force &&
+    config.error === packConflictText &&
+    Math.abs(Date.now() - s.get('driveConflictAt', 0)) < 55_000
+  )
+    return
   try {
     // Keep an existing working nested pair together. Correct the double-folder
     // selection for waiting devices without moving or deleting any cloud files.
     const keepNested =
       !!config.peers.length &&
       !!selectedExchange(config.folder) &&
-      (!config.exchangeFolder || config.exchangeFolder !== resolve(config.folder))
+      (!config.exchangeFolder || config.exchangeFolder !== realpathSync(config.folder))
     const { path: dir, syncName } = directory(
       config.folder,
       s.dir,
@@ -316,16 +329,18 @@ export function exchange(s: Store, force = false, os: string = systemName) {
     config.exchangeFolder = dir
     config.syncName = syncName
     const files = readdirSync(dir)
-    const saved =
-      config.service === 'onedrive'
-        ? publishPacks(s, dir, files, os, run, force)
-        : publish(s, dir, files, os, run)
+    const saved = useDrivePacks(s, config, dir, files)
+      ? publishPacks(s, dir, files, os, run, force)
+      : publish(s, dir, files, os, run)
     config.localFiles = saved.parts.length
     config.savedAt = saved.seq
     receive(s, dir, files, config, force, run)
     if (!config.error) config.checked = Date.now()
-  } catch {
-    config.error = '无法完成同步，请检查网盘目录、权限和可用空间。已保留本机记录。'
+  } catch (error) {
+    config.error =
+      error instanceof PackConflict
+        ? packConflictText
+        : '无法完成同步，请检查网盘目录、权限和可用空间。已保留本机记录。'
   }
   run.finish(config)
 }

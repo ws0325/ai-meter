@@ -5,6 +5,8 @@ import {
   rmSync,
   mkdirSync,
   readdirSync,
+  renameSync,
+  utimesSync,
   readFileSync,
   writeFileSync,
   statSync,
@@ -17,7 +19,7 @@ import { importFile } from '../server/import'
 import { openStore, type Store } from '../server/store'
 import { statusProvider } from '../server/status'
 import { displayExchange } from '../shared/syncPath'
-import { configure, exchange, syncState, syncMessage } from '../server/deviceSync'
+import { configure, exchange, syncState, syncMessage, presets } from '../server/deviceSync'
 const at = '2026-12-26T12:00:00Z'
 function pair(t: TestContext) {
   const path = mkdtempSync(join(tmpdir(), 'sync-'))
@@ -403,6 +405,20 @@ test('OneDrive 23,085 条历史只发两份文件，追加只写增量，乱序�
   sync()
   assert.equal(count(), 50001)
   assert.equal(syncState(a).localFiles, 4)
+  const sealed = statSync(base).mtimeMs
+  const current = readFileSync(base)
+  addMany(50001, 52002)
+  sync()
+  assert.equal(count(), 52002)
+  assert.equal(statSync(base).mtimeMs, sealed)
+  assert.equal(syncState(a).localFiles, 4)
+  // A late OneDrive replay of the original page must heal without a button press.
+  writeFileSync(base, bytes)
+  utimesSync(base, 1, 1)
+  sync()
+  assert.deepEqual(readFileSync(base), current)
+  assert.equal(syncState(b).error, undefined)
+  assert.equal(count(), 52002)
   assert.deepEqual(readFileSync(v1), v1Bytes)
   a.db.exec('DELETE FROM events')
   a.set('epoch', 'cleared')
@@ -410,4 +426,165 @@ test('OneDrive 23,085 条历史只发两份文件，追加只写增量，乱序�
   assert.equal(count(), 0)
   assert.equal(syncState(b).peerFiles, 1)
   assert.equal(syncState(b).error, undefined)
+})
+
+test('手动重选 OneDrive 的别名路径保持同一层目录，更新不会再被旧的 v2 文件遮蔽', (t) => {
+  const { a, b, shared, folder, link, add, sync } = pair(t)
+  link(a)
+  link(b)
+  for (const s of [a, b]) s.set('deviceSync', { ...syncState(s), service: 'onedrive' })
+  add(a, 'first', 10)
+  add(b, 'peer', 20)
+  sync()
+  const live = join(shared, a.device + '.live.aim2.gz')
+  const original = readFileSync(live)
+  configure(a, { enabled: false })
+  const alias = join(folder, '..', 'cloud-alias')
+  symlinkSync(folder, alias, 'junction')
+  configure(a, { enabled: true, service: 'custom', folder: join(alias, basename(shared)) })
+  add(a, 'second', 5)
+  sync()
+  assert.equal(syncState(a).exchangeFolder, syncState(b).exchangeFolder)
+  assert.equal(syncState(a).error, undefined)
+  assert.equal(readdirSync(shared).length, 2)
+  assert.deepEqual(
+    b
+      .data(0, true)
+      .events.map((x) => x.total)
+      .sort((x, y) => x - y),
+    [8, 13, 23],
+  )
+  writeFileSync(live, original)
+  utimesSync(live, 1, 1)
+  exchange(b, false, 'Windows')
+  assert.ok(syncState(b).error)
+  assert.equal(b.data(0, true).events.length, 3)
+  sync()
+  assert.equal(syncState(b).error, undefined)
+  assert.equal(b.data(0, true).events.length, 3)
+  const healed = readFileSync(live)
+  sync()
+  assert.deepEqual(readFileSync(live), healed)
+})
+
+test('手动选择 OneDrive 企业目录，离线再上线保留同伴与历史包格式', (t) => {
+  const { a, b, folder, add, sync } = pair(t)
+  const root = join(folder, 'OneDrive - Studio')
+  const offline = join(folder, 'offline')
+  mkdirSync(root)
+  for (const s of [a, b]) configure(s, { enabled: true, service: 'custom', folder: root })
+  add(a, 'alpha', 2)
+  add(b, 'beta', 4)
+  sync()
+  const exchangeDir = join(root, 'Argus AI Usage Sync')
+  assert.deepEqual(
+    readdirSync(exchangeDir).sort(),
+    [a.device, b.device].map((d) => d + '.live.aim2.gz').sort(),
+  )
+  renameSync(root, offline)
+  add(a, 'gamma', 6)
+  sync()
+  assert.ok(syncState(b).error)
+  assert.equal(b.data(0, true).events.length, 2)
+  renameSync(offline, root)
+  sync()
+  assert.equal(syncState(b).error, undefined)
+  assert.equal(b.data(0, true).events.length, 3)
+  assert.equal(a.data(0, true).events.length, 3)
+})
+
+test('新设备先收到历史包清单时，不导入已过期的旧版记录，页面到达后自动恢复', (t) => {
+  const { a, b, shared, link, add } = pair(t)
+  link(a)
+  link(b)
+  add(a, 'old', 50)
+  exchange(a, false, 'Mac')
+  const legacy = join(shared, a.device + '.0.aim.gz')
+  const prior = readFileSync(legacy)
+  a.set('deviceSync', { ...syncState(a), service: 'onedrive' })
+  assert.equal(add(a, 'old', 1).updated, 1)
+  a.tx(() => {
+    for (let i = 0; i < 2000; i++)
+      a.write({
+        id: 'log' + i,
+        device: a.device,
+        source: 'codex',
+        platform: 'Codex',
+        client: 'Codex',
+        timestamp: Date.parse(at),
+        total: 1,
+        confidence: '记录',
+      })
+  })
+  exchange(a, false, 'Mac')
+  const page = join(shared, a.device + '.0.aim2.gz')
+  utimesSync(page, 1, 1)
+  configure(a, { enabled: false })
+  configure(a, { enabled: true, service: 'custom', folder: shared })
+  exchange(a, false, 'Mac')
+  assert.equal(syncState(a).error, undefined)
+  assert.equal(statSync(page).mtimeMs, 1000)
+  renameSync(page, page + '.paused')
+  exchange(b, false, 'Windows')
+  assert.ok(syncState(b).error)
+  assert.equal(syncState(b).peers.length, 0)
+  assert.equal(b.data(0, true).events.length, 0)
+  const live = join(shared, a.device + '.live.aim2.gz')
+  renameSync(live, live + '.paused')
+  renameSync(page + '.paused', page)
+  exchange(b, false, 'Windows')
+  assert.ok(syncState(b).error)
+  assert.equal(b.data(0, true).events.length, 0)
+  renameSync(live + '.paused', live)
+  exchange(b, false, 'Windows')
+  assert.equal(syncState(b).error, undefined)
+  assert.equal(
+    b.data(0, true).events.reduce((n, r) => n + r.total, 0),
+    2004,
+  )
+  assert.deepEqual(readFileSync(legacy), prior)
+})
+
+test('恢复旧本机账本不能覆盖同设备较新的云端历史包和增量', (t) => {
+  const { a, shared, link, add } = pair(t)
+  link(a)
+  a.set('deviceSync', { ...syncState(a), service: 'onedrive' })
+  add(a, 'before', 1)
+  exchange(a, false, 'Windows')
+  const prior = a.get('drivePack', null)
+  const seq = a.get('deviceSequence', 0)
+  add(a, 'after', 7)
+  exchange(a, false, 'Windows')
+  const live = join(shared, a.device + '.live.aim2.gz')
+  const newer = readFileSync(live)
+  a.set('drivePack', prior)
+  a.set('deviceSequence', seq)
+  add(a, 'local', 9)
+  utimesSync(live, 1, 1)
+  for (const force of [false, true]) {
+    exchange(a, force, 'Windows')
+    assert.match(syncState(a).error ?? '', /已暂停写入/)
+    assert.deepEqual(readFileSync(live), newer)
+  }
+  const blockedAt = Date.now() - 3000
+  a.set('driveConflictAt', blockedAt)
+  exchange(a, false, 'Windows')
+  assert.equal(a.get('driveConflictAt', 0), blockedAt)
+  exchange(a, true, 'Windows')
+  assert.ok(a.get('driveConflictAt', 0) > blockedAt)
+  configure(a, { enabled: false })
+  configure(a, { enabled: true, service: 'custom', folder: shared })
+  exchange(a, false, 'Windows')
+  assert.ok(syncState(a).error)
+  assert.deepEqual(readFileSync(live), newer)
+})
+
+test('Windows 企业版 OneDrive 独立根目录和个人账号优先顺序', () => {
+  const business = 'D:\\Studio'
+  const home = 'C:\\Users\\Test'
+  assert.equal(presets(home, true, { OneDriveCommercial: business }).onedrive, business)
+  assert.equal(
+    presets(home, true, { OneDriveConsumer: 'E:\\Personal', OneDriveCommercial: business }).onedrive,
+    'E:\\Personal',
+  )
 })

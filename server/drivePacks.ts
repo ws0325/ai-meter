@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, isAbsolute, relative, sep } from 'node:path'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { z } from 'zod'
 import type { Store } from './store'
+import type { DeviceSync } from '../shared/types'
 import { row, exportRow, peerUsage, atomicPublish, type Session } from './syncRows'
 
 // OneDrive can deliver files in any order. The live file is both a small
@@ -12,6 +13,10 @@ const capacity = 25_000,
   tailLimit = 2_000
 const maxPage = 40 * 1024 * 1024,
   maxHead = 4 * 1024 * 1024
+export const packConflictText =
+  '云端有此设备的更新版本，已暂停写入并保留两端记录。请检查是否有设备共用同一份账本。'
+export class PackConflict extends Error {}
+const pagePattern = /^([a-f0-9]{8}-[a-f0-9]{3})\.(?:0|[1-9]\d{0,3})\.aim2\.gz$/
 const headPattern = /^([a-f0-9]{8}-[a-f0-9]{3})\.live\.aim2\.gz$/
 const head = z.strictObject({
   format: z.literal(2),
@@ -31,6 +36,8 @@ type Published = {
   history: string[]
   seq: number
   live: string
+  stamps?: Record<string, string>
+  sealed?: { pages: number; through: number }
 }
 const nameOf = (id: string, i: number | 'live') => id + '.' + i + '.aim2.gz'
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
@@ -43,6 +50,25 @@ function stamp(path: string, limit: number) {
 function decode(bytes: Buffer, limit: number) {
   return JSON.parse(gunzipSync(bytes, { maxOutputLength: limit }).toString())
 }
+// Selecting the OneDrive exchange directly must not switch an existing v2
+// writer back to v1. Other machines would keep reading its old live file.
+export function useDrivePacks(s: Store, cfg: DeviceSync, dir: string, files: string[]) {
+  if (cfg.service !== 'custom') return cfg.service === 'onedrive'
+  const { OneDriveConsumer, OneDrive, OneDriveCommercial } = process.env
+  return (
+    [OneDriveConsumer, OneDrive, OneDriveCommercial].some((root) => {
+      if (!root || !isAbsolute(root)) return false
+      const path = relative(root, dir)
+      return path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path)
+    }) ||
+    /(?:^|[\\/])OneDrive(?:[ -][^\\/]*)?(?:[\\/]|$)/i.test(dir) ||
+    files.some(
+      (name) => headPattern.exec(name)?.[1] === s.device || pagePattern.exec(name)?.[1] === s.device,
+    ) ||
+    !!s.get('drivePack', null)
+  )
+}
+
 export function publishPacks(
   s: Store,
   dir: string,
@@ -56,23 +82,52 @@ export function publishPacks(
     version = s.version()
   const path = (i: number | 'live') => join(dir, nameOf(s.device, i))
   const present = new Set(files)
-  const intact = (i: number | 'live', digest: string) => {
+  // A delayed cloud replay can replace our own file without changing the
+  // ledger. Rehash only on metadata change (or manual refresh).
+  const stamps: Record<string, string> = {}
+  let refreshed = false
+  const sequence = s.get('deviceSequence', 0)
+  const intact = (i: number | 'live', digest: string | undefined) => {
     if (!present.has(nameOf(s.device, i))) return false
     const file = path(i)
-    try {
-      stamp(file, i === 'live' ? maxHead : maxPage)
-      return !force || hash(readFileSync(file)) === digest
-    } catch {
-      return false
+    // A provider read failure doesn't imply corruption: never replace a file
+    // that may simply be waiting to hydrate.
+    const signature = stamp(file, i === 'live' ? maxHead : maxPage)
+    if (force || prior?.stamps?.[i] !== signature || (i !== 'live' && digest !== prior?.history[i])) {
+      const bytes = readFileSync(file)
+      if (hash(bytes) !== digest) {
+        if (i === 'live') {
+          // Restored profiles and linked folders can contain a newer copy
+          // belonging to this same device. Check BEFORE changing any pages.
+          let existing
+          try {
+            existing = head.parse(decode(bytes, maxHead))
+          } catch (error) {
+            if (!prior) throw error
+            return false
+          }
+          if (existing.device !== s.device || existing.seq > sequence || existing.seq === prior?.seq) {
+            run.commit(() => s.set('driveConflictAt', Date.now()))
+            throw new PackConflict(packConflictText)
+          }
+        }
+        return false
+      }
+      if (prior?.stamps?.[i] !== signature) refreshed = true
     }
+    stamps[i] = signature
+    return true
   }
+  const liveIntact = intact('live', prior?.live)
   const canAppend =
     prior &&
     prior.epoch === epoch &&
     version >= prior.version &&
     prior.history.every((digest, i) => intact(i, digest))
-  if (canAppend && version === prior.version && intact('live', prior.live))
+  if (canAppend && version === prior.version && liveIntact) {
+    if (refreshed) run.commit(() => s.set('drivePack', { ...prior, stamps }))
     return { parts: [...prior.history, prior.live], seq: prior.seq }
+  }
   const query = s.db.prepare(
     'SELECT e.rev,e.body,c.edited FROM events e LEFT JOIN sync_edits c ON e.id=c.id WHERE e.rev>? AND e.rev<=? ORDER BY e.rev LIMIT ?',
   )
@@ -82,14 +137,17 @@ export function publishPacks(
       .all(after, version, limit)
       .map((x) => ({ rev: Number(x.rev), usage: JSON.parse(String(x.body)), edited: Number(x.edited ?? 0) }))
   }
+  let sealed = (canAppend && prior.sealed) || { pages: 0, through: 0 }
   let through = canAppend ? prior.through : 0
   let tail = batch(through, tailLimit + 1)
   const history = canAppend ? prior.history.slice() : []
   // Repack only on rollover or corrections. Stable history bytes are never
   // rewritten on an ordinary append. Gaps in SQLite revisions cost no files.
   if (tail.length > tailLimit) {
-    through = 0
-    history.length = 0
+    // On append, only the last partial page and live batch can change.
+    // A correction, deletion or missing page still rebuilds from revision 0.
+    through = sealed.through
+    history.length = sealed.pages
     while (through < version) {
       const rows = batch(through, capacity)
       if (!rows.length) break
@@ -100,12 +158,16 @@ export function publishPacks(
         digest = hash(bytes),
         i = history.length
       if (i >= 4096 || bytes.length > maxPage) throw Error('History too large')
-      if (prior?.history[i] !== digest || !intact(i, digest)) atomicPublish(path(i), bytes, run)
+      if (canAppend ? prior.history[i] !== digest : !intact(i, digest)) {
+        atomicPublish(path(i), bytes, run)
+        stamps[i] = stamp(path(i), maxPage)
+      }
       history.push(digest)
+      if (rows.length === capacity) sealed = { pages: history.length, through }
     }
     tail = []
   }
-  const seq = Math.max(Date.now(), s.get('deviceSequence', 0) + 1)
+  const seq = Math.max(Date.now(), sequence + 1)
   const bytes = encode({
     format: 2,
     device: s.device,
@@ -117,7 +179,8 @@ export function publishPacks(
   const live = hash(bytes)
   run.commit(() => s.set('deviceSequence', seq))
   atomicPublish(path('live'), bytes, run)
-  run.commit(() => s.set('drivePack', { epoch, version, through, history, seq, live }))
+  stamps.live = stamp(path('live'), maxHead)
+  run.commit(() => s.set('drivePack', { epoch, version, through, history, seq, live, stamps, sealed }))
   return { parts: [...history, live], seq }
 }
 
@@ -137,10 +200,23 @@ export function receivePacks(
     const m = headPattern.exec(key)
     if (m) devices.add(m[1])
   }
+  // Page-first delivery is also a pending v2 snapshot. Do not expose stale
+  // legacy totals during the time it takes the live file to arrive.
+  const present = new Set(files)
+  for (const name of files) {
+    const owner = pagePattern.exec(name)?.[1]
+    if (owner && owner !== s.device && !devices.has(owner) && !present.has(nameOf(owner, 'live'))) {
+      devices.add(owner)
+      invalid++
+    }
+  }
   for (const name of files) {
     const id = headPattern.exec(name)?.[1]
     if (!id || id === s.device) continue
     run.check()
+    // Even when a page has not arrived yet, a v2 head supersedes obsolete
+    // v1 shards. Keep the previous good snapshot until all pages validate.
+    devices.add(id)
     const old = cache[name]
     try {
       const path = join(dir, name),
@@ -191,7 +267,12 @@ export function receivePacks(
         }
         const bytes = readFileSync(file)
         if (hash(bytes) !== sum) throw Error('Waiting for history')
-        stage(key, signature, sum, page.parse(decode(bytes, maxPage)))
+        // A manual recheck always validates bytes, but unchanged pages have
+        // already passed schema checks and are present in the peer ledger.
+        if (saved?.digest === sum && saved.os === data.os) {
+          obsolete.delete(key)
+          next[key] = { ...saved, stamp: signature, seq: data.seq }
+        } else stage(key, signature, sum, page.parse(decode(bytes, maxPage)))
       }
       stage(name, mark, digest, data.rows)
       for (const k of obsolete) delete next[k]
@@ -206,7 +287,6 @@ export function receivePacks(
       })
       for (const key of obsolete) delete cache[key]
       Object.assign(cache, next)
-      devices.add(id)
     } catch {
       invalid++
     } finally {
