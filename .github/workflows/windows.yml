@@ -2,6 +2,12 @@ name: Windows desktop
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'mac/**'
+      - 'scripts/mac*.sh'
+      - 'scripts/smoke.mjs'
+      - '.github/workflows/macos.yml'
   workflow_dispatch:
 
 permissions:

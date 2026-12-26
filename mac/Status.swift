@@ -510,11 +510,10 @@ private struct ProviderBlock: View {
         }
       }
       if let group {
+        let usage = "\(period.name) · \(group.rows) 次 · \(MeterSummary.compact(group.tokens)) Token"
         Button(action: details) {
           HStack(spacing: 5) {
-            Text(
-              period.name + " · " + String(group.rows) + " 次 · "
-                + MeterSummary.compact(group.tokens) + " Token")
+            Text(verbatim: usage)
             Spacer(minLength: 2)
             Text("等效 " + summary.money(group.amount))
             Image(systemName: "chevron.right").font(.caption2)
@@ -704,11 +703,10 @@ struct MeterPanel: View {
             }.font(.caption).foregroundStyle(.secondary).monospacedDigit()
           }
           if let w = s.windows.first(where: { $0.origin != "账号" }) {
-            Text(
-              w.platform + " · " + w.label + " " + s.quotaDisplay.label(w.percent) + " · "
-                + (w.origin ?? "快照")
-            )
-            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            let quota = s.quotaDisplay.label(w.percent)
+            let origin = w.origin ?? "快照"
+            Text(verbatim: "\(w.platform) · \(w.label) \(quota) · \(origin)")
+              .font(.caption).foregroundStyle(.secondary).lineLimit(1)
           }
           if p.priced < p.rows {
             Text("其中 " + String(p.rows - p.priced) + " 条记录缺少价格").font(.caption).foregroundStyle(
