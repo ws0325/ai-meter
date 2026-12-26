@@ -152,6 +152,7 @@ import SwiftUI
     pulseTask?.cancel()
     expiryTask?.cancel()
     suspended = true
+    manuallyOpened = false
     model.active = []
     model.pulse = false
     model.phase = .idle
@@ -160,18 +161,24 @@ import SwiftUI
     releaseContent()
   }
   @objc func relocate() {
-    guard !test, !shuttingDown else { return }
+    guard !shuttingDown else { return }
     if let buttonEdge {
       bar.islandButton?.removeTrackingArea(buttonEdge)
       self.buttonEdge = nil
     }
-    guard bar.islandEnabled, let layout = Self.placement(for: bar) else {
+    guard let layout = test ? model.placement : Self.placement(for: bar) else {
+      orderOut()
+      return
+    }
+    if model.placement != layout { model.placement = layout }
+    if !bar.islandEnabled {
       orderOut()
       model.history = IslandHistory()
+      // Disabling activity tracking must not disable the menu bar shortcut.
+      suspended = false
       return
     }
     suspended = false
-    if model.placement != layout { model.placement = layout }
     if layout.statusAnchored, let button = bar.islandButton {
       let tracking = makeTracking()
       button.addTrackingArea(tracking)
@@ -244,7 +251,7 @@ import SwiftUI
 
   override func mouseEntered(with event: NSEvent) {
     hoverTask?.cancel()
-    guard !suppressed, !model.active.isEmpty, bar.islandEnabled, !bar.popover.isShown,
+    guard !suppressed, !model.active.isEmpty, bar.islandEnabled,
       model.phase == .idle
     else { return }
     let task = DispatchWorkItem { [weak self] in self?.preview() }
@@ -267,7 +274,7 @@ import SwiftUI
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: task)
   }
   func preview() {
-    guard !model.active.isEmpty, !suspended, model.phase == .idle, !bar.popover.isShown,
+    guard !model.active.isEmpty, !suspended, model.phase == .idle,
       bar.islandEnabled
     else { return }
     if model.placement.statusAnchored, let placement = Self.placement(for: bar), !test {
@@ -276,16 +283,15 @@ import SwiftUI
     transition(.preview)
   }
   func expand(manual: Bool = false) {
-    guard !shuttingDown, !suspended, bar.islandEnabled, manual || !model.active.isEmpty else {
+    guard !shuttingDown, !suspended, manual || (bar.islandEnabled && !model.active.isEmpty) else {
       return
     }
     manuallyOpened = manual
-    if bar.popover.isShown { bar.popover.performClose(nil) }
     if !test, let placement = Self.placement(for: bar), model.placement != placement {
       model.placement = placement
     }
     transition(.expanded)
-    if !test { bar.poll() }
+    if !test { bar.refreshForIsland() }
   }
   func collapse() {
     guard !shuttingDown else { return }
@@ -346,7 +352,10 @@ import SwiftUI
       self?.collapse()
     }
     localClick = NSEvent.addLocalMonitorForEvents(matching: types) { [weak self] event in
-      if let self, event.window !== self.panel { self.collapse() }
+      // Let the status button decide on mouse-up. Closing on mouse-down would reopen it.
+      if let self, event.window !== self.panel, event.window !== self.bar.islandButton?.window {
+        self.collapse()
+      }
       return event
     }
   }

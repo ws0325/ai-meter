@@ -196,6 +196,8 @@ try {
   await nav(0)
   await nav(7)
   await page.locator('main[data-settings=general]').waitFor()
+  await page.evaluate(() => window.dispatchEvent(new Event('meter-models')))
+  await page.locator('main[data-page="2"]').waitFor()
   await page.evaluate(() => window.dispatchEvent(new Event('meter-accounts')))
   await page.locator('main[data-settings=accounts]').waitFor()
   await page.evaluate(() => window.dispatchEvent(new Event('meter-settings')))

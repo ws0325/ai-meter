@@ -1,4 +1,5 @@
 import AppKit
+import Sparkle
 import UniformTypeIdentifiers
 import WebKit
 
@@ -6,6 +7,7 @@ import WebKit
 final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate,
   WKScriptMessageHandler, NSWindowDelegate
 {
+  private var updater: SPUStandardUpdaterController?
   private var bar: MeterBar?
   private var island: MeterIsland?
   private var window: NSWindow!
@@ -31,8 +33,37 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       NSApp.terminate(nil)
       return
     }
+    if !smoke {
+      updater = SPUStandardUpdaterController(
+        startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+    }
     configureMenu()
     setupWindow()
+  }
+  private func addUpdateItems(_ menu: NSMenu) {
+    guard let updater else { return }
+    let check = menu.addItem(
+      withTitle: tr("检查更新…"), action: #selector(checkUpdates), keyEquivalent: "")
+    check.target = self
+    check.isEnabled = updater.updater.canCheckForUpdates
+    let automatic = menu.addItem(
+      withTitle: tr("自动下载并在退出时安装更新"),
+      action: #selector(toggleUpdates(_:)), keyEquivalent: "")
+    automatic.target = self
+    automatic.state =
+      updater.updater.automaticallyChecksForUpdates
+        && updater.updater.automaticallyDownloadsUpdates ? .on : .off
+  }
+  @objc private func checkUpdates() {
+    island?.collapse()
+    updater?.checkForUpdates(nil)
+  }
+  @objc private func toggleUpdates(_ item: NSMenuItem) {
+    guard let updater = updater?.updater else { return }
+    let enable = item.state != .on
+    updater.automaticallyDownloadsUpdates = enable
+    updater.automaticallyChecksForUpdates = enable
+    configureMenu()
   }
   private func configureMenu() {
     let main = NSMenu()
@@ -41,6 +72,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       withTitle: tr("关于 Argus AI Usage"),
       action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
       keyEquivalent: "")
+    addUpdateItems(app)
     app.addItem(.separator())
     app.addItem(withTitle: tr("设置…"), action: #selector(openSettings), keyEquivalent: ",").target =
       self
@@ -138,7 +170,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   }
   private func deliverTarget() {
     let targets = [
-      "accounts": "meter-accounts", "claude": "meter-claude", "settings": "meter-settings",
+      "accounts": "meter-accounts", "models": "meter-models", "claude": "meter-claude",
+      "settings": "meter-settings",
     ]
     guard ready, let web else { return }
     let previous = previousPane
@@ -314,6 +347,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
           self?.pendingTarget = target
           self?.reopen()
         })
+      self.bar?.addUpdateItems = { [weak self] menu in self?.addUpdateItems(menu) }
       self.bar?.languageChanged = { [weak self] in self?.configureMenu() }
       if !self.smoke, let meter = self.bar, let placement = MeterIsland.placement(for: meter) {
         self.island = MeterIsland(bar: meter, placement: placement)
@@ -478,7 +512,6 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       ) { result in
         let out = try? result.get()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-          self.bar?.testPanel()
           print(
             self.verifiedDownload && self.bar?.rendered == true
               ? (out as? String ?? "FAILED: WebKit") : "FAILED: native integration")

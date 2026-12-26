@@ -10,6 +10,7 @@ cleanup() {
   if [[ -n "$incoming" ]]; then rm -rf "$incoming"; fi
 }
 trap cleanup EXIT
+bash scripts/sparkle.sh "$stage/sparkle"
 
 version="$(plutil -extract CFBundleShortVersionString raw mac/Info.plist)"
 [[ "$version" == "$(node -p 'require("./package.json").version')" ]] || { echo 'Version mismatch'; exit 1; }
@@ -19,6 +20,7 @@ for arch in arm64 x86_64; do
   if [[ "$arch" == x86_64 ]]; then target=darwin-x64; fi
   node scripts/runtimes.mjs "$target" "$stage/$arch"
   swiftc -parse-as-library -swift-version 5 -target "$arch-apple-macos14.0" -O \
+    -F "$stage/sparkle" -framework Sparkle -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
     -framework WebKit -framework AppKit mac/App.swift mac/Status.swift mac/Localization.swift mac/Island*.swift -o "$stage/$arch/Argus AI Usage"
   echo "Compiled $arch"
 done
@@ -32,6 +34,7 @@ resources="$stage/Resources"
 mkdir -p "$resources" "$stage/AppIcon.iconset"
 cp "$stage/arm64/LICENSE" "$resources/Node-LICENSE.txt"
 cp LICENSE "$resources/LICENSE.txt"
+cp "$stage/sparkle/LICENSE" "$resources/Sparkle-LICENSE.txt"
 cp mac/CommandLabels.zsh mac/Claude*.command mac/CodexLogin.command mac/GitHubLogin.command docs/THIRD_PARTY.md "$resources/"
 cp mac/CodexIsland-MIT.txt "$resources/"
 cp i18n/catalog.json "$resources/"
@@ -60,6 +63,8 @@ for variant in arm64 x64 Universal; do
   esac
   app="$stage/$arch/Argus AI Usage.app"
   mkdir -p "$app/Contents/MacOS"
+  mkdir -p "$app/Contents/Frameworks"
+  ditto --norsrc "$stage/sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
   cp mac/Info.plist "$app/Contents/"
   ditto --norsrc "$resources" "$app/Contents/Resources"
   cp "$stage/$arch/Argus AI Usage" "$stage/$arch/bin/node" "$app/Contents/MacOS/"

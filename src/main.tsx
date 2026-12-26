@@ -184,6 +184,7 @@ function App() {
     const openGuide = () => showGuide(true)
     window.addEventListener('meter-guide', openGuide)
     const claude = () => showMenu('claude')
+    const models = () => go(2)
     const accounts = () => go(7, 'accounts')
     const settings = () => {
       if (!document.querySelector('dialog[open]')) nav.settings()
@@ -203,6 +204,7 @@ function App() {
       if (form && !form.dataset.managedDraft) form.dataset.draft = '1'
     }
     document.addEventListener('input', markDraft)
+    window.addEventListener('meter-models', models)
     window.addEventListener('meter-accounts', accounts)
     window.addEventListener('meter-claude', claude)
     window.addEventListener('keydown', key)
@@ -213,6 +215,7 @@ function App() {
       window.removeEventListener('meter-settings', settings)
       window.removeEventListener('meter-guide', openGuide)
       window.removeEventListener('keydown', key)
+      window.removeEventListener('meter-models', models)
       window.removeEventListener('meter-accounts', accounts)
       window.removeEventListener('meter-claude', claude)
     }

@@ -1,5 +1,5 @@
 // Developer-only, synthetic profile. The menu button is detached from the real
-// status bar and there is no dashboard, popover or foreground activation.
+// status bar and there is no dashboard or foreground activation.
 import AppKit
 
 @main @MainActor
@@ -59,7 +59,6 @@ final class IdleProbe: NSObject, NSApplicationDelegate {
         exit(1)
       }
       let menu = MeterBar(server: url, test: true, quotaChanged: {}, reveal: { _ in exit(1) })
-      menu.popover.contentViewController = nil
       bar = menu
       if let placement = MeterIsland.placement(for: menu) {
         island = MeterIsland(bar: menu, placement: placement, test: true)

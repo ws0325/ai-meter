@@ -53,7 +53,7 @@ import SwiftUI
         .init(
           name: ["今日", "本周", "本月"][i], amount: (a.amount ?? 0) + (b.amount ?? 0),
           tokens: a.tokens + b.tokens, rows: a.rows + b.rows, priced: a.priced + b.priced,
-          groups: [a, b], models: []))
+          groups: [a, b]))
     }
     return MeterSummary(
       quotaDisplay: .used, deviceCount: 2, busy: false, failed: false, currency: "USD",
@@ -308,9 +308,14 @@ import SwiftUI
     owner.expand()
     precondition(model.active.isEmpty && !model.hasCompactPanel && model.phase == .idle)
     precondition(!owner.hasAttachedContent)
-    owner.expand(manual: true)
+    bar.toggle()
     precondition(model.phase == .expanded && model.providers.count == 2)
-    owner.collapse()
+    bar.toggle()
+    precondition(model.phase == .idle && !owner.hasAttachedContent)
+    bar.showIsland()
+    precondition(model.phase == .expanded)
+    bar.toggle()
+    precondition(model.phase == .idle && !owner.hasAttachedContent)
     sample.activeTools = [.init(platform: "Claude Code", until: ms + 30000)]
     bar.summary = sample
     precondition(model.active == [.claude] && model.hasCompactPanel)
@@ -380,7 +385,7 @@ import SwiftUI
     model.placement = external
     owner.preview()
     try render("flat-hover", bar, model)
-    owner.expand()
+    bar.toggle()
     precondition(owner.currentFrame == external.rect(.expanded))
     try render("flat-expanded", bar, model)
     bar.openWindow("accounts")
@@ -388,6 +393,18 @@ import SwiftUI
     bar.islandEnabled = false
     owner.preview()
     owner.expand()
+    precondition(model.phase == .idle && !owner.hasAttachedContent)
+    bar.toggle()
+    precondition(model.phase == .expanded && !bar.islandEnabled)
+    let menu = bar.makeMenu()
+    menu.performActionForItem(at: menu.indexOfItem(withTitle: tr("模型明细")))
+    precondition(target == "models" && model.phase == .idle && !owner.hasAttachedContent)
+    let modes = menu.item(withTitle: tr("菜单栏显示"))!.submenu!
+    precondition(modes.items.count == 7)
+    modes.performActionForItem(at: 3)
+    precondition(bar.mode == 3)
+    owner.orderOut()
+    bar.toggle()
     precondition(model.phase == .idle)
     owner.stop()
     if ProcessInfo.processInfo.environment["ARGUS_TEST_MOTION"] == "1" {

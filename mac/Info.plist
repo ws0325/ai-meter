@@ -11,6 +11,17 @@
 <key>CFBundleExecutable</key><string>Argus AI Usage</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
+<key>SUFeedURL</key><string>https://github.com/ws0325/argus-ai-usage/releases/latest/download/appcast.xml</string>
+<key>SUPublicEDKey</key><string>VpxCB1z3H5L7Ywr84FYvDLPRlVmfeSsic3N2ndCAHGY=</string>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUAutomaticallyUpdate</key><true/>
+<key>SUScheduledCheckInterval</key><integer>21600</integer>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>
+<key>SURequireSignedFeed</key><true/>
+<key>SURequireFeedBundleIdentifier</key><true/>
+<key>SUAllowsKeyRotationBeforeExtraction</key><false/>
+<key>SUAllowsAutomaticUpdates</key><true/>
+<key>SUSendProfileInfo</key><false/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
