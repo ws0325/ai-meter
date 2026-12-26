@@ -133,6 +133,35 @@ func login(line, root string) {
 	}
 }
 
+// Both desktop entry points must reach the service and see the synthetic history.
+func smokeService(url string) bool {
+	var state struct {
+		Events     []struct{ Total int }
+		DeviceSync struct{ Enabled bool }
+		OS         string
+	}
+	var s summary
+	return post(url, "sync", nil) == nil && post(url, "state", &state) == nil &&
+		post(url, "status", &s) == nil && state.OS == "Windows" && !state.DeviceSync.Enabled &&
+		len(state.Events) == 1 && state.Events[0].Total == 12 && len(s.Periods) == 3
+}
+
+func (s summary) today() string {
+	if len(s.Periods) == 0 {
+		return "暂时无法读取用量"
+	}
+	p := s.Periods[0]
+	cost := "—"
+	if p.Amount != nil {
+		cost = fmt.Sprintf("%s %.2f", s.Currency, *p.Amount)
+	}
+	text := "今日 " + compact(p.Tokens) + " Token · API 等效 " + cost
+	if s.DeviceCount > 1 {
+		text += fmt.Sprintf(" · %d 台", s.DeviceCount)
+	}
+	return text
+}
+
 func run(smoke bool) error {
 	event, err := windows.CreateEvent(nil, 0, 0, wide(`Local\AI-Meter-Open-v1`))
 	if event != 0 {
@@ -232,113 +261,108 @@ func run(smoke bool) error {
 			}
 		}()
 	}
+	// Register synchronously on the locked UI thread. Run would enter GetMessage
+	// even when Explorer rejects the icon, leaving the service unreachable.
+	icon := filepath.Join(root, "app.ico")
+	if smoke && len(os.Args) > 2 && os.Args[2] == "--window" {
+		return controlWindow(icon, url, open, stopped, true)
+	}
+	systray.Register(nil, func() { in.Close() })
+	if err := systray.SetIconFromFilePath(icon); err != nil {
+		return controlWindow(icon, url, open, stopped, smoke)
+	}
 	var failed atomic.Bool
-	systray.Run(func() {
-		if err := systray.SetIconFromFilePath(filepath.Join(root, "app.ico")); err != nil {
-			failed.Store(true)
+	systray.SetTooltip("AI Meter")
+	show := systray.AddMenuItem("打开 AI Meter", "")
+	systray.AddSeparator()
+	today := systray.AddMenuItem("正在读取用量…", "")
+	today.Disable()
+	claude := systray.AddMenuItem("Claude Code", "")
+	claude.Disable()
+	codex := systray.AddMenuItem("Codex", "")
+	codex.Disable()
+	systray.AddSeparator()
+	refresh := systray.AddMenuItem("立即同步", "")
+	exit := systray.AddMenuItem("退出 AI Meter", "")
+	go func() {
+		if smoke {
+			failed.Store(!smokeService(url))
+			if !failed.Load() {
+				fmt.Println("AI Meter smoke: tray")
+			}
 			systray.Quit()
 			return
 		}
-		systray.SetTooltip("AI Meter")
-		show := systray.AddMenuItem("打开 AI Meter", "")
-		systray.AddSeparator()
-		today := systray.AddMenuItem("正在读取用量…", "")
-		today.Disable()
-		claude := systray.AddMenuItem("Claude Code", "")
-		claude.Disable()
-		codex := systray.AddMenuItem("Codex", "")
-		codex.Disable()
-		systray.AddSeparator()
-		refresh := systray.AddMenuItem("立即同步", "")
-		exit := systray.AddMenuItem("退出 AI Meter", "")
-		go func() {
-			if smoke {
-				var state struct {
-					Events     []struct{ Total int }
-					DeviceSync struct{ Enabled bool }
-					OS         string
-				}
+		open()
+		updates := make(chan *summary, 1)
+		syncing := make(chan error, 1)
+		busy, pending := false, false
+		update := func() {
+			if busy {
+				pending = true
+				return
+			}
+			busy = true
+			go func() {
 				var s summary
-				failed.Store(post(url, "sync", nil) != nil || post(url, "state", &state) != nil || post(url, "status", &s) != nil || state.OS != "Windows" || state.DeviceSync.Enabled || len(state.Events) != 1 || state.Events[0].Total != 12 || len(s.Periods) != 3)
+				if post(url, "status", &s) != nil || len(s.Periods) == 0 {
+					updates <- nil
+					return
+				}
+				updates <- &s
+			}()
+		}
+		update()
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-show.ClickedCh:
+				open()
+			case <-refresh.ClickedCh:
+				refresh.Disable()
+				refresh.SetTitle("正在同步…")
+				go func() { syncing <- post(url, "sync", nil) }()
+			case err := <-syncing:
+				refresh.Enable()
+				if err != nil {
+					refresh.SetTitle("同步失败，点击重试")
+				} else {
+					refresh.SetTitle("立即同步")
+				}
+				update()
+			case <-ticker.C:
+				update()
+			case <-changes:
+				update()
+			case s := <-updates:
+				busy = false
+				if pending {
+					pending = false
+					update()
+				}
+				if s == nil {
+					today.SetTitle("暂时无法读取用量")
+					continue
+				}
+				text := s.today()
+				today.SetTitle(text)
+				systray.SetTooltip("AI Meter · " + text)
+				claude.SetTitle(s.quota("Claude Code"))
+				codex.SetTitle(s.quota("Codex"))
+			case <-exit.ClickedCh:
+				systray.Quit()
+				return
+			case <-stopped:
+				failed.Store(true)
 				systray.Quit()
 				return
 			}
-			open()
-			updates := make(chan *summary, 1)
-			syncing := make(chan error, 1)
-			busy, pending := false, false
-			update := func() {
-				if busy {
-					pending = true
-					return
-				}
-				busy = true
-				go func() {
-					var s summary
-					if post(url, "status", &s) != nil || len(s.Periods) == 0 {
-						updates <- nil
-						return
-					}
-					updates <- &s
-				}()
-			}
-			update()
-			ticker := time.NewTicker(time.Minute)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-show.ClickedCh:
-					open()
-				case <-refresh.ClickedCh:
-					refresh.Disable()
-					refresh.SetTitle("正在同步…")
-					go func() { syncing <- post(url, "sync", nil) }()
-				case err := <-syncing:
-					refresh.Enable()
-					if err != nil {
-						refresh.SetTitle("同步失败，点击重试")
-					} else {
-						refresh.SetTitle("立即同步")
-					}
-					update()
-				case <-ticker.C:
-					update()
-				case <-changes:
-					update()
-				case s := <-updates:
-					busy = false
-					if pending {
-						pending = false
-						update()
-					}
-					if s == nil {
-						today.SetTitle("暂时无法读取用量")
-						continue
-					}
-					p := s.Periods[0]
-					cost := "—"
-					if p.Amount != nil {
-						cost = fmt.Sprintf("%s %.2f", s.Currency, *p.Amount)
-					}
-					text := "今日 " + compact(p.Tokens) + " Token · API 等效 " + cost
-					if s.DeviceCount > 1 {
-						text += fmt.Sprintf(" · %d 台", s.DeviceCount)
-					}
-					today.SetTitle(text)
-					systray.SetTooltip("AI Meter · " + text)
-					claude.SetTitle(s.quota("Claude Code"))
-					codex.SetTitle(s.quota("Codex"))
-				case <-exit.ClickedCh:
-					systray.Quit()
-					return
-				case <-stopped:
-					failed.Store(true)
-					systray.Quit()
-					return
-				}
-			}
-		}()
-	}, func() { in.Close() })
+		}
+	}()
+	if err := pumpTray(); err != nil {
+		return err
+	}
 	if failed.Load() {
 		return errors.New("tray or server unavailable")
 	}

@@ -25,8 +25,23 @@ function Test-Installed([string]$arch) {
   $expected = if ($arch -eq 'x86') { 'ia32/22.24.0' } else { "$arch/24.24.0" }
   if ($LASTEXITCODE -ne 0 -or $node -ne $expected) { throw "Unexpected runtime $node instead of $expected" }
   Write-Host "Verified $arch tray and Node.js $node on $native"
-  $test = Start-Process -FilePath "$app\AI Meter.exe" -ArgumentList '--smoke-test' -PassThru
-  if (!$test.WaitForExit(90000) -or $test.ExitCode -ne 0) { throw "Native startup check failed for $arch" }
+  $modes = @('--smoke-test')
+  if ($arch -eq $native) { $modes += '--smoke-test --window' }
+  foreach ($mode in $modes) {
+    $log = Join-Path $env:RUNNER_TEMP "meter-$arch.log"
+    $test = Start-Process -FilePath "$app\AI Meter.exe" -ArgumentList $mode -PassThru -RedirectStandardOutput $log
+    if (!$test.WaitForExit(60000)) {
+      $test.Kill($true)
+      throw "Desktop check timed out for $arch ($mode)"
+    }
+    $test.WaitForExit()
+    if ($test.ExitCode -ne 0) { throw "Desktop check failed for $arch ($mode), exit $($test.ExitCode)" }
+    $report = (Get-Content -Raw $log).Trim()
+    if ($report -notin @('AI Meter smoke: tray', 'AI Meter smoke: window')) { throw 'Missing desktop check result' }
+    if ($mode.EndsWith('--window') -and $report -ne 'AI Meter smoke: window') { throw 'Control window failed' }
+    if ($mode -eq '--smoke-test' -and $native -eq 'x64' -and $report -ne 'AI Meter smoke: tray') { throw 'Tray registration failed' }
+    Write-Host "$arch on $native ($mode) $report"
+  }
   & "$app\node.exe" scripts/device-pair.mjs "$app\dist\server.mjs"
   if ($LASTEXITCODE -ne 0) { throw "Two-device test failed for $arch" }
 }
