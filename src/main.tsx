@@ -1,5 +1,6 @@
 import { Welcome } from './welcome'
 import { windowsDesktop } from './windows'
+import { WindowsUpdate } from './windowsUpdate'
 import { applyLanguage, quotaView, tr, systemText } from './i18n'
 import { monthlyBudgets } from '../shared/budgets'
 import { deviceName, previewService } from './devices'
@@ -384,6 +385,7 @@ function App() {
           </div>
           <PageSwitcher nav={nav} v={v} />
           <div className="right">
+            {windowsDesktop && <WindowsUpdate />}
             <span
               className="sync"
               title={

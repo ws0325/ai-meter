@@ -6,8 +6,8 @@
 <key>CFBundleIdentifier</key><string>local.aimeter.desktop</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>ja</string><string>ko</string></array>
-<key>CFBundleVersion</key><string>16</string>
-<key>CFBundleShortVersionString</key><string>1.5.3</string>
+<key>CFBundleVersion</key><string>17</string>
+<key>CFBundleShortVersionString</key><string>1.5.4</string>
 <key>CFBundleExecutable</key><string>Argus AI Usage</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>

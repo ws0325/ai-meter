@@ -78,6 +78,7 @@ VIAddVersionKey "LegalCopyright" "Argus AI Usage contributors"
 
 Var NativeTarget
 Var AutoUpdate
+Var Relaunch
 Var Staged
 Var Previous
 Var GuardEvent
@@ -174,6 +175,11 @@ Function .onInit
   ${GetOptions} $0 "/ARGUSUPDATE" $1
   ${IfNot} ${Errors}
     StrCpy $AutoUpdate "yes"
+    ClearErrors
+    ${GetOptions} $0 "/ARGUSRESTART" $1
+    ${IfNot} ${Errors}
+      StrCpy $Relaunch "yes"
+    ${EndIf}
   ${Else}
     ClearErrors
     ${GetOptions} $0 "/ARGUSMOVE" $1
@@ -310,6 +316,18 @@ Section
   WriteRegDWORD HKCU "${KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
 SectionEnd
+
+Function .onInstSuccess
+  ${If} $AutoUpdate == "yes"
+  ${AndIf} $Relaunch == "yes"
+    ; A running guard would forward activation to the departed tray process.
+    System::Call 'kernel32::CloseHandle(p $GuardEvent)'
+    StrCpy $GuardEvent 0
+    SetOutPath "$INSTDIR"
+    Exec '"$INSTDIR\Argus AI Usage.exe"'
+  ${EndIf}
+FunctionEnd
+
 Section "Uninstall"
   SetShellVarContext current
   ReadRegStr $0 HKCU "${KEY}" "UninstallString"

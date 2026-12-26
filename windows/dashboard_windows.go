@@ -54,6 +54,7 @@ type desktopWindow struct {
 	service                                              *desktopService
 	mu                                                   sync.Mutex
 	replies                                              []string
+	updates                                              chan wireRequest
 	ready, visible, quitOnClose, smoke, verified, failed bool
 	smokeData                                            string
 }
@@ -73,7 +74,7 @@ func newDesktopWindow(root string, service *desktopService, smoke bool) (*deskto
 	instance, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW").Call(0)
 	icon, _, _ := loadImage.Call(0, uintptr(unsafe.Pointer(wide(filepath.Join(root, "app.ico")))), 1, 0, 0, 0x50)
 	cursor, _, _ := ui.NewProc("LoadCursorW").Call(0, 32512)
-	d := &desktopWindow{service: service, root: filepath.Join(root, "dist"), icon: icon, smoke: smoke}
+	d := &desktopWindow{service: service, updates: make(chan wireRequest, 8), root: filepath.Join(root, "dist"), icon: icon, smoke: smoke}
 	cls := windowClass{proc: windows.NewCallback(d.handle), instance: instance, icon: icon, smallIcon: icon, cursor: cursor, background: 6, name: wide("ArgusUsageDashboard")}
 	cls.size = uint32(unsafe.Sizeof(cls))
 	if ok, _, err := ui.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&cls))); ok == 0 {
@@ -116,7 +117,27 @@ func newDesktopWindow(root string, service *desktopService, smoke bool) (*deskto
 	e.MessageCallback = d.message
 	if smoke {
 		e.NavigationCompletedCallback = func(_ *edge.ICoreWebView2, _ *edge.ICoreWebView2NavigationCompletedEventArgs) {
-			e.Eval(`(()=>{let n=0;const t=setInterval(()=>{if(document.querySelector('main[data-page]')&&document.querySelector('[data-section], .sidebar, nav')&&location.origin==='https://argus.invalid'&&!location.hash){clearInterval(t);window.chrome.webview.postMessage('verified')}else if(++n>110){clearInterval(t);window.chrome.webview.postMessage('test:page '+location.origin+' '+document.body.innerText.slice(0,170));window.chrome.webview.postMessage('failed')}},100)})()`)
+			// Exercise the actual prompt and both commands in a disposable profile.
+			// Smoke requests use a synthetic offer and never start an installer.
+			e.Eval(`(()=>{
+				let n=0, requested=false
+				const t=setInterval(()=>{
+					if(++n>160){
+						clearInterval(t)
+						window.chrome.webview.postMessage('test:page '+location.origin+' '+document.body.innerText.slice(0,170))
+						window.chrome.webview.postMessage('failed')
+						return
+					}
+					if(location.origin!=='https://argus.invalid'|| location.hash || !document.querySelector('main[data-page]') || !document.querySelector('[data-section], .sidebar, nav')) return
+					const download=document.querySelector('[data-update-download="1.0.1"]')
+					if(download && !requested && !download.disabled){requested=true; download.click(); return}
+					const restart=document.querySelector('[data-update-install="1.0.1"]')
+					if(requested && restart && !restart.disabled && document.querySelector('[data-update-ready="1.0.1"]')){
+						clearInterval(t)
+						restart.click()
+					}
+				},100)
+			})()`)
 		}
 	}
 	if !e.Embed(hwnd) || d.failed || e.GetController() == nil {
@@ -196,8 +217,11 @@ func (d *desktopWindow) respond(answer wireReply) {
 	if err != nil {
 		return
 	}
+	d.enqueue(string(data))
+}
+func (d *desktopWindow) enqueue(data string) {
 	d.mu.Lock()
-	d.replies = append(d.replies, string(data))
+	d.replies = append(d.replies, data)
 	d.mu.Unlock()
 	d.notify(wmReplies)
 }
@@ -348,6 +372,30 @@ func (d *desktopWindow) message(text string, _ *edge.ICoreWebView2, args *edge.I
 	}
 	var req wireRequest
 	if json.Unmarshal([]byte(text), &req) != nil || req.ID <= 0 || req.Op == "" {
+		return
+	}
+	if req.Op == "update-state" || req.Op == "update-check" || req.Op == "update-download" || req.Op == "update-toggle" || req.Op == "update-install" {
+		if d.smoke {
+			var target struct{ Version string }
+			if req.Op == "update-download" || req.Op == "update-install" {
+				if json.Unmarshal(req.Payload, &target) != nil || target.Version != "1.0.1" {
+					d.notify(wmFailed)
+					return
+				}
+				if req.Op == "update-install" {
+					d.notify(wmVerified)
+					return
+				}
+			}
+			data, _ := json.Marshal(updateView{Version: "1.0.0", Next: "1.0.1", Available: true, Automatic: true, Ready: req.Op == "update-download"})
+			d.respond(wireReply{ID: req.ID, Result: data})
+			return
+		}
+		select {
+		case d.updates <- req:
+		default:
+			d.respond(wireReply{ID: req.ID, Error: "更新检查失败 · 重试"})
+		}
 		return
 	}
 	if req.Op == "pick-folder" {

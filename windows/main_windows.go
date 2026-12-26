@@ -276,7 +276,7 @@ func run(smoke bool) error {
 		d := dashboard.Load()
 		d.quitOnClose = true
 		open()
-		return releases.runWindow(func() error { return pumpTray() })
+		return releases.runWindow(d, func() error { return pumpTray() })
 	}
 	var failed atomic.Bool
 	systray.SetTooltip("Argus AI Usage")
@@ -292,7 +292,7 @@ func run(smoke bool) error {
 	refresh := systray.AddMenuItem(tr("立即同步"), "")
 	systray.AddSeparator()
 	check := systray.AddMenuItem(releases.title(), "")
-	automatic := systray.AddMenuItemCheckbox(tr("自动下载并在退出时安装更新"), "", releases.automatic)
+	automatic := systray.AddMenuItemCheckbox(tr("自动检查更新"), "", releases.automatic)
 	move := systray.AddMenuItem(tr("更改安装位置…"), "")
 	if releases.timer == nil {
 		move.Disable()
@@ -311,6 +311,7 @@ func run(smoke bool) error {
 			return
 		}
 		open()
+		d := dashboard.Load()
 		location := make(chan *upgrade, 1)
 		updates := make(chan *summary, 1)
 		syncing := make(chan error, 1)
@@ -357,16 +358,43 @@ func run(smoke bool) error {
 					systray.Quit()
 					return
 				}
+			case req := <-d.updates:
+				if releases.command(d, req) {
+					systray.Quit()
+					return
+				}
+				if req.Op != "update-state" {
+					check.SetTitle(releases.title())
+					if releases.result != nil {
+						check.Disable()
+					} else {
+						check.Enable()
+					}
+					if req.Op == "update-toggle" {
+						if releases.automatic {
+							automatic.Check()
+						} else {
+							automatic.Uncheck()
+						}
+					}
+				}
 			case <-check.ClickedCh:
-				releases.check()
-				check.SetTitle(releases.title())
-				check.Disable()
+				if releases.pending == nil {
+					releases.check()
+					check.SetTitle(releases.title())
+					check.Disable()
+				}
+				releases.publish(d, true)
 			case <-releases.tick():
 				releases.check()
+				releases.publish(d, false)
 				check.SetTitle(releases.title())
 				check.Disable()
+			case percent := <-releases.progress:
+				releases.percent = percent
+				releases.publish(d, false)
 			case r := <-releases.result:
-				releases.finish(r)
+				releases.publish(d, releases.finish(r))
 				check.SetTitle(releases.title())
 				check.Enable()
 			case <-automatic.ClickedCh:
@@ -374,6 +402,7 @@ func run(smoke bool) error {
 					alert(tr("无法保存自动更新设置。"))
 					continue
 				}
+				releases.publish(d, false)
 				if releases.automatic {
 					automatic.Check()
 				} else {
@@ -411,7 +440,7 @@ func run(smoke bool) error {
 					show.SetTitle(tr("打开 Argus AI Usage"))
 					exit.SetTitle(tr("退出 Argus AI Usage"))
 					check.SetTitle(releases.title())
-					automatic.SetTitle(tr("自动下载并在退出时安装更新"))
+					automatic.SetTitle(tr("自动检查更新"))
 					move.SetTitle(tr("更改安装位置…"))
 					refresh.SetTitle(tr("立即同步"))
 				}

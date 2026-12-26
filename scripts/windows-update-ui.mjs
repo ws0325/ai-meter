@@ -1,0 +1,114 @@
+// Exercise the real React dialog and WebView2 message bridge without downloading or launching an installer.
+import assert from 'node:assert/strict'
+import { build } from 'esbuild'
+import { readFileSync } from 'node:fs'
+import { compileLayout } from './dashboardLayout.ts'
+import { chromium } from 'playwright'
+const bundle = await build({
+  bundle: true,
+  plugins: [
+    {
+      name: 'dashboard',
+      setup(b) {
+        b.onLoad({ filter: /\.oui$/ }, ({ path }) => ({
+          contents: JSON.stringify(compileLayout(readFileSync(path, 'utf8'))),
+          loader: 'json',
+        }))
+      },
+    },
+  ],
+  write: false,
+  jsx: 'automatic',
+  define: { 'import.meta.glob': 'emptyIcons' },
+  banner: { js: 'const emptyIcons = () => ({});' },
+  stdin: {
+    loader: 'tsx',
+    resolveDir: process.cwd(),
+    contents: `
+      import { createRoot } from 'react-dom/client'
+      import { WindowsUpdate } from './src/windowsUpdate'
+      import { General } from './src/preferences'
+      const v = {state:{prefs:{theme:'light',zone:'UTC'}, language:'zh-Hans',os:'Windows'}}
+      createRoot(document.querySelector('main')).render(<><WindowsUpdate /><General v={v}/></>)
+    `,
+  },
+})
+const browser = await chromium.launch({ channel: 'chrome' })
+try {
+  const page = await browser.newPage({ locale: 'zh-CN' })
+  page.setDefaultTimeout(3500)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.route('**/*', (route) => route.fulfill({ contentType: 'text/html', body: '<main></main>' }))
+  await page.goto('https://argus.invalid/')
+  await page.evaluate(() => {
+    let receive
+    window.historyOps = []
+    window.sendUpdate = (u) => receive({ data: 'argus:update:' + JSON.stringify(u) })
+    window.chrome.webview = {
+      addEventListener: (_, callback) => {
+        receive = callback
+      },
+      postMessage: (text) => {
+        const { id, op, payload } = JSON.parse(text)
+        window.historyOps.push([op, payload])
+        const result = { version: '1.5.4', available: true, automatic: true }
+        if (op === 'update-check') result.checking = true
+        if (op === 'update-toggle') result.automatic = payload.automatic
+        if (op === 'update-download')
+          Object.assign(result, { next: payload.version, downloading: true, progress: 32 })
+        receive({ data: 'argus:' + JSON.stringify({ id, result }) })
+      },
+    }
+  })
+  await page.addScriptTag({ content: bundle.outputFiles[0].text })
+  const click = (name) => page.getByRole('button', { name, exact: true }).click()
+  const status = (state) =>
+    page.evaluate(
+      (u) => window.sendUpdate({ version: '1.5.4', available: true, automatic: true, ...u }),
+      state,
+    )
+  const check = (t) => page.getByText(t, { exact: true }).waitFor()
+  const next = '1.5.5'
+  await page.waitForFunction(() => window.historyOps.length === 1)
+  await status({ next, open: true })
+  await check('发现新版本 1.5.5')
+  assert.equal(await page.locator('[data-update-install]').count(), 0)
+  assert.equal(await page.evaluate(() => window.historyOps.length), 1)
+  await click('下载更新')
+  await check('32%')
+  await status({ next, failed: true })
+  await check('下载失败，请重试')
+  await click('下载更新')
+  await click('后台下载')
+  await status({ next, ready: true, open: true })
+  await check('版本 1.5.5 已下载并通过校验')
+  await page.evaluate(() => (document.querySelector('main').dataset.draft = '1'))
+  await click('立即重启')
+  await check('有未保存的编辑，立即重启会丢失这些更改。')
+  await click('稍后')
+  await status({ checked: true })
+  await page.locator('button.pref-jump').filter({ hasText: '软件更新' }).click()
+  await check('正在检查更新…')
+  await status({ checked: true })
+  await check('已是最新版本')
+  await page.getByLabel('自动检查更新').uncheck()
+  await status({ next, ready: true, open: true })
+  await click('立即重启')
+  await click('放弃更改并重启')
+  await check('正在安装，完成后将自动重新打开。')
+  assert.deepEqual(await page.evaluate(() => window.historyOps), [
+    ['update-state', {}],
+    ['update-download', { version: next }],
+    ['update-download', { version: next }],
+    ['update-check', {}],
+    ['update-toggle', { automatic: false }],
+    ['update-install', { version: next }],
+  ])
+  assert.deepEqual(errors, [])
+  console.log(
+    'Windows UI ✓ automatic offer, download, progress, retry, background completion, settings, draft guard, restart',
+  )
+} finally {
+  await browser.close()
+}

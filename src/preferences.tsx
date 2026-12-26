@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronRight, CircleHelp, PanelTop, Check } from 'lucide-react'
+import { ChevronRight, CircleHelp, PanelTop, Check, ArrowDownToLine } from 'lucide-react'
 import { currencies } from '../shared/types'
 import type { Pane } from './navigation'
 import { panes } from './navigation'
@@ -7,6 +7,7 @@ import { tr } from './i18n'
 import { unique, full, type View } from './core'
 import { LanguagePicker } from './welcome'
 import { PreferenceIcon } from './sidebar'
+import { windowsDesktop } from './windows'
 
 type Props = { v: View }
 function Group({ label, children, note }: { label?: string; children: ReactNode; note?: ReactNode }) {
@@ -59,6 +60,22 @@ export function General({ v }: Props) {
   }
   return (
     <div className="pref-stack">
+      {windowsDesktop && (
+        <Group label="">
+          <button
+            type="button"
+            className="pref-row pref-jump"
+            onClick={() => window.dispatchEvent(new Event('argus-open-update'))}
+          >
+            <i className="pref-icon blue">
+              <ArrowDownToLine />
+            </i>
+            <span className="pref-label">{tr('软件更新')}</span>
+            <span className="pref-meta">{tr('检查更新…')}</span>
+            <ChevronRight size={17} />
+          </button>
+        </Group>
+      )}
       <Group label={tr('外观')}>
         <div className="theme-choices" role="group" aria-label={tr('外观')}>
           {(
@@ -240,9 +257,13 @@ export function Privacy({ v }: Props) {
     <div className="pref-stack">
       <Group
         label={tr('本地存储')}
-        note={tr(
-          '用量和匿名标识保存在本机。桌面版默认从 GitHub 检查和下载更新，可在菜单栏或托盘关闭。账号核实、设备同步、价格汇率更新和网关按需联网。手动输入的 API 密钥不保存。',
-        )}
+        note={
+          windowsDesktop
+            ? tr('Windows 默认从 GitHub 检查新版本，点击下载后获取安装包。可在通用设置中关闭自动检查。')
+            : tr(
+                '用量和匿名标识保存在本机。桌面版默认从 GitHub 检查和下载更新，可在菜单栏或托盘关闭。账号核实、设备同步、价格汇率更新和网关按需联网。手动输入的 API 密钥不保存。',
+              )
+        }
       >
         {info.map(([label, value]) => (
           <div className="pref-row" key={label}>

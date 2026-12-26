@@ -157,6 +157,16 @@ func checkRelease(ctx context.Context, c *http.Client, publicKey ed25519.PublicK
 // A user-requested change of location uses the signed manifest for the
 // installed version, never a downgrade or an arbitrary local executable.
 func fetchInstaller(ctx context.Context, c *http.Client, publicKey ed25519.PublicKey, current, variant, dir string, relocate bool) (*upgrade, error) {
+	u, err := fetchOffer(ctx, c, publicKey, current, variant, relocate)
+	if err != nil || u == nil {
+		return nil, err
+	}
+	return u.download(ctx, c, dir, nil)
+}
+
+// The automatic check is intentionally limited to the signed manifest. It
+// cannot fetch an EXE, even when the user has automatic checks enabled.
+func fetchOffer(ctx context.Context, c *http.Client, publicKey ed25519.PublicKey, current, variant string, relocate bool) (*upgrade, error) {
 	const limit = 16 << 10
 	feed := releaseBase + "latest/download/windows.json"
 	if relocate {
@@ -184,16 +194,38 @@ func fetchInstaller(ctx context.Context, c *http.Client, publicKey ed25519.Publi
 	if relocate && (u == nil || u.Version != current) {
 		return nil, invalidUpdate
 	}
-	if u == nil {
-		return nil, err
+	return u, err
+}
+
+type downloadProgress struct {
+	sent, total int64
+	progress    chan<- int
+	last        int
+}
+
+func (p *downloadProgress) Write(b []byte) (int, error) {
+	p.sent += int64(len(b))
+	percent := min(99, int(p.sent*100/p.total))
+	if percent != p.last {
+		select {
+		case p.progress <- percent:
+			p.last = percent
+		default:
+		}
 	}
+	return len(b), nil
+}
+
+// Work from a copy of the exact signed offer shown in the window. An update
+// published while that dialog is open cannot change the user's selection.
+func (u upgrade) download(ctx context.Context, c *http.Client, dir string, progress chan<- int) (*upgrade, error) {
 	path := filepath.Join(dir, u.name())
 	if f, err := os.Open(path); err == nil {
 		valid := u.matches(f, io.Discard)
 		f.Close()
 		if valid {
 			u.Path = path
-			return u, nil
+			return &u, nil
 		}
 	}
 	stream, err := getRelease(ctx, c, releaseBase+"download/v"+u.Version+"/"+u.name(), u.Size)
@@ -201,7 +233,11 @@ func fetchInstaller(ctx context.Context, c *http.Client, publicKey ed25519.Publi
 		return nil, err
 	}
 	defer stream.Close()
-	return u.stage(ctx, stream, dir)
+	var source io.Reader = stream
+	if progress != nil {
+		source = io.TeeReader(stream, &downloadProgress{total: u.Size, progress: progress})
+	}
+	return u.stage(ctx, source, dir)
 }
 
 func checkOfficialRelease(ctx context.Context, dir, variant string) (*upgrade, error) {

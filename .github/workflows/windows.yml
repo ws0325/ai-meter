@@ -73,6 +73,8 @@ jobs:
           if (!(Test-Path $env:MAKENSIS)) { choco install nsis -y --no-progress }
           $env:ARGUS_QUICK_PACK = '1'
           npm run windows
+      - name: Disconnect during blocked OneDrive refresh over private IPC
+        run: node scripts/windows-sync-test.mjs
       - uses: actions/upload-artifact@v7
         with:
           name: windows-installers
@@ -99,3 +101,8 @@ jobs:
       - name: Verify architecture, tray, history scan, sync, update guard and uninstall
         shell: pwsh
         run: ./scripts/windows-smoke.ps1
+      - name: Verify in-app installer relaunch and shutdown in a disposable profile
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/windows-restart-test.ps1

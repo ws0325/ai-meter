@@ -3,146 +3,21 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"time"
 
 	"golang.org/x/sys/windows"
 )
-
-type updateResult struct {
-	ready *upgrade
-	err   error
-}
-
-// The tray owns the state. Only the current request has a result channel in
-// the select loop. Turning updates off discards any late completion.
-type desktopUpdates struct {
-	dir, variant       string
-	automatic          bool
-	timer              *time.Timer
-	cancel             context.CancelFunc
-	result             <-chan updateResult
-	pending            *upgrade
-	lastError, checked bool
-}
-
-func newDesktopUpdates(root string, smoke bool) *desktopUpdates {
-	u := &desktopUpdates{}
-	if smoke {
-		return u
-	}
-	dir, err := os.UserCacheDir()
-	if err != nil {
-		return u
-	}
-	marker, err := os.ReadFile(filepath.Join(root, "installer.txt"))
-	if err != nil {
-		return u
-	}
-	u.variant = strings.TrimSpace(string(marker))
-	u.dir = filepath.Join(dir, "Argus AI Usage", "Updates")
-	_, err = os.Stat(filepath.Join(u.dir, "disabled"))
-	u.automatic = os.IsNotExist(err)
-	u.timer = time.NewTimer(15 * time.Second)
-	if !u.automatic {
-		u.timer.Stop()
-	}
-	return u
-}
-
-func (u *desktopUpdates) tick() <-chan time.Time {
-	if u.timer == nil {
-		return nil
-	}
-	return u.timer.C
-}
-func (u *desktopUpdates) stop() {
-	if u.timer != nil {
-		u.timer.Stop()
-	}
-	if u.cancel != nil {
-		u.cancel()
-	}
-	u.result = nil
-}
-func (u *desktopUpdates) toggle() error {
-	if u.timer == nil {
-		return invalidUpdate
-	}
-	path := filepath.Join(u.dir, "disabled")
-	if u.automatic {
-		if err := os.MkdirAll(u.dir, 0700); err != nil {
-			return err
-		}
-		if err := os.WriteFile(path, []byte("1"), 0600); err != nil {
-			return err
-		}
-		u.stop()
-		if u.pending != nil {
-			os.Remove(u.pending.Path)
-			u.pending = nil
-		}
-	} else {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		u.timer.Reset(time.Second)
-	}
-	u.automatic = !u.automatic
-	u.checked, u.lastError = false, false
-	return nil
-}
-func (u *desktopUpdates) check() {
-	if u.timer == nil || u.result != nil {
-		return
-	}
-	u.timer.Stop()
-	ctx, cancel := context.WithCancel(context.Background())
-	result := make(chan updateResult, 1)
-	u.result, u.cancel = result, cancel
-	go func() {
-		next, err := checkOfficialRelease(ctx, u.dir, u.variant)
-		result <- updateResult{next, err}
-	}()
-}
-func (u *desktopUpdates) finish(r updateResult) {
-	u.stop()
-	u.checked, u.lastError = true, r.err != nil
-	if r.err == nil {
-		if u.pending != nil && (r.ready == nil || u.pending.Path != r.ready.Path) {
-			os.Remove(u.pending.Path)
-		}
-		u.pending = r.ready
-	}
-	if u.automatic {
-		u.timer.Reset(checkInterval)
-	}
-}
-func (u *desktopUpdates) title() string {
-	switch {
-	case u.result != nil:
-		return tr("正在检查并下载更新…")
-	case u.pending != nil:
-		return tr("退出时安装 {0}", u.pending.Version)
-	case u.lastError:
-		return tr("更新检查失败 · 重试")
-	case u.checked:
-		return tr("已是最新版 · 重新检查")
-	default:
-		return tr("检查更新…")
-	}
-}
 
 // Keep a deny-write/delete handle open from final verification until CreateProcess.
 // NSIS waits for both the tray and its local service before touching installed files.
 func (u *desktopUpdates) installOnQuit() error {
 	u.stop()
 	v := u.pending
-	if v == nil {
+	if v == nil || v.Path == "" {
 		return nil
 	}
 	return v.launch("/S", "/ARGUSUPDATE")
@@ -175,18 +50,67 @@ func (u *desktopUpdates) locationSetup() (*upgrade, error) {
 	return fetchInstaller(context.Background(), releaseClient(), key, releaseVersion, u.variant, u.dir, true)
 }
 
-// Explorer can reject the tray. Keep automatic downloads working in that mode.
-func (u *desktopUpdates) runWindow(show func() error) error {
+// The tray event loop is the only owner of the download, version and path.
+// The embedded dashboard can request a verified update, never name a binary.
+func (u *desktopUpdates) publish(d *desktopWindow, open bool) {
+	if open {
+		d.notify(wmOpen)
+	}
+	d.enqueue("update:" + string(u.view(open)))
+}
+
+func (u *desktopUpdates) command(d *desktopWindow, req wireRequest) bool {
+	switch req.Op {
+	case "update-check":
+		if u.pending == nil {
+			u.check()
+		}
+	case "update-toggle":
+		var setting struct{ Automatic *bool }
+		if json.Unmarshal(req.Payload, &setting) != nil || setting.Automatic == nil || (*setting.Automatic != u.automatic && u.toggle() != nil) {
+			d.respond(wireReply{ID: req.ID, Error: "无法保存自动更新设置。"})
+			return false
+		}
+	case "update-download":
+		if !u.accepts(req.Payload, false) {
+			d.respond(wireReply{ID: req.ID, Error: "下载失败，请重试"})
+			return false
+		}
+		u.start(true)
+	case "update-install":
+		if !u.accepts(req.Payload, true) || u.pending.launch("/S", "/ARGUSUPDATE", "/ARGUSRESTART") != nil {
+			d.respond(wireReply{ID: req.ID, Error: "更新未安装，已保留当前版本。"})
+			return false
+		}
+		u.stop()
+		u.pending = nil
+		d.respond(wireReply{ID: req.ID, Result: u.view(false)})
+		return true
+	}
+	d.respond(wireReply{ID: req.ID, Result: u.view(false)})
+	return false
+}
+
+// The same update flow also runs when Explorer rejects the tray icon.
+func (u *desktopUpdates) runWindow(d *desktopWindow, show func() error) error {
 	done := make(chan error, 1)
 	closed := make(chan struct{})
 	go func() {
 		defer close(closed)
 		for {
 			select {
+			case req := <-d.updates:
+				if u.command(d, req) {
+					d.notify(0x10)
+				}
 			case <-u.tick():
 				u.check()
+				u.publish(d, false)
+			case percent := <-u.progress:
+				u.percent = percent
+				u.publish(d, false)
 			case result := <-u.result:
-				u.finish(result)
+				u.publish(d, u.finish(result))
 			case err := <-done:
 				if err == nil && u.installOnQuit() != nil {
 					alert(tr("更新未安装，已保留当前版本。"))

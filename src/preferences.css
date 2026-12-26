@@ -1047,3 +1047,27 @@ main .observations p:first-child {
     max-height: 80dvh;
   }
 }
+
+.windows-update progress {
+  flex: 1;
+  min-width: 0;
+  height: 10px;
+  accent-color: var(--blue);
+}
+.windows-update input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+.windows-update strong {
+  font-size: 17px;
+}
+.windows-update strong svg {
+  color: var(--blue);
+  flex: none;
+}
+.windows-update .update-actions {
+  justify-content: flex-end;
+  padding-top: 6px;
+}

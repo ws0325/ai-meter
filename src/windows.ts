@@ -16,6 +16,10 @@ if (bridge) {
       window.dispatchEvent(new Event(data === 'argus:changed' ? 'meter-data' : 'meter-active'))
       return
     }
+    if (data.startsWith('argus:update:')) {
+      window.dispatchEvent(new CustomEvent('argus-update', { detail: JSON.parse(data.slice(13)) }))
+      return
+    }
     const reply = JSON.parse(data.slice(6))
     const wait = pending.get(reply.id)
     if (!wait) return
