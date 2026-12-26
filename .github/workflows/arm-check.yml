@@ -34,15 +34,17 @@ jobs:
           Set-Location windows
           go mod download
           $mod = go list -m -f '{{.Dir}}' fyne.io/systray
+          $copy = Join-Path $env:RUNNER_TEMP 'trayprobe'
+          Copy-Item $mod $copy -Recurse
+          go mod edit "-replace=fyne.io/systray=$copy"
           $source = "$mod\systray_windows.go"
-          $patched = "$env:RUNNER_TEMP\systray_windows.go"
-          $overlay = "$env:RUNNER_TEMP\overlay.json"
-          @{Replace=@{$source=$patched}} | ConvertTo-Json | Set-Content -Encoding utf8NoBOM $overlay
+          $patched = "$copy\systray_windows.go"
+          Set-ItemProperty $patched -Name IsReadOnly -Value $false
           $orig = (Get-Content $source -Raw).Replace('return t.nid.add()', 'err=t.nid.add(); log.Printf("notify icon size %d register result %v",t.nid.Size,err); return err')
           function Test-Variant([string]$name,[string]$content) {
             Write-Host "Starting $name"
             Set-Content -Encoding utf8NoBOM $patched $content
-            go build -overlay $overlay -ldflags "-H windowsgui -s -w" -o "$app\AI Meter.exe" .
+            go build -ldflags "-H windowsgui -s -w" -o "$app\AI Meter.exe" .
             if ($LASTEXITCODE) { throw 'build failed' }
             $out = Join-Path $env:RUNNER_TEMP 'out.log'
             $err = Join-Path $env:RUNNER_TEMP 'err.log'
@@ -54,8 +56,8 @@ jobs:
             Get-Content $out,$err | Select-String -NotMatch 'http://|Bearer'
           }
           $fixed = $orig.Replace('Timeout, Version ','Version ')
-          $icon = $fixed.Replace('Flags:           NIF_MESSAGE,', 'Flags: NIF_MESSAGE | NIF_ICON, Icon: t.icon,')
-          Test-Variant 'original' $orig
+          $icon = $fixed.Replace('Flags:           NIF_MESSAGE,', 'Flags: NIF_MESSAGE | 2, Icon: t.icon,')
+          Write-Host 'Checking 64-bit notification layouts with Windows shell'
           Test-Variant 'union' $fixed
           Test-Variant 'icon' $icon
           Test-Variant 'v2' ($icon.Replace('uint32(unsafe.Sizeof(*t.nid))','952'))
