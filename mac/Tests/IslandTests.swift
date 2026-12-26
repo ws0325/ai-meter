@@ -1,0 +1,248 @@
+import AppKit
+import SwiftUI
+
+@main @MainActor struct IslandTests {
+  static let clock = Date(timeIntervalSince1970: 1_730_000_000)
+  static let ms = clock.timeIntervalSince1970 * 1000
+  static let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+  static let notch = IslandPlacement(
+    frame: screen, visible: CGRect(x: 0, y: 60, width: 1728, height: 1024), inset: 32,
+    left: CGRect(x: 0, y: 1085, width: 771.5, height: 32),
+    right: CGRect(x: 956.5, y: 1085, width: 771.5, height: 32), anchor: nil)
+  static let external = IslandPlacement(
+    frame: CGRect(x: -1440, y: 220, width: 1440, height: 900),
+    visible: CGRect(x: -1440, y: 220, width: 1440, height: 875), inset: 0,
+    left: nil, right: nil, anchor: CGRect(x: -89, y: 1095, width: 65, height: 25))
+
+  static func fixture(
+    _ sample: Int = 7, verified: Bool = true, linked: Bool = true,
+    resetShift: Double = 0, offset: Double = 0, missing: Bool = false
+  ) -> MeterSummary {
+    let values: [[Double]] = [
+      [12, 15, 19, 22, 28, 31, 39, 46], [31, 32, 33, 34, 36, 37, 40, 42],
+      [42, 45, 53, 60, 67, 72, 79, 86], [8, 8, 10, 13, 15, 19, 19, 21],
+    ]
+    let at = ms - Double(7 - sample) * 300000
+    let accounts = [IslandProvider.claude, .codex].map {
+      MeterSummary.Account(
+        platform: $0.rawValue, linked: linked, checked: at,
+        verified: verified && linked, message: nil)
+    }
+    var windows: [MeterSummary.Limit] = []
+    for i in 0..<4 {
+      let name = i < 2 ? "Claude Code" : "Codex"
+      let span = i % 2 == 0 ? 300 : 10080
+      let resets: [Double] = [5100, 302400, 8640, 198000]
+      windows.append(
+        .init(
+          name: name, plan: i < 2 ? "Max" : "Pro", platform: name, minutes: span,
+          percent: values[i][sample] + offset, origin: "账号",
+          reset: ms + resets[i] * 1000 + resetShift, at: at))
+    }
+    var periods: [MeterSummary.Period] = []
+    for i in 0...2 {
+      let a = MeterSummary.Platform(
+        platform: "Claude Code", model: nil, rows: 240 * (i + 1),
+        priced: 240 * (i + 1), tokens: [240024, 67_312_314, 1_234_567_890][i],
+        amount: [6.12, 195.0, 629.64][i])
+      let b = MeterSummary.Platform(
+        platform: "Codex", model: nil, rows: 314 * (i + 1),
+        priced: missing ? 0 : 314 * (i + 1), tokens: [1_030_705, 432_890_123, 12_060_000_000][i],
+        amount: missing ? nil : [31.29, 428.0, 1943.21][i])
+      periods.append(
+        .init(
+          name: ["今日", "本周", "本月"][i], amount: (a.amount ?? 0) + (b.amount ?? 0),
+          tokens: a.tokens + b.tokens, rows: a.rows + b.rows, priced: a.priced + b.priced,
+          groups: [a, b], models: []))
+    }
+    return MeterSummary(
+      quotaDisplay: .used, deviceCount: 2, busy: false, failed: false, currency: "USD",
+      zone: "Asia/Kuala_Lumpur", at: at,
+      lastClaude: nil, claudeEnabled: true, threshold: 80, periods: periods, windows: windows,
+      checking: false, accounts: accounts,
+      activeTools: [
+        .init(platform: "Codex", until: ms + 20000),
+        .init(platform: "Claude Code", until: ms + 30000),
+      ])
+  }
+  static func event(_ type: NSEvent.EventType = .leftMouseDown, command: Bool = false) -> NSEvent {
+    NSEvent.mouseEvent(
+      with: type, location: .zero, modifierFlags: command ? .command : [],
+      timestamp: 2, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+  }
+  static func key(_ code: UInt16) -> NSEvent {
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: 0,
+      context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code
+    )!
+  }
+  static func render(_ name: String, _ bar: MeterBar, _ model: IslandModel, high: Bool = false)
+    throws
+  {
+    guard let path = ProcessInfo.processInfo.environment["AI_METER_ISLAND_RENDERS"] else { return }
+    let rect = CGRect(origin: .zero, size: model.bounds.size)
+    let window = NSWindow(
+      contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.appearance = NSAppearance(named: high ? .accessibilityHighContrastDarkAqua : .darkAqua)
+    let view = NSHostingView(rootView: IslandView(data: bar, model: model, testTime: clock))
+    view.sizingOptions = []
+    window.contentView = view
+    view.frame = rect
+    view.layoutSubtreeIfNeeded()
+    view.displayIfNeeded()
+    guard let rep = view.bitmapImageRepForCachingDisplay(in: rect) else {
+      fatalError("Missing bitmap")
+    }
+    view.cacheDisplay(in: rect, to: rep)
+    let target = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(name + ".png")
+    try rep.representation(using: .png, properties: [:])!.write(to: target)
+    window.contentView = nil
+  }
+  static func main() throws {
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.accessory)
+    for icon in ["claude", "codex", "gemini", "kimi", "qwen", "opencode"] {
+      if let image = NSImage(contentsOfFile: "release/AI Meter.app/Contents/Resources/\(icon).png")
+      {
+        image.setName(icon)
+      }
+    }
+    precondition(notch.cutout == 185 && notch.center == 864)
+    precondition(external.statusAnchored && !external.hasNotch)
+    for phase in [IslandPhase.idle, .preview, .expanded] {
+      let slot = notch.rect(phase)
+      precondition(slot.maxY == 1117 && slot.midX == 864 && slot.width > 185 && slot.height >= 32)
+      let flat = external.rect(phase)
+      precondition(flat.maxY == 1090 && external.frame.contains(flat))
+    }
+    let autoHide = IslandPlacement(
+      frame: screen, visible: screen, inset: 0, left: nil, right: nil, anchor: nil)
+    precondition(autoHide.rect(.idle).maxY < screen.maxY && !autoHide.statusAnchored)
+    print("Verified physical notch, negative-origin secondary display, hidden menu and safe bounds")
+    let data = fixture()
+    let claude = IslandProvider.claude
+    let limits = claude.limits(data, at: clock)
+    precondition(limits.count == 2 && limits[0].minutes == 300 && limits[1].minutes == 10080)
+    precondition(limits[0].shortReset(clock) == "1时25分")
+    precondition(claude.limits(data, at: clock.addingTimeInterval(5100)).map(\.minutes) == [10080])
+    precondition(claude.limits(data, at: clock.addingTimeInterval(400000)).isEmpty)
+    precondition(claude.limits(fixture(verified: false), at: clock).isEmpty)
+    precondition(claude.limits(fixture(linked: false), at: clock).isEmpty)
+    precondition(QuotaDisplay.remaining.amount(86) == 14 && QuotaDisplay.used.amount(86) == 86)
+    var past = IslandHistory()
+    for i in 0...7 { past.observe(fixture(i), now: clock) }
+    past.observe(data, now: clock)
+    precondition(past.points(for: limits[0]).count == 8)
+    past.observe(fixture(offset: 1), now: clock)
+    precondition(
+      past.points(for: limits[0]).last?.used == 47 && past.points(for: limits[0]).count == 8)
+    past.observe(fixture(3), now: clock)
+    precondition(past.points(for: limits[0]).last?.used == 47)
+    past.observe(fixture(resetShift: 1000), now: clock)
+    precondition(past.points(for: limits[0]).isEmpty)
+    past.observe(fixture(linked: false), now: clock)
+    precondition(past.points(for: fixture(resetShift: 1000).windows[0]).isEmpty)
+    print(
+      "Verified exact resets, remaining/used values, rejected accounts, duplicate/corrected samples and cycle clearing"
+    )
+
+    var target: String?
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {},
+      reveal: { target = $0 })
+    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { clock })
+    let model = owner.model
+    var sample = data
+    sample.activeTools = []
+    bar.summary = sample
+    owner.preview()
+    owner.expand()
+    precondition(model.active.isEmpty && !model.hasCompactPanel && model.phase == .idle)
+    owner.expand(manual: true)
+    precondition(model.phase == .expanded && model.providers.count == 2)
+    owner.collapse()
+    sample.activeTools = [.init(platform: "Claude Code", until: ms + 30000)]
+    bar.summary = sample
+    precondition(model.active == [.claude] && model.hasCompactPanel)
+    precondition(model.bounds.minX == 731 && model.bounds.maxX > 956.5)
+    try render("solo", bar, model)
+    owner.preview()
+    try render("solo-hover", bar, model)
+    owner.expand()
+    try render("solo-expanded", bar, model)
+    owner.updateTools(sample, now: clock.addingTimeInterval(31))
+    precondition(model.active.isEmpty && model.phase == .idle && !model.hasCompactPanel)
+    sample.activeTools = [.init(platform: "Gemini CLI", until: ms + 60000)]
+    bar.summary = sample
+    precondition(model.active == [.gemini] && model.pages == [.tokens, .cost])
+    owner.preview()
+    try render("solo-gemini", bar, model)
+    owner.collapse()
+    sample.activeTools! += [
+      .init(platform: "Qwen Code", until: ms + 50000), .init(platform: "Codex", until: ms + 20000),
+      .init(platform: "Claude Code", until: ms + 30000),
+      .init(platform: "Codex", until: ms + 20000),
+    ]
+    bar.summary = sample
+    precondition(model.active == [.codex, .claude])
+    owner.updateTools(sample, now: clock.addingTimeInterval(21))
+    precondition(model.active == [.claude, .gemini])
+    owner.updateTools(sample, now: clock.addingTimeInterval(52))
+    precondition(model.active == [.gemini])
+    sample.activeTools = [.init(platform: "Qwen Code", until: ms + 30000)]
+    precondition(IslandProvider.top(sample, at: clock) == [.qwen])
+    print("Verified zero, one, two, four, duplicate sessions, daily ranking and expiry")
+    model.page = .quota
+    bar.summary = data
+    model.history = IslandHistory()
+    for i in 0...7 { model.history.observe(fixture(i), now: clock) }
+    try render("compact", bar, model)
+    owner.preview()
+    precondition(model.phase == .preview && owner.currentFrame == notch.rect(.preview))
+    try render("hover", bar, model)
+    precondition(
+      owner.handle(event()) && model.phase == .expanded
+        && owner.currentFrame == notch.rect(.expanded))
+    let original = model.chart
+    for _ in IslandChart.allCases { precondition(owner.handle(event(command: true))) }
+    precondition(model.chart == original)
+    for style in IslandChart.allCases {
+      model.chart = style
+      try render(style.rawValue, bar, model)
+    }
+    precondition(owner.handle(key(124)) && model.page == .tokens)
+    try render("tokens", bar, model)
+    precondition(owner.handle(key(124)) && model.page == .cost)
+    try render("cost", bar, model)
+    bar.summary = fixture(missing: true)
+    try render("missing-price", bar, model)
+    model.page = .quota
+    bar.summary = fixture(linked: false)
+    try render("unlinked", bar, model)
+    bar.summary = data
+    bar.summary?.quotaDisplay = .remaining
+    model.chart = .ring
+    model.relative = false
+    try render("remaining", bar, model, high: true)
+    precondition(owner.handle(key(53)) && model.phase == .idle && !owner.monitoringClicks)
+    model.placement = external
+    owner.preview()
+    try render("flat-hover", bar, model)
+    owner.expand()
+    precondition(owner.currentFrame == external.rect(.expanded))
+    try render("flat-expanded", bar, model)
+    bar.openWindow("accounts")
+    precondition(target == "accounts" && model.phase == .idle)
+    bar.islandEnabled = false
+    owner.preview()
+    owner.expand()
+    precondition(model.phase == .idle)
+    owner.stop()
+    precondition(bar.island == nil)
+    print(
+      "Verified hover, click, chart cycle, keyboard pages, Escape, account navigation, disabling and teardown"
+    )
+  }
+}

@@ -4,8 +4,8 @@
 <key>CFBundleName</key><string>AI Meter</string>
 <key>CFBundleDisplayName</key><string>AI Meter</string>
 <key>CFBundleIdentifier</key><string>local.aimeter.desktop</string>
-<key>CFBundleVersion</key><string>9</string>
-<key>CFBundleShortVersionString</key><string>1.4.1</string>
+<key>CFBundleVersion</key><string>10</string>
+<key>CFBundleShortVersionString</key><string>1.5.0</string>
 <key>CFBundleExecutable</key><string>AI Meter</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>

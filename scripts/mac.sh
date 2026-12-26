@@ -19,7 +19,7 @@ for arch in arm64 x86_64; do
   if [[ "$arch" == x86_64 ]]; then target=darwin-x64; fi
   node scripts/runtimes.mjs "$target" "$stage/$arch"
   swiftc -parse-as-library -swift-version 5 -target "$arch-apple-macos14.0" -O \
-    -framework WebKit -framework AppKit mac/App.swift mac/Status.swift -o "$stage/$arch/AI Meter"
+    -framework WebKit -framework AppKit mac/App.swift mac/Status.swift mac/Island*.swift -o "$stage/$arch/AI Meter"
   echo "Compiled $arch"
 done
 cmp "$stage/arm64/LICENSE" "$stage/x86_64/LICENSE"
@@ -33,11 +33,14 @@ mkdir -p "$resources" "$stage/AppIcon.iconset"
 cp "$stage/arm64/LICENSE" "$resources/Node-LICENSE.txt"
 cp LICENSE "$resources/LICENSE.txt"
 cp mac/Claude*.command mac/CodexLogin.command docs/THIRD_PARTY.md "$resources/"
+cp mac/CodexIsland-MIT.txt "$resources/"
 cp -R dist "$resources/"
-for icon in claude codex; do
-  sed -e 's/="1em"/="96"/g' -e 's/ style="flex:none;line-height:1"//' "node_modules/@lobehub/icons-static-svg/icons/$icon-color.svg" > "$stage/$icon.svg"
-  # CoreSVG misreads compact arc flags in the supplied Codex paths.
-  if [[ "$icon" == codex ]]; then sed -i '' -E 's/ 0 ([01])([01])/ 0 \1 \2 /g' "$stage/$icon.svg"; fi
+for icon in claude codex kimi qwen gemini opencode; do
+  svg="$icon-color"
+  if [[ "$icon" == opencode ]]; then svg="$icon"; fi
+  sed -e 's/="1em"/="96"/g' -e 's/ style="flex:none;line-height:1"//' "node_modules/@lobehub/icons-static-svg/icons/$svg.svg" > "$stage/$icon.svg"
+  # CoreSVG misreads compact SVG arc flags used by several provider marks.
+  sed -i '' -E 's/ 0 ([01])([01])/ 0 \1 \2 /g' "$stage/$icon.svg"
   sips -s format png -z 96 96 "$stage/$icon.svg" --out "$resources/$icon.png" >/dev/null
 done
 sips -s format png -z 1024 1024 public/mark.svg --out "$stage/icon.png" >/dev/null

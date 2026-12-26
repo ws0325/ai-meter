@@ -8,6 +8,7 @@ import http from 'node:http'
 import { gzipSync } from 'node:zlib'
 import { z } from 'zod'
 import { defaults, openStore } from './store'
+import { LocalActivity, type ToolEdge } from './activity'
 import { watchSources } from './watch'
 import { scanAll } from './scan'
 import { budget, expense, price, quota, fx, prefs, mergeBackup, importFile } from './import'
@@ -24,15 +25,19 @@ import { checkClaude } from './claude'
 type ScanResult = ReturnType<typeof scanAll> | null
 if (!isMainThread) {
   const store = openStore()
-  parentPort!.on('message', ({ verify, keys }: { verify: boolean; keys?: Set<Adapter> }) => {
-    try {
-      const result = keys?.size === 0 ? [] : scanAll(store, verify, keys)
-      if (verify || !keys || !keys.size) exchange(store, verify)
-      parentPort!.postMessage(result)
-    } catch {
-      parentPort!.postMessage(null)
-    }
-  })
+  parentPort!.on(
+    'message',
+    ({ verify, keys, since }: { verify: boolean; keys?: Set<Adapter>; since?: number }) => {
+      try {
+        const activity = since ? new LocalActivity(since) : undefined
+        const result = keys?.size === 0 ? [] : scanAll(store, verify, keys, activity)
+        if (verify || !keys || !keys.size) exchange(store, verify)
+        parentPort!.postMessage({ result, edges: activity?.events() })
+      } catch {
+        parentPort!.postMessage({ result: null })
+      }
+    },
+  )
 } else {
   process.umask(0o077)
   const store = openStore(),
@@ -44,6 +49,9 @@ if (!isMainThread) {
     worker: Worker | undefined,
     gateway: Awaited<ReturnType<typeof launch>> | undefined
   const status = statusProvider(store)
+  const macDesktop = process.platform === 'darwin' && process.env.AIMETER_DESKTOP === '1'
+  let activity = macDesktop && process.env.AIMETER_ISLAND === '1' ? new LocalActivity(Date.now()) : undefined
+  const enabled = (key: Adapter) => store.get('src:' + key, { enabled: false }).enabled
   const fresh = process.env.AIMETER_DESKTOP === '1' && firstScan(store)
   migrateAccounts(store)
   const accounts = accountManager(store)
@@ -86,7 +94,10 @@ if (!isMainThread) {
     if (!worker) {
       const w = new Worker(new URL(import.meta.url))
       worker = w
-      w.on('message', finished)
+      w.on('message', ({ result, edges }: { result: ScanResult; edges?: ToolEdge[] }) => {
+        if (activity && edges) for (const edge of edges) activity.record(edge)
+        finished(result)
+      })
       const stop = () => {
         if (worker !== w) return
         worker = undefined
@@ -99,7 +110,7 @@ if (!isMainThread) {
     current = queued
     queued = []
     busy = true
-    worker.postMessage({ verify: verifyNext, keys: nextKeys })
+    worker.postMessage({ verify: verifyNext, keys: nextKeys, since: activity?.since })
     nextKeys = undefined
     verifyNext = false
   }
@@ -162,9 +173,14 @@ if (!isMainThread) {
   let stopWatching: (() => void) | undefined
   function schedule() {
     stopWatching?.()
-    stopWatching = watchSources(store.sources(), preferences().interval, (keys) => {
-      void sync(false, keys)
-    })
+    stopWatching = watchSources(
+      store.sources(),
+      preferences().interval,
+      (keys) => {
+        void sync(false, keys)
+      },
+      !!activity,
+    )
   }
   schedule()
   sync()
@@ -179,7 +195,13 @@ if (!isMainThread) {
   async function action(op: string, b: any) {
     switch (op) {
       case 'status':
-        return { ...status(), busy, failed, checking: accounts.busy().length > 0 }
+        return {
+          ...status(),
+          activeTools: activity?.snapshot(enabled),
+          busy,
+          failed,
+          checking: accounts.busy().length > 0,
+        }
       case 'state': {
         if (failed) throw Error('同步进程出错，请重新同步')
         store.db.exec('BEGIN')
@@ -245,6 +267,12 @@ if (!isMainThread) {
       }
       case 'sync':
         return manualScan()
+      case 'island': {
+        if (!macDesktop) throw Error('macOS only')
+        activity = z.boolean().parse(b.enabled) ? (activity ?? new LocalActivity(Date.now())) : undefined
+        schedule()
+        return { ok: true }
+      }
       case 'quota-display': {
         const display = z.enum(['used', 'remaining']).parse(b.display)
         store.set('quotaDisplay', display)
@@ -309,6 +337,7 @@ if (!isMainThread) {
         )
         if ([homedir(), '/'].includes(dir)) throw Error('请选择具体日志目录')
         const enabled = z.boolean().parse(b.enabled)
+        activity?.clear(key)
         store.set('src:' + key, { dir, enabled })
         store.set('sync:' + key, {})
         if (key === 'orcaClaude') store.set('orcaChecks', {})
@@ -322,6 +351,7 @@ if (!isMainThread) {
       case 'forget': {
         const key = z.enum(directoryKeys).parse(b.key)
         if (busy) throw Error('正在同步，请在结束后移除')
+        activity?.clear(key)
         store.tx(() => {
           store.set('src:' + key, { enabled: false })
           store.set('sync:' + key, {})

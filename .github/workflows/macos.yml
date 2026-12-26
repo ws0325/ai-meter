@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -27,6 +27,10 @@ jobs:
       - run: npm test
       - name: Build separate and Universal apps, ZIP archives and disk image
         run: npm run mac
+      - name: Exercise the native island and the live log push path
+        run: |
+          bash scripts/island-test.sh
+          node scripts/island-activity.mjs
       - uses: actions/upload-artifact@v7
         with:
           name: macos-installers
@@ -41,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-26-intel]
+        os: [macos-15, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:

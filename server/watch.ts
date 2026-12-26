@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, watch, type FSWatcher } from 'node:fs'
+import { liveTools } from './activity'
 import { files } from './scan'
 import type { Source, Adapter } from '../shared/types'
 
@@ -23,7 +24,12 @@ export function logStamp(src: Source) {
 
 // Events never supply a path to the importer. They only mark an already enabled
 // source for inspection by the regular bounded, no-symlink scanner.
-export function watchSources(sources: Source[], seconds: number, scan: (keys?: Set<Adapter>) => void) {
+export function watchSources(
+  sources: Source[],
+  seconds: number,
+  scan: (keys?: Set<Adapter>) => void,
+  live = false,
+) {
   const active = sources.filter((s) => s.enabled)
   if (!active.length) return () => {}
   const watchers = new Map<Adapter, FSWatcher>()
@@ -31,12 +37,37 @@ export function watchSources(sources: Source[], seconds: number, scan: (keys?: S
   const dirty = new Set<Adapter>()
   const interval = seconds * 1000
   let lastPass = Date.now()
+  // On macOS coalesce file notifications instead of introducing a faster
+  // polling loop for the island. The metadata sweep remains the fallback.
+  let pending: NodeJS.Timeout | undefined
+  let lastPush = 0
+  function notify(key: Adapter) {
+    dirty.add(key)
+    if (!live || !liveTools.has(key) || pending) return
+    pending = setTimeout(
+      () => {
+        pending = undefined
+        const ready = new Set([...dirty].filter((key) => liveTools.has(key)))
+        if (!ready.size) return
+        lastPush = Date.now()
+        for (const src of active)
+          if (ready.has(src.key)) {
+            dirty.delete(src.key)
+            if (checkMetadata.has(src.key)) stamps.set(src.key, logStamp(src))
+          }
+        scan(ready)
+      },
+      Math.max(400, 3000 - (Date.now() - lastPush)),
+    )
+  }
   function attach(src: Source) {
     const { key, dir } = src
     try {
       if (!lstatSync(dir).isDirectory()) return
       const w = watch(dir, { recursive: true, persistent: false }, (_, file) => {
-        if (watchers.get(key) === w && !file?.endsWith('-shm')) dirty.add(key)
+        if (watchers.get(key) !== w || file?.endsWith('-shm')) return
+        if (file && checkMetadata.has(key) && !/\.jsonl?$/i.test(file)) return
+        notify(key)
       })
       watchers.set(key, w)
       w.on('error', () => {
@@ -57,7 +88,7 @@ export function watchSources(sources: Source[], seconds: number, scan: (keys?: S
   }
   for (const src of active) {
     if (checkMetadata.has(src.key)) stamps.set(src.key, logStamp(src))
-    else attach(src)
+    if (!checkMetadata.has(src.key) || live) attach(src)
   }
   const timer = setInterval(() => {
     const now = Date.now()
@@ -72,6 +103,7 @@ export function watchSources(sources: Source[], seconds: number, scan: (keys?: S
         const stamp = logStamp(src)
         if (stamp !== stamps.get(key)) dirty.add(key)
         stamps.set(key, stamp)
+        if (live && !watchers.has(key)) attach(src)
       } else if (!watchers.has(key)) {
         attach(src)
         if (watchers.has(key)) dirty.add(key)
@@ -83,6 +115,7 @@ export function watchSources(sources: Source[], seconds: number, scan: (keys?: S
   }, interval)
   return () => {
     clearInterval(timer)
+    clearTimeout(pending)
     detach()
   }
 }

@@ -1,0 +1,548 @@
+import AppKit
+import SwiftUI
+
+private enum Ink {
+  static let soft = Color.white.opacity(0.76)
+  static let line = Color.white.opacity(0.16)
+  static let mint = Color(red: 0.40, green: 0.90, blue: 0.71)
+  static let warning = Color(red: 1, green: 0.79, blue: 0.35)
+}
+
+private struct IslandSurface: Shape {
+  let attached: Bool
+  let expanded: Bool
+  func path(in r: CGRect) -> Path {
+    guard attached else {
+      return Path(roundedRect: r, cornerRadius: expanded ? 25 : r.height / 2, style: .continuous)
+    }
+    // The upper lip meets the edge of the display; the lower curve softens on expansion.
+    let shoulder: CGFloat = expanded ? 12 : 6
+    let radius: CGFloat = min(expanded ? 27 : 12, r.height / 2)
+    var p = Path()
+    p.move(to: CGPoint(x: r.minX, y: r.minY))
+    p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+    p.addQuadCurve(
+      to: CGPoint(x: r.maxX - shoulder, y: r.minY + shoulder),
+      control: CGPoint(x: r.maxX - shoulder, y: r.minY))
+    p.addLine(to: CGPoint(x: r.maxX - shoulder, y: r.maxY - radius))
+    p.addQuadCurve(
+      to: CGPoint(x: r.maxX - shoulder - radius, y: r.maxY),
+      control: CGPoint(x: r.maxX - shoulder, y: r.maxY))
+    p.addLine(to: CGPoint(x: r.minX + shoulder + radius, y: r.maxY))
+    p.addQuadCurve(
+      to: CGPoint(x: r.minX + shoulder, y: r.maxY - radius),
+      control: CGPoint(x: r.minX + shoulder, y: r.maxY))
+    p.addLine(to: CGPoint(x: r.minX + shoulder, y: r.minY + shoulder))
+    p.addQuadCurve(
+      to: CGPoint(x: r.minX, y: r.minY), control: CGPoint(x: r.minX + shoulder, y: r.minY))
+    p.closeSubpath()
+    return p
+  }
+}
+
+private struct IslandIcon: View {
+  let provider: IslandProvider
+  let size: CGFloat
+  var body: some View {
+    Group {
+      if let image = NSImage(named: provider.icon) {
+        Image(nsImage: image).renderingMode(provider == .opencode ? .template : .original)
+          .resizable().interpolation(.high).foregroundStyle(.white)
+          .padding(provider == .kimi ? 2 : 0)
+          .background(
+            provider == .kimi ? Color.white : .clear, in: RoundedRectangle(cornerRadius: 4))
+      } else {
+        Text(String(provider.name.prefix(1))).font(.system(size: size * 0.7, weight: .bold))
+          .foregroundStyle(provider.color)
+      }
+    }.frame(width: size, height: size).accessibilityHidden(true)
+  }
+}
+
+private struct IslandWing: View {
+  let provider: IslandProvider
+  let data: MeterSummary?
+  let now: Date
+  let peek: Bool
+  let isLeft: Bool
+  let solo: Bool
+  let relative: Bool
+  var body: some View {
+    let limit = provider.limits(data, at: now).first
+    let display = data?.quotaDisplay ?? .used
+    let tint = (limit?.percent ?? 0) >= (data?.threshold ?? 100) ? Ink.warning : provider.color
+    HStack(spacing: 8) {
+      if peek && isLeft { info(limit, display, tint) }
+      ZStack {
+        if !peek, let limit {
+          IslandGauge(
+            style: .ring, value: display.amount(limit.percent), color: tint,
+            points: [], display: display
+          )
+          .frame(width: 34, height: 34).scaleEffect(0.81)
+        }
+        IslandIcon(provider: provider, size: peek ? 18 : (limit == nil ? 16 : 13))
+      }.frame(width: 24, height: 25)
+      if peek && !isLeft { info(limit, display, tint) }
+    }.lineLimit(1).monospacedDigit()
+  }
+  @ViewBuilder private func info(_ row: MeterSummary.Limit?, _ display: QuotaDisplay, _ tint: Color)
+    -> some View
+  {
+    if let row, let data {
+      let time = relative ? row.shortReset(now) : data.clock(row.reset, date: true)
+      VStack(alignment: isLeft ? .trailing : .leading, spacing: 1) {
+        HStack(spacing: 5) {
+          Text(row.islandTitle).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.soft)
+          Text(display.label(row.percent)).font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(tint)
+        }
+        Text(time + (relative ? "后重置" : " 重置")).font(.system(size: 11, weight: .medium))
+          .foregroundStyle(Ink.soft)
+      }.minimumScaleFactor(0.82)
+    } else {
+      let entry = provider.group(data?.periods.first)
+      VStack(alignment: isLeft ? .trailing : .leading, spacing: 1) {
+        Text(provider.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(
+          provider.color)
+        let value =
+          solo || entry == nil ? "本机活跃" : MeterSummary.compact(entry?.tokens ?? 0) + " Token"
+        Text(value).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.soft)
+      }
+    }
+  }
+}
+
+private struct IslandChipStyle: ButtonStyle {
+  var selected = false
+  var iconOnly = false
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.system(size: 12, weight: .semibold))
+      .lineLimit(1)
+      .foregroundStyle(selected ? Color.white : Ink.soft)
+      .padding(.horizontal, iconOnly ? 0 : 10)
+      .frame(minWidth: 28, minHeight: 27)
+      .background(
+        Capsule().fill(Color.white.opacity(configuration.isPressed ? 0.29 : (selected ? 0.17 : 0)))
+      ).contentShape(Rectangle())
+  }
+}
+
+private struct QuotaCell: View {
+  let summary: MeterSummary
+  let row: MeterSummary.Limit
+  let color: Color
+  let model: IslandModel
+  let now: Date
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
+  var body: some View {
+    let display = summary.quotaDisplay
+    let sample = display.amount(row.percent)
+    let high = row.percent >= summary.threshold
+    let color = high ? Ink.warning : self.color
+    let time =
+      model.relative ? row.shortReset(now) + "后重置" : summary.clock(row.reset, date: true) + " 重置"
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(alignment: .firstTextBaseline, spacing: 3) {
+        Text(row.islandTitle).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.soft)
+        Spacer(minLength: 0)
+        if high {
+          Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10))
+            .foregroundStyle(Ink.warning)
+        }
+        Text(String(format: "%g%%", sample)).font(
+          .system(size: 17, weight: .semibold, design: .rounded)
+        )
+        .foregroundStyle(color).contentTransition(.numericText())
+      }.lineLimit(1).minimumScaleFactor(0.75)
+      IslandGauge(
+        style: model.chart, value: sample, color: color, points: model.history.points(for: row),
+        display: display
+      )
+      .frame(height: 42)
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.26), value: sample)
+      Text(verbatim: time).font(.system(size: 11.5, weight: .medium))
+        .lineLimit(1).minimumScaleFactor(0.82).foregroundStyle(Ink.soft)
+    }
+    .monospacedDigit().contentShape(Rectangle())
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(
+      row.platform + " " + row.islandTitle + " " + display.label(row.percent) + "，" + time
+    )
+    .help(
+      row.label + " · " + display.label(row.percent) + " · " + summary.clock(row.reset, date: true)
+        + " 重置")
+  }
+}
+
+private struct ValueCell: View {
+  let summary: MeterSummary
+  let period: MeterSummary.Period
+  let provider: IslandProvider
+  let cost: Bool
+  var body: some View {
+    let entry = provider.group(period)
+    let tokens = entry.map { MeterSummary.compact($0.tokens) } ?? "—"
+    let value = cost ? summary.money(entry?.amount) : tokens
+    let count = entry?.rows ?? 0
+    let missing = count - (entry?.priced ?? 0)
+    VStack(alignment: .leading, spacing: 7) {
+      Text(period.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.soft)
+      Text(verbatim: value).font(.system(size: 23, weight: .semibold, design: .rounded))
+        .foregroundStyle(provider.color).monospacedDigit()
+        .lineLimit(1).minimumScaleFactor(0.54).contentTransition(.numericText())
+      if count == 0 {
+        Text("暂无记录").font(.system(size: 12)).foregroundStyle(Ink.soft)
+      } else if cost && missing > 0 {
+        Text("\(missing) 条缺价").font(.system(size: 12)).foregroundStyle(Ink.warning)
+      } else {
+        Text("\(count) 条记录").font(.system(size: 12)).foregroundStyle(Ink.soft)
+      }
+    }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityElement(children: .combine)
+  }
+}
+
+private struct IslandColumn: View {
+  let provider: IslandProvider
+  let summary: MeterSummary
+  @ObservedObject var model: IslandModel
+  let now: Date
+  let reveal: () -> Void
+  var body: some View {
+    let limits = provider.limits(summary, at: now)
+    let account = provider.account(summary)
+    VStack(alignment: .leading, spacing: 12) {
+      Button(action: reveal) {
+        HStack(spacing: 7) {
+          IslandIcon(provider: provider, size: 19)
+          Text(provider.rawValue).font(.system(size: 14, weight: .semibold)).layoutPriority(1)
+          if let plan = limits.first?.plan, plan.count <= 8, model.page == .quota {
+            Text(plan.uppercased()).font(.system(size: 10, weight: .bold))
+              .padding(.horizontal, 5).padding(.vertical, 2).foregroundStyle(provider.color)
+              .background(provider.color.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
+          }
+          Spacer(minLength: 2)
+          if model.page == .quota, let checked = account?.checked, !limits.isEmpty {
+            Text(verbatim: String(summary.clock(checked).prefix(5)))
+              .font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.soft)
+              .help(summary.clock(checked, date: true) + " 核实")
+          }
+          Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(Ink.soft)
+        }.lineLimit(1).contentShape(Rectangle())
+      }.buttonStyle(.plain).help(
+        provider.supportsQuota ? "管理 " + provider.name + " 账号" : "打开 AI Meter 主窗口")
+      Group {
+        if model.page != .quota || !provider.supportsQuota {
+          HStack(spacing: 14) {
+            ForEach(model.providers.count == 1 ? [0, 1, 2] : [0, 2], id: \.self) { i in
+              if summary.periods.indices.contains(i) {
+                ValueCell(
+                  summary: summary, period: summary.periods[i], provider: provider,
+                  cost: model.page == .cost)
+              }
+            }
+          }
+        } else if limits.isEmpty {
+          VStack(alignment: .leading, spacing: 8) {
+            Text(account?.linked == true ? "额度待核实" : "尚未连接账号")
+              .font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.soft)
+            Button(action: reveal) {
+              Label(
+                account?.linked == true ? "检查连接" : "连接 " + provider.name,
+                systemImage: "arrow.up.right"
+              )
+              .font(.system(size: 13, weight: .semibold)).foregroundStyle(provider.color)
+              .padding(.horizontal, 12).frame(height: 30)
+              .background(provider.color.opacity(0.14), in: Capsule())
+            }.buttonStyle(.plain)
+          }.frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+          HStack(spacing: 15) {
+            ForEach(limits, id: \.islandKey) { row in
+              QuotaCell(summary: summary, row: row, color: provider.color, model: model, now: now)
+                .frame(maxWidth: .infinity)
+            }
+          }
+        }
+      }.frame(height: 88)
+    }
+    .frame(maxWidth: .infinity)
+  }
+}
+
+private struct IslandControls: View {
+  @ObservedObject var data: MeterBar
+  @ObservedObject var model: IslandModel
+  let summary: MeterSummary
+  var body: some View {
+    HStack(spacing: 3) {
+      ForEach(model.pages, id: \.self) { page in
+        Button(page.rawValue) { model.page = page }
+          .buttonStyle(IslandChipStyle(selected: model.page == page))
+          .accessibilityAddTraits(model.page == page ? .isSelected : [])
+      }
+      Spacer()
+      if model.page == .quota {
+        ForEach(QuotaDisplay.allCases, id: \.self) { display in
+          Button(display.title) { data.setQuotaDisplay(display) }
+            .buttonStyle(IslandChipStyle(selected: summary.quotaDisplay == display))
+            .disabled(data.savingDisplay)
+            .accessibilityAddTraits(summary.quotaDisplay == display ? .isSelected : [])
+        }
+        Button {
+          model.relative.toggle()
+        } label: {
+          Image(systemName: model.relative ? "timer" : "clock")
+        }.buttonStyle(IslandChipStyle(iconOnly: true))
+          .accessibilityLabel(model.relative ? "显示重置时刻" : "显示重置倒计时")
+          .help(model.relative ? "显示重置时刻" : "显示重置倒计时")
+      } else if let day = summary.periods.first {
+        let total =
+          model.page == .tokens
+          ? MeterSummary.compact(day.tokens) + " Token" : summary.money(day.amount)
+        Text("今日全部平台  " + total).foregroundStyle(Ink.soft)
+          .font(.system(size: 12, weight: .medium)).monospacedDigit().lineLimit(1)
+      }
+    }.frame(height: 29)
+  }
+}
+
+private struct IslandBottom: View {
+  @ObservedObject var data: MeterBar
+  @ObservedObject var model: IslandModel
+  let summary: MeterSummary
+  var body: some View {
+    HStack(spacing: 3) {
+      if model.page == .quota {
+        ForEach(IslandChart.allCases, id: \.self) { chart in
+          Button {
+            model.chart = chart
+          } label: {
+            Image(systemName: chart.symbol).font(.system(size: 14, weight: .medium))
+          }.buttonStyle(IslandChipStyle(selected: model.chart == chart, iconOnly: true))
+            .help(chart.title + " · ⌘ 点按图表循环切换")
+            .accessibilityLabel(chart.title)
+            .accessibilityAddTraits(model.chart == chart ? .isSelected : [])
+        }
+        Text(model.chart == .history ? "本次运行 · 实测" : model.chart.title)
+          .font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.soft).padding(.leading, 4)
+      } else {
+        Text(model.page == .cost ? "按 API 单价折算 · 仅计已定价用量" : "按请求去重 · 含缓存 Token")
+          .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Ink.soft)
+      }
+      Spacer(minLength: 3)
+      if data.failed {
+        Label("同步异常", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Ink.warning)
+      } else if data.refreshing || summary.checking || summary.busy {
+        Text("正在同步…").foregroundStyle(Ink.soft)
+      } else {
+        let label = summary.at > 0 ? String(summary.clock(summary.at).prefix(5)) + " 扫描" : "尚未扫描"
+        HStack(spacing: 5) {
+          Circle().fill(summary.at > 0 ? Ink.mint : Ink.soft).frame(width: 6, height: 6)
+          Text(label).foregroundStyle(Ink.soft).monospacedDigit()
+        }
+      }
+      Button {
+        data.openWindow()
+      } label: {
+        HStack(spacing: 5) {
+          Text("主窗口")
+          Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .bold))
+        }
+      }.buttonStyle(IslandChipStyle(selected: true)).padding(.leading, 9)
+        .accessibilityLabel("打开 AI Meter 主窗口")
+    }.font(.system(size: 12, weight: .medium)).lineLimit(1).frame(height: 29)
+  }
+}
+
+private struct IslandDetails: View {
+  @ObservedObject var data: MeterBar
+  @ObservedObject var model: IslandModel
+  let summary: MeterSummary
+  let now: Date
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
+  var body: some View {
+    VStack(spacing: 0) {
+      IslandControls(data: data, model: model, summary: summary)
+      HStack(spacing: 19) {
+        ForEach(model.providers, id: \.self) { tool in
+          if tool != model.providers.first {
+            Rectangle().fill(Ink.line).frame(width: 1, height: 112)
+          }
+          IslandColumn(provider: tool, summary: summary, model: model, now: now) {
+            data.openWindow(tool.target)
+          }
+        }
+      }.frame(height: 141)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: model.page)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.20), value: model.chart)
+        .simultaneousGesture(
+          DragGesture(minimumDistance: 18).onEnded { value in
+            let distance = value.translation
+            guard abs(distance.width) > 38, abs(distance.width) > 1.5 * abs(distance.height) else {
+              return
+            }
+            model.movePage(distance.width > 0 ? -1 : 1)
+          })
+      Rectangle().fill(Ink.line).frame(height: 1)
+      IslandBottom(data: data, model: model, summary: summary).padding(.top, 6)
+    }.padding(.horizontal, model.placement.hasNotch ? 34 : 22)
+      .padding(.top, 3).padding(.bottom, 11)
+  }
+}
+
+struct IslandView: View {
+  @ObservedObject var data: MeterBar
+  @ObservedObject var model: IslandModel
+  // Fixed time is used only by the isolated native rendering tests.
+  var testTime: Date? = nil
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
+  @Environment(\.colorSchemeContrast) var contrast
+  var body: some View {
+    Group {
+      if let testTime {
+        surface(now: testTime)
+      } else if model.phase == .idle {
+        surface(now: Date())
+      } else {
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+          surface(now: context.date)
+        }
+      }
+    }
+    .preferredColorScheme(.dark).environment(\.colorScheme, .dark)
+  }
+  private func surface(now: Date) -> some View {
+    let layout = model.placement
+    let expanded = model.phase == .expanded
+    let shape = IslandSurface(attached: layout.hasNotch, expanded: expanded)
+    let bounds = model.bounds
+    return VStack(spacing: 0) {
+      if expanded {
+        header
+        if let summary = data.summary {
+          IslandDetails(data: data, model: model, summary: summary, now: now)
+        } else {
+          VStack(spacing: 12) {
+            Text(data.failed ? "无法读取用量" : "正在读取用量…").foregroundStyle(Ink.soft)
+            Button("打开主窗口") { data.openWindow() }.buttonStyle(IslandChipStyle(selected: true))
+          }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+      } else {
+        Button {
+          data.island?.expand()
+        } label: {
+          wings(now: now, layout: layout)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel("展开 AI Meter 灵动岛")
+          .accessibilityValue(spokenSummary(now))
+      }
+    }
+    .frame(width: bounds.width, height: bounds.height, alignment: .top)
+    .foregroundStyle(Color.white)
+    .background(.black)
+    .overlay(alignment: .bottom) {
+      if model.pulse || model.phase == .preview {
+        Capsule().fill(
+          LinearGradient(
+            colors: [IslandProvider.claude.color, IslandProvider.codex.color],
+            startPoint: .leading, endPoint: .trailing)
+        )
+        .frame(width: model.pulse ? 68 : 36, height: 2).padding(.bottom, 1)
+        .transition(.opacity).accessibilityHidden(true)
+      }
+    }
+    .clipShape(shape)
+    .overlay {
+      shape.stroke(
+        .white.opacity(contrast == .increased ? 0.55 : (expanded ? 0.20 : 0.09)), lineWidth: 1
+      )
+      .allowsHitTesting(false)
+    }
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: model.pulse)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+  }
+  @ViewBuilder private func wings(now: Date, layout: IslandPlacement) -> some View {
+    let peek = model.phase == .preview
+    if let first = model.active.first {
+      let solo = model.active.count == 1
+      let left = IslandWing(
+        provider: first, data: data.summary, now: now,
+        peek: peek, isLeft: true, solo: solo, relative: model.relative)
+      if !peek && solo {
+        if layout.hasNotch {
+          left.padding(.leading, 10).frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+          left
+        }
+      } else {
+        let gap = layout.hasNotch ? layout.cutout : 12
+        let slot = max(0, (model.bounds.width - gap) / 2 - 14)
+        HStack(spacing: 0) {
+          left.frame(width: slot, alignment: .trailing)
+          Color.clear.frame(width: gap + 12, height: 1)
+          if let second = model.active.dropFirst().first {
+            IslandWing(
+              provider: second, data: data.summary, now: now,
+              peek: peek, isLeft: false, solo: false, relative: model.relative
+            )
+            .frame(width: slot, alignment: .leading)
+          } else {
+            let entry = first.group(data.summary?.periods.first)
+            VStack(alignment: .leading, spacing: 1) {
+              Text(first.name + " · 今日").font(.system(size: 11, weight: .medium)).foregroundStyle(
+                Ink.soft)
+              let total = entry.map { MeterSummary.compact($0.tokens) + " Token" } ?? "等待用量"
+              Text(total).font(.system(size: 13, weight: .semibold)).foregroundStyle(first.color)
+            }.lineLimit(1).minimumScaleFactor(0.78).frame(width: slot, alignment: .leading)
+          }
+        }
+      }
+    }
+  }
+  private var header: some View {
+    HStack(spacing: 7) {
+      Button {
+        data.island?.collapse()
+      } label: {
+        HStack(spacing: 7) {
+          Image(systemName: "chart.bar.fill").font(.system(size: 12, weight: .bold))
+            .foregroundStyle(IslandProvider.codex.color)
+          Text("AI Meter").font(.system(size: 14, weight: .semibold)).tracking(-0.25)
+        }.frame(minHeight: 27)
+      }.buttonStyle(.plain).help("收起灵动岛")
+      Spacer(minLength: 0)
+      Button {
+        data.sync()
+      } label: {
+        Image(systemName: "arrow.clockwise")
+      }
+      .buttonStyle(IslandChipStyle(iconOnly: true)).disabled(
+        data.refreshing || data.summary?.checking == true
+      )
+      .help("立即同步用量和账号").accessibilityLabel("立即同步用量和账号")
+      Button {
+        data.island?.collapse()
+      } label: {
+        Image(systemName: "chevron.up")
+      }
+      .buttonStyle(IslandChipStyle(iconOnly: true)).accessibilityLabel("收起灵动岛").help("收起 · Esc")
+    }.padding(.horizontal, model.placement.hasNotch ? 34 : 22)
+      .frame(height: model.placement.topBand)
+  }
+  private func spokenSummary(_ now: Date) -> String {
+    model.active.map { provider in
+      guard let s = data.summary, let row = provider.limits(s, at: now).first else {
+        return provider.name + " "
+          + MeterSummary.compact(provider.group(data.summary?.periods.first)?.tokens ?? 0)
+          + " Token"
+      }
+      return provider.name + " " + s.quotaDisplay.label(row.percent) + "，" + row.shortReset(now)
+        + "后重置"
+    }.joined(separator: "。")
+  }
+}

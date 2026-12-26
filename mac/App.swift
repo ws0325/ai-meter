@@ -7,6 +7,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   WKScriptMessageHandler, NSWindowDelegate
 {
   private var bar: MeterBar?
+  private var island: MeterIsland?
   private var window: NSWindow!
   private var web: WKWebView!
   private var ready = false
@@ -44,6 +45,10 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     let original = view.addItem(withTitle: "实际大小", action: #selector(resetZoom), keyEquivalent: "0")
     original.keyEquivalentModifierMask = [.command, .option]
     original.target = self
+    view.addItem(.separator())
+    let islandItem = view.addItem(withTitle: "切换灵动岛", action: #selector(toggleIsland), keyEquivalent: "i")
+    islandItem.keyEquivalentModifierMask = [.option, .command]
+    islandItem.target = self
     main.addItem(withTitle: view.title, action: nil, keyEquivalent: "").submenu = view
     let windows = NSMenu(title: "窗口")
     windows.addItem(withTitle: "显示 AI Meter", action: #selector(reopen), keyEquivalent: "0")
@@ -127,6 +132,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       self.pendingTarget = ""
     }
   }
+  @objc func toggleIsland() { bar?.showIsland() }
   @objc func locateBar() { bar?.locate() }
   func applicationDidBecomeActive(_ notification: Notification) {
     guard !smoke, web != nil else { return }
@@ -139,6 +145,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     releaseDashboard()
   }
   @objc func reopen() {
+    island?.collapse()
     NSApp.setActivationPolicy(.regular)
     bar?.poll()
     loadDashboard()
@@ -154,6 +161,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
   func applicationWillTerminate(_ notification: Notification) {
     closing = true
+    island?.stop()
+    island = nil
     if let child = service, child.isRunning { child.terminate() }
   }
   private func error(_ text: String) {
@@ -182,7 +191,11 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
       "AIMETER_PARENT": String(ProcessInfo.processInfo.processIdentifier),
     ]
-    if !smoke { env["AIMETER_DESKTOP"]="1" }
+    if !smoke {
+      env["AIMETER_DESKTOP"] = "1"
+      let enabled = UserDefaults.standard.object(forKey: "islandEnabled") as? Bool ?? true
+      env["AIMETER_ISLAND"] = enabled ? "1" : "0"
+    }
     if smoke, let dir = ProcessInfo.processInfo.environment["AI_METER_HOME"] {
       env["AI_METER_HOME"] = dir
     }
@@ -234,6 +247,9 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
           self?.pendingTarget = target
           self?.reopen()
         })
+      if !self.smoke, let meter = self.bar, let placement = MeterIsland.placement(for: meter) {
+        self.island = MeterIsland(bar: meter, placement: placement)
+      }
       if self.smoke || self.window.isVisible { self.loadDashboard() }
     }
   }

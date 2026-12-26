@@ -11,6 +11,7 @@ import {
 import { join, relative, basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { type Adapter, type Source, type Usage, type WindowInfo } from '../shared/types'
+import type { LocalActivity } from './activity'
 import { scanOrca } from './orca'
 import { type Store } from './store'
 import { hash, normalize, anon, stamp, type Cursor } from './parse'
@@ -186,7 +187,13 @@ function desktopIndex(store: Store, list: string[], sessions?: Set<string>, forc
     errors,
   }
 }
-export function scanSource(store: Store, src: Source, force = false, sessions?: Set<string>) {
+export function scanSource(
+  store: Store,
+  src: Source,
+  force = false,
+  sessions?: Set<string>,
+  activity?: LocalActivity,
+) {
   const { key, dir } = src
   let added = 0,
     skipped = 0,
@@ -291,6 +298,7 @@ export function scanSource(store: Store, src: Source, force = false, sessions?: 
             const parse = (line: Buffer, partial = false) => {
               if (!line.length) return true
               const prefix = line.subarray(0, 240).toString()
+              if (activity && key === 'codex') activity.codex(cp.state.session, prefix)
               if (
                 !partial &&
                 (((key === 'codex' || key === 'archive') &&
@@ -335,7 +343,11 @@ export function scanSource(store: Store, src: Source, force = false, sessions?: 
         }
         skipped += cp.skipped
         store.tx(() => {
-          for (const u of rows) added += store.write(u)
+          for (const u of rows) {
+            const n = store.write(u)
+            added += n
+            if (n && activity) activity.committed(u)
+          }
           for (const w of limits.values()) store.saveWindow(w)
           save.run(cid, JSON.stringify(cp))
         })
@@ -351,7 +363,7 @@ export function scanSource(store: Store, src: Source, force = false, sessions?: 
   }
   return { added, bytes }
 }
-export function scanAll(store: Store, verifyClaude = false, keys?: Set<Adapter>) {
+export function scanAll(store: Store, verifyClaude = false, keys?: Set<Adapter>, activity?: LocalActivity) {
   // Desktop index coverage depends on the session IDs from the local Claude scan.
   if (keys?.has('claude') || keys?.has('claudeDesktop')) {
     keys.add('claude')
@@ -368,6 +380,7 @@ export function scanAll(store: Store, verifyClaude = false, keys?: Set<Adapter>)
         src,
         verifyClaude && (src.key === 'claude' || src.key === 'claudeDesktop' || src.key === 'orcaClaude'),
         sessions,
+        activity,
       ),
     })
   store.set('lastSync', Date.now())

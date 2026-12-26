@@ -71,6 +71,11 @@ struct MeterSummary: Decodable {
   let windows: [Limit]
   let checking: Bool
   let accounts: [Account]
+  struct ActiveTool: Decodable, Equatable {
+    let platform: String
+    let until: Double
+  }
+  var activeTools: [ActiveTool]? = nil
   func quota(_ platform: String) -> [Limit] {
     windows.filter { $0.platform == platform && $0.origin == "账号" }
   }
@@ -103,7 +108,21 @@ struct MeterSummary: Decodable {
 
 @MainActor
 final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
-  @Published var summary: MeterSummary?
+  @Published var summary: MeterSummary? {
+    didSet { if let summary { island?.receive(summary) } }
+  }
+  weak var island: MeterIsland?
+  var islandButton: NSStatusBarButton? { item?.button }
+  @Published var islandEnabled: Bool {
+    didSet {
+      guard oldValue != islandEnabled else { return }
+      if !test {
+        UserDefaults.standard.set(islandEnabled, forKey: "islandEnabled")
+        updateIslandMonitor()
+      }
+      island?.relocate()
+    }
+  }
   @Published var failed = false
   @Published var refreshing = false
   @Published var feedback = ""
@@ -140,6 +159,7 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
     server: URL, test: Bool, quotaChanged: @escaping () -> Void, reveal: @escaping (String) -> Void
   ) {
     self.server = server
+    self.islandEnabled = test || (UserDefaults.standard.object(forKey: "islandEnabled") as? Bool ?? true)
     self.test = test
     self.reveal = reveal
     self.quotaChanged = quotaChanged
@@ -154,6 +174,9 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
     }
     self.item = test ? nil : NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     super.init()
+    #if ISLAND_TESTS
+    if test { return }
+    #endif
     if let item {
       item.autosaveName = "AIMeterMain"
       item.isVisible = true
@@ -270,7 +293,35 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
       }
     }
   }
+  private var updatingIsland = false
+  private func updateIslandMonitor() {
+    guard !updatingIsland else { return }
+    updatingIsland = true
+    let requested = islandEnabled
+    var r = request("island")
+    r.timeoutInterval = 6
+    r.httpBody = try? JSONSerialization.data(withJSONObject: ["enabled": requested])
+    net.dataTask(with: r) { [weak self] _, response, _ in
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.updatingIsland = false
+        if self.islandEnabled != requested { self.updateIslandMonitor() }
+        else if (response as? HTTPURLResponse)?.statusCode != 200 { self.failed = true }
+        self.poll(afterChange: true)
+      }
+    }.resume()
+  }
+  func showIsland() {
+    if !islandEnabled { islandEnabled = true }
+    if popover.isShown { popover.performClose(nil) }
+    if island?.model.phase == .expanded { island?.collapse() } else { island?.expand(manual: true) }
+  }
   @objc func toggle() {
+    if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+      showIsland()
+      return
+    }
+    island?.collapse()
     guard let button = self.button else { return }
     if popover.isShown {
       popover.performClose(nil)
@@ -291,6 +342,7 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
     popover.contentViewController?.view.window?.makeKey()
   }
   func openWindow(_ target: String = "") {
+    island?.collapse()
     popover.performClose(nil)
     reveal(target)
   }
@@ -615,7 +667,14 @@ struct MeterPanel: View {
         }
         .buttonStyle(.borderless).help("立即同步用量和账号").accessibilityLabel("立即同步用量和账号").disabled(
           updating)
+        Button { model.showIsland() } label: {
+          Image(systemName: "capsule.tophalf.filled")
+        }.buttonStyle(.borderless).help("打开灵动岛 · ⌥ 点按菜单栏图标")
+          .accessibilityLabel("打开灵动岛")
         Menu {
+          Toggle("启用灵动岛", isOn: $model.islandEnabled)
+          Button("展开灵动岛") { model.showIsland() }
+          Divider()
           Picker("菜单栏显示", selection: $model.mode) {
             ForEach(0..<labels.count, id: \.self) { i in Text(labels[i]).tag(i) }
           }
