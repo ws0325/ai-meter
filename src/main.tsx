@@ -396,12 +396,16 @@ function App() {
                     : ''
               }
             >
-              <i className={error || checkIssues.length || state.deviceSync?.error ? 'bad' : 'green'} />
+              <i
+                className={
+                  error || state.scanFailed || checkIssues.length || state.deviceSync?.error ? 'bad' : 'green'
+                }
+              />
               {error
                 ? tr('已断开')
                 : state.busy
                   ? tr('检查中')
-                  : checkIssues.length || state.deviceSync?.error
+                  : state.scanFailed || checkIssues.length || state.deviceSync?.error
                     ? tr('同步待检查')
                     : state.sources.some((x) => x.enabled)
                       ? tr('上次检查 ') + (state.lastSync ? ctx.clock(state.lastSync) : '—')
@@ -458,6 +462,14 @@ function App() {
             </div>
           )}
           {error && <div className="error">{systemText(error)}</div>}
+          {!error && state.scanFailed && (
+            <div className="error" role="alert">
+              {tr('上次检查未完成。已保留现有用量记录。')}{' '}
+              <button type="button" className="link" disabled={state.busy} onClick={() => act('sync')}>
+                {tr('重试')}
+              </button>
+            </div>
+          )}
           {page === 0 && (
             <section className="current-quotas" aria-labelledby="current-limits">
               <div className="between">

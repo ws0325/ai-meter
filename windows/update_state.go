@@ -70,6 +70,19 @@ func (u *desktopUpdates) stop() {
 	u.result, u.progress, u.cancel = nil, nil, nil
 	u.downloading = false
 }
+
+// A dashboard Quit can be followed by WM_CLOSE when no tray is present.
+// Transfer ownership at most once and never install a metadata-only offer.
+func (u *desktopUpdates) takeInstaller() *upgrade {
+	u.stop()
+	v := u.pending
+	u.pending = nil
+	if v == nil || v.Path == "" {
+		return nil
+	}
+	return v
+}
+
 func (u *desktopUpdates) toggle() error {
 	if u.timer == nil {
 		return invalidUpdate
@@ -83,16 +96,19 @@ func (u *desktopUpdates) toggle() error {
 			return err
 		}
 		u.stop()
-		if u.pending != nil && u.pending.Path != "" {
-			os.Remove(u.pending.Path)
+		// Turning off automatic checks must not delete an installer that
+		// the user explicitly downloaded and verified.
+		if u.pending == nil || u.pending.Path == "" {
+			u.pending = nil
+			u.percent = 0
 		}
-		u.pending = nil
-		u.percent = 0
 	} else {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		u.timer.Reset(time.Second)
+		if u.pending == nil {
+			u.timer.Reset(time.Second)
+		}
 	}
 	u.automatic = !u.automatic
 	u.checked, u.lastError = false, false
@@ -109,6 +125,27 @@ func (u *desktopUpdates) accepts(payload json.RawMessage, install bool) bool {
 	var target struct{ Version string }
 	return u.timer != nil && u.pending != nil && u.result == nil && (u.pending.Path != "") == install &&
 		json.Unmarshal(payload, &target) == nil && u.pending.Version == target.Version
+}
+
+// Never keep the "ready" state after a failed launch. Windows cleanup or
+// antivirus can remove or quarantine the EXE after download. Let the user
+// retry the same signed offer without closing the app or repeating the check.
+func (u *desktopUpdates) restart(payload json.RawMessage, launch func(*upgrade) error) error {
+	if !u.accepts(payload, true) {
+		return invalidUpdate
+	}
+	if err := launch(u.pending); err != nil {
+		u.pending.Path = ""
+		u.percent = 0
+		u.lastError = true
+		if u.automatic {
+			u.timer.Reset(checkInterval)
+		}
+		return err
+	}
+	u.stop()
+	u.pending = nil
+	return nil
 }
 
 func (u *desktopUpdates) start(download bool) {

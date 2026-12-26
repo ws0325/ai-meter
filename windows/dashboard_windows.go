@@ -374,7 +374,7 @@ func (d *desktopWindow) message(text string, _ *edge.ICoreWebView2, args *edge.I
 	if json.Unmarshal([]byte(text), &req) != nil || req.ID <= 0 || req.Op == "" {
 		return
 	}
-	if req.Op == "update-state" || req.Op == "update-check" || req.Op == "update-download" || req.Op == "update-toggle" || req.Op == "update-install" {
+	if req.Op == "app-quit" || req.Op == "update-state" || req.Op == "update-check" || req.Op == "update-download" || req.Op == "update-toggle" || req.Op == "update-install" {
 		if d.smoke {
 			var target struct{ Version string }
 			if req.Op == "update-download" || req.Op == "update-install" {

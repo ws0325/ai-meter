@@ -108,3 +108,72 @@ func TestDashboardDisableDiscardsLateCompletions(t *testing.T) {
 		t.Fatal("disabled download retained state")
 	}
 }
+
+func TestRetryAfterInstallerDisappears(t *testing.T) {
+	u := desktopUpdates{automatic: true, dir: t.TempDir(), timer: time.NewTimer(time.Hour),
+		pending: &upgrade{Version: "1.5.4", Path: "verified.exe"}, percent: 100}
+	defer u.stop()
+	target := json.RawMessage(`{"version":"1.5.4"}`)
+	attempts := 0
+	launch := func(v *upgrade) error {
+		attempts++
+		if attempts == 1 {
+			return os.ErrNotExist
+		}
+		return nil
+	}
+	if err := u.restart(json.RawMessage(`{"version":"1.5.3"}`), launch); err == nil || attempts != 0 || !u.accepts(target, true) {
+		t.Fatal("an outdated request invalidated a verified file")
+	}
+	if err := u.restart(target, launch); err != os.ErrNotExist || attempts != 1 {
+		t.Fatal("missing file error swallowed")
+	}
+	if u.accepts(target, true) || !u.accepts(target, false) || u.percent != 0 || !u.lastError {
+		t.Fatal("no retry path after installer disappeared")
+	}
+	if err := u.restart(target, launch); err == nil || attempts != 1 {
+		t.Fatal("stale installer reused")
+	}
+	u.downloading = true
+	u.finish(updateResult{ready: &upgrade{Version: "1.5.4", Path: "downloaded-again.exe"}})
+	if err := u.restart(target, launch); err != nil || attempts != 2 || u.pending != nil {
+		t.Fatal("verified retry did not finish")
+	}
+	if err := u.restart(target, launch); err == nil || attempts != 2 {
+		t.Fatal("duplicate restart launched installer twice")
+	}
+}
+
+func TestChangingAutomaticChecksKeepsVerifiedManualDownload(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + string(os.PathSeparator) + "manual.exe"
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	u := desktopUpdates{automatic: true, dir: dir, timer: time.NewTimer(time.Hour),
+		pending: &upgrade{Version: "1.5.4", Path: path}, percent: 100}
+	defer u.stop()
+	for _, want := range []bool{false, true} {
+		if err := u.toggle(); err != nil || u.automatic != want {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path); err != nil || !u.accepts(json.RawMessage(`{"version":"1.5.4"}`), true) || u.percent != 100 {
+			t.Fatal("manual download lost")
+		}
+	}
+}
+
+func TestQuitConsumesOnlyVerifiedInstallerOnce(t *testing.T) {
+	for _, path := range []string{"", "verified.exe"} {
+		ctx, cancel := context.WithCancel(context.Background())
+		u := desktopUpdates{timer: time.NewTimer(time.Hour), cancel: cancel,
+			pending: &upgrade{Version: "1.5.4", Path: path}}
+		first := u.takeInstaller()
+		if (first == nil) != (path == "") || ctx.Err() == nil {
+			t.Fatal("incorrect quit handoff")
+		}
+		if u.takeInstaller() != nil {
+			t.Fatal("duplicate launch after WM_CLOSE")
+		}
+	}
+}

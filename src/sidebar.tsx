@@ -23,6 +23,7 @@ import {
   LockKeyhole,
   ArchiveRestore,
   Network,
+  Power,
   type LucideIcon,
 } from 'lucide-react'
 import {
@@ -39,6 +40,9 @@ import {
   type Route,
 } from './navigation'
 import { tr } from './i18n'
+import { windowsDesktop, windowsRequest } from './windows'
+import { createPortal } from 'react-dom'
+import { Modal } from './ui'
 import type { View } from './core'
 
 const pageIcons: [LucideIcon, string][] = [
@@ -248,6 +252,60 @@ export function NavigationControls({ nav }: { nav: Navigation }) {
   )
 }
 
+export function WindowsQuit({ notify }: Pick<View, 'notify'>) {
+  const [confirming, confirm] = useState(false)
+  const [pending, wait] = useState(false)
+  async function quit() {
+    if (!confirming && document.querySelector('[data-draft="1"]')) {
+      confirm(true)
+      return
+    }
+    confirm(false)
+    wait(true)
+    try {
+      await windowsRequest('app-quit')
+    } catch {
+      wait(false)
+      notify(tr('退出失败，请重试'))
+    }
+  }
+  const label = tr('退出 Argus AI Usage')
+  return (
+    <>
+      <button
+        className="nav"
+        type="button"
+        title={label}
+        aria-label={label}
+        disabled={pending}
+        onClick={quit}
+      >
+        <i className="pref-icon slate" aria-hidden="true">
+          <Power />
+        </i>
+        <span>{label}</span>
+      </button>
+      {confirming &&
+        createPortal(
+          <Modal title={tr('要放弃未保存的更改吗？')} close={() => confirm(false)}>
+            <div className="pad stack">
+              <p>{tr('退出会丢失未保存的更改。')}</p>
+              <div className="tools">
+                <button className="btn" onClick={() => confirm(false)}>
+                  {tr('继续编辑')}
+                </button>
+                <button className="btn danger" onClick={quit}>
+                  {tr('放弃更改并退出')}
+                </button>
+              </div>
+            </div>
+          </Modal>,
+          document.body,
+        )}
+    </>
+  )
+}
+
 export function Sidebar({ nav, v }: { nav: Navigation; v: View }) {
   const active = destination(nav.route)
   const mac = v.state.os === 'Mac'
@@ -392,6 +450,7 @@ export function Sidebar({ nav, v }: { nav: Navigation; v: View }) {
               </button>
             )
           })}
+          {windowsDesktop && <WindowsQuit notify={v.notify} />}
         </nav>
       )}
     </aside>

@@ -151,7 +151,7 @@ func run(smoke bool) error {
 	cmd := exec.Command(filepath.Join(root, "node.exe"), "--optimize-for-size", filepath.Join(root, "dist", "server.mjs"))
 	cmd.Dir = root
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
-	for _, key := range []string{"USERPROFILE", "SystemRoot", "WINDIR", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "PATH", "PATHEXT", "ProgramFiles", "USERNAME", "COMSPEC", "OneDrive", "OneDriveConsumer"} {
+	for _, key := range []string{"USERPROFILE", "SystemRoot", "WINDIR", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "PATH", "PATHEXT", "ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "USERNAME", "COMSPEC", "OneDrive", "OneDriveConsumer", "OneDriveCommercial", "iCloudDrive"} {
 		if value := os.Getenv(key); value != "" {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
@@ -267,8 +267,13 @@ func run(smoke bool) error {
 		return controlWindow(icon, service, open, stopped, changes, true)
 	}
 	releases := newDesktopUpdates(root, smoke)
-	defer releases.stop()
-	systray.Register(nil, func() { in.Close() })
+	var trayClosing atomic.Bool
+	systray.Register(nil, func() {
+		// Explorer or WM_CLOSE can initiate shutdown before the menu loop.
+		// The resulting pipe EOF is deliberate, not a service crash.
+		trayClosing.Store(true)
+		in.Close()
+	})
 	if err := systray.SetIconFromFilePath(icon); err != nil {
 		if smoke {
 			return controlWindow(icon, service, open, stopped, changes, true)
@@ -276,7 +281,8 @@ func run(smoke bool) error {
 		d := dashboard.Load()
 		d.quitOnClose = true
 		open()
-		return releases.runWindow(d, func() error { return pumpTray() })
+		defer releases.stop()
+		return releases.runWindow(d, pumpTray, func() { d.notify(0x10) })
 	}
 	var failed atomic.Bool
 	systray.SetTooltip("Argus AI Usage")
@@ -302,6 +308,7 @@ func run(smoke bool) error {
 	systray.AddSeparator()
 	exit := systray.AddMenuItem(tr("退出 Argus AI Usage"), "")
 	go func() {
+		defer releases.stop()
 		if smoke {
 			failed.Store(!smokeService(service))
 			if !failed.Load() {
@@ -450,12 +457,13 @@ func run(smoke bool) error {
 				claude.SetTitle(s.quota("Claude Code"))
 				codex.SetTitle(s.quota("Codex"))
 			case <-exit.ClickedCh:
-				if releases.installOnQuit() != nil {
-					alert(tr("更新未安装，已保留当前版本。"))
-				}
+				releases.prepareQuit()
 				systray.Quit()
 				return
 			case <-stopped:
+				if trayClosing.Load() {
+					return
+				}
 				failed.Store(true)
 				systray.Quit()
 				return

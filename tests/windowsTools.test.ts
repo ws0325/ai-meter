@@ -56,3 +56,26 @@ test('WinGet, npm and native user installs work outside the inherited PATH', () 
   assert.deepEqual(windowsTool('codex', home, {}, simulate(js)).tool?.args, [js])
   assert.equal(windowsTool('claude', home, {}, simulate(claude)).tool?.file, claude)
 })
+
+test('Windows detects both program directories without invoking the desktop app as a CLI', () => {
+  const x64 = 'D:\\Program Files'
+  const x86 = 'D:\\Program Files (x86)'
+  for (const root of [x64, x86]) {
+    const env = {
+      ProgramFiles: root === x64 ? x86 : x64,
+      ProgramW6432: x64,
+      'ProgramFiles(x86)': x86,
+      PATH: path.join(root, 'Codex'),
+    }
+    const desktop = path.join(root, 'Codex', 'Codex.exe')
+    const cli = path.join(root, 'Codex', 'resources', 'bin', 'codex.exe')
+    const claude = path.join(root, 'Claude Code', 'claude.exe')
+    assert.deepEqual(windowsTool('codex', home, env, simulate(desktop)), {
+      desktop: true,
+      source: 'none',
+      tool: undefined,
+    })
+    assert.equal(windowsTool('codex', home, env, simulate(desktop, cli)).tool?.file, cli)
+    assert.equal(windowsTool('claude', home, env, simulate(claude)).tool?.file, claude)
+  }
+})

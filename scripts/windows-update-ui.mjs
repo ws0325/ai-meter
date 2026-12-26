@@ -27,9 +27,10 @@ const bundle = await build({
     contents: `
       import { createRoot } from 'react-dom/client'
       import { WindowsUpdate } from './src/windowsUpdate'
+      import { WindowsQuit } from './src/sidebar'
       import { General } from './src/preferences'
       const v = {state:{prefs:{theme:'light',zone:'UTC'}, language:'zh-Hans',os:'Windows'}}
-      createRoot(document.querySelector('main')).render(<><WindowsUpdate /><General v={v}/></>)
+      createRoot(document.querySelector('main')).render(<><WindowsUpdate /><General v={v}/><WindowsQuit notify={console.error}/></>)
     `,
   },
 })
@@ -87,6 +88,12 @@ try {
   await click('立即重启')
   await check('有未保存的编辑，立即重启会丢失这些更改。')
   await click('稍后')
+  await click('退出 Argus AI Usage')
+  await check('退出会丢失未保存的更改。')
+  await click('继续编辑')
+  assert.equal(await page.evaluate(() => window.historyOps.some(([op]) => op === 'app-quit')), false)
+  await click('退出 Argus AI Usage')
+  await click('放弃更改并退出')
   await status({ checked: true })
   await page.locator('button.pref-jump').filter({ hasText: '软件更新' }).click()
   await check('正在检查更新…')
@@ -101,6 +108,7 @@ try {
     ['update-state', {}],
     ['update-download', { version: next }],
     ['update-download', { version: next }],
+    ['app-quit', {}],
     ['update-check', {}],
     ['update-toggle', { automatic: false }],
     ['update-install', { version: next }],

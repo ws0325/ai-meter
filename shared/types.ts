@@ -204,6 +204,7 @@ export type State = Data & {
   version: number
   epoch: string
   busy: boolean
+  scanFailed?: boolean
   device: string
   gateway?: { url: string; target: string; active: number }
   lastSync?: number

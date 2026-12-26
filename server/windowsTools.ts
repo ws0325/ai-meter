@@ -34,11 +34,22 @@ export function claudeRoots(home = homedir(), env = process.env) {
 export function windowsTool(provider: Provider, home = homedir(), env = process.env, fs: FileSystem = disk) {
   const local = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
   const roaming = env.APPDATA || path.join(home, 'AppData', 'Roaming')
-  const programs = env.ProgramFiles || 'C:\\Program Files'
+  // A 32-bit host on a 64-bit OS sees a redirected ProgramFiles directory.
+  const programs = [
+    ...new Set(
+      [env.ProgramW6432, env.ProgramFiles || 'C:\\Program Files', env['ProgramFiles(x86)']].filter(
+        (p): p is string => !!p && /^[a-z]:[\\/]/i.test(p),
+      ),
+    ),
+  ]
   const claude = provider === 'claude'
   const name = claude ? 'Claude' : 'Codex'
   const pkg = claude ? env.ARGUS_CLAUDE_PACKAGE : env.ARGUS_CODEX_PACKAGE
-  const appRoots = [path.join(local, 'Programs', name), path.join(local, name), path.join(programs, name)]
+  const appRoots = [
+    path.join(local, 'Programs', name),
+    path.join(local, name),
+    ...programs.map((root) => path.join(root, name)),
+  ]
   if (pkg) appRoots.unshift(path.join(pkg, 'app'))
   const versions = (root: string, rx: RegExp) =>
     fs
@@ -68,6 +79,10 @@ export function windowsTool(provider: Provider, home = homedir(), env = process.
     path.join(local, 'Programs', name, 'bin'),
     path.join(local, 'OpenAI', 'Codex', 'bin'),
     path.join(local, 'Programs', name + (claude ? ' Code' : ' CLI')),
+    ...programs.flatMap((root) => [
+      path.join(root, name, 'bin'),
+      path.join(root, name + (claude ? ' Code' : ' CLI')),
+    ]),
     ...(env.PATH || '')
       .split(';')
       .map((s) => s.trim().replace(/^"|"$/g, ''))

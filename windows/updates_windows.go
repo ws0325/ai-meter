@@ -14,10 +14,15 @@ import (
 
 // Keep a deny-write/delete handle open from final verification until CreateProcess.
 // NSIS waits for both the tray and its local service before touching installed files.
+func (u *desktopUpdates) prepareQuit() {
+	if err := u.installOnQuit(); err != nil {
+		alert(tr("更新未安装，已保留当前版本。"))
+	}
+}
+
 func (u *desktopUpdates) installOnQuit() error {
-	u.stop()
-	v := u.pending
-	if v == nil || v.Path == "" {
+	v := u.takeInstaller()
+	if v == nil {
 		return nil
 	}
 	return v.launch("/S", "/ARGUSUPDATE")
@@ -61,6 +66,12 @@ func (u *desktopUpdates) publish(d *desktopWindow, open bool) {
 
 func (u *desktopUpdates) command(d *desktopWindow, req wireRequest) bool {
 	switch req.Op {
+	case "app-quit":
+		// WM_CLOSE alone only hides a tray-backed dashboard. Route explicit
+		// Quit through the same owner and shutdown path as the tray command.
+		u.prepareQuit()
+		d.respond(wireReply{ID: req.ID, Result: json.RawMessage("true")})
+		return true
 	case "update-check":
 		if u.pending == nil {
 			u.check()
@@ -78,12 +89,13 @@ func (u *desktopUpdates) command(d *desktopWindow, req wireRequest) bool {
 		}
 		u.start(true)
 	case "update-install":
-		if !u.accepts(req.Payload, true) || u.pending.launch("/S", "/ARGUSUPDATE", "/ARGUSRESTART") != nil {
+		if err := u.restart(req.Payload, func(v *upgrade) error {
+			return v.launch("/S", "/ARGUSUPDATE", "/ARGUSRESTART")
+		}); err != nil {
+			u.publish(d, false)
 			d.respond(wireReply{ID: req.ID, Error: "更新未安装，已保留当前版本。"})
 			return false
 		}
-		u.stop()
-		u.pending = nil
 		d.respond(wireReply{ID: req.ID, Result: u.view(false)})
 		return true
 	}
@@ -92,16 +104,24 @@ func (u *desktopUpdates) command(d *desktopWindow, req wireRequest) bool {
 }
 
 // The same update flow also runs when Explorer rejects the tray icon.
-func (u *desktopUpdates) runWindow(d *desktopWindow, show func() error) error {
+func (u *desktopUpdates) runWindow(d *desktopWindow, show func() error, closeWindow func()) error {
 	done := make(chan error, 1)
 	closed := make(chan struct{})
+	var serviceFailed bool
 	go func() {
 		defer close(closed)
+		stopped := d.service.stopped
 		for {
 			select {
+			case <-stopped:
+				// Without a tray there is no other service watchdog. A closed
+				// pipe would otherwise leave a permanently disconnected window.
+				serviceFailed = true
+				closeWindow()
+				return
 			case req := <-d.updates:
 				if u.command(d, req) {
-					d.notify(0x10)
+					closeWindow()
 				}
 			case <-u.tick():
 				u.check()
@@ -112,8 +132,8 @@ func (u *desktopUpdates) runWindow(d *desktopWindow, show func() error) error {
 			case result := <-u.result:
 				u.publish(d, u.finish(result))
 			case err := <-done:
-				if err == nil && u.installOnQuit() != nil {
-					alert(tr("更新未安装，已保留当前版本。"))
+				if err == nil {
+					u.prepareQuit()
 				}
 				return
 			}
@@ -122,5 +142,8 @@ func (u *desktopUpdates) runWindow(d *desktopWindow, show func() error) error {
 	err := show()
 	done <- err
 	<-closed
+	if serviceFailed {
+		return io.ErrUnexpectedEOF
+	}
 	return err
 }

@@ -277,6 +277,7 @@ if (!isMainThread) {
             epoch,
             full,
             busy,
+            scanFailed: failed,
             prefs: preferences(),
             deviceSync: syncState(store),
             rawRecords: syncState(store).enabled
