@@ -413,6 +413,13 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
   }
 }
 
+private enum MeterStyle {
+  static let fill = Color(red: 0, green: 113 / 255, blue: 227 / 255)
+  static let signal = Color(red: 41 / 255, green: 151 / 255, blue: 1)
+  static let surface = Color(nsColor: .controlBackgroundColor)
+  static let rule = Color(nsColor: .separatorColor)
+}
+
 private struct MenuLimit: View {
   let summary: MeterSummary
   let w: MeterSummary.Limit
@@ -460,8 +467,7 @@ private struct ProviderBlock: View {
     let claude = account.platform == "Claude Code"
     let rows = summary.quota(account.platform)
     let group = period.groups.first { $0.platform == account.platform }
-    let color =
-      claude ? Color(red: 0.81, green: 0.42, blue: 0.29) : Color(red: 0.21, green: 0.47, blue: 0.96)
+    let color = MeterStyle.signal
     VStack(alignment: .leading, spacing: 11) {
       Button(action: open) {
         HStack(spacing: 7) {
@@ -476,7 +482,7 @@ private struct ProviderBlock: View {
               .secondary
             )
             .padding(.horizontal, 5).padding(.vertical, 2).background(
-              .quaternary, in: RoundedRectangle(cornerRadius: 4))
+              .quaternary, in: Capsule())
           }
           Spacer(minLength: 2)
           if let last = account.checked, !rows.isEmpty {
@@ -517,10 +523,10 @@ private struct ProviderBlock: View {
         }.buttonStyle(.plain).help("查看" + account.platform + "的模型明细")
       }
     }.padding(13).background(
-      Color(nsColor: .controlBackgroundColor).opacity(0.68), in: RoundedRectangle(cornerRadius: 13)
+      MeterStyle.surface, in: RoundedRectangle(cornerRadius: 8)
     )
     .overlay(
-      RoundedRectangle(cornerRadius: 13).stroke(Color.secondary.opacity(0.14), lineWidth: 0.6))
+      RoundedRectangle(cornerRadius: 8).stroke(MeterStyle.rule, lineWidth: 0.7))
   }
 }
 
@@ -569,7 +575,7 @@ private struct ModelBreakdown: View {
                 }.font(.caption).foregroundStyle(.secondary)
                 GeometryReader { bounds in
                   Capsule().fill(Color.secondary.opacity(0.12)).overlay(alignment: .leading) {
-                    Capsule().fill(item.platform == "Claude Code" ? Color.orange : Color.blue)
+                    Capsule().fill(MeterStyle.signal)
                       .frame(width: total > 0 ? bounds.size.width * item.tokens / total : 0)
                   }
                 }.frame(height: 3)
@@ -578,8 +584,8 @@ private struct ModelBreakdown: View {
           }.padding(.horizontal, 11)
         }.frame(height: CGFloat(min(rows.count, 5) * 58))
           .background(
-            Color(nsColor: .controlBackgroundColor).opacity(0.68),
-            in: RoundedRectangle(cornerRadius: 12))
+            MeterStyle.surface,
+            in: RoundedRectangle(cornerRadius: 8))
       }
       if count > priced {
         Text(String(count - priced) + " 条记录缺少价格，未计入费用").font(.caption).foregroundStyle(.secondary)
@@ -597,8 +603,8 @@ struct MeterPanel: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 13) {
       HStack(spacing: 9) {
-        Image(systemName: "chart.bar.fill").foregroundStyle(.blue)
-        Text("AI Meter").font(.headline)
+        Image(systemName: "chart.bar.fill").foregroundStyle(MeterStyle.signal)
+        Text("AI Meter").font(.system(size: 16, weight: .semibold)).tracking(-0.4)
         Spacer()
         let updating = model.refreshing || model.summary?.checking == true
         if updating { ProgressView().controlSize(.small) }
@@ -654,14 +660,14 @@ struct MeterPanel: View {
           HStack(alignment: .bottom, spacing: 6) {
             VStack(alignment: .leading, spacing: 4) {
               Text("API 等效费用 · " + s.currency).font(.caption).foregroundStyle(.secondary)
-              Text(s.money(p.amount)).font(.system(size: 26, weight: .semibold, design: .rounded))
+              Text(s.money(p.amount)).font(.system(size: 27, weight: .semibold))
                 .minimumScaleFactor(0.6)
             }
             Spacer(minLength: 2)
             VStack(alignment: .trailing, spacing: 5) {
               Text((s.deviceCount ?? 1) > 1 ? "\(s.deviceCount ?? 1) 台合计 Token" : "已记录 Token").font(.caption).foregroundStyle(.secondary)
               Text(p.rows > 0 ? MeterSummary.compact(p.tokens) : "—").font(
-                .system(size: 22, weight: .medium, design: .rounded)
+                .system(size: 25, weight: .semibold)
               )
               .minimumScaleFactor(0.72)
               .help(
@@ -717,7 +723,10 @@ struct MeterPanel: View {
       }
       Divider()
       HStack(spacing: 13) {
-        Button("打开主窗口") { model.openWindow() }.buttonStyle(.borderedProminent)
+        Button { model.openWindow() } label: {
+          Text("打开主窗口").font(.callout.weight(.medium)).foregroundStyle(.white)
+            .padding(.horizontal, 14).padding(.vertical, 7).background(MeterStyle.fill, in: Capsule())
+        }.buttonStyle(.plain)
         if !model.browsing, let s = model.summary, s.periods.indices.contains(model.period) {
           Button {
             model.modelFilter = ""
@@ -736,6 +745,7 @@ struct MeterPanel: View {
           Image(systemName: "power")
         }.buttonStyle(.borderless).help("退出 AI Meter").accessibilityLabel("退出 AI Meter")
       }
-    }.padding(16).frame(width: 356).fixedSize(horizontal: true, vertical: true)
+    }.padding(18).frame(width: 382).fixedSize(horizontal: true, vertical: true)
+      .background(Color(nsColor: .windowBackgroundColor))
   }
 }

@@ -26,7 +26,7 @@ import {
   paidValue,
 } from './core'
 import { Panel, Empty, Activity, Arrow, Limits, Tabs, Logo } from './ui'
-export const palette = ['#4265f6', '#20bfa0', '#9766f6', '#ffad4b', '#56aeef', '#ef7596']
+export const palette = ['#2997ff', 'var(--series-secondary)', '#91caff', '#888b93', '#0066cc', '#c8c9cc']
 export function points(
   values: number[],
   width: number,
@@ -370,7 +370,7 @@ function Delta({ curr, prev }: { curr?: number; prev?: number }) {
     </>
   )
 }
-export function Overview({ v }: { v: View }) {
+export function Overview({ v, children }: { v: View; children?: ReactNode }) {
   const s = summarize(v.rows),
     ds = dates(v.from, v.to)
   const last = dayAdd(v.from, -ds.length),
@@ -396,7 +396,7 @@ export function Overview({ v }: { v: View }) {
           <Arrow label="管理数据源" onClick={() => v.go(1)} />
         </div>
       )}
-      <div className="kpis">
+      <div className="kpis summary-band">
         <KPI
           id="equivalent"
           title="API 等效费用"
@@ -421,7 +421,7 @@ export function Overview({ v }: { v: View }) {
           title="请求次数"
           hint="按去重用量事件统计。日志未记录的请求不会计入。"
           icon={<Pulse />}
-          color="#0ba98a"
+          color="#707070"
           value={full(s.count)}
           values={map('count')}
           caption={<Delta prev={prior.count} curr={s.count} />}
@@ -431,7 +431,7 @@ export function Overview({ v }: { v: View }) {
           title="实际支出"
           hint="仅统计已录入的订阅、按量付费和额度购买，扣除抵扣。充值单列。"
           icon={<Wallet />}
-          color="#e58a27"
+          color="#707070"
           value={v.ctx.fmt(actual)}
           caption={
             <button className="link" onClick={() => v.go(4)}>
@@ -442,6 +442,7 @@ export function Overview({ v }: { v: View }) {
           onClick={() => v.go(4)}
         />
       </div>
+      {children}
       <div className="split">
         <Trend v={v} />
         <Donut v={v} />

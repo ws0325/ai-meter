@@ -291,6 +291,18 @@ function App() {
   const dark =
     prefs.theme === 'dark' || (prefs.theme === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches)
   const isRange = [0, 2, 3, 4, 6].includes(page)
+  const overview = (
+    <AccountOverview
+      v={v}
+      platform={platform}
+      open={(p) => showMenu(p === 'claude' ? 'claude' : 'accounts')}
+      today={(name) => {
+        go(0)
+        filter(name)
+        setPreset('今天')
+      }}
+    />
+  )
   const nav = (i: number) => {
     const Icon = icons[i]
     return (
@@ -299,7 +311,7 @@ function App() {
         className={'nav ' + (i === page ? 'selected' : '')}
         aria-current={i === page ? 'page' : undefined}
         onClick={() => go(i)}
-        title={names[i] + '  ⌘' + (i + 1)}
+        title={names[i] + (state.os === 'Windows' ? '  Ctrl+' : '  ⌘') + (i + 1)}
       >
         <Icon />
         <span>{names[i]}</span>
@@ -378,9 +390,11 @@ function App() {
               <PanelLeft />
             </button>
             <b className="divider" />
-            <span>工作空间</span>
+            <span>AI Meter</span>
             <ChevronRight size={14} />
-            <strong>{names[page]}</strong>
+            <strong>
+              {page === 0 ? from.split('-').join('.') + ' – ' + to.split('-').join('.') : names[page]}
+            </strong>
           </div>
           <div className="right">
             {(window as any).webkit?.messageHandlers?.locateMeter && (
@@ -518,19 +532,14 @@ function App() {
               </span>
             </div>
           )}
-          {(page === 0 || page === 1) && (
-            <AccountOverview
-              v={v}
-              platform={platform}
-              open={(p) => showMenu(p === 'claude' ? 'claude' : 'accounts')}
-              today={(name) => {
-                go(0)
-                filter(name)
-                setPreset('今天')
-              }}
-            />
+          {page === 0 ? (
+            <Overview v={v}>{overview}</Overview>
+          ) : (
+            <>
+              {page === 1 && overview}
+              <Page v={v} />
+            </>
           )}
-          <Page v={v} />
         </div>
       </main>
       {menu === 'accounts' && <AccountPanel v={v} close={() => showMenu('')} />}
