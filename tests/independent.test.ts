@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { accountManager, migrateAccounts, visibleWindows, due } from '../server/accounts'
+import { accountManager, migrateAccounts, visibleWindows, due, nextCheck } from '../server/accounts'
 import { claudeLimits, decodeAuth } from '../server/claude'
 import { statusProvider } from '../server/status'
 import { openStore } from '../server/store'
@@ -81,6 +81,13 @@ test('自动刷新遵守手动模式和间隔，跨过官方重置时立即重�
   assert(due(r, 5, instant + 300000))
   const reset = r.windows[0].reset
   const before = { ...r, checked: reset - 1000 }
+  assert.equal(nextCheck(undefined, 5, instant), Infinity)
+  assert.equal(nextCheck(before, 0, instant), Infinity)
+  assert.equal(nextCheck({ ...r, linked: false }, 5, instant), Infinity)
+  assert.equal(nextCheck(r, 5, instant), instant + 300000)
+  assert.equal(nextCheck(r, 5, instant - 50), instant - 50)
+  assert.equal(nextCheck(before, 30, reset - 1000), reset)
+  assert.equal(nextCheck({ ...before, verified: false }, 30, reset - 1000), before.checked + 1800000)
   assert(!due(before, 0, reset + 300000))
   assert(due(before, 30, reset))
   assert(!due({ ...before, verified: false }, 30, reset))

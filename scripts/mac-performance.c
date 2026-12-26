@@ -49,7 +49,17 @@ static int sample(pid_t root, Sample *s) {
     int shell = 0, backend = 0;
     for (int i = 0; i < total; ++i) {
         int pid = ids[i];
-        if (pid < 1 || (pid != root && responsible_pid(pid) != root)) continue;
+        if (pid < 1) continue;
+        if (pid != root && responsible_pid(pid) != root) {
+#ifdef ARGUS_IDLE_TEST
+            // A command-line test can inherit the terminal's responsibility.
+            struct proc_bsdinfo info = {0};
+            if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)
+                || info.pbi_ppid != (uint32_t)root) continue;
+#else
+            continue;
+#endif
+        }
         char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
         if (proc_pidpath(pid, path, sizeof(path)) <= 0) return 0;
         if (pid == root) {

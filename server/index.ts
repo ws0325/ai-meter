@@ -19,7 +19,7 @@ import { launch, readBody } from './gateway'
 import { official, fxToday } from './publicRates'
 import { hash } from './parse'
 import { statusProvider } from './status'
-import { accountManager, visibleWindows, migrateAccounts } from './accounts'
+import { accountManager, visibleWindows, migrateAccounts, nextCheck } from './accounts'
 import {
   configure,
   configureGithub,
@@ -67,17 +67,27 @@ if (!isMainThread) {
   function changed() {
     if (host && process.env.AIMETER_PARENT) process.stdout.write('changed\n')
   }
-  // Independent of the local log scan. A manual check bypasses this cadence.
-  const pollAccounts = () => {
-    void accounts
-      .refresh(true)
-      .then((checks) => {
+  let accountTimer: NodeJS.Timeout | undefined
+  function scheduleAccounts() {
+    clearTimeout(accountTimer)
+    const links = accounts.links()
+    const interval = accounts.interval()
+    const now = Date.now()
+    const at = Math.min(nextCheck(links.claude, interval, now), nextCheck(links.codex, interval, now))
+    if (Number.isFinite(at)) accountTimer = setTimeout(pollAccounts, Math.max(250, at - now)).unref()
+  }
+  function pollAccounts() {
+    void accounts.refresh(true).then(
+      (checks) => {
         if (checks.length) changed()
-      })
-      .catch(() => {})
+        scheduleAccounts()
+      },
+      () => {
+        accountTimer = setTimeout(pollAccounts, 30000).unref()
+      },
+    )
   }
   pollAccounts()
-  setInterval(pollAccounts, 30000).unref()
   const language = () => store.get<Language>('language', 'auto')
   const preferences = () => store.get('prefs', defaults)
   type Resolve = (result: ScanResult) => void
@@ -85,6 +95,7 @@ if (!isMainThread) {
     queued: Resolve[] = [],
     verifyNext = false
   let nextKeys: Set<Adapter> | undefined, idle: NodeJS.Timeout | undefined
+  let startupScan = true
   function finished(result: ScanResult) {
     busy = false
     failed = !result
@@ -93,11 +104,15 @@ if (!isMainThread) {
     changed()
     if (queued.length) startScan()
     else if (worker)
-      idle = setTimeout(() => {
-        const previous = worker
-        worker = undefined
-        void previous?.terminate()
-      }, 55000)
+      idle = setTimeout(
+        () => {
+          const previous = worker
+          worker = undefined
+          void previous?.terminate()
+        },
+        macDesktop && startupScan ? 12000 : 55000,
+      )
+    startupScan = false
   }
   function startScan() {
     clearTimeout(idle)
@@ -137,6 +152,8 @@ if (!isMainThread) {
   }
   async function manualScan() {
     const [results, checks] = await Promise.all([sync(true), accounts.refresh()])
+    scheduleAccounts()
+    if (checks.length) changed()
     if (!results) throw Error('检查未完成，请重试')
     const devices = syncState(store)
     if (!results.length && !checks.length && !devices.enabled)
@@ -190,13 +207,21 @@ if (!isMainThread) {
         void sync(false, keys)
       },
       !!activity,
+      macDesktop,
+      (key) => failed || readIssue({ enabled: true, ...store.get('sync:' + key, { status: '' }) }),
     )
   }
   schedule()
   sync()
-  setInterval(() => {
-    if (!busy && syncState(store).enabled) void sync(false, new Set())
-  }, 90000).unref()
+  let deviceTimer: NodeJS.Timeout | undefined
+  function scheduleDevices() {
+    clearInterval(deviceTimer)
+    if (syncState(store).enabled)
+      deviceTimer = setInterval(() => {
+        if (!busy && syncState(store).enabled) void sync(false, new Set())
+      }, 90000).unref()
+  }
+  scheduleDevices()
   const list = (k: string) => store.get<any[]>(k, [])
   function put(k: string, x: any) {
     const prev = store.data(store.version())[k as 'prices']
@@ -275,6 +300,7 @@ if (!isMainThread) {
             if (busy) throw Error('正在读取日志，稍后重试')
             configureGithub(store, github)
           } else configure(store, b)
+          scheduleDevices()
         }
         if (!syncState(store).enabled) return { message: '已停止同步，只显示本机记录。网盘文件已保留。' }
         const done = await sync(true, new Set())
@@ -307,7 +333,7 @@ if (!isMainThread) {
       case 'quota-interval': {
         const value = z.union([z.literal(0), z.literal(5), z.literal(15), z.literal(30)]).parse(b.minutes)
         store.set('quotaMinutes', value)
-        if (value) pollAccounts()
+        scheduleAccounts()
         return { message: value ? '已开启账号自动刷新' : '账号已改为手动刷新' }
       }
       case 'windows-login': {
@@ -334,13 +360,17 @@ if (!isMainThread) {
         const provider = z.enum(['claude', 'codex']).parse(b.provider)
         if (b.disconnect === true) {
           accounts.disconnect(provider)
+          scheduleAccounts()
           return { message: '已停止核实，不会退出原账号' }
         }
         const result = await accounts.check(provider)
+        scheduleAccounts()
         return { message: result.message }
       }
       case 'refresh-linked': {
         const results = await accounts.refresh(true)
+        scheduleAccounts()
+        if (results.length) changed()
         return { updated: results.length }
       }
       case 'claude-status': {

@@ -1,10 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { closeSync, openSync, writeSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  openSync,
+  writeSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  utimesSync,
+} from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { logStamp, watchSources } from '../server/watch'
+import { logStamp, watchSources, probeDelay } from '../server/watch'
 import { scanAll } from '../server/scan'
 import { openStore } from '../server/store'
 
@@ -80,4 +89,79 @@ test('持续打开的文件追加写入仍可检测，不需要关闭文件或�
   assert.equal(logStamp(source), before)
   writeSync(fd, '{"type":"event_msg"}\n')
   assert.notEqual(logStamp(source), before)
+})
+
+test('Mac 空闲退避只作用于有系统监听的静置目录，持续写入和未监听目录不减速', () => {
+  const now = Date.now()
+  assert.equal(probeDelay(15000, true, now - 300001, now), 45000)
+  assert.equal(probeDelay(15000, false, now - 300001, now), 15000)
+  assert.equal(probeDelay(15000, true, now, now), 15000)
+  assert.equal(probeDelay(15000, true, now + 1000, now), 15000)
+  assert.equal(probeDelay(120000, true, 0, now), 120000)
+})
+
+test('Mac 静置不重启扫描线程，长开文件、断连恢复和读取失败重试仍被处理', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'argus-cold-'))
+  const file = join(dir, 'cold.jsonl')
+  const fd = openSync(file, 'a')
+  writeSync(fd, '{}\n')
+  utimesSync(file, 1, 1)
+  const start = Date.now()
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: start })
+  const calls: string[][] = []
+  let retry = false
+  const stop = watchSources(
+    [{ key: 'codex', dir, enabled: true, exists: true, status: '' }],
+    15,
+    (keys) => calls.push([...(keys ?? [])]),
+    true,
+    true,
+    () => retry,
+  )
+  t.after(() => {
+    stop()
+    closeSync(fd)
+    rmSync(dir, { recursive: true, force: true })
+  })
+  // Drive just the fallback timers. No FS event is required to notice appends.
+  const tick = (n: number) => {
+    for (let i = 0; i < n; i++) t.mock.timers.tick(15000)
+  }
+  tick(20)
+  assert.deepEqual(calls, [])
+  writeSync(fd, '{"id":1}\n')
+  tick(3)
+  assert.deepEqual(calls, [['codex']])
+  writeSync(fd, '{"id":2}\n')
+  tick(1)
+  assert.equal(calls.length, 2)
+  retry = true
+  tick(16)
+  assert.equal(calls.length, 3)
+  retry = false
+  tick(20)
+  assert.equal(calls.length, 3)
+  stop()
+  writeSync(fd, '{}\n')
+  tick(30)
+  assert.equal(calls.length, 3)
+})
+
+test('Mac 在已静置的来源中即时侦测新会话，忽略无关文件，停用后不回调', { timeout: 7000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'argus-events-'))
+  const src = { key: 'claude' as const, dir, enabled: true, exists: true, status: '' }
+  const changes: string[][] = []
+  const stop = watchSources([src], 15, (keys) => changes.push([...(keys ?? [])]), true, true)
+  t.after(() => {
+    stop()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  await delay(100)
+  writeFileSync(join(dir, 'readme.md'), 'ignored')
+  await delay(560)
+  assert.equal(changes.length, 0)
+  writeFileSync(join(dir, 'one.jsonl'), '{}\n')
+  for (let i = 0; i < 35 && !changes.length; i++) await delay(100)
+  assert.deepEqual(changes, [['claude']])
+  stop()
 })

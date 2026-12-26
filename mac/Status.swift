@@ -83,6 +83,14 @@ struct MeterSummary: Decodable {
   func quota(_ platform: String) -> [Limit] {
     windows.filter { $0.platform == platform && $0.origin == "账号" }
   }
+  func nextStatusDelay(at now: Date) -> TimeInterval {
+    if failed || busy || checking { return 30 }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: zone) ?? .current
+    let midnight = calendar.dateInterval(of: .day, for: now)?.end.timeIntervalSince(now) ?? 900
+    let earliest = windows.map { $0.reset / 1000 - now.timeIntervalSince1970 }.min() ?? 900
+    return max(1, min(900, midnight + 0.1, earliest + 0.1))
+  }
   func money(_ n: Double?) -> String {
     guard let value = n else { return "—" }
     let unit = currency == "CNY" ? "¥" : currency == "MYR" ? "RM " : "$"
@@ -227,10 +235,12 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
     popover.behavior = .transient
     popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     popover.delegate = self
-    if test {
-      browsing = ProcessInfo.processInfo.environment["AI_METER_MODEL_TEST"] == "1"
-      mountPanel()
-    }
+    #if !ARGUS_IDLE_TEST
+      if test {
+        browsing = ProcessInfo.processInfo.environment["AI_METER_MODEL_TEST"] == "1"
+        mountPanel()
+      }
+    #endif
     render()
     if !test {
       DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.ensureVisible() }
@@ -239,12 +249,29 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
         self.reveal("")
       }
     }
+    if !test {
+      NSWorkspace.shared.notificationCenter.addObserver(
+        self, selector: #selector(refreshClock), name: NSWorkspace.didWakeNotification, object: nil)
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(refreshClock), name: .NSSystemClockDidChange, object: nil)
+    }
     poll()
-    // Changes are pushed by the local service. This timer also covers midnight and expiry.
-    let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+  }
+  @objc private func refreshClock() {
+    poll(afterChange: true)
+    if summary?.accounts.contains(where: { $0.linked }) != false {
+      net.dataTask(with: request("refresh-linked")).resume()
+    }
+  }
+  // Writes arrive through the service pipe. Keep a single backup deadline for
+  // a quota reset, the next ledger day or recovery from missed notifications.
+  private func scheduleStatus(_ value: MeterSummary?) {
+    timer?.invalidate()
+    let delay = value?.nextStatusDelay(at: Date()) ?? 30
+    let t = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
       DispatchQueue.main.async { self?.poll() }
     }
-    t.tolerance = 6
+    t.tolerance = delay >= 900 ? 30 : min(1, delay / 10)
     RunLoop.main.add(t, forMode: .common)
     timer = t
   }
@@ -358,12 +385,7 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
     modelFilter = ""
     mountPanel()
     feedback = ""
-    if !test {
-      net.dataTask(with: request("refresh-linked")) { [weak self] _, _, _ in
-        DispatchQueue.main.async { self?.poll() }
-      }.resume()
-    }
-    poll()
+    if !test { refreshClock() } else { poll() }
     if let v = popover.contentViewController?.view { popover.contentSize = v.fittingSize }
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     popover.contentViewController?.view.window?.makeKey()
@@ -445,9 +467,11 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
           self.poll()
           return
         }
+        self.scheduleStatus(value)
         if data == self.previous, value != nil, !self.failed { return }
         self.previous = data
-        self.failed = value == nil || value?.failed == true
+        let failed = value == nil || value?.failed == true
+        if self.failed != failed { self.failed = failed }
         if let value { self.summary = value }
         self.render()
       }
@@ -456,6 +480,7 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
   func render() {
     guard let b = self.button else { return }
     var label = ""
+    var toolTip = ""
     if let s = summary, let day = s.periods.first {
       switch mode {
       case 0: label = s.money(day.amount)
@@ -472,24 +497,26 @@ final class MeterBar: NSObject, ObservableObject, NSPopoverDelegate {
       }
       let alert = s.windows.contains { $0.percent >= s.threshold }
       if alert && mode < 3 { label += " •" }
-      b.toolTip =
+      toolTip =
         tr("Argus AI Usage · 今日 API 等效 ") + s.money(day.amount) + " · "
         + (day.rows > 0 ? MeterSummary.compact(day.tokens) : "—") + " Token"
         + (alert ? tr(" · 额度提醒") : "")
       for w in s.windows.filter({ $0.origin == "账号" }).prefix(4) {
-        b.toolTip =
-          (b.toolTip ?? "") + "\n" + w.platform + " · " + w.label + " "
+        toolTip +=
+          "\n" + w.platform + " · " + w.label + " "
           + s.quotaDisplay.label(w.percent) + " · "
           + tr("{0} 重置", s.clock(w.reset, date: true))
       }
     }
     if failed {
       label = "!"
-      b.toolTip = tr("Argus AI Usage · 同步异常")
+      toolTip = tr("Argus AI Usage · 同步异常")
     }
-    if compacted { label = "" }
+    if b.toolTip != toolTip { b.toolTip = toolTip }
+    let title = compacted || label.isEmpty ? "" : " " + label
+    guard b.attributedTitle.string != title else { return }
     b.attributedTitle = NSAttributedString(
-      string: label.isEmpty ? "" : " " + label,
+      string: title,
       attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)])
   }
 }

@@ -36,7 +36,7 @@ export type Source = {
   desktopIds?: string[]
 }
 // A missing optional tool is reported on its own row, not as a read failure.
-export const readIssue = (s: Source) => s.enabled && /无法|失败/.test(s.status)
+export const readIssue = (s: Pick<Source, 'enabled' | 'status'>) => s.enabled && /无法|失败/.test(s.status)
 export type ClaudeAuth = {
   state: 'signedIn' | 'signedOut' | 'missing' | 'unknown'
   method?: 'claude.ai' | 'other'

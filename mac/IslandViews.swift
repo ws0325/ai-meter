@@ -421,7 +421,6 @@ struct IslandView: View {
   var testTime: Date? = nil
   var fixedPose: IslandPose? = nil
   private var pose: IslandPose { fixedPose ?? IslandPose(model) }
-  @Environment(\.accessibilityReduceMotion) var reduceMotion
   var body: some View {
     Group {
       if let testTime {
@@ -466,17 +465,16 @@ struct IslandView: View {
     .frame(width: bounds.width, height: bounds.height, alignment: .top)
     .foregroundStyle(Color.white)
     .overlay(alignment: .bottom) {
-      if model.pulse || pose.phase == .preview {
+      if pose.phase == .preview {
         Capsule().fill(
           LinearGradient(
             colors: [IslandProvider.claude.color, IslandProvider.codex.color],
             startPoint: .leading, endPoint: .trailing)
         )
-        .frame(width: model.pulse ? 68 : 36, height: 2).padding(.bottom, 1)
+        .frame(width: 36, height: 2).padding(.bottom, 1)
         .transition(.opacity).accessibilityHidden(true)
       }
     }
-    .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: model.pulse)
     if fixedPose != nil {
       content
     } else {

@@ -94,7 +94,10 @@ export function readCodex(): Promise<WindowInfo[]> {
     send({
       method: 'initialize',
       id: 1,
-      params: { clientInfo: { name: 'argus_ai_usage', title: 'Argus AI Usage', version: '1.5.0' }, capabilities: {} },
+      params: {
+        clientInfo: { name: 'argus_ai_usage', title: 'Argus AI Usage', version: '1.5.0' },
+        capabilities: {},
+      },
     })
   })
 }
@@ -133,11 +136,18 @@ export function migrateAccounts(store: Store) {
   })
 }
 
+// Automatic checks only have a deadline for linked accounts. Use resets
+// supplied by the provider, including different rolling and weekly windows.
+export function nextCheck(a: AccountReading | undefined, interval: number, now = Date.now()) {
+  if (!a?.linked || !interval) return Infinity
+  if (!Number.isFinite(a.checked) || now < a.checked) return now
+  let at = a.checked + interval * 60000
+  if (a.verified)
+    for (const window of a.windows) if (window.reset > a.checked && window.reset < at) at = window.reset
+  return at
+}
 export function due(a: AccountReading | undefined, interval: number, now = Date.now()) {
-  if (!a?.linked || !interval) return false
-  const age = now - a.checked
-  if (age < 0 || age >= interval * 60000) return true
-  return a.verified && a.windows.some((w) => w.reset <= now && w.reset > a.checked)
+  return nextCheck(a, interval, now) <= now
 }
 type Reader = (provider: QuotaProvider) => Promise<WindowInfo[]>
 export function accountManager(store: Store, reader?: Reader) {

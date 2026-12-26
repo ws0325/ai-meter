@@ -1,61 +1,110 @@
-import { existsSync, lstatSync, watch, type FSWatcher } from 'node:fs'
+import { existsSync, lstatSync, watch, type FSWatcher, type Stats } from 'node:fs'
 import { liveTools } from './activity'
 import { files } from './scan'
 import type { Source, Adapter } from '../shared/types'
 
 const checkMetadata = new Set<Adapter>(['codex', 'claude', 'qwen', 'kimi', 'gemini'])
-// A process can keep a JSONL file open for hours without emitting a directory
-// event on macOS. Probe only file metadata, never the conversations or cursors.
-export function logStamp(src: Source) {
-  if (!checkMetadata.has(src.key)) return
+const quietAfter = 5 * 60_000
+type Reading = { stamp: string; latest: number }
+function signature(info: Stats) {
+  return [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(',')
+}
+// Read metadata only. A writer can hold a file open without sending a
+// directory notification. Also cover the SQLite write-ahead log on Mac.
+function reading(src: Source): Reading {
   try {
-    if (!lstatSync(src.dir).isDirectory()) return
-    return files(src.key, src.dir)
-      .map((path) => {
-        const info = lstatSync(path)
-        return [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]
-      })
-      .flat()
-      .join(',')
+    const root = lstatSync(src.dir, { throwIfNoEntry: false })
+    if (!root?.isDirectory()) return { stamp: 'missing', latest: 0 }
+    let latest = 0
+    const parts = [root.dev + ',' + root.ino]
+    for (const path of files(src.key, src.dir)) {
+      const info = lstatSync(path)
+      latest = Math.max(latest, info.mtimeMs)
+      parts.push(signature(info))
+      if (/\.(db|sqlite)$/.test(path)) {
+        const wal = lstatSync(path + '-wal', { throwIfNoEntry: false })
+        if (wal?.isFile()) parts.push('wal:' + signature(wal))
+      }
+    }
+    return { stamp: parts.join(';'), latest }
   } catch {
-    return
+    return { stamp: 'unreadable', latest: 0 }
   }
 }
+export function logStamp(src: Source) {
+  if (checkMetadata.has(src.key)) return reading(src).stamp
+}
 
-// Events never supply a path to the importer. They only mark an already enabled
-// source for inspection by the regular bounded, no-symlink scanner.
+// Only slow the backup probe on Mac when a working watcher is present and
+// no recent writes have occurred. Stay under the 60 s island recency window
+// at the default cadence. Watch notifications always bypass the quiet delay.
+export function probeDelay(interval: number, watched: boolean, recent: number, now: number) {
+  if (!watched || recent > now || now - recent < quietAfter) return interval
+  return Math.max(interval, 45_000)
+}
+
+// Notifications never supply a path to the importer. They can only mark an
+// already enabled source for the regular bounded, no-symlink scanner.
 export function watchSources(
   sources: Source[],
   seconds: number,
   scan: (keys?: Set<Adapter>) => void,
   live = false,
+  mac = false,
+  needsRetry: (key: Adapter) => boolean = () => false,
 ) {
   const active = sources.filter((s) => s.enabled)
   if (!active.length) return () => {}
   const watchers = new Map<Adapter, FSWatcher>()
-  const stamps = new Map<Adapter, string | undefined>()
+  const stamps = new Map<Adapter, Reading>()
   const dirty = new Set<Adapter>()
   const interval = seconds * 1000
+  const sweepEvery = Math.max(quietAfter, interval)
+  const tracked = (key: Adapter) => checkMetadata.has(key) || (mac && key !== 'orcaClaude')
+  const listen = (key: Adapter) => mac || live || !checkMetadata.has(key)
   let lastPass = Date.now()
-  // On macOS coalesce file notifications instead of introducing a faster
-  // polling loop for the island. The metadata sweep remains the fallback.
-  let pending: NodeJS.Timeout | undefined
+  let pending: NodeJS.Timeout | undefined, timer: NodeJS.Timeout | undefined
   let lastPush = 0
+  let stopped = false
+
+  function probe(src: Source, now: number) {
+    const next = reading(src)
+    const old = stamps.get(src.key)
+    if (old && old.stamp !== next.stamp) next.latest = now
+    else if (old) next.latest = Math.max(old.latest > now ? 0 : old.latest, next.latest)
+    stamps.set(src.key, next)
+    return !!old && old.stamp !== next.stamp
+  }
+
   function notify(key: Adapter) {
     dirty.add(key)
-    if (!live || !liveTools.has(key) || pending) return
+    // Never lengthen the configured delay for direct notifications, even
+    // for a disabled island or an archive/index that does not drive it.
+    if (!live || !liveTools.has(key)) {
+      if (mac) {
+        const now = Date.now()
+        due.set(key, Math.min(due.get(key) ?? Infinity, now + interval))
+        schedule(now)
+      }
+      return
+    }
+    if (pending) return
     pending = setTimeout(
       () => {
         pending = undefined
-        const ready = new Set([...dirty].filter((key) => liveTools.has(key)))
-        if (!ready.size) return
-        lastPush = Date.now()
-        for (const src of active)
-          if (ready.has(src.key)) {
-            dirty.delete(src.key)
-            if (checkMetadata.has(src.key)) stamps.set(src.key, logStamp(src))
-          }
-        scan(ready)
+        if (stopped) return
+        const now = Date.now()
+        const ready = new Set<Adapter>()
+        for (const src of active) {
+          if (!liveTools.has(src.key) || !dirty.delete(src.key)) continue
+          if (!tracked(src.key) || probe(src, now) || needsRetry(src.key)) ready.add(src.key)
+        }
+        if (ready.size) {
+          lastPush = now
+          scan(ready)
+          // A formerly quiet source now needs the normal open-file fallback.
+          if (mac) schedule(now)
+        }
       },
       Math.max(400, 3000 - (Date.now() - lastPush)),
     )
@@ -75,10 +124,9 @@ export function watchSources(
         watchers.delete(key)
         w.close()
         dirty.add(key)
+        if (mac) schedule(Date.now())
       })
     } catch {
-      // Missing directories are retried cheaply. Existing but unwatchable
-      // directories fall back to the original cadence.
       if (existsSync(dir)) dirty.add(key)
     }
   }
@@ -86,35 +134,59 @@ export function watchSources(
     for (const w of watchers.values()) w.close()
     watchers.clear()
   }
-  for (const src of active) {
-    if (checkMetadata.has(src.key)) stamps.set(src.key, logStamp(src))
-    if (!checkMetadata.has(src.key) || live) attach(src)
+
+  // Share a single wake-up across sources. A hot source must not cause a
+  // second walk of every dormant tree on the same timer tick.
+  const due = new Map<Adapter, number>()
+  function schedule(now: number) {
+    if (stopped) return
+    clearTimeout(timer)
+    let deadline = lastPass + sweepEvery
+    for (const { key } of active) {
+      const delay = probeDelay(interval, mac && watchers.has(key), stamps.get(key)?.latest ?? 0, now)
+      const previous = due.get(key)
+      const next = Math.min(previous ?? Infinity, now + delay)
+      due.set(key, next)
+      deadline = Math.min(deadline, next)
+    }
+    timer = setTimeout(poll, Math.max(1, deadline - Date.now()))
   }
-  const timer = setInterval(() => {
+  function poll() {
+    if (stopped) return
     const now = Date.now()
-    const sweep = now < lastPass || now - lastPass >= Math.max(300000, interval)
+    const sweep = now < lastPass || now - lastPass >= sweepEvery
     if (sweep) {
       detach()
+      due.clear()
       lastPass = now
     }
+    const ready = new Set<Adapter>()
     for (const src of active) {
       const key = src.key
-      if (checkMetadata.has(key)) {
-        const stamp = logStamp(src)
-        if (stamp !== stamps.get(key)) dirty.add(key)
-        stamps.set(key, stamp)
-        if (live && !watchers.has(key)) attach(src)
-      } else if (!watchers.has(key)) {
+      if (!sweep && !dirty.has(key) && now < (due.get(key) ?? 0)) continue
+      if (listen(key) && !watchers.has(key)) {
         attach(src)
-        if (watchers.has(key)) dirty.add(key)
+        if (!tracked(key) && watchers.has(key)) dirty.add(key)
       }
+      const changed = tracked(key) ? probe(src, now) : dirty.has(key)
+      if (changed || (sweep && (needsRetry(key) || !tracked(key) || stamps.get(key)?.stamp === 'unreadable')))
+        ready.add(key)
+      dirty.delete(key)
+      due.delete(key)
     }
-    if (sweep) scan()
-    else if (dirty.size) scan(new Set(dirty))
-    dirty.clear()
-  }, interval)
+    if (sweep && !mac) scan()
+    else if (ready.size) scan(ready)
+    schedule(now)
+  }
+
+  for (const src of active) {
+    if (listen(src.key)) attach(src)
+    if (tracked(src.key)) probe(src, lastPass)
+  }
+  schedule(lastPass)
   return () => {
-    clearInterval(timer)
+    stopped = true
+    clearTimeout(timer)
     clearTimeout(pending)
     detach()
   }
