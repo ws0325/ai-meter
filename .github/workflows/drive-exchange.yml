@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/drive-exchange.yml'
       - 'server/deviceSync.ts'
+      - 'server/drivePacks.ts'
+      - 'server/syncRows.ts'
       - 'shared/syncPath.ts'
       - 'scripts/drive-exchange.ts'
 permissions:
@@ -22,10 +24,11 @@ jobs:
           node-version: 24.24.0
       - run: npm ci
       - run: npx tsx scripts/drive-exchange.ts publish
+      - run: npx tsx scripts/drive-exchange.ts publish onedrive
       - uses: actions/upload-artifact@v7
         with:
           name: Mac-fixture
-          path: outgoing/*.aim.gz
+          path: outgoing/*.aim*.gz
           if-no-files-found: error
           retention-days: 1
   relay:
@@ -45,10 +48,11 @@ jobs:
           name: Mac-fixture
           path: incoming
       - run: npx tsx scripts/drive-exchange.ts relay
+      - run: npx tsx scripts/drive-exchange.ts relay onedrive
       - uses: actions/upload-artifact@v7
         with:
           name: Windows-fixture
-          path: outgoing/*.aim.gz
+          path: outgoing/*.aim*.gz
           if-no-files-found: error
           retention-days: 1
   return:
@@ -68,3 +72,4 @@ jobs:
           name: Windows-fixture
           path: incoming
       - run: npx tsx scripts/drive-exchange.ts return
+      - run: npx tsx scripts/drive-exchange.ts return onedrive
