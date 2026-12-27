@@ -1,10 +1,10 @@
 import { lstatSync, readdirSync, watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
-import { recentMillis, type LocalActivity } from './activity'
+import { writeMillis, type LocalActivity } from './activity'
 import { hash } from './parse'
 
-// Files only, never the contents of the conversation database. The WAL and
-// its database identify the same conversation. No filenames survive a probe.
+// The database, its WAL and the matching generated logs have one anonymous
+// session identity. Neither conversation nor log files are ever opened here.
 function conversationName(file: string) {
   const name = /^([a-z\d][a-z\d_-]{0,127})\.(?:pb|(?:db|sqlite3?)(?:-wal)?)$/i.exec(file)?.[1]
   if (
@@ -17,108 +17,167 @@ function conversationName(file: string) {
   return name
 }
 
+const base = ['.gemini', 'antigravity']
+type Area = 'conversations' | 'brain'
 export function watchAntigravity(home: string, activity: LocalActivity, notify: () => void): () => void {
-  const roots = [
-    join(home, '.gemini'),
-    join(home, '.gemini', 'antigravity'),
-    join(home, '.gemini', 'antigravity', 'conversations'),
-  ]
-  const dir = roots[2]
   const since = Math.max(activity.since, Date.now())
-  const latest = new Map<string, number>()
-  const pending = new Map<string, number>()
-  let watcher: FSWatcher | undefined
-  let directory = ''
+  const latest = new Map<string, { mtime: number; size: number }>()
+  const pending = new Map<string, { at: number; streaming: boolean }>()
+  const watchers = new Map<string, { id: string; watcher: FSWatcher }>()
   let stopped = false
   let delay: NodeJS.Timeout | undefined
   let poll: NodeJS.Timeout | undefined
+  let probeAt = Infinity
+  let probeBrain = false
 
-  function identity() {
+  function directory(parts: string[]) {
+    let path = home
+    let id = ''
     try {
-      // lstat the entire application-owned suffix, including each parent.
-      for (const path of roots) {
+      for (const part of parts) {
+        path = join(path, part)
         const info = lstatSync(path, { throwIfNoEntry: false })
-        if (!info?.isDirectory() || info.isSymbolicLink()) return ''
-        if (path === dir) return info.dev + ':' + info.ino
+        if (!info?.isDirectory() || info.isSymbolicLink()) return
+        id = info.dev + ':' + info.ino
       }
+      return { path, id }
     } catch {
       /* Absent, redirected or temporarily locked. Retry on the timer. */
     }
-    return ''
   }
-  function inspect(file: string, initial: boolean, now: number, name = conversationName(file)) {
-    if (!name) return
+  function entries(path: string) {
     try {
-      const info = lstatSync(join(dir, file), { throwIfNoEntry: false })
+      return readdirSync(path)
+    } catch {
+      return []
+    }
+  }
+  function inspect(dir: string, file: string, name: string, initial: boolean, now: number) {
+    if (!file || file.startsWith('.') || /[\\/]/.test(file)) return
+    try {
+      const path = join(dir, file)
+      const info = lstatSync(path, { throwIfNoEntry: false })
       if (!info?.isFile() || info.isSymbolicLink()) return
       const at = Math.floor(info.mtimeMs)
-      if (at < since || at <= now - recentMillis || at > now) return
+      if (at < since || at <= now - writeMillis || at > now) return
+      const id = hash(path)
+      const last = latest.get(id)
+      if (last && last.mtime === info.mtimeMs && last.size === info.size) return
+      latest.set(id, { mtime: info.mtimeMs, size: info.size })
+      if (initial) return
       const session = hash('antigravity', name)
-      if (at <= (latest.get(session) ?? 0)) return
-      latest.set(session, at)
-      if (!initial) pending.set(session, at)
+      const old = pending.get(session)
+      pending.set(session, {
+        at: Math.max(at, old?.at ?? 0),
+        streaming: !!old && (old.streaming || at !== old.at || !!last),
+      })
     } catch {
       /* Concurrent WAL rotation or a transient sharing violation. */
     }
   }
+  function logs(name: string, initial: boolean, now: number, file?: string) {
+    if (!conversationName(name + '.pb')) return
+    const dir = directory([...base, 'brain', name, '.system_generated', 'logs'])
+    if (!dir) return
+    if (file) inspect(dir.path, file, name, initial, now)
+    else for (const leaf of entries(dir.path)) inspect(dir.path, leaf, name, initial, now)
+  }
   function flush() {
     delay = undefined
     if (stopped || !pending.size) return
-    for (const [session, at] of pending)
-      activity.record({ key: 'gemini', session, at, state: 'thinking', ended: false })
+    for (const [session, { at, streaming }] of pending)
+      activity.record({
+        key: 'gemini',
+        session,
+        at,
+        state: streaming ? 'streaming' : 'thinking',
+        ended: false,
+      })
     pending.clear()
     notify()
   }
-  function detach() {
-    watcher?.close()
-    watcher = undefined
+  function detach(path: string) {
+    watchers.get(path)?.watcher.close()
+    watchers.delete(path)
+  }
+  function attach(parts: string[], area?: Area) {
+    const dir = directory(parts)
+    if (!dir) {
+      detach(join(home, ...parts))
+      return
+    }
+    const { path, id } = dir
+    if (watchers.get(path)?.id !== id) {
+      if (area === 'brain') probeBrain = true
+      detach(path)
+      try {
+        const watcher = watch(path, { persistent: false, recursive: area === 'brain' }, (_, file) => {
+          if (stopped || watchers.get(path)?.watcher !== watcher) return
+          if (!area && file && !['antigravity', 'brain', 'conversations'].includes(file)) return
+          if (!area || !file || directory(parts)?.id !== id) {
+            if (area === 'brain') probeBrain = true
+            return schedule(100)
+          }
+          const now = Date.now()
+          if (area === 'brain') {
+            const [name, generated, logsDir, leaf, ...rest] = file.split(/[\\/]/)
+            if (
+              rest.length ||
+              (generated && generated !== '.system_generated') ||
+              (logsDir && logsDir !== 'logs')
+            )
+              return
+            logs(name, false, now, leaf)
+          } else {
+            const name = conversationName(file)
+            if (name) inspect(path, file, name, false, now)
+          }
+          if (pending.size && !delay) delay = setTimeout(flush, 100).unref()
+        })
+        watchers.set(path, { watcher, id })
+        watcher.on('error', () => {
+          if (stopped || watchers.get(path)?.watcher !== watcher) return
+          detach(path)
+          schedule(1000)
+        })
+      } catch {
+        /* Metadata probing remains available without directory notifications. */
+      }
+    }
+    return path
   }
   function probe(initial = false) {
     if (stopped) return
-    clearTimeout(poll)
+    probeAt = Infinity
     const now = Date.now()
-    const id = identity()
-    if (directory !== id) detach()
-    directory = id
-    for (const [session, at] of latest) if (at <= now - recentMillis) latest.delete(session)
-    if (id) {
-      try {
-        if (!watcher) {
-          const current = watch(dir, { persistent: false }, (_, file) => {
-            if (stopped || watcher !== current) return
-            const name = file ? conversationName(file) : undefined
-            if (file && !name) return
-            if (!file || identity() !== directory) {
-              schedule(500)
-              return
-            }
-            inspect(file, false, Date.now(), name)
-            if (pending.size && !delay) delay = setTimeout(flush, 350).unref()
-          })
-          watcher = current
-          current.on('error', () => {
-            if (stopped || watcher !== current) return
-            detach()
-            schedule(5000)
-          })
-        }
-      } catch {
-        /* Probe remains active without directory notifications. */
-      }
-      try {
-        for (const file of readdirSync(dir)) inspect(file, initial, now)
-      } catch {
-        /* The directory may disappear between lstat and readdir. */
+    for (const [id, last] of latest) if (last.mtime <= now - writeMillis) latest.delete(id)
+    // Watch for newly created sources without ever watching the user's home.
+    if (attach(base)) detach(join(home, '.gemini'))
+    else attach(['.gemini'])
+    const conversations = attach([...base, 'conversations'], 'conversations')
+    const brain = attach([...base, 'brain'], 'brain')
+    if (conversations) {
+      for (const file of entries(conversations)) {
+        const name = conversationName(file)
+        if (name) inspect(conversations, file, name, initial, now)
       }
     }
+    // A generated-logs tree can have thousands of old sessions. Walk it on
+    // attachment or recovery, not on every healthy watchdog tick.
+    if (brain && (initial || !watchers.has(brain) || probeBrain)) {
+      for (const name of entries(brain)) logs(name, initial, now)
+    }
+    probeBrain = false
     clearTimeout(delay)
     flush()
-    // Recover missed notifications inside the 60-second activity window.
-    // When absent, only check the directory; do not watch the user's home.
-    schedule(watcher ? 30000 : 10000)
+    const missed = [conversations, brain].some((path) => path && !watchers.has(path))
+    schedule(missed ? 2000 : conversations || brain ? 30000 : 10000)
   }
   function schedule(ms: number) {
     if (stopped) return
+    const at = Date.now() + ms
+    if (at >= probeAt) return
+    probeAt = at
     clearTimeout(poll)
     poll = setTimeout(probe, ms).unref()
   }
@@ -127,7 +186,7 @@ export function watchAntigravity(home: string, activity: LocalActivity, notify: 
     stopped = true
     clearTimeout(delay)
     clearTimeout(poll)
-    detach()
+    for (const path of watchers.keys()) detach(path)
     latest.clear()
     pending.clear()
   }

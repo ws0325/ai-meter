@@ -21,13 +21,24 @@ struct IslandPose: Equatable {
     active = model.active
   }
 
-  func outline(in canvas: CGRect, hidden: Bool = false) -> CGPath {
-    let box = (hidden ? hiddenFrame : frame).offsetBy(dx: -canvas.minX, dy: -canvas.minY)
-    // SwiftUI lays the lip out downwards. The unflipped AppKit layer uses +Y up.
-    let shape = IslandSurface(attached: placement.hasNotch, expanded: !hidden && phase == .expanded)
-    var flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: box.minY + box.maxY)
-    let path = shape.path(in: box).cgPath
-    return path.copy(using: &flip) ?? path
+  fileprivate func outline(hidden: Bool = false) -> IslandOutline {
+    IslandOutline(
+      rect: hidden ? hiddenFrame : frame, expansion: !hidden && phase == .expanded ? 1 : 0)
+  }
+}
+
+/// Global coordinates keep an interrupted spring continuous when the panel resizes.
+private struct IslandOutline {
+  let rect: CGRect
+  let expansion: CGFloat
+
+  func toward(_ end: Self, at t: CGFloat) -> Self {
+    func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * t }
+    return Self(
+      rect: CGRect(
+        x: mix(rect.minX, end.rect.minX), y: mix(rect.minY, end.rect.minY),
+        width: mix(rect.width, end.rect.width), height: mix(rect.height, end.rect.height)),
+      expansion: mix(expansion, end.expansion))
   }
 }
 
@@ -86,32 +97,47 @@ struct IslandPose: Equatable {
   }
 }
 
-/// One backdrop stays attached while the outgoing and incoming faces crossfade.
-/// All paths share the unflipped coordinate space of the canvas.
+/// The native effect owns its contour. No ancestor of the sampling view has a
+/// layer mask, group opacity, drawingGroup or a rasterized backing store.
 @MainActor final class IslandGlass: NSView {
-  private let blur = NSVisualEffectView()
+  private let backdrop: NSView
   private let overlay = NSView()
+  private let tintClip = CAShapeLayer()
   private let wash = CAGradientLayer()
   private let highlight = CAGradientLayer()
-  let rim = CAShapeLayer()
+  private let rim = CAShapeLayer()
 
   override init(frame: NSRect) {
+    if #available(macOS 26.0, *) {
+      let lens = NSGlassEffectView()
+      lens.style = .clear
+      backdrop = lens
+    } else {
+      let effect = NSVisualEffectView()
+      effect.blendingMode = .behindWindow
+      effect.material = .popover
+      effect.state = .active
+      backdrop = effect
+    }
     super.init(frame: frame)
     wantsLayer = true
-    blur.blendingMode = .behindWindow
-    blur.material = .hudWindow
-    blur.appearance = NSAppearance(named: .darkAqua)
-    blur.state = .active
-    addSubview(blur)
-    // Keep the tint in a sibling above the effect view. AppKit owns and
-    // reorders the backing sublayers of views with native children.
+    backdrop.appearance = NSAppearance(named: .darkAqua)
+    addSubview(backdrop)
+    // The wash and rim are siblings of the sampling surface. Clip just their ink.
     overlay.wantsLayer = true
+    overlay.layer?.mask = tintClip
     addSubview(overlay)
     for gradient in [wash, highlight] {
       gradient.startPoint = CGPoint(x: 0.5, y: 1)
       gradient.endPoint = CGPoint(x: 0.5, y: 0)
       overlay.layer?.addSublayer(gradient)
     }
+    wash.colors = [1.0, 0.62, 0.24, 0.14].map { NSColor(white: 0, alpha: $0).cgColor }
+    highlight.colors = [
+      NSColor(white: 1, alpha: 0), NSColor(white: 1, alpha: 0.22),
+      NSColor(srgbRed: 0.68, green: 0.84, blue: 1, alpha: 0.12),
+      NSColor(white: 1, alpha: 0.22),
+    ].map(\.cgColor)
     rim.fillColor = nil
     rim.strokeColor = NSColor.white.cgColor
     highlight.mask = rim
@@ -125,53 +151,87 @@ struct IslandPose: Equatable {
   }
   private func updatePixel() {
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    tintClip.contentsScale = scale
     rim.contentsScale = scale
-    // The outer mask clips away half of this centered stroke.
+    // The tint clip takes the inner half of this centered stroke.
     rim.lineWidth = 2 / scale
   }
-  func fit(_ area: CGRect, placement: IslandPlacement, path: CGPath) {
-    frame = area
-    blur.frame = bounds
+
+  @discardableResult
+  fileprivate func fit(_ outline: IslandOutline, in canvas: CGRect, placement: IslandPlacement)
+    -> CGPath
+  {
+    let box = outline.rect.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
+    let shape = IslandSurface(attached: placement.hasNotch, expansion: outline.expansion)
+    let topDown = shape.path(
+      in: CGRect(
+        x: box.minX, y: canvas.height - box.maxY,
+        width: box.width, height: box.height))
+    let path = topDown.applying(
+      CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: canvas.height)
+    ).cgPath
+    if #available(macOS 26.0, *), let lens = backdrop as? NSGlassEffectView {
+      // Hide the upper corners behind the solid camera band. The rounded lens
+      // follows the body of the island without drawing under the shoulders.
+      lens.frame = box.insetBy(dx: shape.shoulder, dy: 0)
+      lens.cornerRadius = shape.radius(in: box)
+    } else if let effect = backdrop as? NSVisualEffectView {
+      effect.frame = bounds
+      // maskImage is part of the AppKit backdrop API, not a mask on its parent.
+      effect.maskImage = NSImage(size: bounds.size, flipped: false) { _ in
+        guard let context = NSGraphicsContext.current?.cgContext else { return false }
+        context.addPath(path)
+        context.setFillColor(NSColor.white.cgColor)
+        context.fillPath()
+        return true
+      }
+    }
     overlay.frame = bounds
+    tintClip.frame = bounds
+    tintClip.path = path
     wash.frame = bounds
     highlight.frame = bounds
     rim.frame = bounds
     rim.path = path
     updatePixel()
-    let band = placement.hasNotch ? min(1, placement.topBand / max(1, area.height)) : 0
-    func stop(_ t: CGFloat) -> NSNumber { NSNumber(value: Double(band + (1 - band) * t)) }
-    wash.colors = [placement.hasNotch ? 1.0 : 0.76, 0.70, 0.42].map {
-      NSColor(white: 0, alpha: $0).cgColor
+    // Locations are relative to the *moving* silhouette, not the union of the
+    // two windows. The first stop extends solid #000 through the entire notch.
+    let band = min(box.height, placement.topBand)
+    func stop(_ t: CGFloat) -> NSNumber {
+      let y = canvas.height - box.maxY + band + (box.height - band) * t
+      return NSNumber(value: Double(y / max(1, canvas.height)))
     }
-    // Extend solid black through the entire camera housing, including during springs.
-    wash.locations = [stop(0), stop(0.19), stop(0.82)]
-    highlight.colors = [
-      NSColor(white: 1, alpha: 0),
-      NSColor(srgbRed: 0.91, green: 0.97, blue: 1, alpha: 0.16),
-      NSColor(srgbRed: 0.49, green: 0.91, blue: 1, alpha: 0.08),
-      NSColor(srgbRed: 0.81, green: 0.76, blue: 1, alpha: 0.13),
-    ].map(\.cgColor)
-    highlight.locations = [stop(0), stop(0.18), stop(0.65), stop(1)]
+    // A compact wing has only a few exposed pixels. Keep it neutral even
+    // above a saturated wallpaper, and reveal the clear lens on expansion.
+    wash.backgroundColor = NSColor(white: 0, alpha: 0.78 * (1 - outline.expansion)).cgColor
+    wash.locations = [stop(0), stop(0.36), stop(0.78), stop(1)]
+    highlight.locations = [stop(0), stop(0.46), stop(0.95), stop(1)]
+    return path
   }
 }
 
-/// Only the clipping path and composited content layers animate. The window
-/// changes bounds at the endpoints, never on every display refresh.
+/// One display-linked spring drives the sampling contour, rim, tint and text
+/// clip in the same transaction. Nothing ticks once the transition settles.
 @MainActor final class IslandCanvas: NSView {
-  private let maskShape = CAShapeLayer()
   private let glass = IslandGlass(frame: .zero)
+  private let foreground = NSView()
+  private let textClip = CAShapeLayer()
   private var face: IslandFace?
   private var leaving: IslandFace?
-  private var generation = 0
-  private(set) var isAnimating = false
+  private var current: IslandOutline?
+  private var link: CADisplayLink?
+  private var step: ((CFTimeInterval) -> Void)?
+  private var fallback: DispatchWorkItem?
+  var isAnimating: Bool { link != nil }
   private(set) var pose: IslandPose?
   private(set) var viewport: CGRect = .zero
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
     addSubview(glass)
-    maskShape.fillColor = NSColor.black.cgColor
-    layer?.mask = maskShape
+    foreground.wantsLayer = true
+    foreground.layer?.mask = textClip
+    addSubview(foreground)
   }
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
@@ -179,15 +239,29 @@ struct IslandPose: Equatable {
     viewport = frame
     if panel.frame != frame { panel.setFrame(frame, display: false) }
     self.frame = CGRect(origin: .zero, size: frame.size)
-    maskShape.frame = bounds
+    glass.frame = bounds
+    foreground.frame = bounds
+    textClip.frame = bounds
     face?.place(in: frame)
     leaving?.place(in: frame)
   }
+  private func draw(_ outline: IslandOutline, placement: IslandPlacement) {
+    current = outline
+    textClip.path = glass.fit(outline, in: viewport, placement: placement)
+  }
+  @objc private func tick(_ sender: CADisplayLink) {
+    step?(sender.targetTimestamp)
+  }
+  private func stopSpring() {
+    link?.invalidate()
+    link = nil
+    step = nil
+    fallback?.cancel()
+    fallback = nil
+  }
   func cancel() {
-    generation += 1
-    isAnimating = false
-    maskShape.removeAllAnimations()
-    glass.rim.removeAllAnimations()
+    stopSpring()
+    current = nil
     leaving?.removeFromSuperview()
     leaving = nil
     face?.removeFromSuperview()
@@ -206,70 +280,64 @@ struct IslandPose: Equatable {
       if !isAnimating { completion() }
       return
     }
+    stopSpring()
     let previous = pose
-    let destination = next?.frame ?? layout.hiddenFrame
-    // A display change is a relocation, not a flight across multiple monitors.
-    let moving = animate && (previous?.placement ?? layout.placement) == layout.placement
-    let stage = moving && !viewport.isEmpty ? viewport.union(destination) : destination
-    let startPath: CGPath
-    if !viewport.isEmpty, let current = maskShape.presentation()?.path ?? maskShape.path {
-      var delta = CGAffineTransform(
-        translationX: viewport.minX - stage.minX, y: viewport.minY - stage.minY)
-      startPath = current.copy(using: &delta) ?? current
-    } else {
-      startPath = layout.outline(in: stage, hidden: true)
-    }
-    let endPath = layout.outline(in: stage, hidden: next == nil)
-    generation += 1
-    let ticket = generation
-    isAnimating = moving
+    let end = layout.outline(hidden: next == nil)
+    let start = current ?? layout.outline(hidden: true)
+    let moving =
+      animate && (previous?.placement ?? layout.placement) == layout.placement
+      && start.rect != end.rect
+    let stage = moving && !viewport.isEmpty ? viewport.union(end.rect) : end.rect
     pose = next
-
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     leaving?.removeFromSuperview()
     leaving = face
     face = next.map { IslandFace($0, data: data, model: model) }
-    if let face { addSubview(face) }
+    if let face { foreground.addSubview(face) }
     position(stage, in: panel)
-    maskShape.path = endPath
-    glass.fit(bounds, placement: layout.placement, path: endPath)
+    draw(moving ? start : end, placement: layout.placement)
     face?.layoutSubtreeIfNeeded()
     if moving {
       let expand = next?.phase == .expanded
-      // A prompt start and a long, quiet settle. These are perceptual times,
-      // independent of both the hover recognition delay and display refresh rate.
       let duration = expand ? 0.46 : (next?.phase == .preview ? 0.34 : 0.36)
-      let spring = CASpringAnimation(perceptualDuration: duration, bounce: expand ? 0.03 : 0)
-      spring.keyPath = "path"
-      spring.fromValue = startPath
-      spring.toValue = endPath
-      spring.duration = spring.settlingDuration
-      CATransaction.setCompletionBlock { [weak self, weak panel] in
-        DispatchQueue.main.async {
-          guard let self, let panel, self.generation == ticket else { return }
-          CATransaction.begin()
-          CATransaction.setDisableActions(true)
-          self.isAnimating = false
+      let spring = Spring(duration: duration, bounce: expand ? 0.03 : 0)
+      let began = CACurrentMediaTime()
+      let finish = began + spring.settlingDuration
+      step = { [weak self, weak panel] time in
+        guard let self, let panel else {
+          self?.stopSpring()
+          return
+        }
+        let done = time >= finish
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if done {
+          self.stopSpring()
           self.leaving?.removeFromSuperview()
           self.leaving = nil
-          if let next {
-            self.position(next.frame, in: panel)
-            let final = next.outline(in: next.frame)
-            self.maskShape.path = final
-            self.glass.fit(self.bounds, placement: next.placement, path: final)
-          }
-          CATransaction.commit()
-          completion()
+          if let next { self.position(next.frame, in: panel) }
+          self.draw(end, placement: layout.placement)
+        } else {
+          let t = spring.value(target: 1.0, time: max(0, time - began))
+          self.draw(start.toward(end, at: min(1, max(0, t))), placement: layout.placement)
         }
+        CATransaction.commit()
+        if done { completion() }
       }
-      maskShape.add(spring, forKey: "surface")
-      glass.rim.add(spring, forKey: "surface")
+      let clock =
+        panel.screen?.displayLink(target: self, selector: #selector(tick(_:)))
+        ?? panel.displayLink(target: self, selector: #selector(tick(_:)))
+      link = clock
+      clock.add(to: .main, forMode: .common)
+      // Occluded or sleeping displays may suspend display callbacks.
+      let deadline = DispatchWorkItem { [weak self] in self?.step?(finish) }
+      fallback = deadline
+      DispatchQueue.main.asyncAfter(
+        deadline: .now() + spring.settlingDuration + 0.04, execute: deadline)
       leaving?.leave()
       face?.enter(from: previous?.phase)
     } else {
-      maskShape.removeAllAnimations()
-      glass.rim.removeAllAnimations()
       leaving?.removeFromSuperview()
       leaving = nil
     }
@@ -277,132 +345,19 @@ struct IslandPose: Equatable {
     if !moving { completion() }
   }
   #if ISLAND_TESTS
-    var visibleOutline: CGRect? {
-      (maskShape.presentation()?.path ?? maskShape.path)?.boundingBoxOfPath
-    }
-    var contentCount: Int { subviews.filter { $0 is IslandFace }.count }
+    var visibleOutline: CGRect? { textClip.path?.boundingBoxOfPath }
+    var contentCount: Int { foreground.subviews.filter { $0 is IslandFace }.count }
   #endif
 }
 
-/// Keep the independent SwiftUI preview on the same glass and rim as the panel.
 struct IslandStillGlass: NSViewRepresentable {
   let pose: IslandPose
   func makeNSView(context: Context) -> IslandGlass { IslandGlass(frame: .zero) }
   func updateNSView(_ view: IslandGlass, context: Context) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    view.fit(
-      CGRect(origin: view.frame.origin, size: pose.frame.size), placement: pose.placement,
-      path: pose.outline(in: pose.frame))
+    view.frame.size = pose.frame.size
+    view.fit(pose.outline(), in: pose.frame, placement: pose.placement)
     CATransaction.commit()
-  }
-}
-
-/// Core Animation composites a repeating two-tile gradient. Neither the session
-/// list nor the SwiftUI host needs a display-rate timer for the breathing light.
-struct IslandAura: NSViewRepresentable {
-  enum Style { case lip, card, thinking, streaming }
-  let style: Style
-  @Environment(\.accessibilityReduceMotion) private var reduced
-  func makeNSView(context: Context) -> Light { Light(frame: .zero) }
-  func updateNSView(_ view: Light, context: Context) {
-    view.configure(style, moving: !reduced)
-  }
-  static func dismantleNSView(_ view: Light, coordinator: ()) { view.stop() }
-
-  final class Light: NSView {
-    private let strip = CAGradientLayer()
-    private let aperture = CAShapeLayer()
-    private var style: Style = .lip
-    private var moving = false
-    private var drawnSize = CGSize.zero
-    override init(frame: NSRect) {
-      super.init(frame: frame)
-      wantsLayer = true
-      strip.startPoint = CGPoint(x: 0, y: 0.5)
-      strip.endPoint = CGPoint(x: 1, y: 0.5)
-      layer?.addSublayer(strip)
-      layer?.mask = aperture
-      aperture.shadowColor = NSColor.white.cgColor
-      setAccessibilityElement(false)
-    }
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    func configure(_ kind: Style, moving: Bool) {
-      if kind != style || moving != self.moving {
-        style = kind
-        self.moving = moving
-        drawnSize = .zero
-        needsLayout = true
-      }
-    }
-    func stop() {
-      strip.removeAllAnimations()
-      drawnSize = .zero
-    }
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      stop()
-      if window != nil { needsLayout = true }
-    }
-    override func layout() {
-      super.layout()
-      guard !bounds.isEmpty, drawnSize != bounds.size, window != nil else { return }
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      stop()
-      drawnSize = bounds.size
-      let purple = NSColor(srgbRed: 168 / 255, green: 85 / 255, blue: 247 / 255, alpha: 1)
-      let blue = NSColor(srgbRed: 59 / 255, green: 130 / 255, blue: 246 / 255, alpha: 1)
-      let cyan = NSColor(srgbRed: 34 / 255, green: 211 / 255, blue: 238 / 255, alpha: 1)
-      let orange = NSColor(srgbRed: 249 / 255, green: 115 / 255, blue: 22 / 255, alpha: 1)
-      let palette: [NSColor]
-      switch style {
-      case .thinking: palette = [purple, blue]
-      case .streaming: palette = [cyan, blue]
-      case .lip, .card: palette = [purple, blue, cyan, orange]
-      }
-      strip.colors = (palette + palette + [palette[0]]).map(\.cgColor)
-      strip.frame = CGRect(x: 0, y: 0, width: 2 * bounds.width, height: bounds.height)
-      aperture.contentsScale = window?.backingScaleFactor ?? 2
-      aperture.frame = bounds
-      aperture.fillColor = NSColor.white.cgColor
-      aperture.strokeColor = nil
-      aperture.shadowOffset = .zero
-      aperture.shadowOpacity = 0.85
-      aperture.shadowRadius = style == .card ? 4 : 2
-      switch style {
-      case .lip:
-        aperture.path = CGPath(
-          rect: CGRect(x: 0, y: 0, width: bounds.width, height: 1.2), transform: nil)
-      case .card:
-        aperture.fillColor = nil
-        aperture.strokeColor = NSColor.white.cgColor
-        aperture.lineWidth = 1
-        aperture.path = CGPath(
-          roundedRect: bounds.insetBy(dx: 1, dy: 1),
-          cornerWidth: 12, cornerHeight: 12, transform: nil)
-      case .thinking, .streaming:
-        aperture.path = CGPath(ellipseIn: bounds.insetBy(dx: 2.5, dy: 2.5), transform: nil)
-      }
-      if moving {
-        let flow = CABasicAnimation(keyPath: "transform.translation.x")
-        flow.fromValue = 0
-        flow.toValue = -bounds.width
-        flow.duration = style == .card || style == .lip ? 7.8 : 2.8
-        flow.repeatCount = .infinity
-        strip.add(flow, forKey: "flow")
-        let breath = CABasicAnimation(keyPath: "opacity")
-        breath.fromValue = style == .card ? 0.42 : 0.6
-        breath.toValue = 1
-        breath.duration = style == .streaming ? 0.51 : 1.65
-        breath.autoreverses = true
-        breath.repeatCount = .infinity
-        breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        strip.add(breath, forKey: "pulse")
-      }
-      CATransaction.commit()
-    }
   }
 }

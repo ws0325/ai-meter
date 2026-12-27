@@ -10,14 +10,22 @@ private enum Ink {
 
 struct IslandSurface: Shape {
   let attached: Bool
-  let expanded: Bool
+  let expansion: CGFloat
+  init(attached: Bool, expanded: Bool) {
+    self.init(attached: attached, expansion: expanded ? 1 : 0)
+  }
+  init(attached: Bool, expansion: CGFloat) {
+    self.attached = attached
+    self.expansion = expansion
+  }
+  var shoulder: CGFloat { attached ? 6 + 6 * expansion : 0 }
+  func radius(in r: CGRect) -> CGFloat { min(attached ? 12 + 15 * expansion : 25, r.height / 2) }
   func path(in r: CGRect) -> Path {
     guard attached else {
-      return Path(roundedRect: r, cornerRadius: expanded ? 25 : r.height / 2, style: .continuous)
+      return Path(roundedRect: r, cornerRadius: min(25, r.height / 2), style: .continuous)
     }
     // The upper lip meets the edge of the display; the lower curve softens on expansion.
-    let shoulder: CGFloat = expanded ? 12 : 6
-    let radius: CGFloat = min(expanded ? 27 : 12, r.height / 2)
+    let radius = radius(in: r)
     var p = Path()
     p.move(to: CGPoint(x: r.minX, y: r.minY))
     p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
@@ -88,20 +96,80 @@ extension MeterSummary.LiveSession {
   }
 }
 
+/// Animate only the inner highlight on the compositor. No per-frame updates
+/// to the SwiftUI session list, and no animation on reduced-motion displays.
+private struct SessionCore: NSViewRepresentable {
+  let streaming: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  func makeNSView(context: Context) -> NSView {
+    let view = NSView(frame: CGRect(x: 0, y: 0, width: 18, height: 18))
+    let light = CAGradientLayer()
+    light.type = .radial
+    light.startPoint = CGPoint(x: 0.5, y: 0.5)
+    light.endPoint = CGPoint(x: 1, y: 1)
+    light.colors = [
+      NSColor.white.cgColor,
+      NSColor(srgbRed: 0.62, green: 0.78, blue: 1, alpha: 0.84).cgColor,
+      NSColor(srgbRed: 0.62, green: 0.78, blue: 1, alpha: 0).cgColor,
+    ]
+    view.layer = light
+    view.wantsLayer = true
+    return view
+  }
+  func updateNSView(_ view: NSView, context: Context) {
+    guard let core = view.layer else { return }
+    if reduceMotion {
+      core.removeAnimation(forKey: "breath")
+      return
+    }
+    let duration = streaming ? 0.92 : 1.65
+    guard core.animation(forKey: "breath")?.duration != duration else { return }
+    let breath = CABasicAnimation(keyPath: "opacity")
+    breath.fromValue = 0.46
+    breath.toValue = 1
+    breath.autoreverses = true
+    breath.duration = duration
+    breath.repeatCount = .infinity
+    breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    core.add(breath, forKey: "breath")
+  }
+}
+
 private struct SessionLight: View {
   let state: MeterSummary.SessionState
+  var compact = false
+  @Environment(\.displayScale) private var scale
   var body: some View {
-    Group {
+    ZStack {
       switch state {
       case .thinking, .streaming:
-        IslandAura(style: state == .thinking ? .thinking : .streaming)
+        Circle().fill(
+          RadialGradient(
+            colors: [
+              Color(red: 0.32, green: 0.40, blue: 0.88),
+              Color(red: 0.17, green: 0.15, blue: 0.45),
+              Color(red: 0.06, green: 0.07, blue: 0.22),
+            ],
+            center: UnitPoint(x: 0.5, y: 0.58), startRadius: 1, endRadius: 15))
+        SessionCore(streaming: state == .streaming).frame(width: 18, height: 18)
       case .completed:
-        Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.mint)
+        Circle().fill(Color(red: 15 / 255, green: 61 / 255, blue: 46 / 255).opacity(0.88))
+        Image(systemName: "checkmark").foregroundStyle(Ink.mint)
       case .stopped:
-        Image(systemName: "stop.circle.fill").symbolRenderingMode(.palette)
-          .foregroundStyle(Ink.warning, Ink.soft.opacity(0.4))
+        Circle().fill(Color(white: 0.17).opacity(0.92))
+        Image(systemName: "pause.fill").font(.system(size: 10)).foregroundStyle(Ink.soft)
       }
-    }.frame(width: 14, height: 14).font(.system(size: 13))
+      Circle().fill(
+        LinearGradient(
+          colors: [.white.opacity(0.19), .clear, .white.opacity(0.04)],
+          startPoint: .topLeading, endPoint: .bottomTrailing))
+      Circle().strokeBorder(
+        LinearGradient(
+          colors: [.white.opacity(0.36), .white.opacity(0.08)],
+          startPoint: .top, endPoint: .bottom), lineWidth: 1 / scale)
+    }.frame(width: 26, height: 26).font(.system(size: 12, weight: .bold))
+      .scaleEffect(compact ? 0.42 : 1)
+      .frame(width: compact ? 13 : 26, height: compact ? 13 : 26)
       .allowsHitTesting(false).accessibilityHidden(true)
   }
 }
@@ -115,6 +183,7 @@ private struct IslandWing: View {
   let isLeft: Bool
   let solo: Bool
   let relative: Bool
+  let live: Bool
 
   var body: some View {
     let limit = provider.limits(data, at: now).first
@@ -143,11 +212,16 @@ private struct IslandWing: View {
     let today = group.map { MeterSummary.compact($0.tokens) + " tok" } ?? "—"
     let percent = row.map { String(format: "%g%%", display.amount($0.percent)) }
     return VStack(alignment: isLeft ? .trailing : .leading, spacing: 1) {
-      if let session, session.state.running {
+      if let session, session.state.running || live {
         HStack(spacing: 2) {
-          if !isLeft { SessionLight(state: session.state) }
-          Text(session.rateText ?? session.statusText)
-          if isLeft { SessionLight(state: session.state) }
+          if !isLeft { SessionLight(state: session.state, compact: true) }
+          if session.state.running {
+            Text(session.rateText ?? session.statusText)
+          } else {
+            Text(session.statusText).foregroundStyle(
+              session.state == .completed ? Ink.mint : Ink.soft)
+          }
+          if isLeft { SessionLight(state: session.state, compact: true) }
         }
       } else {
         Text(peek ? row.map { display.label($0.percent) } ?? provider.name : percent ?? today)
@@ -159,7 +233,8 @@ private struct IslandWing: View {
             let time = relative ? row.shortReset(now) : data.clock(row.reset, date: true)
             let reset = relative ? tr("{0}后重置", time) : tr("{0} 重置", time)
             Text(
-              (session?.state.running == true ? (percent ?? "") : row.islandTitle) + " · " + reset)
+              (session?.state.running == true || live ? (percent ?? "") : row.islandTitle) + " · "
+                + reset)
           } else if solo {
             Text(session?.model.isEmpty == false ? session?.model ?? "" : provider.displayName)
               .truncationMode(.middle)
@@ -285,15 +360,18 @@ private struct IslandColumn: View {
       Button(action: reveal) {
         HStack(spacing: 7) {
           IslandIcon(provider: provider, size: 19)
-          Text(provider.displayName).font(.system(size: 14, weight: .semibold)).layoutPriority(1)
+          ViewThatFits(in: .horizontal) {
+            Text(provider.displayName).fixedSize()
+            Text(provider.name)
+          }.font(.system(size: 14, weight: .semibold))
           if let plan = limits.first?.plan, plan.count <= 8, model.page == .quota {
-            Text(plan.uppercased()).font(.system(size: 10, weight: .bold))
+            Text(plan.uppercased()).font(.system(size: 10, weight: .bold)).fixedSize()
               .padding(.horizontal, 5).padding(.vertical, 2).foregroundStyle(provider.color)
               .background(provider.color.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
           }
           Spacer(minLength: 2)
           if model.page == .quota, let checked = account?.checked, !limits.isEmpty {
-            Text(verbatim: String(summary.clock(checked).prefix(5)))
+            Text(verbatim: String(summary.clock(checked).prefix(5))).fixedSize()
               .font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.soft)
               .help(tr("{0} 核实", summary.clock(checked, date: true)))
           }
@@ -354,70 +432,101 @@ private struct SessionCard: View {
   let session: MeterSummary.LiveSession
   let summary: MeterSummary
   let now: Date
-  let prominent: Bool
+  let focused: Bool
   let fixedTime: Bool
-  private var platform: String { session.tool?.displayName ?? session.provider }
-  private var quota: String {
-    guard let limit = session.tool?.limits(summary, at: now).first else { return "—" }
-    return summary.quotaDisplay.label(limit.percent)
-  }
+  @Environment(\.displayScale) private var scale
+  private let shell = RoundedRectangle(cornerRadius: 14, style: .continuous)
+  private var platform: String { session.tool?.name ?? session.provider }
   private var statusColor: Color {
     switch session.state {
-    case .thinking: return Color(red: 0.78, green: 0.69, blue: 1)
-    case .streaming: return Color(red: 0.49, green: 0.90, blue: 1)
+    case .thinking: return Color(red: 0.80, green: 0.77, blue: 1)
+    case .streaming: return Color(red: 0.69, green: 0.84, blue: 1)
     case .completed: return Ink.mint
     case .stopped: return Ink.soft
     }
   }
+  private var separator: some View {
+    Rectangle().fill(Color.white.opacity(0.24)).frame(width: 1 / scale, height: 11)
+      .accessibilityHidden(true)
+  }
+  private var quota: some View {
+    let value = session.tool?.limits(summary, at: now).first.map {
+      summary.quotaDisplay.amount($0.percent)
+    }
+    return HStack(spacing: 5) {
+      ZStack {
+        Circle().stroke(.white.opacity(0.24), lineWidth: 1.5)
+        if let value {
+          Circle().trim(from: 0, to: value / 100).stroke(
+            .white.opacity(0.9),
+            style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+          ).rotationEffect(.degrees(-90))
+        }
+      }.frame(width: 10, height: 10)
+      Text(verbatim: value.map { String(format: "%g%%", $0) } ?? "—")
+    }.accessibilityElement(children: .combine)
+      .accessibilityLabel(
+        summary.quotaDisplay.title + " " + (value.map { String(format: "%g%%", $0) } ?? "—"))
+  }
+  private var elapsed: some View {
+    Group {
+      if session.state.running && !fixedTime {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+          Text(verbatim: session.duration(context.date))
+        }
+      } else {
+        Text(verbatim: session.duration(now))
+      }
+    }.font(.system(size: 12, design: .monospaced)).fixedSize()
+  }
   var body: some View {
     let model = session.model.trimmingCharacters(in: .whitespacesAndNewlines)
-    let title = model.isEmpty ? platform : model
-    HStack(spacing: 13) {
-      HStack(spacing: 8) {
-        SessionLight(state: session.state)
-        if let tool = session.tool {
-          IslandIcon(provider: tool, size: prominent ? 36 : 28)
-        } else {
-          Image(systemName: "terminal").frame(width: 28)
-        }
-      }
-      VStack(alignment: .leading, spacing: prominent ? 16 : 7) {
-        HStack(spacing: 8) {
-          Text(verbatim: title).font(.system(size: prominent ? 17 : 14, weight: .semibold))
-            .lineLimit(2).minimumScaleFactor(0.86).truncationMode(.middle)
-            .layoutPriority(1).help(title)
-          if title != platform {
-            Text(verbatim: platform).foregroundStyle(Ink.soft).fixedSize()
-          }
+    let title = model.isEmpty ? (session.tool?.displayName ?? platform) : model
+    HStack(spacing: 12) {
+      SessionLight(state: session.state)
+      VStack(alignment: .leading, spacing: 5) {
+        HStack(spacing: 9) {
+          Text(verbatim: title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+            .minimumScaleFactor(0.86).truncationMode(.middle).help(title)
           Spacer(minLength: 3)
-          Group {
-            if session.state.running && !fixedTime {
-              // Only the elapsed label ticks. Leave the rest of the panel alone.
-              TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text(verbatim: session.duration(context.date))
-              }
-            } else {
-              Text(verbatim: session.duration(now))
-            }
-          }.foregroundStyle(Ink.soft).fixedSize()
+          if title != platform {
+            Text(verbatim: platform).fixedSize()
+            separator
+          }
+          elapsed
+          if let tool = session.tool {
+            IslandIcon(provider: tool, size: 18).clipShape(RoundedRectangle(cornerRadius: 4))
+          } else {
+            Image(systemName: "terminal").frame(width: 18, height: 18)
+          }
         }
-        HStack(spacing: 15) {
-          Text(session.statusText).foregroundStyle(statusColor)
-          Label(session.rateText ?? "—", systemImage: "speedometer")
-          Spacer(minLength: 0)
-          Label(quota, systemImage: "chart.pie")
-          Text(verbatim: session.totalText).foregroundStyle(.white).fontWeight(.semibold)
-        }.foregroundStyle(Ink.soft).minimumScaleFactor(0.78)
+        HStack(spacing: 9) {
+          Text(session.statusText).foregroundStyle(statusColor).fontWeight(.medium)
+          Text("·").accessibilityHidden(true)
+          HStack(spacing: 5) {
+            Image(systemName: "speedometer").accessibilityHidden(true)
+            Text(verbatim: session.rateText ?? "—")
+          }
+          Spacer(minLength: 2)
+          quota
+          separator
+          Text(verbatim: session.totalText).foregroundStyle(.white).fontWeight(.medium)
+        }.minimumScaleFactor(0.82)
       }
-    }.lineLimit(1).font(.system(size: prominent ? 14 : 12, weight: .medium)).monospacedDigit()
-      .padding(.horizontal, prominent ? 22 : 15).frame(height: prominent ? 136 : 76)
-      .background(
-        .white.opacity(session.state.running ? 0.085 : 0.055),
-        in: RoundedRectangle(cornerRadius: 13)
-      )
+    }.lineLimit(1).font(.system(size: 12)).foregroundStyle(Ink.soft).monospacedDigit()
+      .padding(.horizontal, 15).frame(height: 66)
+      .background(.black.opacity(0.42), in: shell)
       .overlay {
-        if session.state.running {
-          IslandAura(style: .card).allowsHitTesting(false).accessibilityHidden(true)
+        if focused {
+          shell.strokeBorder(
+            Color(red: 0.68, green: 0.78, blue: 1).opacity(0.55), lineWidth: 1 / scale
+          )
+          .shadow(color: Color(red: 0.48, green: 0.62, blue: 1).opacity(0.28), radius: 10)
+        } else {
+          shell.strokeBorder(
+            LinearGradient(
+              colors: [.white.opacity(0.14), .white.opacity(0.04)],
+              startPoint: .top, endPoint: .bottom), lineWidth: 1 / scale)
         }
       }.accessibilityElement(children: .combine)
   }
@@ -428,27 +537,35 @@ private struct SessionList: View {
   let summary: MeterSummary
   let now: Date
   let fixedTime: Bool
+  private var cards: some View {
+    LazyVStack(spacing: 9) {
+      ForEach(sessions.indices, id: \.self) { index in
+        let item = sessions[index]
+        SessionCard(
+          session: item, summary: summary, now: now,
+          focused: index == 0 && (item.state.running || item.state == .completed),
+          fixedTime: fixedTime)
+      }
+    }
+  }
   var body: some View {
     if sessions.isEmpty {
       Label(tr("暂无会话"), systemImage: "rectangle.stack").foregroundStyle(Ink.soft)
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.black.opacity(0.42), in: Capsule())
         .frame(maxWidth: .infinity)
-    } else if sessions.count == 1, let first = sessions.first {
-      SessionCard(session: first, summary: summary, now: now, prominent: true, fixedTime: fixedTime)
+    } else if sessions.count <= 2 {
+      cards
     } else {
       ScrollView {
-        LazyVStack(spacing: 8) {
-          ForEach(sessions.indices, id: \.self) { index in
-            SessionCard(
-              session: sessions[index], summary: summary, now: now,
-              prominent: false, fixedTime: fixedTime)
-          }
-        }.padding(.vertical, 8)
+        cards.padding(.vertical, 9)
       }.scrollBounceBehavior(.basedOnSize)
+        .frame(height: 159)
         .mask(
           LinearGradient(
             stops: [
-              .init(color: .clear, location: 0), .init(color: .white, location: 0.04),
-              .init(color: .white, location: 0.91), .init(color: .clear, location: 1),
+              .init(color: .clear, location: 0), .init(color: .white, location: 0.05),
+              .init(color: .white, location: 0.95), .init(color: .clear, location: 1),
             ], startPoint: .top, endPoint: .bottom))
     }
   }
@@ -518,56 +635,63 @@ private struct IslandBottom: View {
   let summary: MeterSummary
   var body: some View {
     HStack(spacing: 3) {
-      if model.page == .quota {
-        ForEach(IslandChart.allCases, id: \.self) { chart in
-          Button {
-            model.chart = chart
-          } label: {
-            Image(systemName: chart.symbol).font(.system(size: 14, weight: .medium))
-          }.buttonStyle(IslandChipStyle(selected: model.chart == chart, iconOnly: true))
-            .help(chart.title + tr(" · ⌘ 点按图表循环切换"))
-            .accessibilityLabel(chart.title)
-            .accessibilityAddTraits(model.chart == chart ? .isSelected : [])
+      HStack(spacing: 3) {
+        if model.page == .quota {
+          ForEach(IslandChart.allCases, id: \.self) { chart in
+            Button {
+              model.chart = chart
+            } label: {
+              Image(systemName: chart.symbol).font(.system(size: 14, weight: .medium))
+            }.buttonStyle(IslandChipStyle(selected: model.chart == chart, iconOnly: true))
+              .help(chart.title + tr(" · ⌘ 点按图表循环切换"))
+              .accessibilityLabel(chart.title)
+              .accessibilityAddTraits(model.chart == chart ? .isSelected : [])
+          }
+          Text(model.chart == .history ? tr("本次运行 · 实测") : model.chart.title)
+            .font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.soft).padding(.leading, 4)
+        } else if model.page == .live {
+          let running = model.sessions.filter { $0.state.running }.count
+          let done = model.sessions.filter { $0.state == .completed }.count
+          Text(tr("{0} 运行中 · {1} 已完成", running, done))
+            .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Ink.soft)
+        } else {
+          Text(model.page == .cost ? tr("按 API 单价折算 · 仅计已定价用量") : tr("按请求去重 · 含缓存 Token"))
+            .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Ink.soft)
         }
-        Text(model.chart == .history ? tr("本次运行 · 实测") : model.chart.title)
-          .font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.soft).padding(.leading, 4)
-      } else if model.page == .live {
-        let running = model.sessions.filter { $0.state.running }.count
-        let done = model.sessions.filter { $0.state == .completed }.count
-        Text(tr("{0} 运行中 · {1} 已完成", running, done))
-          .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Ink.soft)
-      } else {
-        Text(model.page == .cost ? tr("按 API 单价折算 · 仅计已定价用量") : tr("按请求去重 · 含缓存 Token"))
-          .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Ink.soft)
-      }
+      }.padding(.horizontal, model.page == .quota ? 5 : 11)
+        .frame(height: 31).background(.black.opacity(0.47), in: Capsule())
       Spacer(minLength: 3)
-      if data.failed {
-        Label(tr("同步异常"), systemImage: "exclamationmark.triangle.fill").foregroundStyle(Ink.warning)
-      } else if data.refreshing || summary.checking || summary.busy {
-        Text(tr("正在同步…")).foregroundStyle(Ink.soft)
-      } else {
-        let label =
-          summary.at > 0 ? tr("{0} 扫描", String(summary.clock(summary.at).prefix(5))) : tr("尚未扫描")
-        HStack(spacing: 5) {
-          Circle().fill(summary.at > 0 ? Ink.mint : Ink.soft).frame(width: 6, height: 6)
-          Text(label).foregroundStyle(Ink.soft).monospacedDigit()
+      HStack(spacing: 3) {
+        if data.failed {
+          Label(tr("同步异常"), systemImage: "exclamationmark.triangle.fill").foregroundStyle(
+            Ink.warning)
+        } else if data.refreshing || summary.checking || summary.busy {
+          Text(tr("正在同步…")).foregroundStyle(Ink.soft)
+        } else {
+          let label =
+            summary.at > 0 ? tr("{0} 扫描", String(summary.clock(summary.at).prefix(5))) : tr("尚未扫描")
+          HStack(spacing: 5) {
+            Circle().fill(summary.at > 0 ? Ink.mint : Ink.soft).frame(width: 6, height: 6)
+            Text(label).foregroundStyle(Ink.soft).monospacedDigit()
+          }
         }
-      }
-      Button {
-        data.openWindow()
-      } label: {
-        HStack(spacing: 5) {
-          Text(tr("主窗口"))
-          Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .bold))
-        }
-      }.buttonStyle(IslandChipStyle(selected: true)).padding(.leading, 9)
-        .accessibilityLabel(tr("打开 Argus AI Usage 主窗口"))
-      Button {
-        data.openIslandSettings()
-      } label: {
-        Image(systemName: "gearshape")
-      }.buttonStyle(IslandChipStyle(iconOnly: true))
-        .accessibilityLabel(tr("灵动岛设置")).help(tr("灵动岛设置"))
+        Button {
+          data.openWindow()
+        } label: {
+          HStack(spacing: 5) {
+            Text(tr("主窗口"))
+            Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .bold))
+          }
+        }.buttonStyle(IslandChipStyle(selected: true)).padding(.leading, 9)
+          .accessibilityLabel(tr("打开 Argus AI Usage 主窗口"))
+        Button {
+          data.openIslandSettings()
+        } label: {
+          Image(systemName: "gearshape")
+        }.buttonStyle(IslandChipStyle(iconOnly: true))
+          .accessibilityLabel(tr("灵动岛设置")).help(tr("灵动岛设置"))
+      }.padding(.leading, 11).padding(.trailing, 4)
+        .frame(height: 31).background(.black.opacity(0.47), in: Capsule())
     }.font(.system(size: 12, weight: .medium)).lineLimit(1).frame(height: 29)
   }
 }
@@ -586,7 +710,7 @@ private struct IslandDetails: View {
         if model.page == .live {
           SessionList(sessions: model.sessions, summary: summary, now: now, fixedTime: fixedTime)
         } else {
-          HStack(spacing: 19) {
+          HStack(spacing: 14) {
             ForEach(model.providers, id: \.self) { tool in
               if tool != model.providers.first {
                 Rectangle().fill(Ink.line).frame(width: 1, height: 112)
@@ -595,7 +719,9 @@ private struct IslandDetails: View {
                 data.openWindow(tool.target)
               }
             }
-          }
+          }.padding(13)
+            .background(
+              .black.opacity(0.42), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
       }.frame(height: 186)
         .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: model.page)
@@ -667,29 +793,21 @@ struct IslandView: View {
     }
     .frame(width: bounds.width, height: bounds.height, alignment: .top)
     .foregroundStyle(Color.white)
-    .overlay(alignment: .bottom) {
-      if !expanded && pose.active.contains(where: { model.session(for: $0)?.state.running == true })
-      {
-        IslandAura(style: .lip)
-          .frame(height: layout.hasNotch ? min(6, bounds.height - layout.topBand) : 6)
-          .opacity(model.pulse ? 1 : 0.83).allowsHitTesting(false).accessibilityHidden(true)
-      }
-    }
-    .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: model.pulse)
     if fixedPose != nil {
       content
     } else {
-      content.background { IslandStillGlass(pose: pose).allowsHitTesting(false) }.clipShape(shape)
+      content.clipShape(shape).background { IslandStillGlass(pose: pose).allowsHitTesting(false) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
   }
   @ViewBuilder private func wings(now: Date, layout: IslandPlacement) -> some View {
     let peek = pose.phase == .preview
+    let live = model.preferencesConfig.mode == .live
     if let first = pose.active.first {
       let solo = pose.active.count == 1
       let left = IslandWing(
         provider: first, session: model.session(for: first), data: data.summary, now: now,
-        peek: peek, isLeft: true, solo: solo, relative: model.relative)
+        peek: peek, isLeft: true, solo: solo, relative: model.relative, live: live)
       if !peek && solo {
         if layout.hasNotch {
           left.frame(width: max(0, pose.frame.width - layout.cutout - 27), alignment: .trailing)
@@ -706,7 +824,7 @@ struct IslandView: View {
           if let second = pose.active.dropFirst().first {
             IslandWing(
               provider: second, session: model.session(for: second), data: data.summary, now: now,
-              peek: peek, isLeft: false, solo: false, relative: model.relative
+              peek: peek, isLeft: false, solo: false, relative: model.relative, live: live
             )
             .frame(width: slot, alignment: .leading)
           } else {
@@ -764,8 +882,11 @@ struct IslandView: View {
   }
   private func spokenSummary(_ now: Date) -> String {
     pose.active.map { provider in
-      if let session = model.session(for: provider), session.state.running {
-        return provider.displayName + " " + session.statusText + " " + (session.rateText ?? "")
+      if let session = model.session(for: provider),
+        session.state.running || model.preferencesConfig.mode == .live
+      {
+        let speed = session.state.running ? (session.rateText ?? "") : ""
+        return provider.displayName + " " + session.statusText + " " + speed
       }
       guard let s = data.summary, let row = provider.limits(s, at: now).first else {
         return provider.name + " "
@@ -775,5 +896,21 @@ struct IslandView: View {
       return provider.name + " " + s.quotaDisplay.label(row.percent) + "，"
         + tr("{0}后重置", row.shortReset(now))
     }.joined(separator: "。")
+  }
+}
+
+/// The settings/onboarding mock notch still requests a lip. Give the mock
+/// a single static reflection, with no animated strip or card variants.
+struct IslandAura: View {
+  enum Style { case lip }
+  let style: Style
+  @Environment(\.displayScale) private var scale
+  var body: some View {
+    switch style {
+    case .lip:
+      Capsule().fill(.white.opacity(0.18)).frame(height: 1 / scale)
+        .padding(.horizontal, 18).frame(maxHeight: .infinity, alignment: .bottom)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
   }
 }

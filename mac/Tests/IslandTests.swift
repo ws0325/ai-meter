@@ -231,6 +231,20 @@ import SwiftUI
     precondition(!view.isAnimating && view.contentCount == 1 && view.viewport == model.bounds)
     print("Motion expansion heights", heights.map { Int($0.rounded()) })
     try save("open")
+    // A mask on any common ancestor makes the sampling surface opaque. This
+    // must hold even on CI where no compositor screenshot is requested.
+    guard let glass = view.subviews.compactMap({ $0 as? IslandGlass }).first else {
+      preconditionFailure("Missing glass backdrop")
+    }
+    precondition(view.layer?.mask == nil && glass.layer?.mask == nil)
+    if #available(macOS 26.0, *) {
+      let lens = glass.subviews.compactMap { $0 as? NSGlassEffectView }.first
+      precondition(lens?.style == .clear && lens?.frame.height == model.bounds.height)
+    } else {
+      let blur = glass.subviews.compactMap { $0 as? NSVisualEffectView }.first
+      precondition(blur?.blendingMode == .behindWindow && blur?.material == .popover)
+      precondition(blur?.maskImage != nil)
+    }
     let count = completions
     morph(.idle)
     advance(0.06)
@@ -304,6 +318,92 @@ import SwiftUI
     ]
     return data
   }
+
+  static func heartbeatTests() {
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    var now = clock
+    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { now })
+    defer { owner.stop() }
+    let model = owner.model
+    var data = fixture()
+    // A legacy activeTools entry must never extend a live session's heartbeat.
+    data.activeTools = [.init(platform: "Codex", until: ms + 60_000)]
+    func session(
+      _ tool: IslandProvider, _ state: MeterSummary.SessionState, until: Double? = nil
+    ) -> MeterSummary.LiveSession {
+      .init(
+        provider: tool.rawValue, model: "", state: state, tokensPerSecond: nil,
+        sessionTokens: 123, elapsedSeconds: 1, updatedAt: ms, until: until)
+    }
+    func advance(_ milliseconds: Double) {
+      now = Date(timeIntervalSince1970: (ms + milliseconds) / 1000)
+      owner.updateTools(data, now: now)
+    }
+    func check(
+      _ item: MeterSummary.LiveSession, _ after: Double, _ final: MeterSummary.SessionState
+    ) {
+      now = clock
+      data.liveSessions = [item]
+      bar.summary = data
+      precondition(owner.nextExpiry == ms + after)
+      advance(after - 1)
+      precondition(model.sessions.first?.state == item.state)
+      advance(after)
+      let ended = model.sessions.first!
+      precondition(ended.state == final && ended.updatedAt == ms + after)
+      precondition(ended.elapsed(at: now.addingTimeInterval(120)) == 1 + after / 1000)
+      precondition(owner.nextExpiry == ms + after + 2_200)
+      advance(after + 2_199)
+      precondition(model.hasCompactPanel && model.sessions == [ended])
+      advance(after + 2_200)
+      precondition(!model.hasCompactPanel && model.sessions.isEmpty)
+      precondition(owner.nextExpiry == nil && !owner.hasAttachedContent)
+    }
+    for tool in [IslandProvider.gemini, .kimi, .qwen] {
+      check(session(tool, .thinking), 3_200, .completed)
+      check(session(tool, .streaming, until: ms + 60_000), 3_200, .completed)
+    }
+    for tool in [IslandProvider.claude, .codex] {
+      check(session(tool, .thinking, until: ms + 60_000), 18_000, .stopped)
+    }
+    for tool in [IslandProvider.claude, .codex, .zcode, .opencode] {
+      check(session(tool, .streaming), 4_000, .completed)
+    }
+    check(session(.claude, .thinking, until: ms + 500), 500, .stopped)
+    // A final frame (Esc / turn_duration) wins immediately over the previous timer.
+    for end in [MeterSummary.SessionState.stopped, .completed] {
+      now = clock
+      data.liveSessions = [session(.claude, .thinking)]
+      bar.summary = data
+      precondition(owner.nextExpiry == ms + 18_000)
+      data.liveSessions = [session(.claude, end, until: ms + 6_000)]
+      bar.summary = data
+      precondition(model.sessions.first?.state == end && owner.nextExpiry == ms + 2_200)
+      precondition(model.sessions.first?.elapsed(at: now.addingTimeInterval(1)) == 1)
+      advance(2_200)
+      precondition(model.active.isEmpty && owner.nextExpiry == nil)
+    }
+    // The shortest deadline wins even if that provider does not fit on the wings.
+    now = clock
+    data.liveSessions = [
+      session(.claude, .thinking), session(.codex, .streaming), session(.gemini, .thinking),
+    ]
+    bar.summary = data
+    precondition(owner.nextExpiry == ms + 3_200 && !model.active.contains(.gemini))
+    advance(3_200)
+    precondition(owner.nextExpiry == ms + 4_000 && model.session(for: .gemini)?.state == .completed)
+    advance(4_000)
+    precondition(owner.nextExpiry == ms + 5_400 && model.session(for: .codex)?.state == .completed)
+    advance(5_400)
+    precondition(owner.nextExpiry == ms + 6_200 && model.session(for: .gemini) == nil)
+    advance(6_200)
+    precondition(owner.nextExpiry == ms + 18_000 && model.active == [.claude])
+    advance(20_200)
+    precondition(model.sessions.isEmpty && owner.nextExpiry == nil)
+    print("Verified 3.2/4/18 s heartbeats, immediate terminal events and 2.2 s dismissal")
+  }
+
   static func liveTests() throws {
     let single = IslandPreferences(slotCount: 1, mode: .pinned, pinned: [.gemini, .gemini])
     let double = IslandPreferences(mode: .pinned, pinned: [.gemini, .gemini])
@@ -334,7 +434,8 @@ import SwiftUI
     let bar = MeterBar(
       server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {},
       reveal: { target = $0 })
-    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { clock })
+    var liveTime = clock
+    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { liveTime })
     defer { owner.stop() }
     bar.summary = data
     let model = owner.model
@@ -380,12 +481,20 @@ import SwiftUI
     var only = data
     only.liveSessions = [data.liveSessions![0]]
     bar.summary = only
-    owner.expand()
+    precondition(owner.handle(event()))
     try render("live-single", bar, model)
-    owner.updateTools(only, now: clock.addingTimeInterval(60))
-    precondition(model.phase == .expanded && model.sessions.first?.state == .stopped)
-    owner.updateTools(only, now: clock.addingTimeInterval(66))
+    liveTime = clock.addingTimeInterval(3.5)
+    owner.updateTools(only, now: liveTime)
+    precondition(model.phase == .expanded && model.sessions.first?.state == .completed)
+    liveTime = clock.addingTimeInterval(5.7)
+    owner.updateTools(only, now: liveTime)
+    precondition(model.phase == .expanded && model.active.isEmpty && owner.nextExpiry == nil)
+    bar.summary = idle
+    precondition(model.sessions.first?.elapsed(at: clock.addingTimeInterval(80)) == 40)
+    owner.collapse()
+    precondition(model.sessions.isEmpty)
     precondition(model.phase == .idle && !owner.hasAttachedContent)
+    liveTime = clock
     model.placement = external
     bar.summary = data
     precondition(model.hasCompactPanel && owner.currentFrame == external.rect(.idle))
@@ -559,6 +668,7 @@ import SwiftUI
         image.setName(icon)
       }
     }
+    heartbeatTests()
     try liveTests()
     precondition(notch.cutout == 185 && notch.center == 864)
     precondition(external.statusAnchored && !external.hasNotch)

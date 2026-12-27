@@ -17,6 +17,9 @@ import { discoversLogs, logRoots, logRootState } from './windowsLogs'
 import { scanOrca } from './orca'
 import { type Store } from './store'
 import { hash, normalize, anon, stamp, type Cursor } from './parse'
+
+export const liveScanBatch = { minimumFiles: 128, limit: 8 } as const
+
 type Checkpoint = {
   offset: number
   mtime: number
@@ -29,9 +32,37 @@ type Checkpoint = {
   until?: number
   lastTurn?: number
   lastTurnId?: string
+  lastFrame?: number
   lastClaudeSample?: { request: string; at: number; signature: string }
 }
-// Both clients can label tool responses as "user". Check event flags and
+// Claude labels Esc / Ctrl+C as a user message. Compare only its fixed
+// control prefix, never pass the block or the text to activity or a cursor.
+function interrupted(d: any): boolean {
+  if (d.isApiErrorMessage === true) return true
+  if (d.type !== 'user') return false
+  const blocks = d.message?.content ?? d.content
+  const first = Array.isArray(blocks) ? blocks[0] : blocks
+  const marker = '[Request interrupted by user'
+  if (typeof first === 'string') return first.startsWith(marker)
+  return first?.type === 'text' && typeof first.text === 'string' && first.text.startsWith(marker)
+}
+
+// Check the allowlist on raw bytes so historical, unrelated and large tool
+// records can skip JSON decoding. In particular, system end frames have no usage.
+function needsClaudeRecord(line: Buffer, turns: boolean) {
+  return (
+    line.includes('"usage"') ||
+    (turns &&
+      (line.includes('"user"') ||
+        line.includes('"turn_duration"') ||
+        line.includes('"stop_hook_summary"') ||
+        line.includes('"isApiErrorMessage"') ||
+        line.includes('"stop_reason"') ||
+        line.includes('"tool_use"')))
+  )
+}
+
+// Several clients label tool responses as "user". Check event flags and
 // block discriminators only. Never examine text, arguments or tool results.
 function userTurn(d: any) {
   if (
@@ -247,6 +278,8 @@ export function scanSource(
   force = false,
   sessions?: Set<string>,
   activity?: LocalActivity,
+  hot?: number[],
+  flush?: () => void,
 ) {
   const { key, dir } = src
   let added = 0,
@@ -295,7 +328,24 @@ export function scanSource(
       report(skipped ? '部分索引无法读取' : count ? '已检查' : '暂无会话', info)
       return { added, bytes }
     }
-    for (const file of list)
+    // Hints are positions only. A rename or concurrent insertion may change
+    // their meaning, but cannot add a path or skip any file in this scan.
+    const first = new Set<number>()
+    if (
+      !force &&
+      activity?.detailed &&
+      hot &&
+      count >= liveScanBatch.minimumFiles &&
+      (key === 'claude' || key === 'codex')
+    ) {
+      for (const i of hot.slice(0, liveScanBatch.limit))
+        if (Number.isInteger(i) && i >= 0 && i < count) first.add(i)
+    }
+    const ordered = first.size
+      ? [...Array.from(first, (i) => list[i]), ...list.filter((_, i) => !first.has(i))]
+      : list
+    let remaining = first.size
+    for (const file of ordered)
       try {
         const stat = lstatSync(file)
         if (!stat.isFile()) continue
@@ -322,19 +372,25 @@ export function scanSource(
           continue
         }
         const parts = relative(dir, file).split(/[\\/]/)
-        const detailed = activity?.detailed && (key === 'claude' || key === 'gemini')
+        const detailed =
+          activity?.detailed && (key === 'claude' || key === 'gemini' || key === 'kimi' || key === 'qwen')
         // Keep the normal fast path for historical files and the Windows bar.
         const recent = detailed && mtime >= Math.max(activity.since, Date.now() - recentMillis) - 1000
         const turns =
           recent &&
-          (key === 'gemini' ? parts.at(-2) === 'chats' : key === 'claude' && !parts.includes('subagents'))
+          (key === 'gemini' || key === 'qwen' ? parts.at(-2) === 'chats' : !parts.includes('subagents'))
+        // A manual verification rebuilds usage from byte zero. It may race a
+        // live write, so retain the prior timeline watermark independently.
+        const old = force && turns ? get.get(cid) : undefined
+        const timeline: Checkpoint | undefined = old ? JSON.parse(String(old.value)) : prev
         const cp: Checkpoint = {
           offset: 0,
           mtime,
           ctime: discoversLogs(src) ? stat.ctimeMs : undefined,
           loggedSession: key === 'claude' ? null : undefined,
-          lastTurn: turns ? (prev?.lastTurn ?? 0) : undefined,
-          lastTurnId: turns ? prev?.lastTurnId : undefined,
+          lastTurn: turns ? (timeline?.lastTurn ?? 0) : undefined,
+          lastTurnId: turns ? timeline?.lastTurnId : undefined,
+          lastFrame: turns ? (timeline?.lastFrame ?? 0) : undefined,
           inode: stat.ino,
           signature: '',
           skipped: 0,
@@ -365,31 +421,89 @@ export function scanSource(
             for (const m of d.messages) emit(m)
             return
           }
-          if (turns && (key === 'claude' || key === 'gemini') && userTurn(d)) {
-            const at = stamp(d.timestamp ?? d.created_at)
-            if (at && at > (cp.lastTurn ?? 0) && at <= Date.now()) {
+          const { row, windows, invalid } = normalize(key, d, cp.state, store.device)
+          const abort = turns && key === 'claude' && interrupted(d)
+          const reason = key === 'claude' ? (d.message?.stop_reason ?? d.stop_reason) : undefined
+          const state = abort ? 'stopped' : reason ? claudeState(reason) : undefined
+          if (turns && !d.isSidechain && !d.agentId) {
+            const at = stamp(key === 'kimi' ? (d.time ?? d.timestamp) : (d.timestamp ?? d.created_at))
+            const session =
+              key === 'claude' ? (anon(d.sessionId || d.session_id) ?? cp.state.session) : cp.state.session
+            // A terminal system frame can omit sessionId. Carry only the digest.
+            if (key === 'claude' && session) cp.state.session = session
+            const valid = at && at <= Date.now()
+            // Rewritten Gemini documents and atomic file replacements carry
+            // previous frames. Compare their event times, not the filesystem clock.
+            const fresh =
+              valid &&
+              at >= activity.since &&
+              ((!force && appended) || (timeline && at > (timeline.lastFrame ?? timeline.mtime)))
+            if (valid && at > (cp.lastFrame ?? 0)) cp.lastFrame = at
+            if (fresh && session && key === 'claude') {
+              const summary =
+                d.type === 'system' && (d.subtype === 'turn_duration' || d.subtype === 'stop_hook_summary')
+              const close =
+                abort || (d.type === 'assistant' && (state === 'completed' || state === 'stopped'))
+              if (summary || (close && (!row || force))) {
+                activity.record({
+                  key,
+                  session,
+                  at,
+                  ended: true,
+                  state: summary ? 'completed' : state,
+                  summary,
+                })
+              } else if (!close) {
+                const blocks = d.message?.content
+                const has = (kind: string) => Array.isArray(blocks) && blocks.some((b) => b?.type === kind)
+                // A stop reason already marks its sample as thinking. Only
+                // latch a pending call if the log also supplies an actual block.
+                const begin = d.type === 'assistant' && has('tool_use')
+                const end = d.type === 'user' && (d.toolUseResult != null || has('tool_result'))
+                const inTurn =
+                  (cp.lastTurn ?? 0) >= activity.since || !!cp.lastClaudeSample || rows.length > 0
+                if (begin || (end && inTurn))
+                  activity.record({
+                    key,
+                    session,
+                    at,
+                    state: 'thinking',
+                    ended: false,
+                    tool: begin ? 'begin' : 'end',
+                    progress: true,
+                  })
+              }
+            } else if (
+              fresh &&
+              session &&
+              !row &&
+              (key === 'kimi'
+                ? ['ContentPart', 'ThinkPart', 'StepBegin'].includes(d.message?.type)
+                : ['gemini', 'model', 'assistant'].includes(d.type))
+            ) {
+              // Response fragments can precede the first usage sample.
+              activity.record({ key, session, at, state: 'thinking', ended: false })
+            }
+            const start = !abort && (key === 'kimi' ? d.message?.type === 'TurnBegin' : userTurn(d))
+            if (start && valid && at > (cp.lastTurn ?? 0)) {
               // Whole-file Gemini rewrites include all previous turns. Keep
               // just the latest timestamp, including on verification scans.
               cp.lastTurn = at
               const id = anon(d.uuid || d.id)
-              const newRecord = appended || prev?.lastTurn != null || at > (prev?.mtime ?? 0)
-              if (!force && newRecord && (!id || id !== cp.lastTurnId)) {
-                const session = anon(d.sessionId || d.session_id) ?? cp.state.session
-                if (session) activity.requested(key, session, at)
+              const newRecord = fresh || (!force && timeline?.lastTurn != null)
+              if (newRecord && (!id || id !== cp.lastTurnId)) {
+                const pid = key === 'claude' ? (d.cliPid ?? d.cli_pid) : undefined
+                if (session) activity.requested(key, session, at, pid)
               }
               cp.lastTurnId = id
             }
           }
-          const { row, windows, invalid } = normalize(key, d, cp.state, store.device)
           if (row) {
             if (gemini) gemini.set(row.id, row)
             else rows.push(row)
             if (key === 'claude') {
               if (row.session) cp.loggedSession = row.session
-              if (claude && activity && row.timestamp >= activity.since) {
-                const state = claudeState(d.message?.stop_reason ?? d.stop_reason)
-                if (state) claude.set(row, state)
-              }
+              if (state && claude && activity && row.timestamp >= activity.since) claude.set(row, state)
             }
           }
           if (invalid) cp.skipped++
@@ -430,8 +544,9 @@ export function scanSource(
               if (!line.length) return true
               // UTF-8 BOM and CRLF are common in Windows-generated logs.
               if (line[0] === 0xef && line[1] === 0xbb && line[2] === 0xbf) line = line.subarray(3)
-              const prefix = line.subarray(0, 240).toString()
-              if (activity && key === 'codex') activity.codex(cp.state.session, prefix, cp.state.model)
+              const prefix = key === 'codex' || key === 'archive' ? line.subarray(0, 240).toString() : ''
+              if (!partial && !force && activity && key === 'codex')
+                activity.codex(cp.state.session, prefix, cp.state.model)
               if (
                 !partial &&
                 (((key === 'codex' || key === 'archive') &&
@@ -442,11 +557,15 @@ export function scanSource(
                       line.includes('"session_meta"') ||
                       line.includes('"turn_context"'))
                   )) ||
-                  (key === 'claude' && !line.includes('"usage"') && !(turns && line.includes('"user"'))))
+                  (key === 'claude' && !needsClaudeRecord(line, !!turns)))
               )
                 return true
               try {
-                emit(JSON.parse(line.toString()))
+                const record = JSON.parse(line.toString())
+                // A turn_complete prefix can land before its last bytes.
+                if (partial && !force && activity && key === 'codex')
+                  activity.codex(cp.state.session, prefix, cp.state.model)
+                emit(record)
                 return true
               } catch {
                 if (!partial) cp.skipped++
@@ -525,6 +644,8 @@ export function scanSource(
         if (cp.loggedSession) sessions?.add(cp.loggedSession)
       } catch (error) {
         unavailable(error)
+      } finally {
+        if (remaining && --remaining === 0) flush?.()
       }
     report(
       errors ? '部分读取失败 · ' + errors : count ? '已检查' : '暂无日志',
@@ -535,7 +656,14 @@ export function scanSource(
   }
   return { added, bytes }
 }
-export function scanAll(store: Store, verifyClaude = false, keys?: Set<Adapter>, activity?: LocalActivity) {
+export function scanAll(
+  store: Store,
+  verifyClaude = false,
+  keys?: Set<Adapter>,
+  activity?: LocalActivity,
+  hot?: Map<Adapter, number[]>,
+  flush?: () => void,
+) {
   // Desktop index coverage depends on the session IDs from the local Claude scan.
   if (keys?.has('claude') || keys?.has('claudeDesktop')) {
     keys.add('claude')
@@ -563,6 +691,8 @@ export function scanAll(store: Store, verifyClaude = false, keys?: Set<Adapter>,
         verifyClaude && (src.key === 'claude' || src.key === 'claudeDesktop' || src.key === 'orcaClaude'),
         sessions,
         activity,
+        verifyClaude ? undefined : hot?.get(src.key),
+        flush,
       ),
     })
   store.set('lastSync', Date.now())

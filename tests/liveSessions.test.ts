@@ -75,7 +75,7 @@ test('Codex 跨扫描计时，批内按事件时序合并，计数去重，结�
     sessionTokens: 140,
     elapsedSeconds: 2,
     updatedAt: now - 6000,
-    until: now + 54000,
+    until: now - 2000,
   })
   appendFileSync(file, event(now - 3000, 'token_count', 170) + event(now - 1000, 'turn_complete'))
   scan()
@@ -220,12 +220,14 @@ test('无用量的会话变动只能刷新状态，停止、超时、关闭和�
     main.liveSessions((k) => k !== 'codex', now),
     [gemini],
   )
-  const [timeout] = main.liveSessions(enabled, now + 60000)
+  const [timeout] = main.liveSessions(enabled, now + 3100)
   assert.deepEqual(
     [timeout.state, timeout.updatedAt, timeout.elapsedSeconds, timeout.until],
-    ['stopped', now + 59900, 60, now + 65900],
+    ['completed', now + 3100, 3.2, now + 5300],
   )
-  assert.deepEqual(main.liveSessions(enabled, now + 66000), [])
+  assert.deepEqual(main.liveSessions(enabled, now + 5300), [])
+  assert.equal(main.snapshot(enabled, now + 5300).length, 1)
+  assert.deepEqual(main.snapshot(enabled, now + 60000), [])
   main.record({ key: 'kimi', session: 'private-id', ended: false, at: now })
   main.clear('kimi')
   assert.deepEqual(main.liveSessions(enabled, now), [])
@@ -319,7 +321,8 @@ test('Claude 等待首段输出、同请求增量、原样重传及重扫，账�
   assert.deepEqual([second.sessionTokens, second.tokensPerSecond], [110, 13.5])
   appendFileSync(file, row(60, now - 5000) + row(60, now - 4000))
   assert.deepEqual(scan(), [])
-  assert.deepEqual(main.liveSessions(enabled, now), [second])
+  assert.deepEqual(main.liveSessions(enabled, now - 1001), [second])
+  assert.equal(main.liveSessions(enabled, now)[0].state, 'completed')
   appendFileSync(file, row(80, now - 4000))
   const updated = new Date(now - 3000)
   utimesSync(file, updated, updated)

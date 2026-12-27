@@ -1,32 +1,40 @@
 import { existsSync, lstatSync, watch, type FSWatcher, type Stats } from 'node:fs'
-import { liveTools } from './activity'
+import { liveTools, recentMillis } from './activity'
 import { discoversLogs, logRoots } from './windowsLogs'
-import { files } from './scan'
+import { files, liveScanBatch } from './scan'
 import type { Source, Adapter } from '../shared/types'
 
 const checkMetadata = new Set<Adapter>(['codex', 'claude', 'qwen', 'kimi', 'gemini'])
 const quietAfter = 5 * 60_000
-type Reading = { stamp: string; latest: number }
+type Reading = { stamp: string; latest: number; hot?: number[] }
 function signature(info: Stats) {
   return [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(',')
 }
 // Read metadata only. A writer can hold a file open without sending a
 // directory notification. Also cover the SQLite write-ahead log on Mac.
-function reading(src: Source): Reading {
-  if (!discoversLogs(src)) return readRoot(src)
+function reading(src: Source, prioritizeAt?: number): Reading {
+  if (!discoversLogs(src)) return readRoot(src, prioritizeAt)
   const readings = logRoots(src).map((dir) => readRoot({ ...src, dir }))
   return { stamp: readings.map((r) => r.stamp).join('|'), latest: Math.max(...readings.map((r) => r.latest)) }
 }
-function readRoot(src: Source): Reading {
+function readRoot(src: Source, prioritizeAt?: number): Reading {
   try {
     const root = lstatSync(src.dir, { throwIfNoEntry: false })
     if (!root?.isDirectory()) return { stamp: 'missing', latest: 0 }
     let latest = 0
     const parts = [root.dev + ',' + root.ino]
     let inaccessible = 0
-    for (const path of files(src.key, src.dir, () => {
+    const list = files(src.key, src.dir, () => {
       inaccessible++
-    })) {
+    })
+    const prioritize =
+      prioritizeAt !== undefined &&
+      list.length >= liveScanBatch.minimumFiles &&
+      (src.key === 'claude' || src.key === 'codex')
+    // A bounded list of positions, never paths from watcher notifications.
+    const newest: { at: number; index: number }[] = []
+    for (let index = 0; index < list.length; index++) {
+      const path = list[index]
       let info
       try {
         info = lstatSync(path)
@@ -35,6 +43,19 @@ function readRoot(src: Source): Reading {
         continue
       }
       latest = Math.max(latest, info.mtimeMs)
+      if (
+        prioritize &&
+        info.isFile() &&
+        info.mtimeMs >= prioritizeAt - recentMillis &&
+        info.mtimeMs < prioritizeAt + 1000
+      ) {
+        let position = newest.length
+        while (position && newest[position - 1].at < info.mtimeMs) position--
+        if (position < liveScanBatch.limit) {
+          newest.splice(position, 0, { at: info.mtimeMs, index })
+          if (newest.length > liveScanBatch.limit) newest.pop()
+        }
+      }
       parts.push(signature(info))
       if (/\.(db|sqlite)$/.test(path)) {
         const wal = lstatSync(path + '-wal', { throwIfNoEntry: false })
@@ -42,7 +63,11 @@ function readRoot(src: Source): Reading {
       }
     }
     if (inaccessible) parts.push('unreadable:' + inaccessible)
-    return { stamp: parts.join(';'), latest }
+    return {
+      stamp: parts.join(';'),
+      latest,
+      hot: newest.length ? newest.map((item) => item.index) : undefined,
+    }
   } catch {
     return { stamp: 'unreadable', latest: 0 }
   }
@@ -64,10 +89,11 @@ export function probeDelay(interval: number, watched: boolean, recent: number, n
 export function watchSources(
   sources: Source[],
   seconds: number,
-  scan: (keys?: Set<Adapter>) => void,
+  scan: (keys?: Set<Adapter>, hot?: Map<Adapter, number[]>) => void,
   live = false,
   mac = false,
   needsRetry: (key: Adapter) => boolean = () => false,
+  onWake?: () => void,
 ) {
   const active = sources.filter((s) => s.enabled || discoversLogs(s))
   if (!active.length) return () => {}
@@ -84,12 +110,15 @@ export function watchSources(
     discovered.has(key) || checkMetadata.has(key) || (mac && key !== 'orcaClaude')
   const listen = (key: Adapter) => mac || live || !tracked(key)
   let lastPass = Date.now()
-  let pending: NodeJS.Timeout | undefined, timer: NodeJS.Timeout | undefined
+  let pending: NodeJS.Timeout | undefined,
+    timer: NodeJS.Timeout | undefined,
+    preflight: NodeJS.Timeout | undefined
+  const prepared = new Map<Adapter, boolean>()
   let lastPush = 0
   let stopped = false
 
-  function probe(src: Source, now: number) {
-    const next = reading(src)
+  function probe(src: Source, now: number, prioritize = false) {
+    const next = reading(src, prioritize ? now : undefined)
     const old = stamps.get(src.key)
     if (old && old.stamp !== next.stamp) next.latest = now
     else if (old) next.latest = Math.max(old.latest > now ? 0 : old.latest, next.latest)
@@ -97,8 +126,17 @@ export function watchSources(
     return !!old && old.stamp !== next.stamp
   }
 
+  function consumeProbe(src: Source, now: number) {
+    const result = prepared.get(src.key)
+    prepared.delete(src.key)
+    return result ?? probe(src, now)
+  }
+
   function notify(key: Adapter) {
     dirty.add(key)
+    // A write after a negative preflight needs a fresh probe. A positive
+    // one queues a full cursor scan, which reads through the last write.
+    if (prepared.get(key) === false) prepared.delete(key)
     // Never lengthen the configured delay for direct notifications, even
     // for a disabled island or an archive/index that does not drive it.
     if (!live || !liveTools.has(key)) {
@@ -110,26 +148,44 @@ export function watchSources(
       return
     }
     if (pending) return
+    if (mac) onWake?.()
+    const delay = mac
+      ? Math.max(80, 180 - (Date.now() - lastPush))
+      : Math.max(400, 3000 - (Date.now() - lastPush))
+    // Use the end of the Mac coalescing window for the existing metadata
+    // walk. Large trees then need not delay dispatch or bypass validation.
+    if (mac)
+      preflight = setTimeout(() => {
+        if (stopped) return
+        const now = Date.now()
+        for (const src of active)
+          if (liveTools.has(src.key) && dirty.has(src.key)) prepared.set(src.key, probe(src, now, true))
+      }, delay - 32)
     pending = setTimeout(
       () => {
+        clearTimeout(preflight)
         pending = undefined
         if (stopped) return
         const now = Date.now()
         const ready = new Set<Adapter>()
+        let hot: Map<Adapter, number[]> | undefined
         for (const src of active) {
           if (!liveTools.has(src.key) || !dirty.delete(src.key)) continue
-          if (!tracked(src.key) || probe(src, now) || needsRetry(src.key)) ready.add(src.key)
+          const modified = !tracked(src.key) || consumeProbe(src, now)
+          if (modified || needsRetry(src.key)) ready.add(src.key)
+          const indices = stamps.get(src.key)?.hot
+          if (modified && indices?.length) (hot ??= new Map()).set(src.key, indices)
         }
         if (ready.size) {
           lastPush = now
-          scan(ready)
+          scan(ready, hot)
           // A formerly quiet source now needs the normal open-file fallback.
           if (mac) schedule(now)
         }
       },
       // Coalesce streaming writes without adding a multi-second delay to a Mac
       // turn start/stop. This timer exists only while there are dirty sources.
-      Math.max(mac ? 240 : 400, (mac ? 1000 : 3000) - (Date.now() - lastPush)),
+      delay,
     )
   }
   function attach(src: Source) {
@@ -191,7 +247,7 @@ export function watchSources(
         attach(src)
         if (!tracked(key) && watchers.has(key)) dirty.add(key)
       }
-      const changed = tracked(key) ? probe(src, now) : dirty.has(key)
+      const changed = tracked(key) ? consumeProbe(src, now) : dirty.has(key)
       let retry = false
       if (!mac) {
         if (changed || !needsRetry(key)) retries.delete(key)
@@ -227,6 +283,7 @@ export function watchSources(
     stopped = true
     clearTimeout(timer)
     clearTimeout(pending)
+    clearTimeout(preflight)
     detach()
   }
 }

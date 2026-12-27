@@ -48,17 +48,23 @@ if (!isMainThread) {
     async ({
       verify,
       keys,
+      hot,
       since,
       exchange,
     }: {
       verify: boolean
       keys?: Set<Adapter>
+      hot?: Map<Adapter, number[]>
       since?: number
       exchange: boolean
     }) => {
       try {
         const activity = since ? new LocalActivity(since, process.platform === 'darwin') : undefined
-        const result = keys?.size === 0 ? [] : scanAll(store, verify, keys, activity)
+        const publish = () => {
+          const edges = activity?.drain()
+          if (edges?.length) parentPort!.postMessage({ edges })
+        }
+        const result = keys?.size === 0 ? [] : scanAll(store, verify, keys, activity, hot, publish)
         // Do not hold a local running/finished transition behind a slow network sync.
         const edges = activity?.events()
         if (exchange && edges?.length && process.platform === 'darwin') {
@@ -90,9 +96,12 @@ if (!isMainThread) {
     process.platform === 'win32' &&
     process.env.ARGUS_DESKTOP_PIPE === '1' &&
     process.env.AIMETER_DESKTOP === '1'
+  const islandChanged = () => {
+    if (host && process.env.AIMETER_PARENT && macDesktop) process.stdout.write('island-changed\n')
+  }
   let activity =
     (macDesktop && process.env.AIMETER_ISLAND === '1') || (windowsDesktop && store.get('windowsLive', true))
-      ? new LocalActivity(Date.now(), macDesktop)
+      ? new LocalActivity(Date.now(), macDesktop, macDesktop ? islandChanged : undefined)
       : undefined
   let sessionTotal = macDesktop && activity ? localSessionTotals(store) : undefined
   const enabled = (key: Adapter) => store.get('src:' + key, { enabled: false }).enabled
@@ -102,9 +111,6 @@ if (!isMainThread) {
   const observeGemini = () =>
     macDesktop && store.get<{ enabled?: boolean }>('src:gemini', {}).enabled !== false
   const liveEnabled = (key: Adapter) => (key === 'gemini' && observeGemini()) || enabled(key)
-  const islandChanged = () => {
-    if (host && process.env.AIMETER_PARENT && macDesktop) process.stdout.write('island-changed\n')
-  }
   let islandPreferences =
     process.platform === 'darwin'
       ? initialIslandPreferences(
@@ -186,7 +192,16 @@ if (!isMainThread) {
     verifyNext = false,
     exchangeNext = false
   let nextKeys: Set<Adapter> | undefined, idle: NodeJS.Timeout | undefined
+  const priority = new Map<Adapter, number[]>()
   let startupScan = true
+  function releaseAfter(ms: number) {
+    clearTimeout(idle)
+    idle = setTimeout(() => {
+      const previous = worker
+      worker = undefined
+      void previous?.terminate()
+    }, ms)
+  }
   function finished(result: ScanResult) {
     busy = false
     failed = !result
@@ -194,19 +209,10 @@ if (!isMainThread) {
     current = []
     changed()
     if (queued.length) startScan()
-    else if (worker)
-      idle = setTimeout(
-        () => {
-          const previous = worker
-          worker = undefined
-          void previous?.terminate()
-        },
-        macDesktop && startupScan ? 12000 : 55000,
-      )
+    else if (worker) releaseAfter(macDesktop && startupScan ? 12000 : 55000)
     startupScan = false
   }
-  function startScan() {
-    clearTimeout(idle)
+  function scanner() {
     if (!worker) {
       const w = new Worker(new URL(import.meta.url))
       worker = w
@@ -224,10 +230,24 @@ if (!isMainThread) {
       w.once('error', stop)
       w.once('exit', stop)
     }
+    return worker
+  }
+  // Start the cold worker in parallel with the Mac notification delay. A
+  // duplicate/no-op event must not leave an unused worker resident.
+  function wakeScanner() {
+    if (!macDesktop || !activity || busy) return
+    scanner()
+    releaseAfter(12000)
+  }
+  function startScan() {
+    clearTimeout(idle)
+    const w = scanner()
     current = queued
     queued = []
     busy = true
-    worker.postMessage({ verify: verifyNext, keys: nextKeys, since: activity?.since, exchange: exchangeNext })
+    const hot = macDesktop && activity && nextKeys && !verifyNext && priority.size ? priority : undefined
+    w.postMessage({ verify: verifyNext, keys: nextKeys, hot, since: activity?.since, exchange: exchangeNext })
+    priority.clear()
     exchangeNext = false
     nextKeys = undefined
     verifyNext = false
@@ -302,12 +322,14 @@ if (!isMainThread) {
     stopWatching = watchSources(
       store.sources(),
       preferences().interval,
-      (keys) => {
+      (keys, hot) => {
+        if (hot) for (const [key, indices] of hot) priority.set(key, indices)
         void sync(false, keys)
       },
       !!activity,
       macDesktop,
       (key) => failed || readIssue({ enabled: true, ...store.get('sync:' + key, { status: '' }) }),
+      wakeScanner,
     )
   }
   schedule()
@@ -487,9 +509,11 @@ if (!isMainThread) {
       }
       case 'island': {
         if (!macDesktop) throw Error('macOS only')
-        activity = z.boolean().parse(b.enabled)
-          ? (activity ?? new LocalActivity(Date.now(), macDesktop))
-          : undefined
+        if (z.boolean().parse(b.enabled)) activity ??= new LocalActivity(Date.now(), true, islandChanged)
+        else {
+          activity?.stop()
+          activity = undefined
+        }
         if (activity) sessionTotal ??= localSessionTotals(store)
         schedule()
         return { ok: true }

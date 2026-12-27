@@ -1,6 +1,37 @@
 import AppKit
 import SwiftUI
 
+extension MeterSummary.LiveSession {
+  // Project a service snapshot onto the local wall clock. The legacy 60 s
+  // activity window is never a heartbeat, even if an older service sent it.
+  fileprivate func islandState(at ms: Double) -> Self {
+    let hold: Double = 2_200
+    let quiet: Double
+    let final: MeterSummary.SessionState
+    switch tool {
+    case .gemini, .kimi, .qwen:
+      quiet = 3_200
+      final = .completed
+    default:
+      quiet = state == .streaming ? 4_000 : 18_000
+      final = state == .streaming ? .completed : .stopped
+    }
+    let limit = updatedAt + (state.running ? quiet : hold)
+    let end = min(until ?? limit, limit)
+    guard state.running, ms >= end else {
+      var current = self
+      current.until = end
+      return current
+    }
+    // Freeze at the actual deadline even if the app resumed from sleep later.
+    return .init(
+      provider: provider, model: model, state: final,
+      tokensPerSecond: tokensPerSecond, sessionTokens: sessionTokens,
+      elapsedSeconds: elapsedSeconds + max(0, end - updatedAt) / 1000,
+      updatedAt: end, until: end + hold)
+  }
+}
+
 @MainActor private final class IslandPanel: NSPanel {
   weak var owner: MeterIsland?
   override var canBecomeKey: Bool { owner?.model.phase == .expanded }
@@ -24,16 +55,14 @@ import SwiftUI
   private var edge: NSTrackingArea?
   private var buttonEdge: NSTrackingArea?
   private var hoverTask: DispatchWorkItem?
-  private var pulseTask: DispatchWorkItem?
-  private var expiryTask: DispatchWorkItem?
+  private var expiryTask: DispatchSourceTimer?
+  private(set) var nextExpiry: Double?
   private var manuallyOpened = false
   private var suspended = false
   private let clock: () -> Date
   private var localClick: Any?
   private var outsideClick: Any?
   private var lastScroll = -Double.infinity
-  private var lastTokens: Double?
-  private var lastDay: Int?
   private var suppressed = false
   private var shuttingDown = false
   private let test: Bool
@@ -150,13 +179,11 @@ import SwiftUI
   }
   @objc func orderOut() {
     hoverTask?.cancel()
-    pulseTask?.cancel()
-    expiryTask?.cancel()
+    scheduleExpiry(at: nil)
     suspended = true
     manuallyOpened = false
     model.active = []
     model.sessions = []
-    model.pulse = false
     model.phase = .idle
     removeMonitors()
     panel.orderOut(nil)
@@ -216,39 +243,21 @@ import SwiftUI
     var nextHistory = model.history
     nextHistory.observe(value, now: now)
     if model.history != nextHistory { model.history = nextHistory }
-    guard let today = value.periods.first else { return }
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(identifier: value.zone) ?? .current
-    let day = calendar.ordinality(of: .day, in: .era, for: now)
-    defer {
-      lastTokens = today.tokens
-      lastDay = day
-    }
-    guard let previous = lastTokens, previous < today.tokens, lastDay == day,
-      !reduceMotion, model.phase == .idle, model.hasCompactPanel, !model.pulse
-    else { return }
-    model.pulse = true
-    let task = DispatchWorkItem { [weak self] in self?.model.pulse = false }
-    pulseTask = task
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: task)
   }
 
   func updateTools(_ summary: MeterSummary, now: Date) {
-    expiryTask?.cancel()
     let ms = now.timeIntervalSince1970 * 1000
-    // The service sends changes on writes. Silence has no notification. Reflect
-    // its six-second stopped state locally without hiding and reopening the panel.
     var value = summary
-    value.liveSessions = summary.liveSessions?.map { item in
-      guard item.state.running, ms >= item.deadline else { return item }
-      return .init(
-        provider: item.provider, model: item.model, state: .stopped,
-        tokensPerSecond: item.tokensPerSecond, sessionTokens: item.sessionTokens,
-        elapsedSeconds: item.elapsed(at: now), updatedAt: item.deadline)
-    }
-    let sessions = (value.liveSessions ?? []).filter { $0.visible(at: now) }.sorted { a, b in
+    value.liveSessions = summary.liveSessions?.map { $0.islandState(at: ms) }
+    var sessions = (value.liveSessions ?? []).filter { $0.visible(at: now) }.sorted { a, b in
       if a.state.running != b.state.running { return a.state.running }
       return a.updatedAt > b.updatedAt
+    }
+    // Keep the last result readable while the user is looking at the panel.
+    // It must not keep a wing, an elapsed timer or a deadline alive.
+    if sessions.isEmpty, model.phase == .expanded, model.page == .live {
+      let last = model.sessions.map { $0.islandState(at: ms) }
+      if last.allSatisfy({ !$0.state.running }) { sessions = last }
     }
     if sessions != model.sessions { model.sessions = sessions }
     let list = IslandProvider.top(value, at: now, preferences: model.preferencesConfig)
@@ -266,17 +275,29 @@ import SwiftUI
     }
     // One deadline for the next change. No extra periodic work when idle.
     let deadlines = value.liveSessions?.map(\.deadline) ?? value.activeTools?.map(\.until) ?? []
-    guard !test, let until = deadlines.filter({ $0 > ms }).min() else {
-      return
-    }
-    let task = DispatchWorkItem { [weak self] in
-      guard let self, !self.shuttingDown, !self.suspended, self.bar.islandEnabled,
+    scheduleExpiry(at: deadlines.filter { $0 > ms }.min())
+  }
+
+  private func scheduleExpiry(at deadline: Double?) {
+    guard deadline != nextExpiry else { return }
+    expiryTask?.cancel()
+    expiryTask = nil
+    nextExpiry = deadline
+    guard !test, let until = deadline else { return }
+    let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+    timer.setEventHandler { [weak self] in
+      guard let self, self.nextExpiry == until else { return }
+      self.scheduleExpiry(at: nil)
+      guard !self.shuttingDown, !self.suspended, self.bar.islandEnabled,
         let value = self.bar.summary
       else { return }
       self.updateTools(value, now: self.clock())
     }
-    expiryTask = task
-    DispatchQueue.main.asyncAfter(deadline: .now() + (until - ms) / 1000 + 0.02, execute: task)
+    // Account for layout work done since receipt instead of adding it to the timeout.
+    let delay = max(0, until / 1000 - clock().timeIntervalSince1970)
+    timer.schedule(deadline: .now() + delay, leeway: .milliseconds(1))
+    expiryTask = timer
+    timer.activate()
   }
   private func collapseToHidden() {
     suppressed = false
@@ -320,7 +341,8 @@ import SwiftUI
     guard !shuttingDown, !suspended, manual || (bar.islandEnabled && !model.active.isEmpty) else {
       return
     }
-    manuallyOpened = manual
+    // A click on a wing is just as intentional as the menu or keyboard shortcut.
+    manuallyOpened = manual || bar.summary?.liveSessions != nil
     if !test, let placement = Self.placement(for: bar), model.placement != placement {
       model.placement = placement
     }
@@ -333,6 +355,11 @@ import SwiftUI
     guard !shuttingDown else { return }
     hoverTask?.cancel()
     if model.phase == .idle { return }
+    if model.phase == .expanded {
+      let now = clock()
+      let current = model.sessions.filter { $0.visible(at: now) }
+      if current != model.sessions { model.sessions = current }
+    }
     suppressed =
       !test
       && model.placement.rect(.idle, count: model.providers.count).contains(NSEvent.mouseLocation)

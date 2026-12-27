@@ -1,9 +1,13 @@
+import childProcess from 'node:child_process'
 import { adapters, type Adapter, type LiveSession, type Usage } from '../shared/types'
 import { hash, stamp } from './parse'
 import type { Store } from './store'
 
 export const recentMillis = 60_000
-const finishedMillis = 6_000
+export const writeMillis = 3_200
+const streamingMillis = 4_000
+const thinkingMillis = 18_000
+const finishedMillis = 2_200
 export const liveTools = new Set<Adapter>(['codex', 'claude', 'gemini', 'kimi', 'qwen', 'zcode', 'opencode'])
 type State = LiveSession['state']
 type Enabled = (key: Adapter) => boolean
@@ -16,6 +20,10 @@ export type ToolEdge = {
   state?: State
   start?: boolean
   followup?: boolean
+  summary?: boolean
+  progress?: boolean
+  tool?: 'begin' | 'end'
+  pid?: number
   model?: string
   sample?: Counters & { id: string; duration?: number }
 }
@@ -32,8 +40,18 @@ type Session = {
   correction: number
   session: string
   counts: Map<string, Counters>
+  tools: number
+  owner?: { timer?: NodeJS.Timeout }
 }
 const finished = (state: State) => state === 'completed' || state === 'stopped'
+const byWrites = (key: Adapter) => key === 'gemini' || key === 'kimi' || key === 'qwen'
+// The 60 s activity/ledger window is independent of the island's heartbeat.
+// `until` is always an absolute deadline, never extended by a status read.
+function deadline(s: Session) {
+  if (finished(s.state)) return s.at + finishedMillis
+  if (byWrites(s.key)) return s.at + writeMillis
+  return s.at + (s.state === 'streaming' ? streamingMillis : thinkingMillis)
+}
 const digest = (id: string) => (/^[a-f0-9]{24}$/.test(id) ? id : hash(id))
 const modelFamily =
   /^(?:gpt|o[1-9]|codex|claude|gemini|gemma|qwen|kimi|glm|deepseek|llama|mistral|grok|minimax|moonshot|doubao|sonnet|opus|haiku)\d*$/i
@@ -47,7 +65,10 @@ function modelId(model?: string) {
   const [family, ...parts] = name.split(/[._:-]/)
   return modelFamily.test(family) && parts.every((part) => modelPart.test(part)) ? name : ''
 }
-const priority = (edge: ToolEdge) => (edge.start ? 0 : edge.sample ? 1 : edge.ended ? 3 : 2)
+function priority(edge: ToolEdge) {
+  if (edge.ended) return edge.state === 'stopped' ? 5 : edge.sample ? 3 : 4
+  return edge.start ? 0 : edge.sample ? 1 : 2
+}
 export function claudeState(reason: unknown): State | undefined {
   switch (reason) {
     case 'tool_use':
@@ -73,37 +94,70 @@ export function claudeState(reason: unknown): State | undefined {
 export class LocalActivity {
   private sessions = new Map<string, Session>()
   private pending: ToolEdge[] = []
+  private checks = 0
   constructor(
     readonly since: number,
     readonly detailed = true,
+    private readonly notify?: () => void,
   ) {}
 
-  requested(key: 'claude' | 'gemini', session: string, at: number) {
+  requested(key: 'claude' | 'gemini' | 'kimi' | 'qwen', session: string, at: number, pid?: number) {
     if (!this.detailed) return
-    this.record({ key, session, at, ended: false, start: true, state: 'thinking' })
+    this.record({ key, session, at, ended: false, start: true, state: 'thinking', pid })
   }
 
-  // Lifecycle records can include an entire answer. Inspect the bounded prefix
-  // from the scanner and transfer only a timestamp and an enumerated state.
+  // Lifecycle records can include an entire answer. Only use the scanner's
+  // bounded prefix to identify lifecycle, tool and ownership metadata.
   codex(session: string | undefined, prefix: string, model?: string) {
-    if (!session || !prefix.includes('event_msg')) return
-    const event =
-      /"type"\s*:\s*"event_msg"\s*,\s*"payload"\s*:\s*\{\s*"type"\s*:\s*"(?:task|turn)_(started|completed?|aborted|cancell?ed)"/.exec(
+    if (!session) return
+    // Some writers put timestamp between type and payload. Do not skip
+    // arbitrary fields or look for lifecycle names inside a message body.
+    const match =
+      /"type"\s*:\s*"(event_msg|response_item)"\s*,\s*(?:"timestamp"\s*:\s*"?[\dTtZz.+:-]+"?\s*,\s*)?"payload"\s*:\s*\{\s*"type"\s*:\s*"([a-z_]{1,48})"/.exec(
         prefix,
-      )?.[1]
-    if (!event) return
+      )
+    if (!match) return
+    const [, kind, event] = match
+    const turn =
+      kind === 'event_msg' && /^(?:task|turn)_(started|completed?|aborted|cancell?ed)$/.exec(event)?.[1]
+    if (!turn && !this.detailed) return
+    const tool =
+      kind === 'response_item'
+        ? /^(?:function|custom_tool)_call(_output)?$/.exec(event)
+        : /^exec_command_(begin|end)$/.exec(event)
+    const streaming =
+      kind === 'event_msg' && /^(?:agent_message|agent_message_delta|agent_reasoning_delta)$/.test(event)
+    if (!turn && !tool && !streaming && !(kind === 'event_msg' && event === 'agent_reasoning')) return
     const at = stamp(/"timestamp"\s*:\s*"?([\dTtZz.+:-]+)/.exec(prefix)?.[1])
-    const state = event === 'started' ? 'thinking' : event.startsWith('complete') ? 'completed' : 'stopped'
-    if (at)
-      this.record({
-        key: 'codex',
-        session,
-        at,
-        ended: finished(state),
-        start: state === 'thinking',
-        state,
-        model,
-      })
+    if (!at) return
+    const state: State = !turn
+      ? streaming
+        ? 'streaming'
+        : 'thinking'
+      : turn === 'started'
+        ? 'thinking'
+        : turn.startsWith('complete')
+          ? 'completed'
+          : 'stopped'
+    let pid: number | undefined
+    if (turn === 'started' && this.detailed) {
+      // A nested process may belong to a command or plugin, not the agent.
+      const meta = prefix.slice(match.index + match[0].length)
+      const owner = /^[^\[{}]*?,\s*"cli(?:Pid|_pid)"\s*:\s*(\d+)\s*[,}]/.exec(meta)
+      if (owner) pid = Number(owner[1])
+    }
+    this.record({
+      key: 'codex',
+      session,
+      at,
+      model,
+      state,
+      pid,
+      ended: finished(state),
+      start: turn === 'started',
+      progress: !turn,
+      tool: !tool ? undefined : tool[1] === '_output' || tool[1] === 'end' ? 'end' : 'begin',
+    })
   }
   committed(row: Usage, options: { at?: number; state?: State; followup?: boolean } = {}) {
     const key = row.source as Adapter
@@ -123,7 +177,9 @@ export class LocalActivity {
       : row.input != null && row.total >= row.input + output + reasoning
         ? output + reasoning
         : output
-    const state = options.state ?? (duration != null ? 'completed' : generated ? 'streaming' : 'thinking')
+    const state =
+      options.state ??
+      (duration != null ? 'completed' : generated && !byWrites(key) ? 'streaming' : 'thinking')
     this.record({
       key,
       session: row.session || key,
@@ -169,6 +225,19 @@ export class LocalActivity {
     }
     if (edge.start) clean.start = true
     if (edge.followup) clean.followup = true
+    if (edge.progress) clean.progress = true
+    if (edge.summary) clean.summary = true
+    if (edge.tool === 'begin' || edge.tool === 'end') clean.tool = edge.tool
+    if (
+      this.detailed &&
+      edge.start &&
+      (key === 'claude' || key === 'codex') &&
+      typeof edge.pid === 'number' &&
+      Number.isSafeInteger(edge.pid) &&
+      edge.pid > 1 &&
+      edge.pid < 100000
+    )
+      clean.pid = edge.pid
     if (sample) {
       const { total, generated, duration } = sample
       if (!Number.isSafeInteger(total) || total < 0 || !Number.isSafeInteger(generated) || generated < 0)
@@ -185,14 +254,75 @@ export class LocalActivity {
     // those commits in the file. Keep every delta, ordered across the batch.
     return [...this.pending].sort((a, b) => a.at - b.at || priority(a) - priority(b))
   }
+  // A large scan may publish the active files before walking cold history.
+  // Never replay a tool begin or terminal event when that scan finishes.
+  drain() {
+    const batch = this.events()
+    this.pending = []
+    return batch
+  }
   clear(key: Adapter) {
     this.pending = this.pending.filter((e) => e.key !== key)
-    for (const [id, session] of this.sessions) if (session.key === key) this.sessions.delete(id)
+    for (const [id, session] of this.sessions)
+      if (session.key === key) {
+        this.detach(session)
+        this.sessions.delete(id)
+      }
+  }
+  stop() {
+    this.pending = []
+    for (const session of this.sessions.values()) this.detach(session)
+    this.sessions.clear()
+  }
+  private detach(session: Session) {
+    clearTimeout(session.owner?.timer)
+    session.owner = undefined
+  }
+  // Only trust an explicit CLI PID at turn start after verifying its owner and
+  // executable. Never inspect arguments or infer ownership from unrelated CLIs.
+  private watchOwner(s: Session, pid: number) {
+    if (!this.notify || process.platform !== 'darwin' || this.checks >= 4 || Date.now() >= deadline(s)) return
+    const owner: NonNullable<Session['owner']> = {}
+    s.owner = owner
+    const check = () => {
+      if (s.owner !== owner) return
+      const at = Date.now()
+      if (at >= deadline(s)) return this.detach(s)
+      try {
+        process.kill(pid, 0) // Existence test only. No signal is delivered.
+      } catch (error) {
+        this.detach(s)
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
+          this.record({ key: s.key, session: s.session, at, state: 'stopped', ended: true, progress: true })
+          this.notify?.()
+        }
+        return
+      }
+      owner.timer = setTimeout(check, 150).unref()
+    }
+    this.checks++
+    childProcess.execFile(
+      '/bin/ps',
+      ['-p', String(pid), '-o', 'uid=,ucomm='],
+      { timeout: 500, maxBuffer: 256 },
+      (error, text) => {
+        this.checks--
+        if (s.owner !== owner) return
+        const match = /^\s*(\d+)\s+(codex|claude)\s*$/.exec(text)
+        if (error || !match || Number(match[1]) !== process.getuid?.() || match[2] !== s.key)
+          return this.detach(s)
+        check()
+      },
+    )
   }
   private apply(edge: ToolEdge) {
     const { key, at, sample } = edge
     const id = key + ':' + edge.session
     let current = this.sessions.get(id)
+    if (edge.progress && (!current || finished(current.state) || at >= current.at + recentMillis)) return
+    // A stop-hook summary may follow Esc, an API error or a proper end_turn.
+    // It must not change the result or extend its brief visibility.
+    if (edge.summary && current && finished(current.state)) return
     // Claude may write progress and stop markers for the same request.
     // A correction must never create or resurrect an inactive request.
     if (
@@ -204,9 +334,16 @@ export class LocalActivity {
     )
       return
     if (edge.start && current && at === current.at) return
-    if (current && (current.at > at || (current.at === at && finished(current.state) && !edge.ended))) return
+    if (
+      current &&
+      (current.at > at ||
+        (current.at === at && finished(current.state) && (!edge.ended || current.state === 'stopped')))
+    )
+      return
     const began = at - (sample?.duration ?? 0)
+    const continuous = current && !finished(current.state) && at < deadline(current)
     if (!current || at >= current.at + recentMillis) {
+      if (current) this.detach(current)
       current = {
         key,
         at,
@@ -220,6 +357,7 @@ export class LocalActivity {
         correction: 0,
         session: edge.session,
         counts: new Map(),
+        tools: 0,
       }
       this.sessions.set(id, current)
     }
@@ -229,10 +367,12 @@ export class LocalActivity {
       old &&
       old.generated === sample.generated &&
       old.total === sample.total &&
-      (!edge.followup || !edge.ended)
+      (!edge.ended || current.state === edge.state)
     )
       return
-    if (edge.start || (finished(current.state) && (sample || !edge.ended))) {
+    if (edge.start || (!continuous && !edge.followup && (sample || !edge.ended))) {
+      this.detach(current)
+      current.tools = 0
       current.began = current.sampledAt = began
       current.generatedSinceSample = 0
       current.speed = null
@@ -262,16 +402,38 @@ export class LocalActivity {
         }
       }
     }
+    if (edge.tool === 'begin') current.tools++
+    if (edge.tool === 'end') current.tools = Math.max(0, current.tools - 1)
+    const writing = byWrites(key) && continuous && !edge.start && (at > current.at || !!sample?.generated)
     current.at = at
     current.model = edge.model || current.model
-    current.state = edge.state!
+    current.state = edge.ended
+      ? edge.state!
+      : current.tools
+        ? 'thinking'
+        : writing
+          ? 'streaming'
+          : edge.state!
+    if (edge.ended) {
+      current.tools = 0
+      this.detach(current)
+    } else if (edge.pid) this.watchOwner(current, edge.pid)
   }
   private flush(enabled: Enabled, now: number) {
-    for (const edge of this.events()) this.apply(edge)
-    this.pending = []
+    const edges = this.drain()
+    // A synthetic user marker stamped with end_turn must not reset the
+    // previous turn's start time, even when starts sort before usage.
+    const closed = new Set<string>()
+    for (const edge of edges) if (edge.ended) closed.add(edge.key + ':' + edge.session + ':' + edge.at)
+    for (const edge of edges) {
+      if (edge.start && closed.has(edge.key + ':' + edge.session + ':' + edge.at)) continue
+      this.apply(edge)
+    }
     for (const [id, session] of this.sessions) {
-      if (session.at + recentMillis + finishedMillis <= now || session.at > now || !enabled(session.key))
+      if (session.at + recentMillis <= now || session.at > now || !enabled(session.key)) {
+        this.detach(session)
         this.sessions.delete(id)
+      }
     }
   }
   snapshot(enabled: Enabled, now = Date.now()) {
@@ -288,10 +450,15 @@ export class LocalActivity {
     this.flush(enabled, now)
     const result: LiveSession[] = []
     for (const s of this.sessions.values()) {
-      const timedOut = !finished(s.state) && s.at + recentMillis <= now
-      const updatedAt = timedOut ? s.at + recentMillis : s.at
-      const state = timedOut ? 'stopped' : s.state
-      const until = updatedAt + (finished(state) ? finishedMillis : recentMillis)
+      const expires = deadline(s)
+      const timedOut = !finished(s.state) && expires <= now
+      const updatedAt = timedOut ? expires : s.at
+      const state = timedOut
+        ? byWrites(s.key) || s.state === 'streaming'
+          ? 'completed'
+          : 'stopped'
+        : s.state
+      const until = timedOut ? expires + finishedMillis : expires
       if (until <= now) continue
       const ledger = total?.(s.key, s.session)
       result.push({
