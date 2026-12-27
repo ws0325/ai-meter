@@ -79,14 +79,14 @@ test('Claude Esc、Ctrl+C 和 API 错误立即停止，后续结束钩子不改�
     )
     append({ type: 'system', subtype: 'stop_hook_summary', timestamp: at + 450 })
     scan()
-    const [stop] = sessions(at + 2599)
+    const [stop] = sessions(at + 180_399)
     assert.deepEqual([stop.state, stop.updatedAt, stop.elapsedSeconds], ['stopped', at + 400, 0.4])
-    assert.deepEqual(sessions(at + 2600), [])
+    assert.deepEqual(sessions(at + 180_400), [])
     assert.deepEqual(scan(true), [])
   }
 })
 
-test('Claude 纯系统结束帧与无用量 end_turn 可独立结束，耗时冻结且完成后停留 2200ms', (t) => {
+test('Claude 纯系统结束帧与无用量 end_turn 可独立结束，耗时冻结且提醒八秒后待命至六分钟', (t) => {
   for (const frame of [
     { type: 'system', subtype: 'turn_duration' },
     { type: 'system', subtype: 'stop_hook_summary' },
@@ -100,8 +100,10 @@ test('Claude 纯系统结束帧与无用量 end_turn 可独立结束，耗时冻
     assert.equal(scan()[0].ended, true)
     const [done] = sessions(at + 500)
     assert.deepEqual([done.state, done.elapsedSeconds], ['completed', 0.5])
-    assert.deepEqual(sessions(at + 2699), [done])
-    assert.deepEqual(sessions(at + 2700), [])
+    assert.deepEqual(sessions(at + 8499), [done])
+    assert.deepEqual(sessions(at + 8500), [{ ...done, state: 'waiting' }])
+    assert.deepEqual(sessions(at + 360_499), [{ ...done, state: 'waiting' }])
+    assert.deepEqual(sessions(at + 360_500), [])
     assert.deepEqual(scan(true), [])
   }
 })
@@ -146,12 +148,13 @@ test('Gemini、Qwen、Kimi 无用量的输出片段也按写入心跳从思考�
       ['streaming'],
     )
     assert.equal(sessions(at + 3450)[0].state, 'completed')
-    assert.deepEqual(sessions(at + 5650), [])
+    assert.equal(sessions(at + 11_450)[0].state, 'waiting')
+    assert.deepEqual(sessions(at + 363_450), [])
     assert.deepEqual(scan(true), [])
   }
 })
 
-test('Codex 半行结束信号等待完整落盘，工具执行中不套用流式 4 秒超时', (t) => {
+test('Codex 半行结束信号等待完整落盘，工具执行中不套用流式 3.2 秒超时', (t) => {
   const { at, append, scan, sessions, file } = fixture(t, 'codex')
   const event = (elapsed: number, type: string) => ({
     timestamp: at + elapsed,

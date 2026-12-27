@@ -33,6 +33,16 @@ import SwiftUI
   private var hoverTask: DispatchWorkItem?
   private var expiryTask: DispatchSourceTimer?
   private(set) var nextExpiry: Double?
+  #if ISLAND_TESTS
+    private(set) var presentationCount = 0
+  #endif
+  private typealias Session = MeterSummary.LiveSession
+  private struct Occupancy {
+    let minimumUntil: Double
+    var sample: Session
+  }
+  private var occupied: [String: Occupancy] = [:]
+  private var dismissed: [String: (workEnd: Double, leaseEnd: Double)] = [:]
   private var manuallyOpened = false
   private var suspended = false
   private let clock: () -> Date
@@ -82,6 +92,7 @@ import SwiftUI
       styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered, defer: false)
     super.init()
+    model.onDismiss = { [weak self] in self?.dismiss($0) }
     panel.owner = self
     panel.title = tr("Argus AI Usage 灵动岛")
     panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
@@ -158,6 +169,8 @@ import SwiftUI
     scheduleExpiry(at: nil)
     suspended = true
     manuallyOpened = false
+    occupied.removeAll()
+    if shuttingDown || !bar.islandEnabled { dismissed.removeAll() }
     model.active = []
     model.sessions = []
     liveActivity.sessions = []
@@ -223,29 +236,90 @@ import SwiftUI
     if model.history != nextHistory { model.history = nextHistory }
   }
 
+  // Only suppress this turn, on this Mac, until its lease expires. A fresh
+  // turn on the same session is eligible immediately. Nothing is persisted.
+  private func identity(_ sample: Session) -> String {
+    sample.sessionKey ?? "legacy|\(sample.provider)|\(sample.model)|\(sample.workEnd)"
+  }
+
+  private func dismiss(_ sample: Session) {
+    guard let summary = bar.summary, !shuttingDown, bar.islandEnabled else { return }
+    let key = identity(sample)
+    dismissed[key] = (sample.workEnd, sample.leaseEnd)
+    occupied.removeValue(forKey: key)
+    updateTools(summary, now: clock())
+  }
+
+  private func residents(_ input: [Session], now: Date) -> [Session] {
+    let ms = now.timeIntervalSince1970 * 1000
+    dismissed = dismissed.filter { $0.value.leaseEnd > ms }
+    var next = [String: Occupancy]()
+    var missing = occupied
+    var result = [Session]()
+    for raw in input {
+      var sample = raw.islandState(at: ms)
+      let key = identity(sample)
+      let previous = missing.removeValue(forKey: key)
+      if let hidden = dismissed[key] {
+        if sample.workEnd <= hidden.workEnd || sample.exited { continue }
+        dismissed.removeValue(forKey: key)
+      }
+      guard sample.visible(at: now) || previous != nil else { continue }
+      // Start this floor once, never on a poll, heartbeat or visual change.
+      // A confirmed process exit is the one automatic short-lease exception.
+      let floor =
+        sample.exited ? sample.leaseEnd : previous?.minimumUntil ?? ms + Session.minimumLease
+      if sample.leaseEnd < floor { sample.leaseUntil = floor }
+      guard sample.visible(at: now) else { continue }
+      next[key] = Occupancy(minimumUntil: floor, sample: sample)
+      result.append(sample)
+    }
+    // A transient gap in the service snapshot must not bounce the notch.
+    // Skip this fallback for old payloads that cannot identify separate turns.
+    for (key, seat) in missing where seat.sample.sessionKey != nil && seat.minimumUntil > ms {
+      var sample = seat.sample.islandState(at: ms)
+      sample.leaseUntil = seat.minimumUntil
+      next[key] = seat
+      result.append(sample)
+    }
+    occupied = next
+    return result
+  }
+
   func updateTools(_ summary: MeterSummary, now: Date) {
     let ms = now.timeIntervalSince1970 * 1000
     var value = summary
-    value.liveSessions = summary.liveSessions?.map { $0.islandState(at: ms) }
+    if let samples = summary.liveSessions {
+      value.liveSessions = residents(samples, now: now)
+    } else {
+      occupied.removeAll()
+    }
     let config = model.preferencesConfig
-    var sessions = (value.liveSessions ?? []).filter { $0.visible(at: now) && $0.tool != nil }
-      .sorted { a, b in
-        if a.state.running != b.state.running { return a.state.running }
-        return a.updatedAt > b.updatedAt
+    // Concurrent writers alternate timestamps on every flush. Keep existing
+    // running cards in place, even if the service sends them in reverse order.
+    var order: [String: Int] = [:]
+    for (index, item) in liveActivity.sessions.enumerated() where item.state.running {
+      if let key = item.sessionKey { order[key] = index }
+    }
+    var sessions = (value.liveSessions ?? []).sorted { a, b in
+      if a.state.running != b.state.running { return a.state.running }
+      if a.state.running {
+        let left = a.sessionKey.flatMap { order[$0] } ?? Int.max
+        let right = b.sessionKey.flatMap { order[$0] } ?? Int.max
+        if left != right { return left < right }
       }
+      return a.updatedAt > b.updatedAt
+    }
     if sessions != liveActivity.sessions { liveActivity.sessions = sessions }
     if config.mode == .pinned {
       sessions = sessions.filter { item in item.tool.map(config.pinned.contains) == true }
     }
-    // Keep the last result readable while the user is looking at the panel.
-    // It must not keep a wing, an elapsed timer or a deadline alive.
-    if config.mode == .live, sessions.isEmpty, model.phase == .expanded, model.showingSessions {
-      let last = model.sessions.map { $0.islandState(at: ms) }
-      if last.allSatisfy({ !$0.state.running }) { sessions = last }
-    }
+    // An intentional expansion stays open, but expired cards never keep
+    // a seat, a timer, or an outdated session alive.
     if sessions.isEmpty { model.clearQuotaFocus() }
     if sessions != model.sessions { model.sessions = sessions }
-    let list = IslandProvider.top(value, at: now, preferences: model.preferencesConfig)
+    let list = IslandProvider.top(
+      value, at: now, preferences: config, keeping: model.active)
     if list != model.active {
       let wasEmpty = model.active.isEmpty
       model.active = list
@@ -349,6 +423,9 @@ import SwiftUI
     transition(.idle)
   }
   private func transition(_ phase: IslandPhase, animate: Bool = true) {
+    #if ISLAND_TESTS
+      presentationCount += 1
+    #endif
     hoverTask?.cancel()
     let animated = animate && !reduceMotion
     if phase != .expanded {

@@ -1,4 +1,5 @@
 import { Board } from './board'
+import { sessionTiming, type LiveSession } from '../shared/types'
 import { tr } from './i18n'
 import { useState, useMemo, useEffect } from 'react'
 import {
@@ -446,16 +447,32 @@ export function Projects({ v }: { v: View }) {
     </>
   )
 }
+// A backgrounded Web dashboard may resume between service notifications.
+// Reconstruct the stage from the original deadlines, never from the poll time.
+function sessionAt(sample: LiveSession, now: number): LiveSession {
+  const end = sample.activeUntil ?? sample.until
+  if (end > now || sample.state === 'waiting' || sample.state === 'stopped') return sample
+  const wasRunning = sample.state !== 'completed'
+  const paused =
+    sample.state === 'thinking' &&
+    !['Gemini CLI', 'Gemini · Antigravity', 'Kimi Code', 'Qwen Code'].includes(sample.provider)
+  return {
+    ...sample,
+    state: paused ? 'stopped' : now >= end + sessionTiming.notice ? 'waiting' : 'completed',
+    elapsedSeconds: sample.elapsedSeconds + (wasRunning ? Math.max(0, end - sample.updatedAt) / 1000 : 0),
+  }
+}
 function LiveCards({ v, client }: { v: View; client: string }) {
   const states = {
     thinking: tr('思考中'),
     streaming: tr('生成中'),
     completed: tr('已完成'),
-    stopped: tr('已停止'),
+    waiting: tr('待命中'),
+    stopped: tr('已暂停'),
   }
-  const sessions = v.state.liveSessions?.filter(
-    (s) => s.until > v.now && (client === '全部客户端' || s.provider === client),
-  )
+  const sessions = v.state.liveSessions
+    ?.filter((s) => (s.leaseUntil ?? s.until) > v.now && (client === '全部客户端' || s.provider === client))
+    .map((s) => sessionAt(s, v.now))
   if (!sessions || (v.state.os === 'Windows' && !sessions.length)) return null
   return (
     <Panel title={tr('实时会话')}>
@@ -467,7 +484,7 @@ function LiveCards({ v, client }: { v: View; client: string }) {
               s.elapsedSeconds + (running ? Math.max(0, v.now - s.updatedAt) / 1000 : 0),
             )
             return (
-              <article key={index} data-state={s.state}>
+              <article key={s.sessionKey ?? index} data-state={s.state}>
                 <Logo name={s.provider} size={24} />
                 <div className="session-name">
                   <strong>{s.model || s.provider}</strong>

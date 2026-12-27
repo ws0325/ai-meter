@@ -58,11 +58,12 @@ enum IslandProvider: String, CaseIterable {
     }
   }
   // Use the ledger's own day boundary, device deduplication and Token totals.
-  // Rank running tools before the brief finished state. Then let the selected
-  // mode decide whether unused slots stay empty or show their favorites.
-  static func top(_ data: MeterSummary, at time: Date, preferences: IslandPreferences = .init())
-    -> [Self]
-  {
+  // Rank working tools first. A retained seat stays put when it cools down
+  // or when the same two tools trade places in today's token ranking.
+  static func top(
+    _ data: MeterSummary, at time: Date, preferences: IslandPreferences = .init(),
+    keeping previous: [Self] = []
+  ) -> [Self] {
     let config = preferences.normalized()
     if config.mode == .pinned { return config.pinned }
     var priority = [Self: Int]()
@@ -81,11 +82,20 @@ enum IslandProvider: String, CaseIterable {
     let today = data.periods.first
     let ranked = priority.keys.sorted { a, b in
       if priority[a] != priority[b] { return (priority[a] ?? 0) > (priority[b] ?? 0) }
+      if priority[a] == 1, previous.contains(a) != previous.contains(b) {
+        return previous.contains(a)
+      }
       let x = a.group(today)?.tokens ?? 0
       let y = b.group(today)?.tokens ?? 0
       return x == y ? a.rawValue < b.rawValue : x > y
     }
-    return config.slots(for: ranked)
+    let slots = config.slots(for: ranked)
+    if slots.count == 2, previous.count == 2, slots.elementsEqual(previous.reversed()),
+      config.mode == .live || slots.allSatisfy({ !config.pinned.contains($0) })
+    {
+      return previous
+    }
+    return slots
   }
   func account(_ data: MeterSummary?) -> MeterSummary.Account? {
     data?.accounts.first { $0.platform == displayName }
@@ -230,10 +240,14 @@ struct IslandPlacement: Equatable {
 
 @MainActor final class IslandModel: ObservableObject {
   @Published var phase: IslandPhase = .idle
-  @Published var pulse = false
   @Published var active: [IslandProvider] = []
   @Published var sessions: [MeterSummary.LiveSession] = []
   @Published var preferencesConfig = IslandPreferences()
+  var onDismiss: ((MeterSummary.LiveSession) -> Void)?
+  func dismiss(_ session: MeterSummary.LiveSession) {
+    guard session.state == .waiting, sessions.contains(session) else { return }
+    onDismiss?(session)
+  }
   func session(for provider: IslandProvider) -> MeterSummary.LiveSession? {
     sessions.first { $0.tool == provider }
   }

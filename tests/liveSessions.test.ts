@@ -34,7 +34,7 @@ function fixture(t: TestContext, key: 'gemini' | 'claude' | 'codex', detailed = 
   return { now, main, file, scan, store }
 }
 
-test('Codex 跨扫描计时，批内按事件时序合并，计数去重，结束短留', (t) => {
+test('Codex 跨扫描计时，批内按事件时序合并，计数去重，降温后保留本轮速度', (t) => {
   const { now, main, scan, file } = fixture(t, 'codex')
   const event = (at: number, type: string, total?: number) =>
     line({
@@ -67,7 +67,9 @@ test('Codex 跨扫描计时，批内按事件时序合并，计数去重，结�
   scan()
   assert.equal(main.snapshot(enabled, now - 5000).length, 1)
   const streaming = main.liveSessions(enabled, now - 5000)[0]
+  assert.match(streaming.sessionKey, /^[a-f0-9-]{36}$/)
   assert.deepEqual(streaming, {
+    sessionKey: streaming.sessionKey,
     provider: 'Codex',
     model: 'gpt-5.4',
     state: 'streaming',
@@ -75,7 +77,9 @@ test('Codex 跨扫描计时，批内按事件时序合并，计数去重，结�
     sessionTokens: 140,
     elapsedSeconds: 2,
     updatedAt: now - 6000,
-    until: now - 2000,
+    activeUntil: now - 2800,
+    leaseUntil: now + 357_200,
+    until: now - 2800,
   })
   appendFileSync(file, event(now - 3000, 'token_count', 170) + event(now - 1000, 'turn_complete'))
   scan()
@@ -85,7 +89,10 @@ test('Codex 跨扫描计时，批内按事件时序合并，计数去重，结�
   assert.equal(done.sessionTokens, 170)
   assert.equal(done.elapsedSeconds, 7)
   assert.deepEqual(main.snapshot(enabled, now), [])
-  assert.deepEqual(main.liveSessions(enabled, now + 5000), [])
+  assert.equal(done.sessionKey, streaming.sessionKey)
+  assert.deepEqual(main.liveSessions(enabled, now + 6999), [done])
+  assert.deepEqual(main.liveSessions(enabled, now + 7000), [{ ...done, state: 'waiting' }])
+  assert.deepEqual(main.liveSessions(enabled, now + 359_000), [])
 })
 
 test('Claude stop_reason 和同一消息的后续结束标记，强制重扫不唤醒', (t) => {
@@ -223,11 +230,13 @@ test('无用量的会话变动只能刷新状态，停止、超时、关闭和�
   const [timeout] = main.liveSessions(enabled, now + 3100)
   assert.deepEqual(
     [timeout.state, timeout.updatedAt, timeout.elapsedSeconds, timeout.until],
-    ['completed', now + 3100, 3.2, now + 5300],
+    ['completed', now + 3100, 3.2, now + 363_100],
   )
-  assert.deepEqual(main.liveSessions(enabled, now + 5300), [])
+  assert.deepEqual(main.liveSessions(enabled, now + 5300), [timeout])
   assert.equal(main.snapshot(enabled, now + 5300).length, 1)
   assert.deepEqual(main.snapshot(enabled, now + 60000), [])
+  assert.deepEqual(main.liveSessions(enabled, now + 60000), [{ ...timeout, state: 'waiting' }])
+  main.clear('gemini')
   main.record({ key: 'kimi', session: 'private-id', ended: false, at: now })
   main.clear('kimi')
   assert.deepEqual(main.liveSessions(enabled, now), [])
@@ -321,7 +330,7 @@ test('Claude 等待首段输出、同请求增量、原样重传及重扫，账�
   assert.deepEqual([second.sessionTokens, second.tokensPerSecond], [110, 13.5])
   appendFileSync(file, row(60, now - 5000) + row(60, now - 4000))
   assert.deepEqual(scan(), [])
-  assert.deepEqual(main.liveSessions(enabled, now - 1001), [second])
+  assert.deepEqual(main.liveSessions(enabled, now - 1801), [second])
   assert.equal(main.liveSessions(enabled, now)[0].state, 'completed')
   appendFileSync(file, row(80, now - 4000))
   const updated = new Date(now - 3000)

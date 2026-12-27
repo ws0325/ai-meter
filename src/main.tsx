@@ -159,7 +159,11 @@ function App() {
       document.removeEventListener('visibilitychange', visibility)
     }
   }, [refresh, refreshAfterChange])
-  const showingSession = page === 5 && state?.liveSessions?.some((s) => s.until > now)
+  const showingSession =
+    page === 5 &&
+    state?.liveSessions?.some(
+      (s) => (s.state === 'thinking' || s.state === 'streaming') && (s.activeUntil ?? s.until) > now,
+    )
   useEffect(() => {
     let id: ReturnType<typeof setInterval> | undefined
     function scheduleTime() {

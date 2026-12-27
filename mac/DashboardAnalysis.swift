@@ -469,7 +469,8 @@ private struct DashboardSessionRow: View {
     case .thinking: return (tr("思考中"), "ellipsis.circle", DashboardTheme.token)
     case .streaming: return (tr("生成中"), "waveform", DashboardTheme.healthy)
     case .completed: return (tr("已完成"), "checkmark.circle", DashboardTheme.healthy)
-    case .stopped: return (tr("已停止"), "stop.circle", DashboardTheme.secondary)
+    case .waiting: return (tr("待命中"), "circle.fill", DashboardTheme.secondary)
+    case .stopped: return (tr("已暂停"), "pause.circle", DashboardTheme.secondary)
     }
   }
 
@@ -514,7 +515,7 @@ private struct DashboardSessionRow: View {
   @ViewBuilder private var duration: some View {
     let elapsed = max(0, session.elapsedSeconds)
     let start = session.updatedAt / 1000 - elapsed
-    let end = session.deadline / 1000
+    let end = session.workEnd / 1000
     if session.state.running && start <= end {
       Text(
         timerInterval: Date(timeIntervalSince1970: start)...Date(timeIntervalSince1970: end),

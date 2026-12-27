@@ -269,6 +269,7 @@ async function macSnapshots(browser) {
       windowsLive: false,
       liveSessions: [
         {
+          sessionKey: 'fixture-claude',
           provider: 'Claude Code',
           model: 'claude-opus-4-6',
           state: 'streaming',
@@ -276,9 +277,12 @@ async function macSnapshots(browser) {
           sessionTokens: 21140,
           elapsedSeconds: 36,
           updatedAt: now,
-          until: now + 4000,
+          activeUntil: now + 3200,
+          leaseUntil: now + 363200,
+          until: now + 3200,
         },
         {
+          sessionKey: 'fixture-gemini',
           provider: 'Gemini CLI',
           model: 'gemini-3-pro',
           state: 'thinking',
@@ -286,6 +290,8 @@ async function macSnapshots(browser) {
           sessionTokens: 1280,
           elapsedSeconds: 4,
           updatedAt: now,
+          activeUntil: now + 3200,
+          leaseUntil: now + 363200,
           until: now + 3200,
         },
       ],

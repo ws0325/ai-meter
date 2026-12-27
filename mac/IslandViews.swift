@@ -4,6 +4,7 @@ import SwiftUI
 private enum Ink {
   static let accent = DashboardTheme.accent
   static let soft = Color.white.opacity(0.76)
+  static let quiet = Color.white.opacity(0.60)
   static let line = Color.white.opacity(0.16)
   static let mint = Color(red: 0.40, green: 0.90, blue: 0.71)
   static let warning = Color(red: 1, green: 0.79, blue: 0.35)
@@ -75,7 +76,8 @@ extension MeterSummary.LiveSession {
     case .thinking: return tr("思考中")
     case .streaming: return tr("生成中")
     case .completed: return tr("已完成")
-    case .stopped: return tr("已停止")
+    case .waiting: return tr("待命中")
+    case .stopped: return tr("已暂停")
     }
   }
   fileprivate var rateText: String? {
@@ -134,6 +136,9 @@ private struct SessionCore: NSViewRepresentable {
     breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     core.add(breath, forKey: "breath")
   }
+  static func dismantleNSView(_ view: NSView, coordinator: ()) {
+    view.layer?.removeAnimation(forKey: "breath")
+  }
 }
 
 private struct SessionLight: View {
@@ -141,6 +146,25 @@ private struct SessionLight: View {
   var compact = false
   @Environment(\.displayScale) private var scale
   var body: some View {
+    // Keep the same optical center and layout slot throughout a turn. Only
+    // the two working states ever mount an animated SessionCore.
+    Group {
+      if state == .waiting {
+        Circle().fill(.white.opacity(0.44)).frame(width: compact ? 4 : 8, height: compact ? 4 : 8)
+      } else if compact && state == .completed {
+        Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(
+          Ink.mint)
+      } else if compact && state == .stopped {
+        Image(systemName: "pause.fill").font(.system(size: 8, weight: .semibold)).foregroundStyle(
+          Ink.soft)
+      } else {
+        orb.scaleEffect(compact ? 0.42 : 1)
+      }
+    }
+    .frame(width: compact ? 13 : 26, height: compact ? 13 : 26)
+    .allowsHitTesting(false).accessibilityHidden(true)
+  }
+  private var orb: some View {
     ZStack {
       switch state {
       case .thinking, .streaming:
@@ -159,6 +183,8 @@ private struct SessionLight: View {
       case .stopped:
         Circle().fill(Color(white: 0.17).opacity(0.92))
         Image(systemName: "pause.fill").font(.system(size: 10)).foregroundStyle(Ink.soft)
+      case .waiting:
+        EmptyView()
       }
       Circle().fill(
         LinearGradient(
@@ -169,9 +195,6 @@ private struct SessionLight: View {
           colors: [.white.opacity(0.36), .white.opacity(0.08)],
           startPoint: .top, endPoint: .bottom), lineWidth: 1 / scale)
     }.frame(width: 26, height: 26).font(.system(size: 12, weight: .bold))
-      .scaleEffect(compact ? 0.42 : 1)
-      .frame(width: compact ? 13 : 26, height: compact ? 13 : 26)
-      .allowsHitTesting(false).accessibilityHidden(true)
   }
 }
 
@@ -190,12 +213,13 @@ private struct IslandWing: View {
     let limit = provider.limits(data, at: now).first
     let display = data?.quotaDisplay ?? .used
     let tint = limit.map { DashboardTheme.health(usedPercent: $0.percent) } ?? provider.color
+    let quiet = session?.state == .waiting || session?.state == .stopped
     HStack(spacing: peek ? 7 : 4) {
       if isLeft { info(limit, display, tint) }
       ZStack {
         if session?.state.running != true, let limit {
           IslandGauge(
-            style: .ring, value: display.amount(limit.percent), color: tint,
+            style: .ring, value: display.amount(limit.percent), color: quiet ? Ink.quiet : tint,
             points: [], display: display
           )
           .frame(width: 36, height: 36).scaleEffect(0.8)
@@ -206,7 +230,6 @@ private struct IslandWing: View {
       }.frame(width: 26, height: 27)
       if !isLeft { info(limit, display, tint) }
     }.lineLimit(1).monospacedDigit()
-      .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: session?.state)
   }
   private func info(_ row: MeterSummary.Limit?, _ display: QuotaDisplay, _ tint: Color) -> some View
   {
@@ -219,12 +242,22 @@ private struct IslandWing: View {
           if !isLeft { SessionLight(state: session.state, compact: true) }
           if session.state.running {
             Text(session.rateText ?? session.statusText)
+          } else if session.state == .completed {
+            ViewThatFits(in: .horizontal) {
+              if peek, let rate = session.rateText {
+                Text(verbatim: session.statusText + " · " + rate).fixedSize()
+                Text(verbatim: tr("完成") + " · " + rate).fixedSize()
+              }
+              Text(session.statusText).fixedSize()
+              Text(tr("完成"))
+            }.foregroundStyle(Ink.mint)
           } else {
-            Text(session.statusText).foregroundStyle(
-              session.state == .completed ? Ink.mint : Ink.soft)
+            Text(session.statusText).foregroundStyle(Ink.quiet)
           }
           if isLeft { SessionLight(state: session.state, compact: true) }
-        }
+        }.padding(isLeft ? .leading : .trailing, peek ? 0 : 6)
+          .contentTransition(.opacity)
+          .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: session.state)
       } else {
         Text(peek ? row.map { display.label($0.percent) } ?? provider.name : percent ?? today)
           .foregroundStyle(tint)
@@ -344,7 +377,6 @@ private struct UsageGrid: View {
     let price = missing > 0 && entry?.amount == nil ? tr("缺少价格") : summary.money(entry?.amount)
     return VStack(alignment: .trailing, spacing: 3) {
       Text(verbatim: tokens).font(.system(size: 20, weight: .bold, design: .rounded))
-        .contentTransition(.numericText())
       HStack(spacing: 4) {
         if missing > 0 {
           Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10))
@@ -464,14 +496,16 @@ private struct SessionCard: View {
   let focused: Bool
   let fixedTime: Bool
   @Environment(\.displayScale) private var scale
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private let shell = RoundedRectangle(cornerRadius: 14, style: .continuous)
   private var platform: String { session.tool?.name ?? session.provider }
+  private var quiet: Bool { session.state == .waiting || session.state == .stopped }
   private var statusColor: Color {
     switch session.state {
     case .thinking: return Color(red: 0.80, green: 0.77, blue: 1)
     case .streaming: return Color(red: 0.69, green: 0.84, blue: 1)
     case .completed: return Ink.mint
-    case .stopped: return Ink.soft
+    case .waiting, .stopped: return Ink.quiet
     }
   }
   private var separator: some View {
@@ -513,9 +547,11 @@ private struct SessionCard: View {
     let title = model.isEmpty ? (session.tool?.displayName ?? platform) : model
     HStack(spacing: 12) {
       SessionLight(state: session.state)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: session.state)
       VStack(alignment: .leading, spacing: 5) {
         HStack(spacing: 9) {
-          Text(verbatim: title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+          Text(verbatim: title).font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(quiet ? Ink.soft : .white)
             .minimumScaleFactor(0.86).truncationMode(.middle).help(title)
           Spacer(minLength: 3)
           if title != platform {
@@ -531,6 +567,8 @@ private struct SessionCard: View {
         }
         HStack(spacing: 9) {
           Text(session.statusText).foregroundStyle(statusColor).fontWeight(.medium)
+            .contentTransition(.opacity)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: session.state)
           Text("·").accessibilityHidden(true)
           HStack(spacing: 5) {
             Image(systemName: "speedometer").accessibilityHidden(true)
@@ -539,11 +577,15 @@ private struct SessionCard: View {
           Spacer(minLength: 2)
           quota
           separator
-          Text(verbatim: session.totalText).foregroundStyle(.white).fontWeight(.medium)
+          Text(verbatim: session.totalText).foregroundStyle(quiet ? Ink.soft : .white).fontWeight(
+            .medium)
         }.minimumScaleFactor(0.82)
       }
-    }.lineLimit(1).font(.system(size: 12)).foregroundStyle(Ink.soft).monospacedDigit()
-      .padding(.horizontal, 15).frame(height: 66)
+    }.lineLimit(1).font(.system(size: 12)).foregroundStyle(quiet ? Ink.quiet : Ink.soft)
+      .monospacedDigit()
+      // Reserve the dismiss target from the start so the timer, icon and
+      // session total do not slide sideways when the completion cue fades.
+      .padding(.leading, 15).padding(.trailing, 38).frame(height: 66)
       .background(.black.opacity(0.42), in: shell)
       .overlay {
         if focused {
@@ -567,21 +609,46 @@ private struct SessionList: View {
   let now: Date
   let fixedTime: Bool
   let showQuota: (IslandProvider) -> Void
+  let dismiss: (MeterSummary.LiveSession) -> Void
+
+  private struct Row: Identifiable {
+    let index: Int
+    let session: MeterSummary.LiveSession
+    var id: String { session.sessionKey ?? "legacy-\(index)" }
+  }
+  private var rows: [Row] {
+    sessions.enumerated().map { Row(index: $0.offset, session: $0.element) }
+  }
+
   private var cards: some View {
     LazyVStack(spacing: 9) {
-      ForEach(sessions.indices, id: \.self) { index in
-        let item = sessions[index]
-        Button {
-          if let tool = item.tool { showQuota(tool) }
-        } label: {
-          SessionCard(
-            session: item, summary: summary, now: now,
-            focused: index == 0 && (item.state.running || item.state == .completed),
-            fixedTime: fixedTime
-          )
-          .contentShape(RoundedRectangle(cornerRadius: 14))
-        }.buttonStyle(.plain)
-          .help(tr("查看额度详情")).accessibilityHint(tr("查看额度详情"))
+      ForEach(rows) { row in
+        let item = row.session
+        ZStack(alignment: .trailing) {
+          Button {
+            if let tool = item.tool { showQuota(tool) }
+          } label: {
+            SessionCard(
+              session: item, summary: summary, now: now,
+              focused: row.index == 0 && item.state.running, fixedTime: fixedTime
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+          }.buttonStyle(.plain)
+            .help(tr("查看额度详情")).accessibilityHint(tr("查看额度详情"))
+          if item.state == .waiting {
+            // A sibling button avoids invoking the card's quota navigation.
+            Button {
+              dismiss(item)
+            } label: {
+              Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Ink.quiet).frame(width: 28, height: 30).contentShape(Rectangle())
+            }.buttonStyle(.plain).padding(.trailing, 5)
+              .accessibilityLabel(
+                tr("从灵动岛移除 {0} 会话", item.model.isEmpty ? item.provider : item.model)
+              )
+              .help(tr("从灵动岛移除会话"))
+          }
+        }
       }
     }
   }
@@ -675,6 +742,19 @@ private struct IslandBottom: View {
   @ObservedObject var data: MeterBar
   @ObservedObject var model: IslandModel
   let summary: MeterSummary
+  private var sessionSummary: String {
+    let inactive = model.sessions.filter { !$0.state.running }
+    let running = model.sessions.count - inactive.count
+    let first = inactive.first?.state
+    if inactive.contains(where: { $0.state != first }) {
+      return tr("{0} 运行中 · 共 {1} 个会话", running, model.sessions.count)
+    }
+    switch first {
+    case .waiting: return tr("{0} 运行中 · {1} 待命", running, inactive.count)
+    case .stopped: return tr("{0} 运行中 · {1} 已暂停", running, inactive.count)
+    default: return tr("{0} 运行中 · {1} 已完成", running, inactive.count)
+    }
+  }
   var body: some View {
     HStack(spacing: 3) {
       HStack(spacing: 3) {
@@ -692,9 +772,7 @@ private struct IslandBottom: View {
           Text(model.chart == .history ? tr("本次运行 · 实测") : model.chart.title)
             .font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.soft).padding(.leading, 4)
         } else if model.showingSessions {
-          let running = model.sessions.filter { $0.state.running }.count
-          let done = model.sessions.filter { $0.state == .completed }.count
-          Text(tr("{0} 运行中 · {1} 已完成", running, done))
+          Text(sessionSummary)
             .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Ink.soft)
         } else {
           Text(tr("按 API 单价折算 · 仅计已定价用量")).minimumScaleFactor(0.78)
@@ -750,9 +828,9 @@ private struct IslandDetails: View {
       IslandControls(data: data, model: model, summary: summary, now: now)
       Group {
         if model.showingSessions {
-          SessionList(sessions: model.sessions, summary: summary, now: now, fixedTime: fixedTime) {
-            model.showQuota(for: $0)
-          }
+          SessionList(
+            sessions: model.sessions, summary: summary, now: now, fixedTime: fixedTime,
+            showQuota: { model.showQuota(for: $0) }, dismiss: { model.dismiss($0) })
         } else if model.page == .usage {
           UsageGrid(summary: summary, providers: model.providers) { _ in
             data.openWindow("models")
@@ -776,7 +854,6 @@ private struct IslandDetails: View {
       }.frame(height: 186)
         .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: model.page)
         .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: model.chart)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: model.showingSessions)
         .simultaneousGesture(
           DragGesture(minimumDistance: 18).onEnded { value in
             let distance = value.translation
@@ -853,11 +930,10 @@ struct IslandView: View {
   }
   @ViewBuilder private func wings(now: Date, layout: IslandPlacement) -> some View {
     let peek = pose.phase == .preview
-    let locked = model.preferencesConfig.mode == .pinned
     if let first = pose.active.first {
       let solo = pose.active.count == 1
       let left = IslandWing(
-        provider: first, session: locked ? nil : model.session(for: first), data: data.summary,
+        provider: first, session: model.session(for: first), data: data.summary,
         now: now,
         peek: peek, isLeft: true, solo: solo, relative: model.relative)
       if !peek && solo {
@@ -875,7 +951,7 @@ struct IslandView: View {
           Color.clear.frame(width: gap + 12, height: 1)
           if let second = pose.active.dropFirst().first {
             IslandWing(
-              provider: second, session: locked ? nil : model.session(for: second),
+              provider: second, session: model.session(for: second),
               data: data.summary, now: now,
               peek: peek, isLeft: false, solo: false, relative: model.relative
             )
@@ -936,10 +1012,9 @@ struct IslandView: View {
   }
   private func spokenSummary(_ now: Date) -> String {
     pose.active.map { provider in
-      if let session = model.session(for: provider),
-        model.preferencesConfig.mode != .pinned
-      {
-        let speed = session.state.running ? (session.rateText ?? "") : ""
+      if let session = model.session(for: provider) {
+        let speed =
+          session.state.running || session.state == .completed ? (session.rateText ?? "") : ""
         return provider.displayName + " " + session.statusText + " " + speed
       }
       guard let s = data.summary, let row = provider.limits(s, at: now).first else {

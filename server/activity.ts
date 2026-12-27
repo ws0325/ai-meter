@@ -1,13 +1,11 @@
 import childProcess from 'node:child_process'
-import { adapters, type Adapter, type LiveSession, type Usage } from '../shared/types'
+import { randomUUID } from 'node:crypto'
+import { adapters, sessionTiming, type Adapter, type LiveSession, type Usage } from '../shared/types'
 import { hash, stamp } from './parse'
 import type { Store } from './store'
 
 export const recentMillis = 60_000
-export const writeMillis = 3_200
-const streamingMillis = 4_000
-const thinkingMillis = 18_000
-const finishedMillis = 2_200
+export const writeMillis = sessionTiming.writes
 export const liveTools = new Set<Adapter>(['codex', 'claude', 'gemini', 'kimi', 'qwen', 'zcode', 'opencode'])
 type State = LiveSession['state']
 type Enabled = (key: Adapter) => boolean
@@ -29,6 +27,9 @@ export type ToolEdge = {
 }
 type Session = {
   key: Adapter
+  sessionKey: string
+  activeUntil: number
+  leaseUntil: number
   model: string
   state: State
   at: number
@@ -41,16 +42,28 @@ type Session = {
   session: string
   counts: Map<string, Counters>
   tools: number
-  owner?: { timer?: NodeJS.Timeout }
+  owner?: { pid: number; timer?: NodeJS.Timeout }
 }
 const finished = (state: State) => state === 'completed' || state === 'stopped'
 const byWrites = (key: Adapter) => key === 'gemini' || key === 'kimi' || key === 'qwen'
-// The 60 s activity/ledger window is independent of the island's heartbeat.
-// `until` is always an absolute deadline, never extended by a status read.
-function deadline(s: Session) {
-  if (finished(s.state)) return s.at + finishedMillis
-  if (byWrites(s.key)) return s.at + writeMillis
-  return s.at + (s.state === 'streaming' ? streamingMillis : thinkingMillis)
+function terminal(s: Session) {
+  if (s.state === 'completed' || s.state === 'stopped') return s.state
+  return byWrites(s.key) || s.state === 'streaming' ? 'completed' : 'stopped'
+}
+// Compute both clocks on writes only. Reading the dashboard, cooling down and
+// polling the owner's PID must never extend the lease or advance elapsed time.
+function renew(s: Session, detailed: boolean) {
+  const silence = byWrites(s.key) || s.state === 'streaming' ? writeMillis : sessionTiming.thinking
+  s.activeUntil = finished(s.state) ? s.at : s.at + silence
+  // The non-detailed Windows activity feed keeps its short terminal hint.
+  s.leaseUntil = detailed
+    ? Math.max(s.at + sessionTiming.minimum, s.activeUntil + sessionTiming[terminal(s)])
+    : s.activeUntil + 2_200
+}
+function retainedUntil(s: Session, detailed: boolean) {
+  // The lease can end up to one heartbeat after the final write. Never
+  // evict its counters, model or rate in that last gap.
+  return detailed ? Math.max(s.at + sessionTiming.completed, s.leaseUntil) : s.at + recentMillis
 }
 const digest = (id: string) => (/^[a-f0-9]{24}$/.test(id) ? id : hash(id))
 const modelFamily =
@@ -281,24 +294,38 @@ export class LocalActivity {
   // Only trust an explicit CLI PID at turn start after verifying its owner and
   // executable. Never inspect arguments or infer ownership from unrelated CLIs.
   private watchOwner(s: Session, pid: number) {
-    if (!this.notify || process.platform !== 'darwin' || this.checks >= 4 || Date.now() >= deadline(s)) return
-    const owner: NonNullable<Session['owner']> = {}
+    if (s.owner?.pid === pid) return
+    this.detach(s)
+    if (!this.notify || process.platform !== 'darwin' || this.checks >= 4 || Date.now() >= s.leaseUntil)
+      return
+    const owner: NonNullable<Session['owner']> = { pid }
     s.owner = owner
     const check = () => {
       if (s.owner !== owner) return
       const at = Date.now()
-      if (at >= deadline(s)) return this.detach(s)
+      if (at >= s.leaseUntil) return this.detach(s)
       try {
         process.kill(pid, 0) // Existence test only. No signal is delivered.
       } catch (error) {
-        this.detach(s)
         if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
-          this.record({ key: s.key, session: s.session, at, state: 'stopped', ended: true, progress: true })
+          // Apply pending usage before closing. A new turn may already belong
+          // to another CLI. An old observer must never stop that new owner.
+          if (this.pending.length) this.flush(() => true, at)
+          if (s.owner !== owner) return
+          this.detach(s)
+          s.began += Math.max(0, at - s.activeUntil)
+          s.at = s.activeUntil = at
+          s.state = 'stopped'
+          s.tools = 0
+          s.leaseUntil = Math.min(s.leaseUntil, at + sessionTiming.exited)
           this.notify?.()
-        }
+        } else this.detach(s)
         return
       }
-      owner.timer = setTimeout(check, 150).unref()
+      // Keep verified owners through cooling, including a CLI that quits just
+      // after an end_turn. Idle probes do not run at the active cadence.
+      const delay = !finished(s.state) && at < s.activeUntil ? 150 : 1000
+      owner.timer = setTimeout(check, Math.min(delay, s.leaseUntil - at)).unref()
     }
     this.checks++
     childProcess.execFile(
@@ -341,11 +368,14 @@ export class LocalActivity {
     )
       return
     const began = at - (sample?.duration ?? 0)
-    const continuous = current && !finished(current.state) && at < deadline(current)
-    if (!current || at >= current.at + recentMillis) {
+    const continuous = current && !finished(current.state) && at < current.activeUntil
+    if (!current || at >= retainedUntil(current, this.detailed)) {
       if (current) this.detach(current)
       current = {
         key,
+        sessionKey: randomUUID(),
+        activeUntil: at,
+        leaseUntil: at,
         at,
         model: '',
         state: 'thinking',
@@ -371,12 +401,12 @@ export class LocalActivity {
     )
       return
     if (edge.start || (!continuous && !edge.followup && (sample || !edge.ended))) {
-      this.detach(current)
       current.tools = 0
       current.began = current.sampledAt = began
       current.generatedSinceSample = 0
       current.speed = null
-      if (key !== 'codex') current.model = ''
+      // The previous model remains useful until this turn names its model.
+      // Speed sampling starts fresh so idle time cannot dilute the new rate.
     }
     if (sample) {
       const { total, generated } = sample
@@ -414,10 +444,9 @@ export class LocalActivity {
         : writing
           ? 'streaming'
           : edge.state!
-    if (edge.ended) {
-      current.tools = 0
-      this.detach(current)
-    } else if (edge.pid) this.watchOwner(current, edge.pid)
+    renew(current, this.detailed)
+    if (edge.ended) current.tools = 0
+    else if (edge.pid) this.watchOwner(current, edge.pid)
   }
   private flush(enabled: Enabled, now: number) {
     const edges = this.drain()
@@ -430,7 +459,7 @@ export class LocalActivity {
       this.apply(edge)
     }
     for (const [id, session] of this.sessions) {
-      if (session.at + recentMillis <= now || session.at > now || !enabled(session.key)) {
+      if (retainedUntil(session, this.detailed) <= now || session.at > now || !enabled(session.key)) {
         this.detach(session)
         this.sessions.delete(id)
       }
@@ -450,26 +479,24 @@ export class LocalActivity {
     this.flush(enabled, now)
     const result: LiveSession[] = []
     for (const s of this.sessions.values()) {
-      const expires = deadline(s)
-      const timedOut = !finished(s.state) && expires <= now
-      const updatedAt = timedOut ? expires : s.at
-      const state = timedOut
-        ? byWrites(s.key) || s.state === 'streaming'
-          ? 'completed'
-          : 'stopped'
-        : s.state
-      const until = timedOut ? expires + finishedMillis : expires
-      if (until <= now) continue
+      const { activeUntil, leaseUntil } = s
+      if (leaseUntil <= now) continue
+      const running = now < activeUntil
+      const updatedAt = running ? s.at : activeUntil
+      const state = running ? s.state : terminal(s)
       const ledger = total?.(s.key, s.session)
       result.push({
+        sessionKey: s.sessionKey,
         provider: adapters[s.key].name,
         model: s.model,
-        state,
+        state: state === 'completed' && now >= activeUntil + sessionTiming.notice ? 'waiting' : state,
         tokensPerSecond: s.speed,
         sessionTokens: ledger == null ? s.tokens : Math.max(0, ledger + s.correction),
         elapsedSeconds: (updatedAt - s.began) / 1000,
         updatedAt,
-        until,
+        activeUntil,
+        leaseUntil,
+        until: running ? activeUntil : leaseUntil,
       })
     }
     return result.sort((a, b) => b.updatedAt - a.updatedAt)

@@ -129,10 +129,15 @@ try {
   assert.ok(dashboard.some((s) => s.provider === 'Gemini CLI'))
   assert.ok(!JSON.stringify(dashboard).includes('local-session'))
   for (const session of dashboard) {
+    assert.ok(active.liveSessions.some((s) => s.sessionKey === session.sessionKey))
+    assert.ok(session.leaseUntil >= session.activeUntil + 45_000)
     assert.deepEqual(Object.keys(session).sort(), [
+      'activeUntil',
       'elapsedSeconds',
+      'leaseUntil',
       'model',
       'provider',
+      'sessionKey',
       'sessionTokens',
       'state',
       'tokensPerSecond',

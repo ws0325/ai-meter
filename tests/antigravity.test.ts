@@ -104,7 +104,7 @@ test('Antigravity 实时通知不导入既有文件，停止后不回调', { tim
 })
 
 test(
-  'Antigravity 只根据指定目录内的真实写入识别同一会话，3.2 秒静默后完成，2.2 秒后消失',
+  'Antigravity 只根据指定目录内的真实写入识别同一会话，3.2 秒静默后完成，8 秒后待命，6 分钟后收起',
   { timeout: 7000 },
   async (t) => {
     const { home, dir, start, live, notices, write } = fixture(t)
@@ -143,14 +143,18 @@ test(
     const [done] = live.liveSessions(() => true, s.until)
     assert.deepEqual(
       [done.state, done.updatedAt, done.until, done.tokensPerSecond, done.sessionTokens],
-      ['completed', s.until, s.until + 2200, null, 0],
+      ['completed', s.until, s.until + 360_000, null, 0],
     )
     assert.deepEqual(
-      live.liveSessions(() => true, s.until + 2199),
+      live.liveSessions(() => true, s.until + 7999),
       [done],
     )
     assert.deepEqual(
-      live.liveSessions(() => true, s.until + 2200),
+      live.liveSessions(() => true, s.until + 8000),
+      [{ ...done, state: 'waiting' }],
+    )
+    assert.deepEqual(
+      live.liveSessions(() => true, s.until + 360_000),
       [],
     )
   },

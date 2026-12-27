@@ -51,14 +51,30 @@ export type IslandPreferences = {
   islandMode: 'smart' | 'live' | 'pinned'
   islandPinnedProviders: (typeof islandProviders)[number][]
 }
+// All intervals are milliseconds. These values describe local display policy,
+// independent of the rolling minute used by traffic and usage statistics.
+export const sessionTiming = {
+  writes: 3_200,
+  thinking: 18_000,
+  notice: 8_000,
+  completed: 360_000,
+  stopped: 180_000,
+  exited: 12_000,
+  minimum: 45_000,
+} as const
 export type LiveSession = {
+  // Ephemeral display identity. Never a provider session id or a file path.
+  sessionKey: string
   provider: string
   model: string
-  state: 'thinking' | 'streaming' | 'completed' | 'stopped'
+  state: 'thinking' | 'streaming' | 'completed' | 'waiting' | 'stopped'
   tokensPerSecond: number | null
   sessionTokens: number
   elapsedSeconds: number
   updatedAt: number
+  activeUntil: number
+  leaseUntil: number
+  // Compatibility for clients that only understand the current phase.
   until: number
 }
 export type Usage = {

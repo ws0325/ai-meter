@@ -97,7 +97,7 @@ struct MeterSummary: Decodable {
   var language: String? = nil
   var activeTools: [ActiveTool]? = nil
   enum SessionState: String, Decodable, Equatable {
-    case thinking, streaming, completed, stopped
+    case thinking, streaming, completed, waiting, stopped
     var running: Bool { self == .thinking || self == .streaming }
   }
   struct LiveSession: Decodable, Equatable {
@@ -106,38 +106,59 @@ struct MeterSummary: Decodable {
     let tokensPerSecond: Double?
     let sessionTokens, elapsedSeconds, updatedAt: Double
     var until: Double? = nil
+    var activeUntil: Double? = nil
+    var leaseUntil: Double? = nil
+    var sessionKey: String? = nil
     var tool: IslandProvider? { IslandProvider.resolve(provider) }
-    private static let hold: Double = 2_200
-    private var byWrites: Bool {
-      switch tool {
-      case .gemini, .qwen, .kimi: return true
-      default: return false
-      }
+    // Keep these durations aligned with sessionTiming. All dates are absolute
+    // milliseconds, so a delayed poll or wake cannot restart the notice.
+    static let minimumLease: Double = 45_000
+    private static let notice: Double = 8_000
+    private static let processExit: Double = 12_000
+    private var endsOnSilence: Bool {
+      state == .streaming || tool == .gemini || tool == .qwen || tool == .kimi
     }
-    // Never let a legacy 60 s statistical window keep a session running.
+    var workEnd: Double {
+      guard state.running else { return activeUntil ?? updatedAt }
+      let limit = updatedAt + (endsOnSilence ? 3_200 : 18_000)
+      return min(activeUntil ?? until ?? limit, limit)
+    }
+    var exited: Bool {
+      guard state == .stopped, let leaseUntil else { return false }
+      return leaseUntil <= workEnd + Self.processExit
+    }
+    var leaseEnd: Double {
+      if let leaseUntil { return leaseUntil }
+      let paused = state == .stopped || (state.running && !endsOnSilence)
+      return workEnd + (paused ? 180_000 : 360_000)
+    }
+    // The next visual boundary, not the end of the whole session.
     var deadline: Double {
-      let silence: Double = byWrites ? 3_200 : (state == .streaming ? 4_000 : 18_000)
-      let limit = updatedAt + (state.running ? silence : Self.hold)
-      return min(until ?? limit, limit)
+      if state.running { return min(workEnd, leaseEnd) }
+      if state == .completed { return min(workEnd + Self.notice, leaseEnd) }
+      return leaseEnd
     }
     func islandState(at ms: Double) -> Self {
-      let end = deadline
-      guard state.running, ms >= end else { return self }
-      // Freeze at the actual deadline even if the app resumed from sleep later.
+      let end = workEnd
+      guard ms >= end, state.running || state == .completed else { return self }
+      let paused = state.running && !endsOnSilence
+      let next: SessionState = paused ? .stopped : ms >= end + Self.notice ? .waiting : .completed
+      guard next != state else { return self }
       return .init(
-        provider: provider, model: model,
-        state: byWrites || state == .streaming ? .completed : .stopped,
-        tokensPerSecond: tokensPerSecond, sessionTokens: sessionTokens,
-        elapsedSeconds: elapsedSeconds + max(0, end - updatedAt) / 1000,
-        updatedAt: end, until: end + Self.hold)
+        provider: provider, model: model, state: next, tokensPerSecond: tokensPerSecond,
+        sessionTokens: sessionTokens, elapsedSeconds: elapsed(atMillis: end), updatedAt: end,
+        until: leaseEnd, activeUntil: end, leaseUntil: leaseEnd, sessionKey: sessionKey)
     }
     func visible(at time: Date) -> Bool {
       let now = time.timeIntervalSince1970 * 1000
-      return updatedAt <= now && deadline > now && tool != nil
+      return updatedAt <= now && leaseEnd > now && tool != nil
+    }
+    private func elapsed(atMillis ms: Double) -> Double {
+      let delta = max(0, min(ms, workEnd) - updatedAt)
+      return max(0, elapsedSeconds) + (state.running ? delta / 1000 : 0)
     }
     func elapsed(at time: Date) -> Double {
-      let delta = max(0, min(time.timeIntervalSince1970 * 1000, deadline) - updatedAt)
-      return max(0, elapsedSeconds) + (state.running ? delta / 1000 : 0)
+      elapsed(atMillis: time.timeIntervalSince1970 * 1000)
     }
   }
   var liveSessions: [LiveSession]? = nil

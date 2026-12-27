@@ -104,9 +104,9 @@ import SwiftUI
       context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code
     )!
   }
-  static func render(_ name: String, _ bar: MeterBar, _ model: IslandModel, high: Bool = false)
-    throws
-  {
+  static func render(
+    _ name: String, _ bar: MeterBar, _ model: IslandModel, high: Bool = false, at time: Date? = nil
+  ) throws {
     guard let path = ProcessInfo.processInfo.environment["AI_METER_ISLAND_RENDERS"] else { return }
     let rect = CGRect(origin: .zero, size: model.bounds.size)
     let window = NSWindow(
@@ -114,7 +114,7 @@ import SwiftUI
     window.isOpaque = false
     window.backgroundColor = .clear
     window.appearance = NSAppearance(named: high ? .accessibilityHighContrastDarkAqua : .darkAqua)
-    let view = NSHostingView(rootView: IslandView(data: bar, model: model, testTime: clock))
+    let view = NSHostingView(rootView: IslandView(data: bar, model: model, testTime: time ?? clock))
     view.sizingOptions = []
     window.contentView = view
     view.frame = rect
@@ -354,10 +354,20 @@ import SwiftUI
       let ended = model.sessions.first!
       precondition(ended.state == final && ended.updatedAt == ms + after)
       precondition(ended.elapsed(at: now.addingTimeInterval(120)) == 1 + after / 1000)
-      precondition(owner.nextExpiry == ms + after + 2_200)
-      advance(after + 2_199)
-      precondition(model.hasCompactPanel && model.sessions == [ended])
-      advance(after + 2_200)
+      let end = after + (final == .completed ? 360_000 : 180_000)
+      if final == .completed {
+        precondition(owner.nextExpiry == ms + after + 8_000)
+        advance(after + 7_999)
+        precondition(model.sessions.first?.state == .completed)
+        advance(after + 8_000)
+        precondition(model.sessions.first?.state == .waiting)
+      }
+      precondition(owner.nextExpiry == ms + end)
+      advance(end - 1)
+      precondition(model.hasCompactPanel)
+      precondition(model.sessions.first?.state == (final == .completed ? .waiting : .stopped))
+      precondition(model.sessions.first?.elapsed(at: now) == 1 + after / 1000)
+      advance(end)
       precondition(!model.hasCompactPanel && model.sessions.isEmpty)
       precondition(owner.nextExpiry == nil && !owner.hasAttachedContent)
     }
@@ -369,7 +379,7 @@ import SwiftUI
       check(session(tool, .thinking, until: ms + 60_000), 18_000, .stopped)
     }
     for tool in [IslandProvider.claude, .codex, .zcode, .opencode] {
-      check(session(tool, .streaming), 4_000, .completed)
+      check(session(tool, .streaming), 3_200, .completed)
     }
     check(session(.claude, .thinking, until: ms + 500), 500, .stopped)
     // A final frame (Esc / turn_duration) wins immediately over the previous timer.
@@ -380,9 +390,10 @@ import SwiftUI
       precondition(owner.nextExpiry == ms + 18_000)
       data.liveSessions = [session(.claude, end, until: ms + 6_000)]
       bar.summary = data
-      precondition(model.sessions.first?.state == end && owner.nextExpiry == ms + 2_200)
+      precondition(model.sessions.first?.state == end)
+      precondition(owner.nextExpiry == ms + (end == .completed ? 8_000 : 180_000))
       precondition(model.sessions.first?.elapsed(at: now.addingTimeInterval(1)) == 1)
-      advance(2_200)
+      advance(end == .completed ? 360_000 : 180_000)
       precondition(model.active.isEmpty && owner.nextExpiry == nil)
     }
     // The shortest deadline wins even if that provider does not fit on the wings.
@@ -392,17 +403,180 @@ import SwiftUI
     ]
     bar.summary = data
     precondition(owner.nextExpiry == ms + 3_200 && !model.active.contains(.gemini))
+    let seats = model.active
+    let presentations = owner.presentationCount
     advance(3_200)
-    precondition(owner.nextExpiry == ms + 4_000 && model.session(for: .gemini)?.state == .completed)
-    advance(4_000)
-    precondition(owner.nextExpiry == ms + 5_400 && model.session(for: .codex)?.state == .completed)
-    advance(5_400)
-    precondition(owner.nextExpiry == ms + 6_200 && model.session(for: .gemini) == nil)
-    advance(6_200)
-    precondition(owner.nextExpiry == ms + 18_000 && model.active == [.claude])
-    advance(20_200)
+    precondition(owner.nextExpiry == ms + 11_200)
+    precondition(model.session(for: .gemini)?.state == .completed)
+    precondition(model.session(for: .codex)?.state == .completed)
+    advance(11_200)
+    precondition(owner.nextExpiry == ms + 18_000 && model.session(for: .gemini)?.state == .waiting)
+    advance(18_000)
+    precondition(model.session(for: .claude)?.state == .stopped && owner.nextExpiry == ms + 198_000)
+    // The right-hand tool becomes the only one running at 3.2 s. Its rank
+    // changes, but neither wing should switch sides or be presented again.
+    precondition(model.active == seats && owner.presentationCount == presentations)
+    advance(198_000)
+    precondition(owner.nextExpiry == ms + 363_200 && model.session(for: .claude) == nil)
+    advance(363_200)
     precondition(model.sessions.isEmpty && owner.nextExpiry == nil)
-    print("Verified 3.2/4/18 s heartbeats, immediate terminal events and 2.2 s dismissal")
+    print("Verified legacy heartbeats, immediate terminal events and independent leases")
+  }
+
+  static func residencyTests() throws {
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    var now = clock
+    bar.setIslandPreferences(.init(mode: .live))
+    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { now })
+    defer { owner.stop() }
+    let model = owner.model
+    var data = fixture()
+    typealias Session = MeterSummary.LiveSession
+    func sample(
+      _ state: MeterSummary.SessionState, at offset: Double, key: String = "a",
+      tokens: Double = 12_345, lease: Double? = nil
+    ) -> Session {
+      let at = ms + offset
+      let active = at + (state == .thinking ? 18_000 : state == .streaming ? 3_200 : 0)
+      let expiry = active + (lease ?? (state == .thinking || state == .stopped ? 180_000 : 360_000))
+      return Session(
+        provider: "Codex", model: "gpt-5.4", state: state, tokensPerSecond: 57.2,
+        sessionTokens: tokens, elapsedSeconds: 17, updatedAt: at,
+        until: state.running ? active : expiry, activeUntil: active, leaseUntil: expiry,
+        sessionKey: key)
+    }
+    func advance(_ offset: Double, _ rows: [Session]? = nil) {
+      now = Date(timeIntervalSince1970: (ms + offset) / 1000)
+      if let rows {
+        data.liveSessions = rows
+        bar.summary = data
+      } else {
+        // Re-evaluate a stale server snapshot exactly as the local expiry timer would.
+        owner.updateTools(data, now: now)
+      }
+    }
+    advance(0, [sample(.streaming, at: 0, tokens: 12_000)])
+    let frame = owner.currentFrame
+    let presentations = owner.presentationCount
+    func assertStill() {
+      precondition(model.phase == .idle && model.active == [.codex])
+      precondition(owner.hasAttachedContent && owner.currentFrame == frame)
+      precondition(owner.presentationCount == presentations)
+    }
+    // A burst of token increments and both cooling boundaries must leave the
+    // displayed panel in place, including its backing content.
+    var updates = 0
+    let observation = model.objectWillChange.sink { updates += 1 }
+    for n in 1...8 {
+      let offset = Double(n * 100)
+      advance(offset, [sample(.streaming, at: offset, tokens: 12_000 + Double(n))])
+      precondition(owner.nextExpiry == ms + offset + 3_200)
+      assertStill()
+    }
+    observation.cancel()
+    precondition(updates == 8, "Each new sample should only publish its session data")
+    let finished = sample(.completed, at: 900)
+    advance(900, [finished])
+    precondition(owner.nextExpiry == ms + 8_900)
+    precondition(model.sessions.first?.state == .completed)
+    try render("completed-wing", bar, model, at: now)
+    advance(8_899)
+    precondition(model.sessions.first?.state == .completed)
+    advance(8_900)
+    let waiting = model.sessions[0]
+    precondition(waiting.state == .waiting && owner.nextExpiry == ms + 360_900)
+    precondition(waiting.elapsed(at: now) == 17 && waiting.sessionTokens == 12_345)
+    precondition(waiting.tokensPerSecond == 57.2 && waiting.model == finished.model)
+    precondition(waiting.sessionKey == finished.sessionKey)
+    try render("waiting-wing", bar, model, at: now)
+    assertStill()
+    advance(360_899)
+    assertStill()
+    // A new turn supersedes the old lease even one millisecond before expiry.
+    advance(360_899, [sample(.thinking, at: 360_899)])
+    advance(360_900)
+    precondition(model.sessions.first?.state == .thinking && owner.nextExpiry == ms + 378_899)
+    assertStill()
+    advance(361_000, [sample(.stopped, at: 361_000)])
+    precondition(model.sessions.first?.state == .stopped && owner.nextExpiry == ms + 541_000)
+    try render("paused-wing", bar, model, at: now)
+    advance(540_999)
+    precondition(model.sessions.first?.state == .stopped)
+    assertStill()
+    advance(541_000)
+    precondition(model.sessions.isEmpty && !owner.hasAttachedContent && owner.nextExpiry == nil)
+
+    // Process exit bypasses the 45 s anti-flash lock. A later empty snapshot
+    // must not turn it back into an ordinary user interruption.
+    advance(550_000, [sample(.thinking, at: 550_000)])
+    advance(551_000, [sample(.stopped, at: 551_000, lease: 12_000)])
+    precondition(model.sessions.first?.state == .stopped && owner.nextExpiry == ms + 563_000)
+    advance(562_999)
+    precondition(owner.hasAttachedContent)
+    advance(563_000, [])
+    precondition(!owner.hasAttachedContent && owner.nextExpiry == nil)
+    // A process can disappear while the Mac sleeps. The first snapshot
+    // after wake already contains an expired exit, not an absent record.
+    advance(565_000, [sample(.thinking, at: 565_000)])
+    advance(579_000, [sample(.stopped, at: 566_000, lease: 12_000)])
+    precondition(!owner.hasAttachedContent && owner.nextExpiry == nil)
+
+    // A transient omission must not make a freshly revealed session flicker.
+    advance(600_000, [sample(.streaming, at: 600_000, key: "b")])
+    let first = owner.presentationCount
+    advance(600_100, [])
+    advance(644_999, [])
+    precondition(owner.hasAttachedContent && owner.presentationCount == first)
+    precondition(model.sessions.first?.state == .waiting && owner.nextExpiry == ms + 645_000)
+    advance(645_000)
+    precondition(model.sessions.isEmpty && !owner.hasAttachedContent && owner.nextExpiry == nil)
+
+    // A sample first seen just before the end of its lease still receives 45 s,
+    // measured from the reveal, not the backend timestamp or the latest poll.
+    let late = sample(.waiting, at: 287_000, key: "late")
+    advance(646_000, [late])
+    precondition(model.sessions.first?.state == .waiting && owner.nextExpiry == ms + 691_000)
+    advance(690_999, [late])
+    precondition(owner.hasAttachedContent && owner.nextExpiry == ms + 691_000)
+    advance(691_000)
+    precondition(!owner.hasAttachedContent && owner.nextExpiry == nil)
+
+    // Two identical providers/models remain independently dismissible. An
+    // old status replay cannot resurrect a removed card. Fresh activity can.
+    let pair = [sample(.completed, at: 700_000), sample(.completed, at: 700_000, key: "b")]
+    advance(700_000, pair)
+    owner.expand()
+    model.dismiss(model.sessions[0])
+    precondition(model.sessions.count == 2, "Only waiting cards can be dismissed")
+    try render("completed-sessions", bar, model, at: now)
+    advance(708_000)
+    precondition(model.sessions.count == 2 && model.sessions.allSatisfy { $0.state == .waiting })
+    try render("waiting-sessions", bar, model, at: now)
+    let remove = model.sessions.first { $0.sessionKey == "a" }!
+    model.dismiss(remove)
+    precondition(model.sessions.map(\.sessionKey) == ["b"])
+    advance(708_100, pair)
+    precondition(model.sessions.map(\.sessionKey) == ["b"])
+    model.dismiss(model.sessions[0])
+    precondition(model.sessions.isEmpty && model.active.isEmpty && model.phase == .expanded)
+    owner.collapse()
+    advance(708_200, pair)
+    precondition(!owner.hasAttachedContent)
+    advance(708_300, [sample(.thinking, at: 708_300), pair[1]])
+    precondition(model.sessions.map(\.sessionKey) == ["a"] && owner.hasAttachedContent)
+    precondition(model.sessions.first?.state == .thinking)
+    // Alternating writes from two sessions must not swap the two rows.
+    let left = sample(.streaming, at: 709_000)
+    let right = sample(.streaming, at: 709_100, key: "b")
+    advance(709_100, [right, left])
+    precondition(model.sessions.map(\.sessionKey) == ["a", "b"])
+    let nextLeft = sample(.streaming, at: 709_200)
+    advance(709_200, [nextLeft, right])
+    advance(709_300, [sample(.streaming, at: 709_300, key: "b"), nextLeft])
+    precondition(model.sessions.map(\.sessionKey) == ["a", "b"])
+    print(
+      "Verified cooling without re-presentation, renewal, process exit, 45 s lock and dismissal")
   }
 
   static func smartTests() throws {
@@ -494,10 +668,17 @@ import SwiftUI
     now = clock.addingTimeInterval(3.2)
     owner.updateTools(data, now: now)
     precondition(model.session(for: .gemini)?.state == .completed && model.showingSessions)
-    now = clock.addingTimeInterval(5.399)
+    let expandedFrame = owner.currentFrame
+    let presentations = owner.presentationCount
+    now = clock.addingTimeInterval(11.2)
+    owner.updateTools(data, now: now)
+    precondition(model.session(for: .gemini)?.state == .waiting && model.showingSessions)
+    precondition(owner.nextExpiry == ms + 363_200)
+    now = clock.addingTimeInterval(363.199)
     owner.updateTools(data, now: now)
     precondition(model.active == [.claude, .gemini])
-    now = clock.addingTimeInterval(5.4)
+    precondition(owner.currentFrame == expandedFrame && owner.presentationCount == presentations)
+    now = clock.addingTimeInterval(363.2)
     owner.updateTools(data, now: now)
     precondition(model.active == smart.pinned && model.showingQuota && owner.nextExpiry == nil)
     precondition(owner.liveActivity.sessions.isEmpty)
@@ -520,8 +701,8 @@ import SwiftUI
         tokensPerSecond: nil, sessionTokens: guest.sessionTokens, elapsedSeconds: 42, updatedAt: ms)
     ]
     bar.summary = data
-    precondition(model.active == [.gemini] && owner.nextExpiry == ms + 2_200)
-    now = clock.addingTimeInterval(2.2)
+    precondition(model.active == [.gemini] && owner.nextExpiry == ms + 180_000)
+    now = clock.addingTimeInterval(180)
     owner.updateTools(data, now: now)
     precondition(model.active == [.codex] && model.phase == .idle && owner.nextExpiry == nil)
     precondition(owner.currentFrame == notch.rect(.idle, count: 1))
@@ -553,6 +734,9 @@ import SwiftUI
     precondition(IslandProvider.top(data, at: clock, preferences: .init(slotCount: 1)) == [.claude])
     precondition(
       IslandProvider.top(data, at: clock.addingTimeInterval(62), preferences: .init(mode: .live))
+        .count == 2)
+    precondition(
+      IslandProvider.top(data, at: clock.addingTimeInterval(363), preferences: .init(mode: .live))
         .isEmpty)
     precondition(
       IslandProvider.top(data, at: clock.addingTimeInterval(62), preferences: single) == [.gemini])
@@ -612,14 +796,18 @@ import SwiftUI
     bar.summary = only
     precondition(owner.handle(event()))
     try render("live-single", bar, model)
-    liveTime = clock.addingTimeInterval(3.5)
+    liveTime = clock.addingTimeInterval(2.7)
     owner.updateTools(only, now: liveTime)
     precondition(model.phase == .expanded && model.sessions.first?.state == .completed)
-    liveTime = clock.addingTimeInterval(5.7)
+    liveTime = clock.addingTimeInterval(10.7)
+    owner.updateTools(only, now: liveTime)
+    precondition(model.phase == .expanded && model.sessions.first?.state == .waiting)
+    precondition(model.sessions.first?.elapsed(at: clock.addingTimeInterval(80)) == 39.2)
+    liveTime = clock.addingTimeInterval(362.7)
     owner.updateTools(only, now: liveTime)
     precondition(model.phase == .expanded && model.active.isEmpty && owner.nextExpiry == nil)
     bar.summary = idle
-    precondition(model.sessions.first?.elapsed(at: clock.addingTimeInterval(80)) == 40)
+    precondition(model.sessions.isEmpty)
     owner.collapse()
     precondition(model.sessions.isEmpty)
     precondition(model.phase == .idle && !owner.hasAttachedContent)
@@ -798,6 +986,7 @@ import SwiftUI
       }
     }
     heartbeatTests()
+    try residencyTests()
     try smartTests()
     try liveTests()
     precondition(notch.cutout == 185 && notch.center == 864)
