@@ -127,7 +127,9 @@ export function watchSources(
           if (mac) schedule(now)
         }
       },
-      Math.max(400, 3000 - (Date.now() - lastPush)),
+      // Coalesce streaming writes without adding a multi-second delay to a Mac
+      // turn start/stop. This timer exists only while there are dirty sources.
+      Math.max(mac ? 240 : 400, (mac ? 1000 : 3000) - (Date.now() - lastPush)),
     )
   }
   function attach(src: Source) {

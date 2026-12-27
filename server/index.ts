@@ -13,8 +13,10 @@ import { createInterface } from 'node:readline'
 import { gzipSync } from 'node:zlib'
 import { z } from 'zod'
 import { defaults, openStore } from './store'
-import { LocalActivity, type ToolEdge } from './activity'
+import { LocalActivity, localSessionTotals, type ToolEdge } from './activity'
 import { watchSources } from './watch'
+import { watchAntigravity } from './antigravity'
+import { initialIslandPreferences, islandSchema } from './islandPreferences'
 import { watchExchange } from './driveWatch'
 import { scanAll } from './scan'
 import { budget, expense, price, quota, fx, prefs, mergeBackup, importFile } from './import'
@@ -55,10 +57,18 @@ if (!isMainThread) {
       exchange: boolean
     }) => {
       try {
-        const activity = since ? new LocalActivity(since) : undefined
+        const activity = since ? new LocalActivity(since, process.platform === 'darwin') : undefined
         const result = keys?.size === 0 ? [] : scanAll(store, verify, keys, activity)
-        if (exchange) await exchangeDesktop(store, verify)
-        parentPort!.postMessage({ result, edges: activity?.events() })
+        // Do not hold a local running/finished transition behind a slow network sync.
+        const edges = activity?.events()
+        if (exchange && edges?.length && process.platform === 'darwin') {
+          parentPort!.postMessage({ edges })
+          await exchangeDesktop(store, verify)
+          parentPort!.postMessage({ result })
+        } else {
+          if (exchange) await exchangeDesktop(store, verify)
+          parentPort!.postMessage({ result, edges })
+        }
       } catch {
         parentPort!.postMessage({ result: null })
       }
@@ -82,10 +92,26 @@ if (!isMainThread) {
     process.env.AIMETER_DESKTOP === '1'
   let activity =
     (macDesktop && process.env.AIMETER_ISLAND === '1') || (windowsDesktop && store.get('windowsLive', true))
-      ? new LocalActivity(Date.now())
+      ? new LocalActivity(Date.now(), macDesktop)
       : undefined
+  let sessionTotal = macDesktop && activity ? localSessionTotals(store) : undefined
   const enabled = (key: Adapter) => store.get('src:' + key, { enabled: false }).enabled
   const fresh = process.env.AIMETER_DESKTOP === '1' && firstScan(store)
+  // Antigravity is independent of the legacy CLI's .gemini/tmp log source.
+  // Respect explicit opt-out even when only the newer client is installed.
+  const observeGemini = () =>
+    macDesktop && store.get<{ enabled?: boolean }>('src:gemini', {}).enabled !== false
+  const liveEnabled = (key: Adapter) => (key === 'gemini' && observeGemini()) || enabled(key)
+  const islandChanged = () => {
+    if (host && process.env.AIMETER_PARENT && macDesktop) process.stdout.write('island-changed\n')
+  }
+  let islandPreferences =
+    process.platform === 'darwin'
+      ? initialIslandPreferences(
+          macDesktop ? process.env.AIMETER_ISLAND_PREFERENCES : undefined,
+          store.get('islandPreferences', null),
+        )
+      : undefined
   migrateAccounts(store)
   const accounts = accountManager(store)
   let connectionChange = 0
@@ -184,9 +210,10 @@ if (!isMainThread) {
     if (!worker) {
       const w = new Worker(new URL(import.meta.url))
       worker = w
-      w.on('message', ({ result, edges }: { result: ScanResult; edges?: ToolEdge[] }) => {
+      w.on('message', ({ result, edges }: { result?: ScanResult; edges?: ToolEdge[] }) => {
         if (activity && edges) for (const edge of edges) activity.record(edge)
-        finished(result)
+        if (result === undefined) islandChanged()
+        else finished(result)
       })
       const stop = () => {
         if (worker !== w) return
@@ -266,8 +293,12 @@ if (!isMainThread) {
     }
   }
   let stopWatching: (() => void) | undefined
+  let stopAntigravity: (() => void) | undefined
   function schedule() {
     stopWatching?.()
+    stopAntigravity?.()
+    stopAntigravity =
+      activity && observeGemini() ? watchAntigravity(homedir(), activity, islandChanged) : undefined
     stopWatching = watchSources(
       store.sources(),
       preferences().interval,
@@ -295,8 +326,9 @@ if (!isMainThread) {
   async function action(op: string, b: any) {
     switch (op) {
       case 'status': {
-        const activeTools = activity?.snapshot(enabled)
-        const data = status(Date.now(), windowsDesktop ? activeTools : undefined)
+        const now = Date.now()
+        const activeTools = activity?.snapshot(liveEnabled, now)
+        const data = status(now, windowsDesktop ? activeTools : undefined)
         if (windowsDesktop) {
           clearTimeout(liveTimer)
           if (data.live) {
@@ -320,6 +352,8 @@ if (!isMainThread) {
           },
           language: language(),
           activeTools,
+          liveSessions: macDesktop ? activity?.liveSessions(liveEnabled, now, sessionTotal) : undefined,
+          islandPreferences,
           busy,
           failed,
           checking: accounts.busy().length > 0,
@@ -341,6 +375,7 @@ if (!isMainThread) {
             accounts: links,
             oneReset: resets.state(),
             windowsLive: windowsDesktop && !!activity,
+            islandPreferences,
             quotaMinutes: accounts.interval(),
             quotaDisplay: store.quotaDisplay(),
             checking: accounts.busy(),
@@ -439,13 +474,23 @@ if (!isMainThread) {
         if (!windowsDesktop) throw Error('Windows only')
         const on = z.boolean().parse(b.enabled)
         store.set('windowsLive', on)
-        activity = on ? (activity ?? new LocalActivity(Date.now())) : undefined
+        activity = on ? (activity ?? new LocalActivity(Date.now(), macDesktop)) : undefined
         schedule()
+        return { ok: true }
+      }
+      case 'island-preferences': {
+        if (process.platform !== 'darwin') throw Error('macOS only')
+        const preferences = islandSchema.parse(b)
+        store.set('islandPreferences', preferences)
+        islandPreferences = preferences
         return { ok: true }
       }
       case 'island': {
         if (!macDesktop) throw Error('macOS only')
-        activity = z.boolean().parse(b.enabled) ? (activity ?? new LocalActivity(Date.now())) : undefined
+        activity = z.boolean().parse(b.enabled)
+          ? (activity ?? new LocalActivity(Date.now(), macDesktop))
+          : undefined
+        if (activity) sessionTotal ??= localSessionTotals(store)
         schedule()
         return { ok: true }
       }

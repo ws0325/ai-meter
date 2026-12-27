@@ -45,6 +45,22 @@ export type ClaudeAuth = {
   checked: number
   differentDir?: boolean
 }
+export const islandProviders = ['claude', 'codex', 'gemini', 'qwen', 'kimi', 'zcode', 'opencode'] as const
+export type IslandPreferences = {
+  islandSlotCount: 1 | 2
+  islandMode: 'live' | 'pinned'
+  islandPinnedProviders: (typeof islandProviders)[number][]
+}
+export type LiveSession = {
+  provider: string
+  model: string
+  state: 'thinking' | 'streaming' | 'completed' | 'stopped'
+  tokensPerSecond: number | null
+  sessionTokens: number
+  elapsedSeconds: number
+  updatedAt: number
+  until: number
+}
 export type Usage = {
   id: string
   timestamp: number
@@ -191,6 +207,7 @@ export type DeviceSync = {
   peers: { device: string; os: string; updated: number }[]
 }
 export type State = Data & {
+  islandPreferences?: IslandPreferences
   language?: Language
   storagePath?: string
   systemLanguage?: string

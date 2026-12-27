@@ -70,6 +70,7 @@ import SwiftUI
     self.bar = bar
     self.test = test
     let state = IslandModel(placement: placement, preferences: test ? nil : .standard)
+    state.preferencesConfig = bar.islandPreferences
     model = state
     panel = IslandPanel(
       contentRect: placement.rect(.idle),
@@ -92,7 +93,7 @@ import SwiftUI
     ]
     bar.island = self
     if test {
-      if let value = bar.summary { receive(value) }
+      preferencesChanged()
       return
     }
     NotificationCenter.default.addObserver(
@@ -154,6 +155,7 @@ import SwiftUI
     suspended = true
     manuallyOpened = false
     model.active = []
+    model.sessions = []
     model.pulse = false
     model.phase = .idle
     removeMonitors()
@@ -186,7 +188,23 @@ import SwiftUI
     }
     suppressed = false
     transition(.idle, animate: false)
-    if let value = bar.summary { receive(value) }
+    preferencesChanged()
+  }
+
+  func preferencesChanged() {
+    if model.preferencesConfig != bar.islandPreferences {
+      model.preferencesConfig = bar.islandPreferences
+    }
+    if !model.pages.contains(model.page) { model.page = .tokens }
+    guard bar.islandEnabled, !suspended, !shuttingDown else { return }
+    // Keep the controls under the pointer when unpinning the last idle provider.
+    if model.phase == .expanded { manuallyOpened = true }
+    if let value = bar.summary {
+      receive(value)
+    } else {
+      model.active = bar.islandPreferences.mode == .pinned ? bar.islandPreferences.pinned : []
+      transition(model.phase)
+    }
   }
 
   func receive(_ value: MeterSummary) {
@@ -215,9 +233,25 @@ import SwiftUI
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: task)
   }
 
-  func updateTools(_ value: MeterSummary, now: Date) {
+  func updateTools(_ summary: MeterSummary, now: Date) {
     expiryTask?.cancel()
-    let list = IslandProvider.top(value, at: now)
+    let ms = now.timeIntervalSince1970 * 1000
+    // The service sends changes on writes. Silence has no notification. Reflect
+    // its six-second stopped state locally without hiding and reopening the panel.
+    var value = summary
+    value.liveSessions = summary.liveSessions?.map { item in
+      guard item.state.running, ms >= item.deadline else { return item }
+      return .init(
+        provider: item.provider, model: item.model, state: .stopped,
+        tokensPerSecond: item.tokensPerSecond, sessionTokens: item.sessionTokens,
+        elapsedSeconds: item.elapsed(at: now), updatedAt: item.deadline)
+    }
+    let sessions = (value.liveSessions ?? []).filter { $0.visible(at: now) }.sorted { a, b in
+      if a.state.running != b.state.running { return a.state.running }
+      return a.updatedAt > b.updatedAt
+    }
+    if sessions != model.sessions { model.sessions = sessions }
+    let list = IslandProvider.top(value, at: now, preferences: model.preferencesConfig)
     if list != model.active {
       let wasEmpty = model.active.isEmpty
       let hadQuota = model.pages.contains(.quota)
@@ -231,8 +265,8 @@ import SwiftUI
       }
     }
     // One deadline for the next change. No extra periodic work when idle.
-    let ms = now.timeIntervalSince1970 * 1000
-    guard !test, let until = value.activeTools?.map(\.until).filter({ $0 > ms }).min() else {
+    let deadlines = value.liveSessions?.map(\.deadline) ?? value.activeTools?.map(\.until) ?? []
+    guard !test, let until = deadlines.filter({ $0 > ms }).min() else {
       return
     }
     let task = DispatchWorkItem { [weak self] in
@@ -290,6 +324,8 @@ import SwiftUI
     if !test, let placement = Self.placement(for: bar), model.placement != placement {
       model.placement = placement
     }
+    if !model.pages.contains(model.page) { model.page = .tokens }
+    if model.sessions.contains(where: { $0.state.running }) { model.page = .live }
     transition(.expanded)
     if !test { bar.refreshForIsland() }
   }

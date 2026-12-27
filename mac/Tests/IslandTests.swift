@@ -1,6 +1,24 @@
 import AppKit
 import SwiftUI
 
+@MainActor private final class MotionSamples: NSObject {
+  var timestamps: [Double] = []
+  @objc func tick(_ link: CADisplayLink) { timestamps.append(CACurrentMediaTime()) }
+  func report() {
+    guard let start = timestamps.first, let end = timestamps.last, end > start else {
+      print("No display link callbacks on the offscreen panel")
+      return
+    }
+    let intervals = zip(timestamps, timestamps.dropFirst()).map { ($1 - $0) * 1000 }.sorted()
+    print(
+      String(
+        format:
+          "Main-thread display callbacks during live transitions: %.1f Hz, p95 %.1f ms, max %.1f ms (%d samples)",
+        Double(intervals.count) / (end - start), intervals[intervals.count * 95 / 100],
+        intervals.last!, timestamps.count))
+  }
+}
+
 @main @MainActor struct IslandTests {
   static let clock = Date(timeIntervalSince1970: 1_730_000_000)
   static let ms = clock.timeIntervalSince1970 * 1000
@@ -16,16 +34,16 @@ import SwiftUI
 
   static func fixture(
     _ sample: Int = 7, verified: Bool = true, linked: Bool = true,
-    resetShift: Double = 0, offset: Double = 0, missing: Bool = false
+    resetShift: Double = 0, offset: Double = 0, missing: Bool = false, gemini: Bool = false
   ) -> MeterSummary {
     let values: [[Double]] = [
       [12, 15, 19, 22, 28, 31, 39, 46], [31, 32, 33, 34, 36, 37, 40, 42],
       [42, 45, 53, 60, 67, 72, 79, 86], [8, 8, 10, 13, 15, 19, 19, 21],
     ]
     let at = ms - Double(7 - sample) * 300000
-    let accounts = [IslandProvider.claude, .codex].map {
+    let accounts = ([IslandProvider.claude, .codex] + (gemini ? [.gemini] : [])).map {
       MeterSummary.Account(
-        platform: $0.rawValue, linked: linked, checked: at,
+        platform: $0.displayName, linked: linked, checked: at,
         verified: verified && linked, message: nil)
     }
     var windows: [MeterSummary.Limit] = []
@@ -38,6 +56,16 @@ import SwiftUI
           name: name, plan: i < 2 ? "Max" : "Pro", platform: name, minutes: span,
           percent: values[i][sample] + offset, origin: "账号",
           reset: ms + resets[i] * 1000 + resetShift, at: at))
+    }
+    if gemini {
+      let name = IslandProvider.gemini.displayName
+      for minutes in [300, 10080] {
+        windows.append(
+          .init(
+            name: name, plan: "Pro", platform: name, minutes: minutes,
+            percent: minutes == 300 ? 26 : 54, origin: "账号",
+            reset: ms + Double(minutes * 45_000), at: at))
+      }
     }
     var periods: [MeterSummary.Period] = []
     for i in 0...2 {
@@ -152,7 +180,7 @@ import SwiftUI
       // transparent pixels must be black. Catch a one-pixel outline at 2x.
       if ["idle", "peek", "open", "closed"].contains(name) {
         let shoulder = (name == "open" ? 24 : 12)
-        let mid = rep.pixelsHigh / 2
+        let mid = Int(notch.topBand)  // 2x bitmap, halfway down the physical camera band
         let xCenter = rep.pixelsWide / 2
         var checked = 0
         for (x, y) in [
@@ -234,10 +262,141 @@ import SwiftUI
     advance(0.14)
     precondition(!view.isAnimating && view.contentCount == 1 && view.viewport == model.bounds)
     print("Verified presentation, interruption, teardown, external monitor and reduced motion")
+    // Exclude PNG encoding and setup from timing. Measure actual main-thread callbacks
+    // with active session animations, not a nominal screen refresh-rate setting.
+    if #available(macOS 14.0, *), let screen = window.screen ?? NSScreen.main {
+      model.placement = notch
+      model.sessions = liveFixture().liveSessions!
+      model.page = .live
+      morph(.idle, animated: false)
+      advance(0.2)
+      let samples = MotionSamples()
+      let link = screen.displayLink(target: samples, selector: #selector(MotionSamples.tick(_:)))
+      link.add(to: .main, forMode: .common)
+      for phase in [IslandPhase.preview, .expanded, .idle, .expanded, .idle] {
+        morph(phase)
+        advance(0.68)
+      }
+      link.invalidate()
+      samples.report()
+    }
     view.cancel()
     window.orderOut(nil)
     window.contentView = nil
     window.close()
+  }
+
+  static func liveFixture() -> MeterSummary {
+    var data = fixture(gemini: true)
+    data.liveSessions = [
+      .init(
+        provider: "Claude Code", model: "claude-opus-4-6", state: .streaming,
+        tokensPerSecond: 47.9, sessionTokens: 21056, elapsedSeconds: 36, updatedAt: ms - 500),
+      .init(
+        provider: "Gemini CLI", model: "gemini-3-pro", state: .thinking,
+        tokensPerSecond: nil, sessionTokens: 1280, elapsedSeconds: 2, updatedAt: ms - 1000),
+      .init(
+        provider: "Codex", model: "gpt-5.4", state: .completed,
+        tokensPerSecond: 83, sessionTokens: 7350, elapsedSeconds: 42, updatedAt: ms),
+      .init(
+        provider: "Qwen Code", model: "qwen3-coder", state: .stopped,
+        tokensPerSecond: nil, sessionTokens: 14, elapsedSeconds: 60, updatedAt: ms - 2000),
+    ]
+    return data
+  }
+  static func liveTests() throws {
+    let single = IslandPreferences(slotCount: 1, mode: .pinned, pinned: [.gemini, .gemini])
+    let double = IslandPreferences(mode: .pinned, pinned: [.gemini, .gemini])
+    precondition(single.pinned == [.gemini] && double.pinned == [.gemini, .claude])
+    let payload = try JSONEncoder().encode(double)
+    let decoded = try JSONDecoder().decode(IslandPreferences.self, from: payload)
+    precondition(decoded == double && String(decoding: payload, as: UTF8.self).contains("gemini"))
+    for tool in IslandProvider.allCases { precondition(IslandProvider.resolve(tool.key) == tool) }
+    let suite = "local.argus.test." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    single.save(in: defaults)
+    precondition(IslandPreferences.saved(in: defaults) == single)
+    let data = liveFixture()
+    let rows = IslandProvider.gemini.limits(data, at: clock)
+    precondition(rows.map(\.minutes) == [300, 10080])
+    precondition(
+      IslandProvider.gemini.limits(fixture(verified: false, gemini: true), at: clock).isEmpty)
+    var history = IslandHistory()
+    history.observe(data, now: clock)
+    precondition(history.points(for: rows[1]).first?.used == 54)
+    precondition(IslandProvider.top(data, at: clock) == [.claude, .gemini])
+    precondition(IslandProvider.top(data, at: clock, preferences: .init(slotCount: 1)) == [.claude])
+    precondition(IslandProvider.top(data, at: clock.addingTimeInterval(62)).isEmpty)
+    precondition(
+      IslandProvider.top(data, at: clock.addingTimeInterval(62), preferences: single) == [.gemini])
+    var target = ""
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {},
+      reveal: { target = $0 })
+    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { clock })
+    defer { owner.stop() }
+    bar.summary = data
+    let model = owner.model
+    precondition(
+      model.sessions.count == 4 && model.session(for: .claude)?.elapsed(at: clock) == 36.5)
+    precondition(model.session(for: .codex)?.elapsed(at: clock.addingTimeInterval(2)) == 42)
+    try render("live-idle", bar, model)
+    owner.preview()
+    try render("live-preview", bar, model)
+    owner.expand()
+    precondition(model.page == .live)
+    try render("live-sessions", bar, model)
+    bar.toggleIslandPin()
+    precondition(
+      model.preferencesConfig.pinned == [.claude, .gemini]
+        && model.preferencesConfig.mode == .pinned)
+    model.page = .quota
+    try render("gemini-quota", bar, model)
+    var idle = data
+    idle.liveSessions = []
+    bar.summary = idle
+    precondition(model.active == [.claude, .gemini])
+    bar.toggleIslandPin()
+    precondition(model.phase == .expanded && model.active.isEmpty)
+    bar.openIslandSettings()
+    precondition(target == "island-settings" && !owner.hasAttachedContent)
+    bar.setIslandPreferences(single)
+    precondition(model.active == [.gemini] && owner.hasAttachedContent)
+    try render("pinned-solo", bar, model)
+    let preferencesMenu = bar.makeMenu()
+    let master = preferencesMenu.indexOfItem(withTitle: tr("启用灵动岛"))
+    precondition(master >= 0)
+    preferencesMenu.performActionForItem(at: master)
+    precondition(!bar.islandEnabled && !owner.hasAttachedContent)
+    preferencesMenu.performActionForItem(at: master)
+    precondition(bar.islandEnabled && model.active == [.gemini] && owner.hasAttachedContent)
+    bar.setIslandPreferences(.init())
+    precondition(model.active.isEmpty && !owner.hasAttachedContent)
+    var same = data
+    same.liveSessions = [data.liveSessions![0], data.liveSessions![0], data.liveSessions![2]]
+    bar.summary = same
+    precondition(model.active == [.claude, .codex] && model.sessions.count == 3)
+    var only = data
+    only.liveSessions = [data.liveSessions![0]]
+    bar.summary = only
+    owner.expand()
+    try render("live-single", bar, model)
+    owner.updateTools(only, now: clock.addingTimeInterval(60))
+    precondition(model.phase == .expanded && model.sessions.first?.state == .stopped)
+    owner.updateTools(only, now: clock.addingTimeInterval(66))
+    precondition(model.phase == .idle && !owner.hasAttachedContent)
+    model.placement = external
+    bar.summary = data
+    precondition(model.hasCompactPanel && owner.currentFrame == external.rect(.idle))
+    bar.setIslandPreferences(.init(slotCount: 1, mode: .pinned, pinned: [.opencode]))
+    bar.summary = idle
+    precondition(
+      model.active == [.opencode] && owner.currentFrame == external.rect(.idle, count: 1))
+    precondition(!model.pages.contains(.quota) && model.pages.contains(.live))
+    print(
+      "Verified slot limits, pin/unpin, settings, simultaneous sessions, state ranking, expiry and Gemini quotas"
+    )
   }
 
   static func dashboardLifecycle() {
@@ -284,7 +443,8 @@ import SwiftUI
     precondition(entry().title == "One Reset")
     bar.setResetFeed(.codex, enabled: true)
     precondition(sent.isEmpty)
-    try load("""
+    try load(
+      """
       {"unread":false,"feeds":{"codex":\(off),"claude":\(off),"gemini":\(off)}}
       """)
     for provider in ResetProvider.allCases {
@@ -294,10 +454,12 @@ import SwiftUI
       precondition(req.httpMethod == "POST" && req.url?.fragment == nil)
       precondition(req.url?.path == "/api/reset-feed")
       let body = try JSONSerialization.jsonObject(with: req.httpBody!) as! [String: Any]
-      precondition(body["provider"] as? String == provider.rawValue && body["enabled"] as? Bool == true)
+      precondition(
+        body["provider"] as? String == provider.rawValue && body["enabled"] as? Bool == true)
     }
     precondition(sent.count == 3)
-    try load("""
+    try load(
+      """
       {"unread":true,"feeds":{
       "codex":{"enabled":true,"failed":false,"unread":false,
         "latest":{"id":"123","url":"https://x.com/thsottiaux/status/123","announcedAt":1730000000000,"confirmed":true}},
@@ -317,8 +479,10 @@ import SwiftUI
       for another in ResetProvider.allCases where another != provider {
         precondition(another.original(post) == nil)
       }
-      let malicious = ResetPost(id: post.id, url: post.url.replacingOccurrences(of: ".com/", with: ".com.invalid/"),
-        announcedAt: nil, announcedOn: nil, effectiveAt: nil, expiresAt: nil, confirmed: true, banked: nil)
+      let malicious = ResetPost(
+        id: post.id, url: post.url.replacingOccurrences(of: ".com/", with: ".com.invalid/"),
+        announcedAt: nil, announcedOn: nil, effectiveAt: nil, expiresAt: nil, confirmed: true,
+        banked: nil)
       precondition(provider.original(malicious) == nil)
       bar.markResetRead(provider, id: "stale")
       bar.markResetRead(provider, id: post.id)
@@ -333,7 +497,8 @@ import SwiftUI
     let us = claude.announcement(zone: TimeZone(identifier: "America/Los_Angeles")!)
     precondition(asia.day == us.day && asia.time == nil && us.time == nil)
     precondition(claude.status(clock) == tr("Claude 重置券") + " · " + tr("已过期"))
-    precondition(claude.status(clock.addingTimeInterval(-1)) == tr("Claude 重置券") + " · " + tr("需手动使用"))
+    precondition(
+      claude.status(clock.addingTimeInterval(-1)) == tr("Claude 重置券") + " · " + tr("需手动使用"))
     precondition(active[.codex]!.latest!.announcement(zone: .current).time != nil)
     let schedule = """
       {"enabled":true,"failed":false,"unread":true,"nextCheckAt":1730000005000,
@@ -345,15 +510,18 @@ import SwiftUI
     let pair = times.times(at: clock)
     precondition(pair.previous?.id == "123" && pair.next?.id == "124")
     let zone = TimeZone(identifier: "Asia/Shanghai")!
-    precondition(pair.previous?.announcement(zone: zone).time == String(fixture().clock(ms - 1000).prefix(5)))
-    precondition(pair.next?.announcement(zone: zone, preferEffective: true).time
-      == String(fixture().clock(ms + 3600000).prefix(5)))
+    precondition(
+      pair.previous?.announcement(zone: zone).time == String(fixture().clock(ms - 1000).prefix(5)))
+    precondition(
+      pair.next?.announcement(zone: zone, preferEffective: true).time
+        == String(fixture().clock(ms + 3_600_000).prefix(5)))
     let rolled = times.times(at: clock.addingTimeInterval(3600))
     precondition(rolled.previous?.id == "123" && rolled.next == nil)
     var deadline = pair.next!
     deadline.byTime = true
-    precondition(deadline.announcement(zone: zone, preferEffective: true).time
-      == tr("{0} 前", String(fixture().clock(ms + 3600000).prefix(5))))
+    precondition(
+      deadline.announcement(zone: zone, preferEffective: true).time
+        == tr("{0} 前", String(fixture().clock(ms + 3_600_000).prefix(5))))
     let later = clock.addingTimeInterval(3601)
     precondition(deadline.status(later) == tr("重置尚未确认"))
     times.previous = deadline
@@ -371,9 +539,11 @@ import SwiftUI
     precondition(sent.count == 5)
     bar.setResetFeed(.gemini, enabled: false)
     let disabled = try JSONSerialization.jsonObject(with: sent.last!.httpBody!) as! [String: Any]
-    precondition(disabled["provider"] as? String == "gemini" && disabled["enabled"] as? Bool == false)
+    precondition(
+      disabled["provider"] as? String == "gemini" && disabled["enabled"] as? Bool == false)
     precondition(sent.count == 6)
-    print("Verified One Reset menu, three feeds, date precision, expiry, stale reads and source links")
+    print(
+      "Verified One Reset menu, three feeds, date precision, expiry, stale reads and source links")
   }
 
   static func main() throws {
@@ -389,6 +559,7 @@ import SwiftUI
         image.setName(icon)
       }
     }
+    try liveTests()
     precondition(notch.cutout == 185 && notch.center == 864)
     precondition(external.statusAnchored && !external.hasNotch)
     for phase in [IslandPhase.idle, .preview, .expanded] {
@@ -458,7 +629,7 @@ import SwiftUI
     bar.summary = sample
     precondition(model.active == [.claude] && model.hasCompactPanel)
     precondition(owner.hasAttachedContent)
-    precondition(model.bounds.minX == 731 && model.bounds.maxX > 956.5)
+    precondition(model.bounds.minX == 651 && model.bounds.maxX > 956.5)
     try render("solo", bar, model)
     owner.preview()
     try render("solo-hover", bar, model)
@@ -469,7 +640,7 @@ import SwiftUI
     precondition(!owner.hasAttachedContent)
     sample.activeTools = [.init(platform: "Gemini CLI", until: ms + 60000)]
     bar.summary = sample
-    precondition(model.active == [.gemini] && model.pages == [.tokens, .cost])
+    precondition(model.active == [.gemini] && model.pages == [.quota, .tokens, .cost, .live])
     owner.preview()
     try render("solo-gemini", bar, model)
     owner.collapse()

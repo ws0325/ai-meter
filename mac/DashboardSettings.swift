@@ -101,15 +101,27 @@ struct DashboardPreferenceLink: View {
 struct DashboardSettings: View {
   let model: DashboardSettingsData
   let action: (String, String) -> Void
+  @Binding var islandEnabled: Bool
+  @Binding var islandPreferences: IslandPreferences
+  var focusIsland: Int = 0
 
   var body: some View {
-    DashboardPreferencePage {
-      if let general = model.general {
-        generalSection(general)
-      } else if let monitoring = model.monitoring {
-        MonitoringSettings(model: monitoring, action: action)
-      } else if let privacy = model.privacy {
-        privacySection(privacy)
+    ScrollViewReader { proxy in
+      DashboardPreferencePage {
+        if let general = model.general {
+          generalSection(general)
+        } else if let monitoring = model.monitoring {
+          MonitoringSettings(model: monitoring, action: action)
+        } else if let privacy = model.privacy {
+          privacySection(privacy)
+        }
+      }
+      .task(id: focusIsland) {
+        guard focusIsland > 0, model.general != nil else { return }
+        // Allow the freshly opened page to register the section with the scroll view.
+        await Task.yield()
+        guard !Task.isCancelled else { return }
+        proxy.scrollTo("island-settings", anchor: .top)
       }
     }.id(model.pane)
   }
@@ -127,6 +139,10 @@ struct DashboardSettings: View {
         Text(tr("深色")).tag("dark")
       }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
     }
+    DashboardPreferenceGroup(title: tr("灵动岛"), symbol: "menubar.rectangle") {
+      Toggle(tr("启用灵动岛"), isOn: $islandEnabled).toggleStyle(.switch)
+      if islandEnabled { DashboardIslandSettings(preferences: $islandPreferences) }
+    }.id("island-settings")
     DashboardPreferenceGroup(title: tr("语言与地区"), symbol: "globe") {
       LabeledContent {
         Picker(tr("界面语言"), selection: choice("language", value.language)) {

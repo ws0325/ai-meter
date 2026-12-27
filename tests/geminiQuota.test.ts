@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { findGemini, readGemini, geminiLimits, geminiErrors } from '../server/gemini'
 import { accountManager, visibleWindows, nextCheck } from '../server/accounts'
 import { openStore } from '../server/store'
+import { statusProvider } from '../server/status'
 import { quotaPlatforms } from '../shared/types'
 
 const now = Date.now()
@@ -221,9 +222,20 @@ test('Gemini account uses the nearest official reset, hides stale reads and disc
   assert.equal(nextCheck(reading, 5), Date.parse(reset))
   assert.equal(nextCheck(reading, 0), Infinity)
   assert.equal(visibleWindows([], manager.links()).length, 2)
+  const status = statusProvider(db)
+  const summary = status()
+  assert.equal(summary.accounts.find((a) => a.platform === quotaPlatforms.gemini)?.verified, true)
+  assert.deepEqual(
+    summary.windows
+      .filter((w) => w.platform === quotaPlatforms.gemini)
+      .map((w) => w.minutes)
+      .sort((a, b) => a - b),
+    [300, 10080],
+  )
   ok = false
   await manager.refresh()
   assert.equal(visibleWindows([], manager.links()).length, 0)
+  assert.ok(!status().windows.some((w) => w.platform === quotaPlatforms.gemini))
   manager.disconnect('gemini')
   assert.deepEqual(manager.links(), {})
 })

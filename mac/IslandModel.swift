@@ -6,6 +6,7 @@ enum IslandPage: String, CaseIterable {
   case quota = "额度"
   case tokens = "Token"
   case cost = "API 等效"
+  case live = "实时会话"
 }
 enum IslandChart: String, CaseIterable {
   case rail, ring, grid, steps, history
@@ -38,9 +39,14 @@ enum IslandProvider: String, CaseIterable {
   case zcode = "ZCode"
   case opencode = "OpenCode"
   var name: String { rawValue.components(separatedBy: " ").first ?? rawValue }
-  var icon: String { name.lowercased() }
-  var supportsQuota: Bool { self == .claude || self == .codex }
-  var target: String { self == .claude ? "claude" : self == .codex ? "accounts" : "" }
+  var key: String { name.lowercased() }
+  var icon: String { self == .zcode ? "zhipu" : key }
+  var displayName: String { self == .gemini ? "Gemini · Antigravity" : rawValue }
+  static func resolve(_ id: String) -> Self? {
+    allCases.first { $0.rawValue == id || $0.displayName == id || $0.key == id.lowercased() }
+  }
+  var supportsQuota: Bool { self == .claude || self == .codex || self == .gemini }
+  var target: String { self == .claude ? "claude" : supportsQuota ? "accounts" : "" }
   var color: Color {
     switch self {
     case .claude: return Color(red: 1, green: 0.595, blue: 0.426)
@@ -54,33 +60,48 @@ enum IslandProvider: String, CaseIterable {
   }
   // Use the ledger's own day boundary, device deduplication and Token totals.
   // Only a live tool is eligible. The total stays stable across its sessions.
-  static func top(_ data: MeterSummary, at time: Date) -> [Self] {
-    let ms = time.timeIntervalSince1970 * 1000
-    let eligible = Set((data.activeTools ?? []).filter { $0.until > ms }.map(\.platform))
+  static func top(_ data: MeterSummary, at time: Date, preferences: IslandPreferences = .init())
+    -> [Self]
+  {
+    let config = preferences.normalized()
+    if config.mode == .pinned { return config.pinned }
+    var priority = [Self: Int]()
+    if let sessions = data.liveSessions {
+      for item in sessions where item.visible(at: time) {
+        guard let provider = item.tool else { continue }
+        priority[provider] = max(priority[provider] ?? 0, item.state.running ? 2 : 1)
+      }
+    } else {
+      for old in data.activeTools ?? [] where old.until > time.timeIntervalSince1970 * 1000 {
+        if let provider = resolve(old.platform) { priority[provider] = 2 }
+      }
+    }
     let today = data.periods.first
-    let ranked = allCases.filter { eligible.contains($0.rawValue) }.sorted { a, b in
+    let ranked = priority.keys.sorted { a, b in
+      if priority[a] != priority[b] { return (priority[a] ?? 0) > (priority[b] ?? 0) }
       let x = a.group(today)?.tokens ?? 0
       let y = b.group(today)?.tokens ?? 0
       return x == y ? a.rawValue < b.rawValue : x > y
     }
-    return Array(ranked.prefix(2))
+    return Array(ranked.prefix(config.slotCount))
   }
   func account(_ data: MeterSummary?) -> MeterSummary.Account? {
-    data?.accounts.first { $0.platform == rawValue }
+    data?.accounts.first { $0.platform == displayName }
+      ?? data?.accounts.first { $0.platform == rawValue }
   }
   func group(_ period: MeterSummary.Period?) -> MeterSummary.Platform? {
-    period?.groups.first { $0.platform == rawValue }
+    period?.groups.first { $0.platform == rawValue || $0.platform == displayName }
   }
   func limits(_ data: MeterSummary?, at time: Date) -> [MeterSummary.Limit] {
     guard let data, let link = account(data), link.linked, link.verified else { return [] }
     let now = time.timeIntervalSince1970 * 1000
-    let active = data.quota(rawValue).filter {
+    let active = data.quota(link.platform).filter {
       $0.reset > now && $0.at <= now && $0.minutes > 0 && (0...100).contains($0.percent)
     }
     // Prefer platform-wide readings. Never relabel an arbitrary window as five hours.
     var picked = [MeterSummary.Limit]()
     for minutes in [300, 10080] {
-      if let row = active.first(where: { $0.minutes == minutes && $0.name == rawValue }) {
+      if let row = active.first(where: { $0.minutes == minutes && $0.name == link.platform }) {
         picked.append(row)
       }
     }
@@ -128,7 +149,7 @@ struct IslandHistory: Equatable {
   private var series = [String: Series]()
   mutating func observe(_ data: MeterSummary, now: Date) {
     var live = Set<String>()
-    for provider in [IslandProvider.claude, .codex] {
+    for provider in [IslandProvider.claude, .codex, .gemini] {
       for window in provider.limits(data, at: now) {
         let key = window.islandKey
         live.insert(key)
@@ -186,19 +207,19 @@ struct IslandPlacement: Equatable {
     let height: CGFloat
     switch phase {
     case .idle:
-      width = hasNotch ? cutout + (count == 1 ? 48 : 80) : (count == 1 ? 64 : 124)
-      height = topBand
+      width = hasNotch ? cutout + (count == 1 ? 128 : 240) : (count == 1 ? 130 : 250)
+      height = topBand + 3
     case .preview:
-      width = hasNotch ? cutout + 330 : 352
-      height = hasNotch ? topBand + 6 : 40
+      width = hasNotch ? cutout + 364 : 364
+      height = topBand + 8
     case .expanded:
-      width = count == 1 ? max(508, cutout + 326) : max(596, cutout + 342)
-      height = topBand + 220
+      width = max(640, cutout + 390)
+      height = topBand + 265
     }
     // Borderless NSPanel rounds its frame to whole points, even on Retina.
     // Leave an extra point for an odd camera width to keep the two wings centered.
     let w = min(ceil(width / 2) * 2, frame.width - 16)
-    let shift: CGFloat = hasNotch && count == 1 && phase == .idle ? -16 : 0
+    let shift: CGFloat = hasNotch && count == 1 && phase == .idle ? -56 : 0
     let x = min(max(frame.minX + 8, (center - w / 2 + shift).rounded()), frame.maxX - w - 8)
     let top = hasNotch ? frame.maxY : min(anchor?.minY ?? visible.maxY, visible.maxY) - 5
     return CGRect(x: x, y: top - height, width: w, height: height)
@@ -209,12 +230,17 @@ struct IslandPlacement: Equatable {
   @Published var phase: IslandPhase = .idle
   @Published var pulse = false
   @Published var active: [IslandProvider] = []
-  var providers: [IslandProvider] { active.isEmpty ? [.claude, .codex] : active }
+  @Published var sessions: [MeterSummary.LiveSession] = []
+  @Published var preferencesConfig = IslandPreferences()
+  func session(for provider: IslandProvider) -> MeterSummary.LiveSession? {
+    sessions.first { $0.tool == provider }
+  }
+  var providers: [IslandProvider] { active.isEmpty ? preferencesConfig.pinned : active }
   var pages: [IslandPage] {
-    providers.contains(where: \.supportsQuota) ? IslandPage.allCases : [.tokens, .cost]
+    providers.contains(where: \.supportsQuota) ? IslandPage.allCases : [.tokens, .cost, .live]
   }
   var bounds: CGRect { placement.rect(phase, count: providers.count) }
-  var hasCompactPanel: Bool { !active.isEmpty && !placement.statusAnchored }
+  var hasCompactPanel: Bool { !active.isEmpty }
   private(set) var pageDirection: CGFloat = 1
   @Published var page: IslandPage = .quota {
     willSet {

@@ -3,7 +3,13 @@ import { visibleWindows } from './accounts'
 import type { Store } from './store'
 import { defaults } from './store'
 import { builtPrices, builtFX, pricing } from '../shared/pricing'
-import type { AccountLinks, Usage, WindowInfo } from '../shared/types'
+import {
+  quotaPlatforms,
+  quotaProviders,
+  type AccountLinks,
+  type Usage,
+  type WindowInfo,
+} from '../shared/types'
 type Value = { platform: string; tokens: number; amount?: number; rows: number; priced: number }
 type ModelSlice = Value & { model?: string }
 type Rollup = {
@@ -163,10 +169,10 @@ export function statusProvider(store: Store) {
         live: tools?.length ? { tools, today, zone: prefs.zone, display: store.quotaDisplay() } : undefined,
         deviceCount: syncState(store).peers.length + 1,
         quotaDisplay: store.quotaDisplay(),
-        accounts: (['claude', 'codex'] as const).map((p) => {
+        accounts: quotaProviders.map((p) => {
           const a = links[p]
           return {
-            platform: p === 'claude' ? 'Claude Code' : 'Codex',
+            platform: quotaPlatforms[p],
             linked: !!a?.linked,
             checked: a?.checked,
             verified: !!a?.verified,

@@ -52,7 +52,7 @@ final class IdleProbe: NSObject, NSApplicationDelegate {
       let line = String(decoding: channel[..<end], as: UTF8.self)
       channel.removeSubrange(...end)
       if let bar {
-        if line == "changed" { bar.poll(afterChange: true) }
+        if line == "changed" || line == "island-changed" { bar.poll(afterChange: true) }
         continue
       }
       guard let url = URL(string: line), url.host == "127.0.0.1", url.fragment?.count == 64 else {
@@ -65,6 +65,7 @@ final class IdleProbe: NSObject, NSApplicationDelegate {
       }
       DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
         guard menu.rendered, menu.summary?.activeTools?.isEmpty == true,
+          menu.summary?.liveSessions?.isEmpty == true,
           self.island?.hasAttachedContent == false
         else { exit(1) }
         print("ready")

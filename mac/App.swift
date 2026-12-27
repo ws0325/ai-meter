@@ -189,6 +189,10 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     web.navigationDelegate = self
     let frame = window.frame
     let root = DashboardModel(web: web, zoom: web.pageZoom)
+    root.islandEnabled = bar?.islandEnabled ?? true
+    root.changeIslandEnabled = { [weak self] enabled in self?.bar?.islandEnabled = enabled }
+    root.islandPreferences = bar?.islandPreferences ?? .init()
+    root.changeIslandPreferences = { [weak self] value in self?.bar?.setIslandPreferences(value) }
     nativeDashboard = root
     let controller = NSHostingController(
       rootView: NativeDashboard(model: root) { [weak self] in self?.bar?.showOneReset() })
@@ -209,6 +213,16 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       web.callAsyncJavaScript(
         "window.dispatchEvent(new CustomEvent('meter-restore', {detail: snapshot}))",
         arguments: ["snapshot": previous], in: nil, in: .page, completionHandler: nil)
+      return
+    }
+    if pendingTarget == "island-settings", let root = nativeDashboard {
+      pendingTarget = ""
+      root.focusIsland += 1
+      if root.snapshot?.route == "general" && root.snapshot?.settings == nil {
+        root.send("summary")
+      } else {
+        root.send("goto", "general")
+      }
       return
     }
     guard let event = targets[pendingTarget] else { return }
@@ -358,6 +372,9 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       env["AIMETER_LOCALE"] = Locale.preferredLanguages.first
       let enabled = UserDefaults.standard.object(forKey: "islandEnabled") as? Bool ?? true
       env["AIMETER_ISLAND"] = enabled ? "1" : "0"
+      if let config = IslandPreferences.saved(), let data = try? JSONEncoder().encode(config) {
+        env["AIMETER_ISLAND_PREFERENCES"] = String(decoding: data, as: UTF8.self)
+      }
     }
     if smoke, let dir = ProcessInfo.processInfo.environment["AI_METER_HOME"] {
       env["HOME"] = dir
@@ -403,6 +420,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       channel.removeSubrange(...end)
       if address != nil {
         if raw == "first-scan" && !smoke { reopen() }
+        if raw == "island-changed" { bar?.poll(afterChange: true) }
         if raw == "changed" {
           bar?.poll(afterChange: true)
           if web != nil {
@@ -426,6 +444,12 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
           self?.pendingTarget = target
           self?.reopen()
         })
+      self.bar?.islandEnabledChanged = { [weak self] enabled in
+        self?.nativeDashboard?.islandEnabled = enabled
+      }
+      self.bar?.islandPreferencesChanged = { [weak self] value in
+        self?.nativeDashboard?.islandPreferences = value
+      }
       self.bar?.addUpdateItems = { [weak self] menu in self?.addUpdateItems(menu) }
       self.bar?.languageChanged = { [weak self] in self?.configureMenu() }
       if !self.smoke, let meter = self.bar, let placement = MeterIsland.placement(for: meter) {

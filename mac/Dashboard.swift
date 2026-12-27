@@ -58,6 +58,27 @@ struct DashboardSnapshot: Decodable {
       arguments: ["key": key, "value": value], in: nil, in: .page, completionHandler: nil)
   }
 
+  @Published var islandEnabled = true
+  var changeIslandEnabled: ((Bool) -> Void)?
+  var islandEnabledBinding: Binding<Bool> {
+    Binding(
+      get: { self.islandEnabled },
+      set: { enabled in
+        self.islandEnabled = enabled
+        self.changeIslandEnabled?(enabled)
+      })
+  }
+  @Published var islandPreferences = IslandPreferences()
+  @Published var focusIsland = 0
+  var changeIslandPreferences: ((IslandPreferences) -> Void)?
+  var islandBinding: Binding<IslandPreferences> {
+    Binding(
+      get: { self.islandPreferences },
+      set: { value in
+        self.islandPreferences = value.normalized()
+        self.changeIslandPreferences?(self.islandPreferences)
+      })
+  }
   @Published var snapshot: DashboardSnapshot?
   @Published var zoom: CGFloat = 1
   @Published var dirty = false
@@ -78,7 +99,10 @@ struct DashboardSnapshot: Decodable {
       )
       return
     }
-    if snapshot?.route != next.route { dirty = false }
+    if snapshot?.route != next.route {
+      if snapshot?.route == "general" { focusIsland = 0 }
+      dirty = false
+    }
     if next.modal && next.route == snapshot?.route {
       next.settings = snapshot?.settings
       next.overview = snapshot?.overview
@@ -192,7 +216,8 @@ struct NativeDashboard: View {
         DashboardWelcome(
           language: guide.language, busy: guide.busy, message: guide.message,
           changeLanguage: { model.guideAction("language", $0) },
-          finish: { model.guideAction("finish", $0) }
+          finish: { model.guideAction("finish", $0) }, islandEnabled: model.islandEnabledBinding,
+          islandPreferences: model.islandBinding
         )
       }
     }
@@ -406,7 +431,10 @@ struct NativeDashboard: View {
         } else if let analysis = v.analysis {
           DashboardAnalysis(model: analysis, action: model.send)
         } else if let settings = v.settings {
-          DashboardSettings(model: settings, action: model.send)
+          DashboardSettings(
+            model: settings, action: model.send, islandEnabled: model.islandEnabledBinding,
+            islandPreferences: model.islandBinding,
+            focusIsland: model.focusIsland)
         } else if let accounts = v.accounts {
           DashboardAccounts(model: accounts, action: model.send)
         } else if let catalog = v.catalog {

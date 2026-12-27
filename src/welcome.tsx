@@ -1,7 +1,18 @@
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
-import { ArrowRight, Check, Cloud, Monitor, Laptop, ChevronLeft, X, Languages } from 'lucide-react'
+import {
+  ArrowRight,
+  Check,
+  Cloud,
+  Monitor,
+  Laptop,
+  ChevronLeft,
+  X,
+  Languages,
+  ArrowLeftRight,
+} from 'lucide-react'
 import { languages, languageNames, type Language } from '../shared/locale'
-import type { View } from './core'
+import { islandProviders, type IslandPreferences } from '../shared/types'
+import { compact, type View } from './core'
 import { tr } from './i18n'
 import { Logo } from './ui'
 
@@ -82,26 +93,177 @@ function NativeWelcome({ v, close }: TourProps) {
   return null
 }
 
-function IslandIntro() {
+type IslandProvider = (typeof islandProviders)[number]
+const islandNames: Record<IslandProvider, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  gemini: 'Gemini · Antigravity',
+  qwen: 'Qwen Code',
+  kimi: 'Kimi Code',
+  zcode: 'ZCode',
+  opencode: 'OpenCode',
+}
+
+function islandChoice(choice?: Partial<IslandPreferences>): IslandPreferences {
+  const islandSlotCount = choice?.islandSlotCount === 1 ? 1 : 2
+  const pinned = new Set<IslandProvider>([...(choice?.islandPinnedProviders ?? []), 'claude', 'codex'])
+  return {
+    islandSlotCount,
+    islandMode: choice?.islandMode === 'pinned' ? 'pinned' : 'live',
+    islandPinnedProviders: [...pinned]
+      .filter((id) => Object.hasOwn(islandNames, id))
+      .slice(0, islandSlotCount),
+  }
+}
+
+function IslandIntro({ v, saving }: { v: View; saving: (value: boolean) => void }) {
   const [tools, show] = useState(2)
+  const [pending, setPending] = useState<IslandPreferences>()
+  const [failed, setFailed] = useState(false)
+  const choice = pending ?? islandChoice(v.state.islandPreferences)
+  const { islandSlotCount: slots, islandMode: mode, islandPinnedProviders: pinned } = choice
+  const live: IslandProvider[] = ['codex', 'claude']
+  const visible = mode === 'pinned' ? pinned : live.slice(0, Math.min(slots, tools))
+  const update = async (patch: Partial<IslandPreferences>) => {
+    if (pending) return
+    const next = islandChoice({ ...choice, ...patch })
+    setPending(next)
+    saving(true)
+    setFailed(false)
+    try {
+      setFailed(!(await v.act('island-preferences', next)))
+    } finally {
+      setPending(undefined)
+      saving(false)
+    }
+  }
+  const provider = (index: number) => (
+    <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+      {index === 0 ? tr('左侧') : tr('右侧')}
+      <select
+        disabled={!!pending}
+        value={pinned[index]}
+        onChange={(e) => {
+          const next = islandProviders.find((id) => id === e.currentTarget.value)
+          if (next && !pinned.includes(next)) void update({ islandPinnedProviders: pinned.with(index, next) })
+        }}
+      >
+        {islandProviders.map((id) => (
+          <option key={id} value={id} disabled={pinned[index] !== id && pinned.includes(id)}>
+            {islandNames[id]}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+  const wing = (id: IslandProvider, left: boolean) => {
+    const example =
+      mode === 'live'
+        ? left
+          ? '48 tok/s'
+          : '32 tok/s'
+        : id === 'codex' || id === 'claude' || id === 'gemini'
+          ? left
+            ? '26%'
+            : '46%'
+          : compact(18000) + ' tok'
+    return (
+      <div className="intro-wing" data-provider={id}>
+        <span className="intro-reading">{example}</span>
+        <span className="intro-logo">
+          <Logo name={islandNames[id]} size={19} />
+        </span>
+      </div>
+    )
+  }
   return (
-    <div className="intro-island">
-      <div className="intro-desktop">
+    <div className="intro-island" style={{ minWidth: 0, gap: 9 }}>
+      <div className="intro-desktop" style={{ height: 65 }}>
         <span className="intro-menu">Argus AI Usage</span>
-        <div className="intro-cutout" data-count={tools}>
-          {tools > 0 && <Logo name="Codex" size={21} />}
-          <span />
-          {tools > 1 && <Logo name="Claude" size={21} />}
+        <div
+          className="intro-cutout"
+          data-count={visible.length}
+          data-mode={mode}
+          role="img"
+          aria-label={visible.length ? visible.map((id) => islandNames[id]).join(', ') : tr('空闲')}
+        >
+          {visible[0] && wing(visible[0], true)}
+          <span className="intro-camera" />
+          {visible[1] && wing(visible[1], false)}
         </div>
         <strong>{tr('示例')}</strong>
       </div>
-      <div className="tabs">
-        {[0, 1, 2].map((n) => (
-          <button key={n} type="button" aria-pressed={tools === n} onClick={() => show(n)}>
-            {n === 0 ? tr('空闲') : n === 1 ? tr('一个工具') : tr('两个工具')}
-          </button>
-        ))}
+      {mode === 'live' && (
+        <div className="tabs" role="group" aria-label={tr('示例')}>
+          {[0, 1, 2].map((n) => (
+            <button key={n} type="button" aria-pressed={tools === n} onClick={() => show(n)}>
+              {n === 0 ? tr('空闲') : n === 1 ? tr('一个工具') : tr('两个工具')}
+            </button>
+          ))}
+        </div>
+      )}
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 12 }}>
+        <div className="tabs" role="group" aria-label={tr('槽位数量')}>
+          {([1, 2] as const).map((n) => (
+            <button
+              key={n}
+              type="button"
+              aria-pressed={slots === n}
+              disabled={!!pending}
+              onClick={() => void update({ islandSlotCount: n })}
+            >
+              {n === 1 ? tr('一个槽位') : tr('两个槽位')}
+            </button>
+          ))}
+        </div>
+        <div className="tabs" role="group" aria-label={tr('显示模式')}>
+          {(['live', 'pinned'] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={mode === value}
+              disabled={!!pending}
+              onClick={() => void update({ islandMode: value })}
+            >
+              {value === 'live' ? tr('实时活跃') : tr('固定常驻')}
+            </button>
+          ))}
+        </div>
       </div>
+      {mode === 'pinned' && (
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 8,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          {provider(0)}
+          {slots === 2 && (
+            <>
+              <button
+                type="button"
+                className="icon"
+                disabled={!!pending}
+                aria-label={tr('交换左右位置')}
+                title={tr('交换左右位置')}
+                onClick={() => void update({ islandPinnedProviders: [...pinned].reverse() })}
+              >
+                <ArrowLeftRight size={16} />
+              </button>
+              {provider(1)}
+            </>
+          )}
+        </div>
+      )}
+      <p>
+        {mode === 'pinned'
+          ? tr('始终显示选定的工具，空闲时也会保留。')
+          : tr('按今天累计 Token 排列活跃工具，空闲时自动隐藏。')}
+      </p>
+      {failed && <p role="alert">{tr('未能保存更改，请重试')}</p>}
     </div>
   )
 }
@@ -111,12 +273,14 @@ export function Welcome(props: TourProps) {
 function WebWelcome({ v, close }: TourProps) {
   const [page, step] = useState(0)
   const [leaving, exit] = useState(false)
+  const [savingIsland, setSavingIsland] = useState(false)
+  const busy = leaving || savingIsland
   const ref = useRef<HTMLDialogElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
   const windows = v.state.os === 'Windows'
   const mac = v.state.os === 'Mac'
   const finish = async (target: Destination) => {
-    if (leaving) return
+    if (busy) return
     exit(true)
     try {
       await close(target)
@@ -124,7 +288,7 @@ function WebWelcome({ v, close }: TourProps) {
       exit(false)
     }
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = ref.current!
     d.showModal()
     return () => d.close()
@@ -140,9 +304,7 @@ function WebWelcome({ v, close }: TourProps) {
   const info = [
     tr('首次打开会只读扫描本机支持的用量日志。历史记录保存在本机，可随时在「数据来源」调整。'),
     mac
-      ? tr(
-          '活跃工具最多显示两个，按今天累计 Token 排序。悬停预览，点按展开。空闲时自动隐藏，所有 Mac 都能从菜单栏打开。',
-        )
+      ? tr('悬停预览，点按展开。所有 Mac 都能从菜单栏打开。')
       : windows
         ? tr('单击托盘图标打开总览，右键查看用量和额度。如果系统隐藏图标，请查看托盘的折叠菜单。')
         : tr('在总览里按平台和日期筛选，看每天使用了多少 Token。'),
@@ -152,6 +314,9 @@ function WebWelcome({ v, close }: TourProps) {
     <dialog
       ref={ref}
       className="welcome"
+      style={
+        mac ? { display: 'grid', gridTemplateRows: 'auto minmax(0,1fr) auto', overflow: 'hidden' } : undefined
+      }
       aria-labelledby="welcome-title"
       onCancel={(e) => {
         e.preventDefault()
@@ -165,13 +330,27 @@ function WebWelcome({ v, close }: TourProps) {
         <button
           type="button"
           className="icon"
+          disabled={savingIsland}
           aria-label={tr('关闭')}
           onClick={() => void finish('overview')}
         >
           <X size={18} />
         </button>
       </div>
-      <div className="intro-body">
+      <div
+        className="intro-body"
+        style={
+          mac
+            ? {
+                minHeight: 0,
+                gridTemplateColumns: 'minmax(0, 1fr)',
+                overflowY: 'auto',
+                gap: 10,
+                padding: '14px 20px',
+              }
+            : undefined
+        }
+      >
         <h2 id="welcome-title" tabIndex={-1} ref={title}>
           {titles[page]}
         </h2>
@@ -188,7 +367,7 @@ function WebWelcome({ v, close }: TourProps) {
         {page === 1 && (
           <>
             {mac ? (
-              <IslandIntro />
+              <IslandIntro v={v} saving={setSavingIsland} />
             ) : (
               <div className="intro-tools">
                 <Logo name="Claude" size={31} />
@@ -197,7 +376,7 @@ function WebWelcome({ v, close }: TourProps) {
               </div>
             )}
             <p>{tr('连接官方账号后显示已核实的额度和重置时间。只查看本机 Token 无需登录。')}</p>
-            <button className="link" onClick={() => void finish('accounts')}>
+            <button className="link" disabled={savingIsland} onClick={() => void finish('accounts')}>
               {tr('查看账号连接')} <ArrowRight size={15} />
             </button>
           </>
@@ -219,19 +398,19 @@ function WebWelcome({ v, close }: TourProps) {
         )}
       </div>
       <div className="intro-bottom">
-        <button className="link" disabled={leaving} onClick={() => void finish('overview')}>
+        <button className="link" disabled={busy} onClick={() => void finish('overview')}>
           {tr('跳过引导')}
         </button>
         <span />
         {page > 0 && (
-          <button className="btn" onClick={() => step(page - 1)} disabled={leaving}>
+          <button className="btn" onClick={() => step(page - 1)} disabled={busy}>
             <ChevronLeft size={16} />
             {tr('上一步')}
           </button>
         )}
         <button
           className="primary"
-          disabled={leaving}
+          disabled={busy}
           onClick={() => (page === 2 ? void finish('overview') : step(page + 1))}
         >
           {page === 2 ? tr('打开总览') : tr('下一步')}

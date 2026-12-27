@@ -163,15 +163,17 @@ export function normalize(key: Adapter, d: any, s: Cursor, device: string): Resu
       provider = label(d.model?.providerId)
       session = anon(d.sessionId)
       request = anon(d.requestId)
-      at = stamp(d.startedAt || d.completedAt)
       duration = num(d.durationMs)
+      const completed = stamp(d.completedAt)
+      at = stamp(d.startedAt) ?? (completed && completed - (duration ?? 0))
       input = num(u.inputTokens)
       output = num(u.outputTokens)
       read = num(u.cacheReadTokens)
       write = num(u.cacheWriteTokens)
       total = num(u.totalTokens)
       reasoning = num(u.reasoningTokens)
-      identity = hash(client, session, model, d.traceId || at, input, output)
+      // Preserve the pre-existing deduplication key on completed-only rows.
+      identity = hash(client, session, model, d.traceId || stamp(d.startedAt || d.completedAt), input, output)
       project = anon(d.directory)
       break
     }
@@ -190,8 +192,9 @@ export function normalize(key: Adapter, d: any, s: Cursor, device: string): Resu
       output = num(u.output)
       total = num(u.total)
       if (reasoning && output != null && total !== (input ?? 0) + output) output += reasoning
-      at = stamp(d.completed ?? d.created)
-      duration = num(d.completed - d.created)
+      const created = stamp(d.created)
+      at = stamp(d.completed) ?? created
+      duration = created && at && d.completed != null ? num(at - created) : undefined
       break
     }
     case 'gemini':

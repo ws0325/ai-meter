@@ -10,20 +10,41 @@ import WebKit
   // Capture only the synthetic window in this process. Never ask for broader
   // access, inspect other windows or fall back to a display screenshot.
   private static func render(_ window: NSWindow, to file: URL) async throws {
-    // Starting a new stream immediately after resizing can transiently fail.
-    // Refresh the window filter on retry and never broaden the capture scope.
+    // WindowServer can miss the first frame after resizing or replacing
+    // the hosting controller. Retry only this window with a fresh filter.
     for attempt in 0...2 {
+      window.contentView?.layoutSubtreeIfNeeded()
+      window.display()
       do {
         try await capture(window, to: file)
         return
       } catch let error as NSError
-        where attempt < 2
-        && error.domain == "com.apple.ScreenCaptureKit.SCStreamErrorDomain" && error.code == -3811
+        where error.code == -3811 && error.domain.contains("SCStreamErrorDomain")
       {
-        print("Retrying preview", file.lastPathComponent)
-        try await Task.sleep(for: .milliseconds(600 * (attempt + 1)))
+        if attempt == 2 {
+          print("Using AppKit view rendering for", file.lastPathComponent)
+          try renderOwnView(window, to: file)
+          return
+        }
+        print("Retrying preview", file.lastPathComponent, error.domain, error.code)
+        try await Task.sleep(for: .milliseconds(450 * (attempt + 1)))
       }
     }
+  }
+
+  // Last resort for a stalled compositor. This draws the fixture's AppKit
+  // view hierarchy in memory. Glass highlights may differ from WindowServer.
+  private static func renderOwnView(_ window: NSWindow, to file: URL) throws {
+    guard let content = window.contentView else { throw CocoaError(.fileReadUnknown) }
+    let view = window.toolbar == nil ? content : (content.superview ?? content)
+    guard view.window === window, !view.bounds.isEmpty,
+      let buffer = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+    else { throw CocoaError(.fileReadUnknown) }
+    view.cacheDisplay(in: view.bounds, to: buffer)
+    guard let png = buffer.representation(using: .png, properties: [:]) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    try png.write(to: file, options: .atomic)
   }
 
   private static func capture(_ window: NSWindow, to file: URL) async throws {
@@ -137,15 +158,29 @@ import WebKit
       // Preview the actual first-run content without presenting a modal window.
       window.toolbar = nil
       window.styleMask = .borderless
-      let welcome = DashboardWelcome(
-        language: language, busy: false, message: "", changeLanguage: { _ in }, finish: { _ in })
-      let sheet = NSHostingController(rootView: welcome)
-      window.contentViewController = sheet
-      window.setContentSize(sheet.view.fittingSize)
-      try await Task.sleep(for: .milliseconds(300))
-      try await render(window, to: base.appendingPathComponent("welcome.png"))
+      let tours: [(String, Int, IslandPreferences)] = [
+        ("welcome", 0, IslandPreferences()),
+        ("welcome-live", 1, IslandPreferences()),
+        ("welcome-pinned", 1, IslandPreferences(mode: .pinned, pinned: [.gemini, .claude])),
+      ]
+      for (name, page, preferences) in tours {
+        let welcome = DashboardWelcome(
+          language: language, busy: false, message: "", changeLanguage: { _ in }, finish: { _ in },
+          islandEnabled: .constant(true), islandPreferences: .constant(preferences), page: page)
+        let sheet = NSHostingController(rootView: welcome)
+        window.contentViewController = sheet
+        window.setContentSize(sheet.view.fittingSize)
+        try await Task.sleep(for: .milliseconds(300))
+        // A new sheet in the same borderless window may have no fresh compositor
+        // surface. Draw the static, opaque tour content directly from its own view.
+        if page == 1 {
+          try renderOwnView(window, to: base.appendingPathComponent(name + ".png"))
+        } else {
+          try await render(window, to: base.appendingPathComponent(name + ".png"))
+        }
+      }
     }
     print(
-      "Decoded", count, "SwiftUI dashboards. Saved 21 full-width, 12 narrow and 4 guide previews.")
+      "Decoded", count, "SwiftUI dashboards. Saved 21 full-width, 12 narrow and 12 guide previews.")
   }
 }

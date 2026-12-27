@@ -8,8 +8,10 @@ struct DashboardWelcome: View {
   let message: String
   let changeLanguage: (String) -> Void
   let finish: (String) -> Void
+  @Binding var islandEnabled: Bool
+  @Binding var islandPreferences: IslandPreferences
 
-  @WelcomeState private var page = 0
+  @WelcomeState var page = 0
   @AccessibilityFocusState private var readingTitle: Bool
 
   private var title: String {
@@ -25,7 +27,7 @@ struct DashboardWelcome: View {
     case 0:
       return tr("首次打开会只读扫描本机支持的用量日志。历史记录保存在本机，可随时在「数据来源」调整。")
     case 1:
-      return tr("活跃工具最多显示两个，按今天累计 Token 排序。悬停预览，点按展开。空闲时自动隐藏，所有 Mac 都能从菜单栏打开。")
+      return tr("悬停预览，点按展开。所有 Mac 都能从菜单栏打开。")
     default:
       return tr("在每台设备上选同一个私人网盘文件夹，或使用共同授权的 GitHub 私人仓库。相同的请求只统计一次。")
     }
@@ -35,7 +37,7 @@ struct DashboardWelcome: View {
     VStack(spacing: 0) {
       header
       ScrollView {
-        VStack(alignment: .leading, spacing: 17) {
+        VStack(alignment: .leading, spacing: page == 1 ? 10 : 17) {
           VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.dashboardKPI).accessibilityAddTraits(.isHeader)
               .accessibilityFocused($readingTitle)
@@ -44,7 +46,11 @@ struct DashboardWelcome: View {
           switch page {
           case 0: firstSteps
           case 1:
-            WelcomeNotch()
+            if islandEnabled {
+              DashboardIslandSettings(preferences: $islandPreferences, compact: true)
+            } else {
+              Toggle(tr("启用灵动岛"), isOn: $islandEnabled).toggleStyle(.switch)
+            }
             destination(
               tr("连接官方账号后显示已核实的额度和重置时间。只查看本机 Token 无需登录。"),
               title: tr("查看账号连接"), target: "accounts")
@@ -56,7 +62,7 @@ struct DashboardWelcome: View {
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 28).padding(.vertical, 16)
+        .padding(.horizontal, 28).padding(.vertical, page == 1 ? 10 : 16)
         .onAppear { readingTitle = true }
       }
       .id(page)
@@ -196,57 +202,5 @@ struct DashboardWelcome: View {
     }
     .controlSize(.large)
     .padding(.horizontal, 26).padding(.vertical, 14)
-  }
-}
-
-// Keep the physical cutout centered. With one active tool only the left wing grows.
-private struct WelcomeNotch: View {
-  @WelcomeState private var tools = 2
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.colorScheme) private var scheme
-
-  var body: some View {
-    VStack(spacing: 10) {
-      ZStack(alignment: .top) {
-        LinearGradient(
-          colors: [
-            Color(red: 0.16, green: 0.26, blue: 0.52),
-            Color(red: 0.30, green: 0.54, blue: 0.84),
-            Color(red: 0.78, green: 0.75, blue: 0.91),
-          ], startPoint: .topLeading, endPoint: .bottomTrailing
-        )
-        .brightness(scheme == .dark ? -0.14 : 0)
-        HStack {
-          Text("Argus AI Usage")
-          Spacer()
-          Text(tr("示例"))
-        }
-        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-        .padding(.horizontal, 14).frame(height: 34)
-        .background(Color.black.opacity(0.25))
-        HStack(spacing: 0) {
-          if tools > 0 { brand("Codex") }
-          Color.clear.frame(width: 100)
-          if tools > 1 { brand("Claude") }
-        }
-        .padding(.horizontal, 14).frame(height: 34)
-        .background(.black, in: IslandSurface(attached: true, expanded: false))
-        .offset(x: tools == 1 ? -16 : 0)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: tools)
-      }
-      .frame(height: 75)
-      .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-      .accessibilityHidden(true)
-      Picker(tr("示例"), selection: $tools) {
-        Text(tr("空闲")).tag(0)
-        Text(tr("一个工具")).tag(1)
-        Text(tr("两个工具")).tag(2)
-      }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 350)
-    }
-  }
-
-  private func brand(_ name: String) -> some View {
-    DashboardBrand(name: name, size: 21).frame(width: 32)
-      .transition(.scale(scale: 0.8).combined(with: .opacity))
   }
 }

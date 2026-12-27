@@ -221,6 +221,17 @@ export function isPane(value: unknown): value is Pane {
 }
 export const sameRoute = (a: Route, b: Route) => a.page === b.page && a.pane === b.pane
 
+const menuTerms = [
+  '定位菜单栏图标',
+  '顶栏',
+  '状态栏',
+  'menu bar',
+  '灵动岛',
+  '刘海',
+  'Dynamic Island',
+  '固定常驻',
+  '实时活跃',
+]
 // Search fixed labels only. No account data, paths, credentials or ledger values.
 const fold = (value: string) =>
   value
@@ -230,7 +241,7 @@ const fold = (value: string) =>
 export type Result = Route & { detail: string }
 export function navigationTerms(id: Destination) {
   const terms = typeof id === 'number' ? aliases[id] : panes[id].terms
-  const extra = id === 'general' ? ['定位菜单栏图标', '顶栏', '状态栏', 'menu bar'] : []
+  const extra = id === 'general' ? menuTerms : []
   return [...new Set([...terms, ...extra].flatMap((x) => [x, tr(x)]))]
 }
 export function searchNavigation(query: string, mac: boolean): Result[] {
@@ -241,7 +252,7 @@ export function searchNavigation(query: string, mac: boolean): Result[] {
   function include(id: Destination, heading: string) {
     const title = typeof id === 'number' ? names[id] : panes[id].title
     const terms = typeof id === 'number' ? aliases[id] : panes[id].terms
-    const extra = mac && id === 'general' ? ['定位菜单栏图标', '顶栏', '状态栏', 'menu bar'] : []
+    const extra = mac && id === 'general' ? menuTerms : []
     const term = [...terms, ...extra, tabTitle(id, false), tabTitle(id, true)].find(matches)
     const direct = matches(title)
     if (!direct && !term && !matches(heading)) return

@@ -11,8 +11,8 @@ import {
 import { join, relative, basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
-import { type Adapter, type Source, type Usage, type WindowInfo } from '../shared/types'
-import type { LocalActivity } from './activity'
+import { type Adapter, type Source, type Usage, type WindowInfo, type LiveSession } from '../shared/types'
+import { claudeState, recentMillis, type LocalActivity } from './activity'
 import { discoversLogs, logRoots, logRootState } from './windowsLogs'
 import { scanOrca } from './orca'
 import { type Store } from './store'
@@ -27,6 +27,46 @@ type Checkpoint = {
   signature: string
   skipped: number
   until?: number
+  lastTurn?: number
+  lastTurnId?: string
+  lastClaudeSample?: { request: string; at: number; signature: string }
+}
+// Both clients can label tool responses as "user". Check event flags and
+// block discriminators only. Never examine text, arguments or tool results.
+function userTurn(d: any) {
+  if (
+    d.type !== 'user' ||
+    d.isMeta ||
+    d.isCompactSummary ||
+    d.isSidechain ||
+    d.isSynthetic ||
+    d.isVisibleInTranscriptOnly ||
+    d.agentId ||
+    d.parentToolUseID ||
+    d.parentToolUseId ||
+    d.sourceToolAssistantUUID ||
+    d.toolUseResult != null ||
+    d.tool_use_id ||
+    d.toolCallId ||
+    d.toolCalls?.length ||
+    d.toolResults?.length ||
+    (d.message?.role && d.message.role !== 'user')
+  )
+    return false
+  const blocks = d.message?.content ?? d.content
+  return (
+    !Array.isArray(blocks) ||
+    !blocks.some(
+      (block) =>
+        block &&
+        typeof block === 'object' &&
+        (block.type === 'tool_result' ||
+          block.type === 'tool_use' ||
+          'functionResponse' in block ||
+          'functionCall' in block ||
+          'tool_use_id' in block),
+    )
+  )
 }
 export function files(key: Adapter, dir: string, unavailable?: (error: unknown) => void) {
   const found: string[] = []
@@ -282,11 +322,19 @@ export function scanSource(
           continue
         }
         const parts = relative(dir, file).split(/[\\/]/)
+        const detailed = activity?.detailed && (key === 'claude' || key === 'gemini')
+        // Keep the normal fast path for historical files and the Windows bar.
+        const recent = detailed && mtime >= Math.max(activity.since, Date.now() - recentMillis) - 1000
+        const turns =
+          recent &&
+          (key === 'gemini' ? parts.at(-2) === 'chats' : key === 'claude' && !parts.includes('subagents'))
         const cp: Checkpoint = {
           offset: 0,
           mtime,
           ctime: discoversLogs(src) ? stat.ctimeMs : undefined,
           loggedSession: key === 'claude' ? null : undefined,
+          lastTurn: turns ? (prev?.lastTurn ?? 0) : undefined,
+          lastTurnId: turns ? prev?.lastTurnId : undefined,
           inode: stat.ino,
           signature: '',
           skipped: 0,
@@ -303,7 +351,9 @@ export function scanSource(
         }
         const rows: Usage[] = [],
           gemini = key === 'gemini' ? new Map<string, Usage>() : undefined,
+          claude = detailed && key === 'claude' ? new WeakMap<Usage, LiveSession['state']>() : undefined,
           limits = new Map<string, WindowInfo>()
+        let appended = !prev
         function emit(d: any) {
           if (!d || typeof d !== 'object') {
             cp.skipped++
@@ -315,11 +365,32 @@ export function scanSource(
             for (const m of d.messages) emit(m)
             return
           }
+          if (turns && (key === 'claude' || key === 'gemini') && userTurn(d)) {
+            const at = stamp(d.timestamp ?? d.created_at)
+            if (at && at > (cp.lastTurn ?? 0) && at <= Date.now()) {
+              // Whole-file Gemini rewrites include all previous turns. Keep
+              // just the latest timestamp, including on verification scans.
+              cp.lastTurn = at
+              const id = anon(d.uuid || d.id)
+              const newRecord = appended || prev?.lastTurn != null || at > (prev?.mtime ?? 0)
+              if (!force && newRecord && (!id || id !== cp.lastTurnId)) {
+                const session = anon(d.sessionId || d.session_id) ?? cp.state.session
+                if (session) activity.requested(key, session, at)
+              }
+              cp.lastTurnId = id
+            }
+          }
           const { row, windows, invalid } = normalize(key, d, cp.state, store.device)
           if (row) {
             if (gemini) gemini.set(row.id, row)
             else rows.push(row)
-            if (key === 'claude' && row.session) cp.loggedSession = row.session
+            if (key === 'claude') {
+              if (row.session) cp.loggedSession = row.session
+              if (claude && activity && row.timestamp >= activity.since) {
+                const state = claudeState(d.message?.stop_reason ?? d.stop_reason)
+                if (state) claude.set(row, state)
+              }
+            }
           }
           if (invalid) cp.skipped++
           if (windows)
@@ -346,9 +417,11 @@ export function scanSource(
           const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
           try {
             if (same && stat.size > prev.offset && prev.signature === signature(fd, prev.offset)) {
+              appended = true
               cp.offset = prev.offset
               cp.state = prev.state
               cp.loggedSession = prev.loggedSession
+              if (claude) cp.lastClaudeSample = prev.lastClaudeSample
               cp.skipped = prev.skipped
             }
             let position = cp.offset,
@@ -358,7 +431,7 @@ export function scanSource(
               // UTF-8 BOM and CRLF are common in Windows-generated logs.
               if (line[0] === 0xef && line[1] === 0xbb && line[2] === 0xbf) line = line.subarray(3)
               const prefix = line.subarray(0, 240).toString()
-              if (activity && key === 'codex') activity.codex(cp.state.session, prefix)
+              if (activity && key === 'codex') activity.codex(cp.state.session, prefix, cp.state.model)
               if (
                 !partial &&
                 (((key === 'codex' || key === 'archive') &&
@@ -369,7 +442,7 @@ export function scanSource(
                       line.includes('"session_meta"') ||
                       line.includes('"turn_context"'))
                   )) ||
-                  (key === 'claude' && !line.includes('"usage"')))
+                  (key === 'claude' && !line.includes('"usage"') && !(turns && line.includes('"user"'))))
               )
                 return true
               try {
@@ -415,8 +488,35 @@ export function scanSource(
           for (const u of gemini?.values() ?? rows) {
             const n = store.write(u)
             added += n
-            if (n && activity) activity.committed(u)
-            if (gemini && !n && store.correctGemini(u, mtime)) corrected = true
+            if (activity) {
+              const state = claude?.get(u)
+              if (n) activity.committed(u, { state })
+              if (claude && u.timestamp >= activity.since) {
+                const prevSample = cp.lastClaudeSample
+                const request = u.request ?? u.id
+                const signature = hash(request, u.total, u.output, u.reasoning, state)
+                if (
+                  !n &&
+                  !force &&
+                  appended &&
+                  prevSample?.request === request &&
+                  prevSample.signature !== signature &&
+                  u.timestamp >= prevSample.at
+                ) {
+                  // Some streaming clients keep the initial timestamp on all
+                  // partials. Only a changed sample may use the append time.
+                  const at = u.timestamp === prevSample.at ? Math.floor(mtime) : u.timestamp
+                  activity.committed(u, { at, state, followup: true })
+                }
+                cp.lastClaudeSample = { request, at: u.timestamp, signature }
+              }
+            }
+            if (gemini && !n && store.correctGemini(u, mtime)) {
+              corrected = true
+              // Gemini rewrites a single request while preserving its original
+              // timestamp. Only a genuine ledger change can renew activity.
+              activity?.committed(u, { at: Math.floor(mtime) })
+            }
           }
           if (corrected) store.set('epoch', randomUUID())
           for (const w of limits.values()) store.saveWindow(w)

@@ -96,6 +96,29 @@ struct MeterSummary: Decodable {
   var oneReset: OneResetState? = nil
   var language: String? = nil
   var activeTools: [ActiveTool]? = nil
+  enum SessionState: String, Decodable, Equatable {
+    case thinking, streaming, completed, stopped
+    var running: Bool { self == .thinking || self == .streaming }
+  }
+  struct LiveSession: Decodable, Equatable {
+    let provider, model: String
+    let state: SessionState
+    let tokensPerSecond: Double?
+    let sessionTokens, elapsedSeconds, updatedAt: Double
+    var until: Double? = nil
+    var tool: IslandProvider? { IslandProvider.resolve(provider) }
+    var deadline: Double { until ?? updatedAt + (state.running ? 60_000 : 6_000) }
+    func visible(at time: Date) -> Bool {
+      let now = time.timeIntervalSince1970 * 1000
+      return updatedAt <= now && deadline > now && tool != nil
+    }
+    func elapsed(at time: Date) -> Double {
+      let delta = max(0, min(time.timeIntervalSince1970 * 1000, deadline) - updatedAt)
+      return max(0, elapsedSeconds) + (state.running ? delta / 1000 : 0)
+    }
+  }
+  var liveSessions: [LiveSession]? = nil
+  var islandPreferences: IslandPreferences? = nil
   func quota(_ platform: String) -> [Limit] {
     windows.filter { $0.platform == platform && $0.origin == "账号" }
   }
@@ -150,9 +173,19 @@ final class MeterBar: NSObject, ObservableObject {
     didSet {
       guard let summary else { return }
       applyLanguage(summary.language)
+      if retryPreferences { sendIslandPreferences() }
+      if !savingPreferences, let settings = summary.islandPreferences, settings != islandPreferences
+      {
+        applyPreferences(settings)
+      }
       island?.receive(summary)
     }
   }
+  @Published private(set) var islandPreferences: IslandPreferences
+  var islandPreferencesChanged: ((IslandPreferences) -> Void)?
+  var islandEnabledChanged: ((Bool) -> Void)?
+  private var savingPreferences = false
+  private var retryPreferences = false
   weak var island: MeterIsland?
   var islandButton: NSStatusBarButton? { item?.button }
   @Published var islandEnabled: Bool {
@@ -162,6 +195,7 @@ final class MeterBar: NSObject, ObservableObject {
         UserDefaults.standard.set(islandEnabled, forKey: "islandEnabled")
         updateIslandMonitor()
       }
+      islandEnabledChanged?(islandEnabled)
       island?.relocate()
     }
   }
@@ -206,6 +240,7 @@ final class MeterBar: NSObject, ObservableObject {
     server: URL, test: Bool, quotaChanged: @escaping () -> Void, reveal: @escaping (String) -> Void
   ) {
     self.server = server
+    self.islandPreferences = test ? .init() : (IslandPreferences.saved() ?? .init())
     self.islandEnabled =
       test || (UserDefaults.standard.object(forKey: "islandEnabled") as? Bool ?? true)
     self.test = test
@@ -310,6 +345,51 @@ final class MeterBar: NSObject, ObservableObject {
       }
     }
   }
+  func openIslandSettings() { openWindow("island-settings") }
+  func toggleIslandPin() {
+    var next = islandPreferences
+    next.mode = islandEnabled && next.mode == .pinned ? .live : .pinned
+    if !islandEnabled { islandEnabled = true }
+    if next.mode == .pinned { next.pinned = (island?.model.active ?? []) + next.pinned }
+    setIslandPreferences(next)
+  }
+  func setIslandPreferences(_ value: IslandPreferences) {
+    let next = value.normalized()
+    guard next != islandPreferences else { return }
+    applyPreferences(next)
+    if !test { sendIslandPreferences() }
+  }
+  private func applyPreferences(_ value: IslandPreferences) {
+    islandPreferences = value
+    if !test { value.save() }
+    islandPreferencesChanged?(value)
+    island?.preferencesChanged()
+  }
+  // Serialize rapid slot and pin edits. A late status response cannot undo a newer selection.
+  private func sendIslandPreferences() {
+    guard !stopped, !savingPreferences else { return }
+    savingPreferences = true
+    retryPreferences = false
+    let requested = islandPreferences
+    var r = request("island-preferences")
+    r.timeoutInterval = 6
+    r.httpBody = try? JSONEncoder().encode(requested)
+    net.dataTask(with: r) { [weak self] _, response, _ in
+      DispatchQueue.main.async {
+        guard let self, !self.stopped else { return }
+        self.savingPreferences = false
+        if self.islandPreferences != requested {
+          self.sendIslandPreferences()
+        } else if (response as? HTTPURLResponse)?.statusCode != 200 {
+          self.retryPreferences = true
+          self.failed = true
+        } else {
+          self.poll(afterChange: true)
+        }
+      }
+    }.resume()
+  }
+
   private var updatingIsland = false
   private func updateIslandMonitor() {
     guard !stopped, !updatingIsland else { return }
@@ -380,8 +460,9 @@ final class MeterBar: NSObject, ObservableObject {
       item.tag = index
       item.state = mode == index ? .on : .off
     }
-    add(tr("工具活跃时自动显示刘海"), #selector(toggleAutomaticIsland), to: menu).state =
+    add(tr("启用灵动岛"), #selector(toggleAutomaticIsland), to: menu).state =
       islandEnabled ? .on : .off
+    add(tr("灵动岛设置"), #selector(navigate(_:)), to: menu).representedObject = "island-settings"
     add(tr("启动时仅显示菜单栏"), #selector(toggleMenuOnly), to: menu).state = menuOnly ? .on : .off
     if let addUpdateItems {
       menu.addItem(.separator())

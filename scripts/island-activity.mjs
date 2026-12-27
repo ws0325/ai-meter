@@ -4,23 +4,37 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync } from 'node:fs'
+import {
+  readdirSync,
+  readFileSync,
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  appendFileSync,
+  rmSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 const home = mkdtempSync(join(tmpdir(), 'meter-live-'))
+const marker = 'DO-NOT-STORE-THIS-FIXTURE-PROMPT'
+const agy = join(home, '.gemini', 'antigravity', 'conversations')
 const code = join(home, '.codex', 'sessions'),
   claude = join(home, '.claude', 'projects')
-for (const dir of [code, claude]) mkdirSync(dir, { recursive: true })
+for (const dir of [code, claude, agy]) mkdirSync(dir, { recursive: true })
 const log = (id, n) =>
   JSON.stringify({
     type: 'assistant',
     timestamp: new Date().toISOString(),
     requestId: id,
-    message: { id, model: 'claude-opus-5-6', usage: { input_tokens: n, output_tokens: 2 } },
+    message: { id, content: marker, model: 'claude-opus-5-6', usage: { input_tokens: n, output_tokens: 2 } },
   }) + '\n'
 const task = (type) =>
-  JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type } }) + '\n'
+  JSON.stringify({
+    timestamp: new Date().toISOString(),
+    type: 'event_msg',
+    payload: { type, last_agent_message: marker },
+  }) + '\n'
 const session = join(code, 'live.jsonl')
 writeFileSync(join(claude, 'usage.jsonl'), log('old', 7))
 const p = spawn(process.execPath, [process.argv[2] || 'dist/server.mjs'], {
@@ -38,6 +52,10 @@ const timer = setTimeout(() => p.kill(), 45000)
 try {
   const lines = createInterface({ input: p.stdout })
   const url = new URL((await once(lines, 'line'))[0])
+  let pushed = false
+  lines.on('line', (line) => {
+    if (line === 'island-changed') pushed = true
+  })
   const post = async (op, b = {}) => {
     const r = await fetch(url.origin + '/api/' + op, {
       method: 'POST',
@@ -45,7 +63,9 @@ try {
       body: JSON.stringify(b),
     })
     assert.equal(r.status, 200)
-    return r.json()
+    const text = await r.text()
+    assert.ok(!text.includes(marker))
+    return JSON.parse(text)
   }
   async function waitFor(tools, timeout = 9000) {
     const start = Date.now()
@@ -64,20 +84,62 @@ try {
     }
     throw Error('Did not receive expected activity: ' + String(tools))
   }
-  await waitFor([])
+  const initial = await waitFor([])
+  assert.deepEqual(initial.liveSessions, [])
+  assert.ok(initial.accounts.some((a) => a.platform === 'Gemini · Antigravity'))
+  assert.deepEqual(initial.islandPreferences, {
+    islandMode: 'live',
+    islandSlotCount: 2,
+    islandPinnedProviders: ['claude', 'codex'],
+  })
+  const pinned = { islandMode: 'pinned', islandSlotCount: 1, islandPinnedProviders: ['gemini'] }
+  await post('island-preferences', pinned)
+  assert.deepEqual((await post('state')).islandPreferences, pinned)
+  assert.deepEqual((await post('status')).islandPreferences, pinned)
   writeFileSync(session, task('task_started'))
-  await waitFor(['Codex'])
-  appendFileSync(join(claude, 'usage.jsonl'), log('new', 10))
+  assert.equal((await waitFor(['Codex'])).liveSessions[0]?.state, 'thinking')
+  const turn =
+    JSON.stringify({
+      type: 'user',
+      timestamp: new Date().toISOString(),
+      message: { role: 'user', content: marker },
+    }) + '\n'
+  await delay(260)
+  appendFileSync(join(claude, 'usage.jsonl'), turn + log('new', 10))
   assert.equal((await waitFor(['Claude Code', 'Codex'])).periods[0].tokens, 21)
   appendFileSync(session, task('task_complete'))
-  await waitFor(['Claude Code'])
+  const done = await waitFor(['Claude Code'])
+  assert.equal(done.liveSessions.find((s) => s.provider === 'Codex')?.state, 'completed')
+  // The previous turn predates launch, but it belongs to the same local session.
+  assert.equal(done.liveSessions.find((s) => s.provider === 'Claude Code')?.sessionTokens, 21)
+  assert.ok(done.liveSessions.find((s) => s.provider === 'Claude Code')?.tokensPerSecond > 0)
+  // No .gemini/tmp, no quota link, no readable conversation payload.
+  const opaque = join(agy, 'local-session.db')
+  writeFileSync(opaque, marker)
+  appendFileSync(opaque + '-wal', marker)
+  const active = await waitFor(['Claude Code', 'Gemini CLI'])
+  assert.ok(pushed)
+  const gemini = active.liveSessions.filter((s) => s.provider === 'Gemini CLI')
+  assert.equal(gemini.length, 1)
+  assert.equal(gemini[0].tokensPerSecond, null)
+  assert.equal(gemini[0].model, '')
+  assert.equal(active.periods[0].tokens, 21)
+  assert.ok(!JSON.stringify(active).includes('local-session'))
+  assert.ok(!('liveSessions' in (await post('state'))))
   await post('island', { enabled: false })
-  await waitFor(undefined)
+  appendFileSync(opaque, marker)
+  assert.equal((await waitFor(undefined)).liveSessions, undefined)
   await post('island', { enabled: true })
   await waitFor([])
   await post('sync')
   await waitFor([])
-  console.log('Live activity and unchanged historical data verified')
+  assert.deepEqual((await post('status')).islandPreferences, pinned)
+  for (const file of readdirSync(join(home, 'db')).filter((n) => n.startsWith('usage.sqlite'))) {
+    assert.ok(!readFileSync(join(home, 'db', file)).includes(marker))
+  }
+  console.log(
+    'Verified live activity, Antigravity metadata push, preference round-trip and no fixture text in status or ledger',
+  )
 } finally {
   clearTimeout(timer)
   p.stdin.end()

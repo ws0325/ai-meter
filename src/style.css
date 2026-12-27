@@ -2087,6 +2087,7 @@ dialog.welcome {
   gap: 12px;
 }
 .intro-desktop {
+  container-type: inline-size;
   width: 100%;
   border-radius: 14px;
   background: linear-gradient(123deg, #314a82, #70a0dc 43%, #cdc3e2);
@@ -2116,11 +2117,85 @@ dialog.welcome {
   border-radius: 0 0 15px 15px;
   height: 34px;
 }
-.intro-cutout span {
+.intro-camera {
   width: min(20vw, 98px);
 }
 .intro-cutout[data-count='1'] {
-  margin-left: -15px;
+  margin-left: -14px;
+}
+.intro-cutout[data-mode='live']:not([data-count='0'])::after {
+  content: '';
+  position: absolute;
+  inset: auto 10px 0;
+  height: 1.5px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #35e4f4, #519bff 33%, #b784ff 67%, #ffa466);
+}
+.intro-wing,
+.intro-logo {
+  display: flex;
+  align-items: center;
+}
+.intro-logo {
+  border-radius: 5px;
+}
+.intro-wing[data-provider='opencode'] .intro-logo {
+  background: var(--panel);
+}
+.intro-wing[data-provider='kimi'] .intro-logo {
+  background: white;
+}
+.intro-reading {
+  display: none;
+}
+@container (min-width: 466px) {
+  .intro-menu {
+    padding-inline: 8px;
+    font-size: 11px;
+  }
+  .intro-cutout {
+    gap: 0;
+  }
+  .intro-camera {
+    width: 80px;
+  }
+  .intro-cutout[data-count='1'] {
+    margin-left: -45px;
+  }
+  .intro-wing {
+    width: 90px;
+    justify-content: flex-end;
+    gap: 5px;
+  }
+  .intro-wing:last-child {
+    flex-direction: row-reverse;
+  }
+  .intro-reading {
+    display: block;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .intro-cutout[data-mode='live'] .intro-wing::before {
+    content: '';
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #3ae0f4;
+  }
+  .intro-cutout[data-mode='live'] .intro-reading {
+    order: -1;
+  }
+  .intro-cutout[data-mode='pinned'] .intro-wing[data-provider='claude'] {
+    color: #ff986d;
+  }
+  .intro-cutout[data-mode='pinned'] .intro-wing[data-provider='codex'] {
+    color: #59bbff;
+  }
+  .intro-cutout[data-mode='pinned'] .intro-wing[data-provider='gemini'] {
+    color: #b0b3ff;
+  }
 }
 .intro-body .link {
   justify-self: start;
