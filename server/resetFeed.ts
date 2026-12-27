@@ -23,7 +23,7 @@ import {
 } from '../shared/resetFeed'
 export type { ResetFeedState, ResetEvent } from '../shared/resetFeed'
 
-const userAgent = 'ArgusAIUsage/1.6.0 (+https://github.com/ws0325/argus-ai-usage)'
+const userAgent = 'ArgusAIUsage/1.7.0 (+https://github.com/ws0325/argus-ai-usage)'
 const interval = 15 * 60_000
 const maxBytes = 1_048_576
 const etag = /^(?:W\/)?"[\x21\x23-\x7e]{1,160}"$/
@@ -237,7 +237,7 @@ async function mcpTimeline(
   }
   await rpc(
     'initialize',
-    { protocolVersion: protocol, capabilities: {}, clientInfo: { name: 'ArgusAIUsage', version: '1.6.0' } },
+    { protocolVersion: protocol, capabilities: {}, clientInfo: { name: 'ArgusAIUsage', version: '1.7.0' } },
     1,
   )
   await rpc('notifications/initialized', {})

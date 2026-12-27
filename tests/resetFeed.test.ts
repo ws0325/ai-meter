@@ -86,7 +86,7 @@ test('off by default, credentials omitted, fixed origin and no background reques
   assert.equal(options?.redirect, 'error')
   assert.equal(options?.body, undefined)
   assert.deepEqual(options?.headers, {
-    'User-Agent': 'ArgusAIUsage/1.6.0 (+https://github.com/ws0325/argus-ai-usage)',
+    'User-Agent': 'ArgusAIUsage/1.7.0 (+https://github.com/ws0325/argus-ai-usage)',
     Accept: 'application/json',
   })
   assert.equal(JSON.stringify(db.get('resetFeed-v1', null)).includes('original post'), false)

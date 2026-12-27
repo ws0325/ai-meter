@@ -211,7 +211,7 @@ function queryCodex(bin: CodexTool, explicit: boolean, until: number): Promise<W
       method: 'initialize',
       id: 1,
       params: {
-        clientInfo: { name: 'argus_ai_usage', title: 'Argus AI Usage', version: '1.6.0' },
+        clientInfo: { name: 'argus_ai_usage', title: 'Argus AI Usage', version: '1.7.0' },
         capabilities: {},
       },
     })
