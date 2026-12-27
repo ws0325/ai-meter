@@ -518,7 +518,7 @@ export function Overview({ v }: { v: View }) {
                 id="total"
                 title={tr('Token 总量')}
                 icon={<Layers />}
-                color={palette[2]}
+                color={palette[0]}
                 value={<span title={full(s.total)}>{compact(s.total)}</span>}
                 values={map('total')}
                 caption={<Delta prev={prior.total} curr={s.total} />}
@@ -528,7 +528,7 @@ export function Overview({ v }: { v: View }) {
                 title={tr('请求次数')}
                 hint={tr('按去重用量事件统计。日志未记录的请求不会计入。')}
                 icon={<Pulse />}
-                color="#707070"
+                color={palette[1]}
                 value={full(s.count)}
                 values={map('count')}
                 caption={<Delta prev={prior.count} curr={s.count} />}
@@ -538,7 +538,7 @@ export function Overview({ v }: { v: View }) {
                 title={tr('API 等效费用')}
                 hint={hint}
                 icon={<Coins />}
-                color={palette[0]}
+                color={palette[2]}
                 value={v.ctx.fmt(s.equiv)}
                 values={map('equiv')}
                 caption={<Delta prev={prior.equiv} curr={s.equiv} />}
@@ -548,7 +548,7 @@ export function Overview({ v }: { v: View }) {
                 title={tr('实际支出')}
                 hint={tr('仅统计已录入的订阅、按量付费和额度购买，扣除抵扣。充值单列。')}
                 icon={<Wallet />}
-                color="#707070"
+                color={palette[3]}
                 value={v.ctx.fmt(actual)}
                 caption={
                   <button className="link" onClick={() => v.go(4)}>

@@ -2,18 +2,19 @@ dialog.one-reset {
   --ink: var(--blue);
   width: min(730px, 95vw);
   max-height: 94dvh;
-  border: none;
+  border: 1px solid var(--hairline);
   border-radius: 18px;
+  background: var(--bg);
   color: var(--text);
   box-shadow:
     0 24px 84px #081a3433,
     0 4px 16px #081a3412;
 }
 .one-reset[data-channel='claude'] {
-  --ink: light-dark(#aa4727, #ffa584);
+  --ink: #ffa584;
 }
 .one-reset[data-channel='gemini'] {
-  --ink: light-dark(#1d61ac, #78bbff);
+  --ink: #78bbff;
 }
 .one-reset::backdrop {
   background: rgb(11 19 36 / 28%);
@@ -52,7 +53,7 @@ dialog.one-reset {
   background: var(--soft);
   padding: 4px;
   border-radius: 12px;
-  gap: 4px;
+  gap: 8px;
 }
 .reset-tabs button {
   height: 42px;
@@ -62,19 +63,20 @@ dialog.one-reset {
   font-size: 15px;
   font-weight: 600;
   gap: 9px;
-  border-radius: 9px;
+  border-radius: 999px;
   position: relative;
   color: var(--secondary);
   padding: 0 5px;
-  background: transparent;
+  background: var(--panel);
+  border: 1px solid var(--hairline);
 }
 .reset-tabs button[aria-pressed='true'] {
-  background: var(--panel);
-  color: var(--text);
-  box-shadow: 0 1px 4px #0b1a3724;
+  border-color: var(--accent);
+  background: var(--tint);
+  color: white;
 }
-.reset-tabs button:hover {
-  background: var(--panel);
+.reset-tabs button:not([aria-pressed='true']):hover {
+  background: var(--hover);
 }
 .reset-dot {
   width: 7px;
@@ -87,15 +89,15 @@ dialog.one-reset {
 }
 
 .reset-stage {
-  --board: #0a1612;
-  --digit: #52f799;
-  --detail: #bedacd;
-  --edge: #315446;
+  --board: var(--panel);
+  --digit: var(--text);
+  --detail: var(--secondary);
+  --edge: var(--hairline);
   margin: 18px 0 0;
   padding: 19px 24px 25px;
   background-color: var(--board);
   border: 1px solid var(--edge);
-  border-radius: 15px;
+  border-radius: var(--radius);
   color: var(--detail);
   text-align: start;
   animation: reset-open 220ms ease-out;
@@ -125,8 +127,9 @@ dialog.one-reset {
 }
 .reset-pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin-top: 24px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
 }
 .reset-previous,
 .reset-next {
@@ -136,10 +139,21 @@ dialog.one-reset {
   min-width: 0;
   gap: 5px;
   text-align: center;
+  padding: 12px 2px;
+  border: 1px solid var(--well-border);
+  background: var(--soft);
+  border-radius: 10px;
 }
-.reset-next {
-  border-inline-start: 1px solid var(--edge);
+.reset-previous .reset-figure {
+  color: var(--green);
 }
+.reset-next .reset-figure {
+  color: var(--amber);
+}
+.reset-stage .reset-figure[data-empty='true'] {
+  color: var(--dim);
+}
+
 .reset-slot-label {
   font-size: 14px;
   font-weight: 600;
@@ -162,7 +176,8 @@ dialog.one-reset {
 }
 .reset-figure strong {
   font-weight: inherit;
-  padding: 2px 10px;
+  padding: 2px;
+  overflow-wrap: anywhere;
   position: relative;
 }
 .reset-words {
@@ -183,58 +198,6 @@ dialog.one-reset {
   font-weight: 740;
   color: var(--digit);
   text-wrap: balance;
-}
-.one-reset[data-channel='codex'] .reset-stage {
-  background-image:
-    linear-gradient(#74ff9f06 1px, transparent 1px), linear-gradient(90deg, #74ff9f06 1px, transparent 1px),
-    radial-gradient(ellipse at 24% 52%, #12422b77, transparent 59%);
-  background-size:
-    24px 24px,
-    24px 24px,
-    100% 100%;
-  font-family: Consolas, 'SF Mono', monospace;
-}
-.one-reset[data-channel='codex'] .reset-stage strong,
-.one-reset[data-channel='codex'] .reset-placeholder {
-  text-shadow: 0 0 18px #3df88c44;
-}
-.one-reset[data-channel='codex'] .reset-next .reset-figure strong {
-  color: #ffc35c;
-  text-shadow: 0 0 16px #ffb33a38;
-}
-.one-reset[data-channel='codex'] .reset-mast strong::before {
-  content: '❯ ';
-  opacity: 0.8;
-}
-.one-reset:not([data-channel='codex']) .reset-stage {
-  --board: #fff6df;
-  --digit: #2b221a;
-  --detail: #504638;
-  --edge: #34291d55;
-  border: 2px solid var(--digit);
-  box-shadow: 4px 4px 0 var(--digit);
-  font-family: ui-rounded, 'Segoe UI', system-ui, sans-serif;
-}
-.one-reset[data-channel='claude'] .reset-stage {
-  background-image: radial-gradient(ellipse at 100% 0%, #ffd98875, transparent 58%);
-}
-.one-reset[data-channel='claude'] .reset-previous .reset-figure strong {
-  background: linear-gradient(transparent 69%, #ffcd54 69%, #ffcd54 94%, transparent 94%);
-}
-.one-reset[data-channel='gemini'] .reset-stage {
-  background-color: #fffaf0;
-  background-image: radial-gradient(#75604430 1px, transparent 1px);
-  background-size: 13px 13px;
-}
-.one-reset[data-channel='gemini'] .reset-figure strong {
-  border-radius: 7px;
-  background-color: #ffdc55;
-  transform: rotate(-1.6deg);
-  margin: 5px;
-}
-.one-reset[data-channel='gemini'] .reset-next .reset-figure strong {
-  background-color: #a8d9ff;
-  transform: rotate(1deg);
 }
 .reset-extra {
   font-size: 14px;

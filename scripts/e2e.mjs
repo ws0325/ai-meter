@@ -61,12 +61,13 @@ try {
     if (m.type() === 'error') errors.push(m.text().slice(0, 200))
   })
   const sections = {
-    overview: [0, 5],
-    platforms: [1, 2, 3, 6],
-    billing: [4, 'api', 'prices', 'rates'],
+    overview: [0],
+    live: [5],
     accounts: ['accounts'],
-    sources: ['sources', 'sync', 'backup'],
-    general: ['general', 'monitoring', 'privacy'],
+    platforms: [1, 2, 3, 6],
+    billing: [4, 'budgets', 'api', 'prices', 'rates'],
+    island: ['island'],
+    sources: ['sources', 'sync', 'backup', 'general', 'privacy'],
   }
   const choice = (id) =>
     page.locator('main .page-choice[data-' + (typeof id === 'string' ? 'pane' : 'page') + '="' + id + '"]')
@@ -125,13 +126,59 @@ try {
     Object.keys(sections),
   )
   assert.equal(await side.locator('[data-pane], [data-page]').count(), 0)
-  assert.equal(await page.locator('main .page-choice').count(), 2)
+  assert.equal(await page.locator('main .page-choice').count(), 0)
   assert.equal(await choice('prices').count(), 0)
-  await choice(0).focus()
+  assert.equal(await side.locator('.nav-heading').count(), 2)
+  await page.emulateMedia({ colorScheme: 'light' })
+  assert.equal(await page.locator('html').evaluate((el) => getComputedStyle(el).colorScheme), 'dark')
+  for (const [i, section] of Object.keys(sections).entries()) {
+    await page.keyboard.press('Meta+' + (i + 1))
+    await side.locator('[data-section="' + section + '"][aria-current="page"]').waitFor()
+  }
+  await page.keyboard.press('Meta+8')
+  await page.locator('main[data-settings=general] #monitoring').waitFor()
+  assert.equal(await page.getByText('外观', { exact: true }).count(), 0)
+  if (process.platform === 'darwin') {
+    await nav('island')
+    const mode = (id) => page.locator('.island-modes button[data-mode="' + id + '"]')
+    const preview = page.locator('.intro-cutout')
+    assert.equal(await mode('smart').getAttribute('aria-pressed'), 'true')
+    await click('一个工具')
+    assert.deepEqual(
+      await preview.locator('.intro-wing').evaluateAll((nodes) => nodes.map((n) => n.dataset.provider)),
+      ['claude', 'gemini'],
+    )
+    await click('一个槽位')
+    await page.locator('.intro-island select:enabled').selectOption('gemini')
+    await preview.locator('[data-provider=gemini]').waitFor()
+    await click('一个工具')
+    await preview.locator('[data-provider=codex]').waitFor()
+    await click('空闲')
+    await preview.locator('[data-provider=gemini]').waitFor()
+    await mode('live').click()
+    assert.equal(await page.locator('.intro-island select').count(), 0)
+    await click('两个槽位')
+    assert.equal(await preview.getAttribute('data-count'), '2')
+    await click('一个槽位')
+    await mode('pinned').click()
+    await click('两个槽位')
+    await preview.locator('[data-provider=gemini]').waitFor()
+    assert.equal(
+      await page.locator('.intro-island select').last().locator('option[value=gemini]').isDisabled(),
+      true,
+    )
+    await mode('smart').click()
+    await page.locator('.island-modes button[data-mode=smart]:enabled').waitFor()
+    assert.equal((await post('state')).islandPreferences.islandMode, 'smart')
+  }
+  await nav(1)
+  await choice(1).focus()
   await page.keyboard.press('ArrowRight')
-  await page.locator('main[data-page="5"]').waitFor()
-  assert.ok(await choice(5).evaluate((button) => button === document.activeElement))
+  await page.locator('main[data-page="2"]').waitFor()
+  assert.ok(await choice(2).evaluate((button) => button === document.activeElement))
   await page.keyboard.press('ArrowLeft')
+  await page.locator('main[data-page="1"]').waitFor()
+  await page.keyboard.press('Meta+1')
   await page.locator('main[data-page="0"]').waitFor()
   await selectFeature('价格')
   await page.locator('main[data-settings=prices]').waitFor()
@@ -145,7 +192,7 @@ try {
   const top = await page.locator('main').evaluate((el) => el.scrollTop)
   assert.ok(top > 0)
   await selectFeature('预算')
-  await page.locator('main[data-page="3"]').waitFor()
+  await page.locator('main[data-settings=budgets]').waitFor()
   await click('返回')
   assert.equal(await page.locator('main').evaluate((el) => el.scrollTop), top)
   await selectFeature('iCloud')
@@ -154,21 +201,24 @@ try {
   await page.keyboard.press('Meta+k')
   await search.fill('Claude')
   assert.equal(await side.getByRole('option').count(), 2)
-  assert.match(await side.getByRole('option').first().innerText(), /账号与额度/)
+  assert.match(await side.getByRole('option').first().innerText(), /额度与重置/)
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   await page.locator('main[data-settings=sources]').waitFor()
-  assert.equal(await side.locator('button.nav').count(), 6)
-  await side.getByRole('button', { name: '费用', exact: true }).click()
+  assert.equal(await side.locator('button.nav').count(), 7)
+  await side.getByRole('button', { name: '费用与预算', exact: true }).click()
   await page.locator('main[data-settings=prices]').waitFor()
   await side.getByRole('button', { name: '用量分析', exact: true }).click()
-  await page.locator('main[data-page="3"]').waitFor()
+  await page.locator('main[data-page="1"]').waitFor()
   await selectFeature('登录')
   await page.locator('main[data-settings=accounts]').waitFor()
+  await page.locator('.reset-shortcut').click()
+  await page.locator('dialog.one-reset').waitFor()
+  await page.keyboard.press('Escape')
+  await modal().waitFor({ state: 'hidden' })
   await selectFeature('网关')
-  await page.locator('main[data-settings=gateway]').waitFor()
+  await page.locator('main[data-settings=sources] #gateway').waitFor()
   assert.equal(await side.locator('[aria-current=page]').getAttribute('data-section'), 'sources')
-  await page.locator('.parent-pane').click()
   await page.locator('main[data-settings=sources]').waitFor()
   await selectFeature('隐私')
   await page.locator('main[data-settings=privacy]').waitFor()
@@ -182,7 +232,7 @@ try {
   await page.keyboard.press('Meta+f')
   await search.waitFor()
   assert.equal(await search.evaluate((el) => el === document.activeElement), true)
-  await click('扫描与提醒')
+  await selectFeature('扫描与提醒')
   await page.getByLabel('扫描间隔（秒）', { exact: true }).fill('90')
   await nav(0)
   await modal().getByRole('button', { name: '继续编辑' }).click()
@@ -192,7 +242,7 @@ try {
   await page.locator('main[data-page="0"]').waitFor()
   assert.notEqual((await post('state')).prefs.interval, 90)
   await page.keyboard.press('Meta+,')
-  await page.locator('main[data-settings=monitoring]').waitFor()
+  await page.locator('main[data-settings=general] #monitoring').waitFor()
   await nav(0)
   await nav(7)
   await page.locator('main[data-settings=general]').waitFor()
@@ -274,7 +324,7 @@ try {
   await click('保存账单')
   await wait('$100.00')
   assert.equal(await page.locator('.kpi.paid .kvalue').innerText(), '$20.00')
-  await click('账号与额度')
+  await click('额度与重置')
   await click('记录额度')
   await field('platform').fill('Claude Code')
   await field('name').fill('手动')
@@ -304,6 +354,7 @@ try {
   await field('name').fill('QA project')
   await click('保存归类')
   await wait('QA project')
+  await nav('budgets')
   await click('设置预算')
   await field('id').selectOption({ index: 1 })
   await field('amount').fill('500')
@@ -364,10 +415,7 @@ try {
   await modal().waitFor({ state: 'hidden' })
   assert.equal((await post('state')).events.length, 1)
   await nav('sources')
-  await page
-    .locator('main')
-    .getByRole('button', { name: /本地网关/ })
-    .click()
+  await page.locator('#gateway').waitFor()
   await page.locator('.check input').check()
   await click('启用本次转发')
   await click('停止转发')
@@ -410,7 +458,7 @@ try {
   assert.equal(one.added + two.added, 0)
   await nav(0)
   await nav(7)
-  await click('账号与额度')
+  await click('额度与重置')
   assert.equal(await page.locator('.account-panel').getByRole('button', { name: '连接并核实' }).count(), 2)
   await nav(0)
   await click('登录 Claude Code')
@@ -473,9 +521,9 @@ try {
       },
     }
   })
-  await nav(7)
+  await nav('island')
   await click('定位菜单栏图标')
-  await click('账号与额度')
+  await click('额度与重置')
   await page.evaluate(() => window.dispatchEvent(new Event('meter-claude')))
   await modal().locator('.quota-account').waitFor()
   await click('打开 Claude 桌面版')
@@ -644,7 +692,7 @@ try {
   assert.ok(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth + 2))
   console.log('✓ narrow high-contrast layout, reduced motion and keyboard dialog')
   assert.deepEqual(errors, [])
-  console.log('✓ 6 sidebar sections, 17 destinations × 4 widths, no page errors')
+  console.log('✓ 7 sidebar sections, 18 destinations × 4 widths, no page errors')
 } catch (e) {
   console.error('UI errors', errors)
   if (page) await page.screenshot({ path: '.build/failed.png' })

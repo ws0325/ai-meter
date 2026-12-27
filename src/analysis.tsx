@@ -1,6 +1,5 @@
 import { Board } from './board'
 import { tr } from './i18n'
-import { Budgets } from './budgets'
 import { useState, useMemo, useEffect } from 'react'
 import {
   Search,
@@ -33,7 +32,7 @@ import {
   paidValue,
 } from './core'
 import { Panel, Select, Tabs, Empty, Table, Activity, Modal, form, Field, Brand, Logo } from './ui'
-import { KPI, palette } from './dashboard'
+import { KPI, palette, points } from './dashboard'
 const vendors = (x: Row) => x.vendor || tr('未知厂商')
 const byProject = (x: Row) => x.projectName
 const byModel = (x: Row) => x.model || tr('未知型号')
@@ -318,7 +317,6 @@ export function Projects({ v }: { v: View }) {
       <Board
         page="projects"
         cells={{
-          budgets: <Budgets v={v} />,
           filters: toolbar,
           ranking: <Distribution rows={rows} v={v} model={false} />,
           breakdown: <Breakdown rows={rows} v={v} />,
@@ -448,12 +446,87 @@ export function Projects({ v }: { v: View }) {
     </>
   )
 }
+function LiveCards({ v, client }: { v: View; client: string }) {
+  const states = {
+    thinking: tr('思考中'),
+    streaming: tr('生成中'),
+    completed: tr('已完成'),
+    stopped: tr('已停止'),
+  }
+  const sessions = v.state.liveSessions?.filter(
+    (s) => s.until > v.now && (client === '全部客户端' || s.provider === client),
+  )
+  if (!sessions || (v.state.os === 'Windows' && !sessions.length)) return null
+  return (
+    <Panel title={tr('实时会话')}>
+      {sessions.length ? (
+        <div className="live-cards">
+          {sessions.map((s, index) => {
+            const running = s.state === 'thinking' || s.state === 'streaming'
+            const seconds = Math.floor(
+              s.elapsedSeconds + (running ? Math.max(0, v.now - s.updatedAt) / 1000 : 0),
+            )
+            return (
+              <article key={index} data-state={s.state}>
+                <Logo name={s.provider} size={24} />
+                <div className="session-name">
+                  <strong>{s.model || s.provider}</strong>
+                  <span>
+                    {s.model && s.provider + ' · '}
+                    <b>{states[s.state]}</b>
+                  </span>
+                </div>
+                <div className="session-speed">
+                  <strong>{s.tokensPerSecond == null ? '—' : s.tokensPerSecond.toFixed(1)} tok/s</strong>
+                  <span>
+                    {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} ·{' '}
+                    {compact(s.sessionTokens)} tok
+                  </span>
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      ) : (
+        <p className="pad">{tr('当前没有活跃会话')}</p>
+      )}
+    </Panel>
+  )
+}
+
+function MinutePulse({ recent, now }: { recent: Row[]; now: number }) {
+  const buckets = Array<number>(60).fill(0)
+  for (const r of recent) {
+    const i = 59 - Math.min(59, Math.floor((now - r.timestamp) / 1000))
+    buckets[i] += r.total
+  }
+  const { path, fill } = points(buckets, 650, 82)
+  return (
+    <Panel title={tr('最近 60 秒')} tools={<small>{full(Math.max(...buckets))} Token</small>}>
+      <svg className="minute-pulse" viewBox="0 0 650 82" preserveAspectRatio="none" aria-hidden="true">
+        <path d={fill} fill="currentColor" opacity="0.12" />
+        <path d={path} stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" fill="none" />
+      </svg>
+    </Panel>
+  )
+}
+
 export function Live({ v }: { v: View }) {
   const [paused, pause] = useState<Row[]>(),
     [client, set] = useState('全部客户端')
-  const rows = (paused || v.all).filter((r) => client === '全部客户端' || r.client === client)
-  const recent = rows.filter((x) => !x.recordedDay && x.timestamp >= v.now - 60000 && x.timestamp <= v.now),
-    data = summarize(recent)
+  const history = paused ?? v.all
+  const clients = useMemo(() => ['全部客户端', ...unique(v.all.map(byClient))], [v.all])
+  const rows = useMemo(
+    () => (client === '全部客户端' ? history : history.filter((r) => r.client === client)),
+    [client, history],
+  )
+  // Rows are newest first. Keep the live pulse independent of history size.
+  const recent: Row[] = []
+  for (const row of rows) {
+    if (row.timestamp < v.now - 60000) break
+    if (!row.recordedDay && row.timestamp <= v.now) recent.push(row)
+  }
+  const data = summarize(recent)
   const active = v.state.gateway?.active
   const watched = v.state.sources.some((x) => x.enabled)
   return (
@@ -475,17 +548,13 @@ export function Live({ v }: { v: View }) {
             value={v.state.prefs.currency}
             set={(currency) => void v.act('prefs', { ...v.state.prefs, currency }, tr('偏好已更新'))}
           />
-          <Select
-            items={['全部客户端', ...unique(v.all.map(byClient))]}
-            value={client}
-            set={set}
-            label={tr('选择客户端')}
-          />
+          <Select items={clients} value={client} set={set} label={tr('选择客户端')} />
           <button className="btn" onClick={() => pause(paused ? undefined : v.all)}>
             {paused ? tr('继续更新') : tr('暂停列表')}
           </button>
         </div>
       </div>
+      <LiveCards v={v} client={client} />
       <div className="kpis">
         <KPI
           id="speed"
@@ -501,7 +570,7 @@ export function Live({ v }: { v: View }) {
           value={v.ctx.fmt(data.equiv, 4)}
           caption={tr('最近 60 秒')}
           icon={<Coins />}
-          color={palette[2]}
+          color={palette[1]}
         />
         <KPI
           id="recentCount"
@@ -509,7 +578,7 @@ export function Live({ v }: { v: View }) {
           value={data.sessions || '—'}
           caption={tr('最近 60 秒')}
           icon={<Clock />}
-          color={palette[1]}
+          color={palette[2]}
         />
         <KPI
           id="active"
@@ -520,8 +589,9 @@ export function Live({ v }: { v: View }) {
           color={palette[3]}
         />
       </div>
+      <MinutePulse recent={recent} now={v.now} />
       <Panel
-        title={tr('最近用量记录')}
+        title={tr('最近请求')}
         tools={<small>{tr('按记录时间排序 · 日志无法确认 Agent 是否持续运行')}</small>}
       >
         <Paging v={v} list={rows} />

@@ -12,12 +12,13 @@ test('The offline Dashboard groups every main destination once; keyboard page id
   assert.deepEqual(
     groups.map((g) => g.items),
     [
-      ['overview', 'live'],
-      ['platforms', 'models', 'projects', 'reports'],
-      ['billing', 'api', 'prices', 'rates'],
+      ['overview'],
+      ['live'],
       ['accounts'],
-      ['sources', 'sync', 'backup'],
-      ['general', 'monitoring', 'privacy'],
+      ['platforms', 'models', 'projects', 'reports'],
+      ['billing', 'budgets', 'api', 'prices', 'rates'],
+      ['island'],
+      ['sources', 'sync', 'backup', 'general', 'privacy'],
     ],
   )
   assert.deepEqual(groups.flatMap((g) => g.items).sort(), [...primary].sort())
@@ -30,7 +31,7 @@ test('The offline Dashboard groups every main destination once; keyboard page id
 test('Build fails on missing, repeated, incomplete, dynamic or misplaced OpenUI panels', () => {
   for (const invalid of [
     source.replace('Section("总览"', 'Section(""'),
-    source.replace('Section("费用"', 'Section("用量分析"'),
+    source.replace('Section("费用与预算"', 'Section("用量分析"'),
     source.replace('Page("accounts")', 'Page("general")'),
     source.replace('Page("accounts")', 'Page("secret")'),
     source.replace('Page("accounts")', 'Unknown()'),

@@ -44,11 +44,20 @@ try {
       await page.locator('.popover').getByText('本月', { exact: true }).click()
       console.log('Claude monthly equivalent', await page.locator('.kpi.equivalent .kvalue').innerText())
     } else if (pageID.startsWith('dark')) {
-      await page.keyboard.press('Control+8')
-      await page.locator('.theme-choice.dark').click()
       await page.locator('html[data-theme="dark"]').waitFor()
-      await page.keyboard.press('Control+[')
-    } else await page.keyboard.press('Control+' + (Number(pageID) + 1))
+    } else if (/^[0-7]$/.test(pageID)) {
+      // Script arguments use the original page ids. Shortcuts now select sections.
+      const key = [1, 4, 4, 4, 5, 2, 4, 8][Number(pageID)]
+      await page.keyboard.press('Control+' + key)
+      if (key === 4) await page.locator('.page-choice[data-page="' + pageID + '"]').click()
+      await page.locator('main[data-page="' + pageID + '"]').waitFor()
+    } else {
+      await page.evaluate(
+        (pane) => window.dispatchEvent(new CustomEvent('meter-restore', { detail: { pane } })),
+        pageID,
+      )
+      await page.locator('main[data-settings="' + pageID + '"]').waitFor()
+    }
     for (const w of (process.argv[3] || '1400').split(',')) {
       await page.setViewportSize({ width: +w, height: w === '1400' ? 960 : 900 })
       await page.waitForTimeout(350)

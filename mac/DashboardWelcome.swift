@@ -77,8 +77,9 @@ struct DashboardWelcome: View {
       DashboardDivider()
       footer
     }
-    .frame(width: 612, height: 462)
+    .frame(width: 666, height: page == 1 ? 616 : 508)
     .dashboardCanvas()
+    .preferredColorScheme(.dark)
     .disabled(busy)
     // Close and Escape must both persist the user's tour choice before dismissal.
     .interactiveDismissDisabled()
@@ -93,7 +94,7 @@ struct DashboardWelcome: View {
       if busy { ProgressView().controlSize(.small) }
       HStack(spacing: 4) {
         ForEach(0..<3, id: \.self) { index in
-          Capsule().fill(index <= page ? Color.accentColor : Color.secondary.opacity(0.25))
+          Capsule().fill(index <= page ? DashboardTheme.accent : Color.secondary.opacity(0.25))
             .frame(width: 15, height: 4)
         }
       }.accessibilityHidden(true)
@@ -141,7 +142,7 @@ struct DashboardWelcome: View {
       DashboardDivider()
       VStack(alignment: .leading, spacing: 7) {
         Label("One Reset", systemImage: "calendar.badge.clock").font(.dashboardTitle)
-        paragraph(tr("点右上角的 One Reset 查看临时重置公告。账号的常规重置时间在「账号与额度」里。"))
+        paragraph(tr("在「额度与重置」查看个人额度和常规重置时间。One Reset 汇总公开的临时重置公告。"))
       }
     }.dashboardCard()
   }
@@ -151,8 +152,8 @@ struct DashboardWelcome: View {
       Image(systemName: "laptopcomputer")
       connector
       Image(systemName: "icloud").font(.system(size: 30, weight: .medium))
-        .foregroundStyle(Color.accentColor).frame(width: 64, height: 64)
-        .background(Color.accentColor.opacity(0.10), in: Circle())
+        .foregroundStyle(DashboardTheme.accent).frame(width: 64, height: 64)
+        .background(DashboardTheme.accent.opacity(0.10), in: Circle())
       connector
       Image(systemName: "desktopcomputer")
     }
@@ -163,7 +164,7 @@ struct DashboardWelcome: View {
   private var connector: some View {
     HStack(spacing: 6) {
       ForEach(0..<7, id: \.self) { _ in Circle().frame(width: 3, height: 3) }
-    }.foregroundStyle(Color.accentColor.opacity(0.55))
+    }.foregroundStyle(DashboardTheme.accent.opacity(0.55))
   }
 
   private func destination(_ text: String, title: String, target: String) -> some View {
@@ -176,13 +177,14 @@ struct DashboardWelcome: View {
           Text(title)
           Image(systemName: "arrow.right").font(.callout.weight(.medium))
         }.font(.dashboardTitle)
-      }.buttonStyle(.link)
+      }.buttonStyle(.plain).foregroundStyle(DashboardTheme.accent)
     }
   }
 
   private var footer: some View {
     HStack(spacing: 10) {
-      Button(tr("跳过引导")) { finish("overview") }.buttonStyle(.link)
+      Button(tr("跳过引导")) { finish("overview") }.buttonStyle(.plain).foregroundStyle(
+        DashboardTheme.accent)
       Spacer()
       if page > 0 {
         Button {

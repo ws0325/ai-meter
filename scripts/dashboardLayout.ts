@@ -50,7 +50,7 @@ const page = element(
 )
 const section = element(
   'Section',
-  z.object({ title: z.string().trim().min(1), pages: z.array(page).min(1).max(4) }),
+  z.object({ title: z.string().trim().min(1), pages: z.array(page).min(1).max(5) }),
 )
 const board = element('Dashboard', z.object({ sections: z.array(section).min(1) }))
 

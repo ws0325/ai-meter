@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { currencies } from '../shared/types'
 import { monthlyBudgets } from '../shared/budgets'
 import { money, unique, full, pct, type View } from './core'
-import { Panel, Modal, Field, form } from './ui'
+import { quotaColor, Panel, Modal, Field, form } from './ui'
 
 export function Budgets({ v }: { v: View }) {
   const { state } = v
@@ -53,7 +53,7 @@ export function Budgets({ v }: { v: View }) {
               <i
                 style={{
                   width: Math.min(100, b.ratio * 100) + '%',
-                  background: b.alert ? 'var(--amber)' : 'var(--signal)',
+                  background: quotaColor(b.ratio * 100),
                 }}
               />
             </div>

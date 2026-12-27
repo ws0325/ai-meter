@@ -1,11 +1,12 @@
-root = Dashboard([quick, usage, expenses, accounts, data, preferences])
-quick = Section("总览", [Page("overview", overview), Page("live")])
+root = Dashboard([home, sessions, quota, usage, expenses, liveBar, system])
+home = Section("总览", [Page("overview", overview)])
+sessions = Section("实时会话", [Page("live")])
+quota = Section("额度与重置", [Page("accounts")])
 usage = Section("用量分析", [Page("platforms"), Page("models", models), Page("projects", projects), Page("reports")])
-expenses = Section("费用", [Page("billing"), Page("api"), Page("prices"), Page("rates")])
-accounts = Section("账号与额度", [Page("accounts")])
-data = Section("数据管理", [Page("sources"), Page("sync"), Page("backup")])
-preferences = Section("设置", [Page("general"), Page("monitoring"), Page("privacy")])
+expenses = Section("费用与预算", [Page("billing"), Page("budgets"), Page("api"), Page("prices"), Page("rates")])
+liveBar = Section("灵动岛与顶栏", [Page("island")])
+system = Section("数据与设置", [Page("sources"), Page("sync"), Page("backup"), Page("general"), Page("privacy")])
 
 overview = [Row("full", ["totals"]), Row("wide", ["trend", "share"]), Row("wide", ["activity", "coverage"])]
 models = [Row("full", ["filters"]), Row("equal", ["ranking", "breakdown"]), Row("full", ["comparison"])]
-projects = [Row("full", ["budgets"]), Row("full", ["filters"]), Row("equal", ["ranking", "breakdown"]), Row("full", ["projects"])]
+projects = [Row("full", ["filters"]), Row("equal", ["ranking", "breakdown"]), Row("full", ["projects"])]

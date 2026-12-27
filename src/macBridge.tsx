@@ -105,7 +105,11 @@ export function MacBridge({
     const details = render && page === 7 ? macData(v, r.pane ?? '') : undefined
     const accounts = render ? macAccounts(v, page, r.pane ?? '', preset) : undefined
     const settings = render && page === 7 ? macSettings(v, r.pane ?? 'general') : undefined
-    const analysis = render && page !== 7 && page !== 0 ? macAnalysis(v, page, preset) : undefined
+    const budgets = r.pane === 'budgets'
+    const analysis =
+      render && (budgets || (page !== 7 && page !== 0))
+        ? macAnalysis(v, budgets ? 3 : page, preset, budgets)
+        : undefined
     const data = {
       route: target(r),
       group: group.id,
@@ -124,6 +128,7 @@ export function MacBridge({
           id: String(id),
           label: titleOf(id),
           short: tabTitle(id, false),
+          compact: tabTitle(id, true),
           terms: navigationTerms(id),
         })),
       })),
@@ -135,7 +140,8 @@ export function MacBridge({
       sync,
       alerts,
       toast: systemText(toast),
-      theme: v.state.prefs.theme,
+      theme: 'dark',
+      liveSessions: render && page === 5 ? v.state.liveSessions : undefined,
       language: v.state.language,
       modal,
       advanced,

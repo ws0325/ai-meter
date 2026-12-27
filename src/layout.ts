@@ -11,13 +11,14 @@ export const primary = [
   'sync',
   'backup',
   'general',
-  'monitoring',
+  'island',
+  'budgets',
   'privacy',
 ] as const
 export const slots = {
   overview: ['totals', 'trend', 'share', 'activity', 'coverage'],
   models: ['filters', 'ranking', 'breakdown', 'comparison'],
-  projects: ['budgets', 'filters', 'ranking', 'breakdown', 'projects'],
+  projects: ['filters', 'ranking', 'breakdown', 'projects'],
 } as const
 export type GridPage = keyof typeof slots
 export type LayoutRow = { layout: 'full' | 'equal' | 'wide'; cells: string[] }

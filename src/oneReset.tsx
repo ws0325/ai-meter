@@ -37,7 +37,7 @@ function ResetTime({ post, zone, next }: { post?: ResetEvent; zone: string; next
         {next ? <CalendarClock /> : <Clock3 />}
         {next ? tr('下一次') : tr('上一次')}
       </span>
-      <div className={'reset-figure' + (time ? '' : ' reset-words')}>
+      <div data-empty={!post} className={'reset-figure' + (time ? '' : ' reset-words')}>
         <strong>{time ?? date ?? (next ? tr('尚未公布') : tr('暂无记录'))}</strong>
       </div>
       <span className="reset-date-note">
@@ -231,7 +231,7 @@ export function OneReset({ v, close }: { v: View; close: () => void }) {
               v.go(7, 'accounts')
             }}
           >
-            {tr('账号与额度')}
+            {tr('额度与重置')}
             <ArrowRight />
           </button>
         </div>

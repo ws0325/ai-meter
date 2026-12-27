@@ -4,7 +4,7 @@ import { islandProviders, type IslandPreferences } from '../shared/types'
 export const islandSchema = z
   .strictObject({
     islandSlotCount: z.union([z.literal(1), z.literal(2)]),
-    islandMode: z.enum(['live', 'pinned']),
+    islandMode: z.enum(['smart', 'live', 'pinned']),
     islandPinnedProviders: z.array(z.enum(islandProviders)).min(1).max(2),
   })
   .refine(
@@ -24,7 +24,7 @@ export function initialIslandPreferences(native: string | undefined, stored: unk
   return (
     islandSchema.safeParse(stored).data ?? {
       islandSlotCount: 2,
-      islandMode: 'live',
+      islandMode: 'smart',
       islandPinnedProviders: ['claude', 'codex'],
     }
   )

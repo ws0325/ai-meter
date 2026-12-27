@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronRight, CircleHelp, PanelTop, Check, ArrowDownToLine } from 'lucide-react'
+import { ChevronRight, CircleHelp, PanelTop, ArrowDownToLine } from 'lucide-react'
 import { currencies } from '../shared/types'
 import type { Pane } from './navigation'
 import { panes } from './navigation'
 import { tr } from './i18n'
-import { unique, full, type View } from './core'
-import { LanguagePicker } from './welcome'
+import { unique, compact, full, type View } from './core'
+import { LanguagePicker, IslandIntro } from './welcome'
 import { PreferenceIcon } from './sidebar'
+import { Logo } from './ui'
 import { windowsDesktop } from './windows'
 
 type Props = { v: View }
@@ -74,59 +75,8 @@ export function General({ v }: Props) {
             <span className="pref-meta">{tr('检查更新…')}</span>
             <ChevronRight size={17} />
           </button>
-          <Row label={tr('任务栏实时用量')} hint={tr('有工具活动时在屏幕左下角、任务栏上方显示，悬停预览，点击展开。')}>
-            <input
-              type="checkbox"
-              role="switch"
-              checked={v.state.windowsLive !== false}
-              disabled={busy}
-              onChange={async (e) => {
-                wait(true)
-                try {
-                  await v.act('windows-live', { enabled: e.currentTarget.checked })
-                } finally {
-                  wait(false)
-                }
-              }}
-            />
-          </Row>
         </Group>
       )}
-      <Group label={tr('外观')}>
-        <div className="theme-choices" role="group" aria-label={tr('外观')}>
-          {(
-            [
-              ['auto', '跟随系统'],
-              ['light', '浅色'],
-              ['dark', '深色'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              aria-pressed={prefs.theme === id}
-              className={'theme-choice ' + id}
-              disabled={busy}
-              onClick={() => {
-                if (id !== prefs.theme) void save({ theme: id })
-              }}
-            >
-              <span className="theme-sample" aria-hidden="true">
-                <i className="sample-window">
-                  <i />
-                  <i />
-                  <i />
-                </i>
-                {prefs.theme === id && (
-                  <b>
-                    <Check size={12} strokeWidth={3.5} />
-                  </b>
-                )}
-              </span>
-              {tr(label)}
-            </button>
-          ))}
-        </div>
-      </Group>
       <Group label={tr('语言与地区')}>
         <LanguagePicker v={v} />
         <Row label={tr('显示币种')}>
@@ -157,21 +107,6 @@ export function General({ v }: Props) {
         </Row>
       </Group>
       <Group label={tr('更多设置')}>
-        {v.state.os === 'Mac' && (window as any).webkit?.messageHandlers?.locateMeter && (
-          <button
-            className="pref-row pref-jump"
-            aria-label={tr('定位菜单栏图标')}
-            aria-keyshortcuts="Meta+Shift+M"
-            onClick={() => (window as any).webkit.messageHandlers.locateMeter.postMessage(true)}
-          >
-            <i className="pref-icon indigo">
-              <PanelTop />
-            </i>
-            <span className="pref-label">{tr('定位菜单栏图标')}</span>
-            <kbd>⇧⌘M</kbd>
-            <ChevronRight size={17} />
-          </button>
-        )}
         <button className="pref-row pref-jump" onClick={() => window.dispatchEvent(new Event('meter-guide'))}>
           <i className="pref-icon slate">
             <CircleHelp />
@@ -180,6 +115,81 @@ export function General({ v }: Props) {
           <ChevronRight size={17} />
         </button>
       </Group>
+      <section id="monitoring" className="pref-stack">
+        <h2>{tr('扫描与提醒')}</h2>
+        <Monitoring v={v} />
+      </section>
+    </div>
+  )
+}
+
+export function IslandSettings({ v }: Props) {
+  const [busy, wait] = useState(false)
+  return (
+    <div className="pref-stack">
+      {windowsDesktop ? (
+        <Group note={tr('关闭实时栏后仍可在实时会话查看最近请求。')}>
+          <div className="taskbar-preview" aria-hidden="true">
+            <small>{tr('示例')}</small>
+            {v.state.windowsLive !== false && (
+              <span>
+                <i />
+                <Logo name="Claude Code" size={20} />
+                <b>{compact(18200)}</b>
+                <Logo name="Codex" size={20} />
+                <b>{compact(96400)}</b>
+              </span>
+            )}
+            <div>
+              <img alt="" src="/mark.svg" width={20} />
+            </div>
+          </div>
+          <Row
+            label={tr('任务栏实时用量')}
+            hint={tr('有工具活动时在屏幕左下角、任务栏上方显示，悬停预览，点击展开。')}
+          >
+            <input
+              type="checkbox"
+              role="switch"
+              checked={v.state.windowsLive !== false}
+              disabled={busy}
+              onChange={async (e) => {
+                wait(true)
+                try {
+                  await v.act('windows-live', { enabled: e.currentTarget.checked })
+                } finally {
+                  wait(false)
+                }
+              }}
+            />
+          </Row>
+        </Group>
+      ) : v.state.os === 'Mac' ? (
+        <>
+          <Group label={tr('灵动岛')}>
+            <IslandIntro v={v} saving={wait} />
+          </Group>
+          {(window as any).webkit?.messageHandlers?.locateMeter && (
+            <button
+              className="pref-row pref-jump"
+              aria-label={tr('定位菜单栏图标')}
+              aria-keyshortcuts="Meta+Shift+M"
+              onClick={() => (window as any).webkit.messageHandlers.locateMeter.postMessage(true)}
+            >
+              <i className="pref-icon indigo">
+                <PanelTop />
+              </i>
+              <span className="pref-label">{tr('定位菜单栏图标')}</span>
+              <kbd>⇧⌘M</kbd>
+              <ChevronRight size={17} />
+            </button>
+          )}
+        </>
+      ) : (
+        <button className="btn" onClick={() => v.go(5)}>
+          {tr('实时会话')}
+        </button>
+      )}
     </div>
   )
 }

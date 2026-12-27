@@ -7,6 +7,7 @@ private typealias Local<Value> = SwiftUI.State<Value>
 struct DashboardSnapshot: Decodable {
   struct Destination: Decodable, Identifiable {
     let id, label, short: String
+    let compact: String?
     let terms: [String]
   }
   struct Section: Decodable, Identifiable {
@@ -24,10 +25,18 @@ struct DashboardSnapshot: Decodable {
   var accounts: DashboardAccountsData?
   var data: DashboardDataState?
   var catalog: DashboardCatalogData?
+  var liveSessions: [MeterSummary.LiveSession]?
+  static let routesBySection = [
+    ["0"], ["5"], ["accounts"], ["1", "2", "3", "6"],
+    ["4", "budgets", "api", "prices", "rates"], ["island"],
+    ["sources", "sync", "backup", "general", "privacy"],
+  ]
+  static let shortcuts = routesBySection.compactMap(\.first) + ["general"]
+  static let expectedRoutes = Set(routesBySection.joined())
   var native: Bool {
     !modal && !advanced
       && (overview != nil || analysis != nil || settings != nil || accounts != nil || data != nil
-        || catalog != nil)
+        || catalog != nil || route == "island")
   }
 }
 
@@ -69,7 +78,7 @@ struct DashboardSnapshot: Decodable {
       })
   }
   @Published var islandPreferences = IslandPreferences()
-  @Published var focusIsland = 0
+  weak var liveActivity: LiveSessionFeed?
   var changeIslandPreferences: ((IslandPreferences) -> Void)?
   var islandBinding: Binding<IslandPreferences> {
     Binding(
@@ -100,7 +109,6 @@ struct DashboardSnapshot: Decodable {
       return
     }
     if snapshot?.route != next.route {
-      if snapshot?.route == "general" { focusIsland = 0 }
       dirty = false
     }
     if next.modal && next.route == snapshot?.route {
@@ -149,10 +157,12 @@ private func dashboardSymbol(_ key: String) -> String {
   case "2": return "cube"
   case "3": return "folder"
   case "billing", "4": return "creditcard"
-  case "5": return "waveform.path.ecg"
+  case "live", "5": return "waveform.path.ecg"
   case "6": return "doc.text"
-  case "accounts": return "person.crop.circle"
-  case "sources": return "externaldrive"
+  case "accounts": return "gauge.with.dots.needle.67percent"
+  case "island": return "menubar.rectangle"
+  case "budgets": return "chart.pie"
+  case "sources": return "gearshape"
   case "sync": return "arrow.triangle.2.circlepath.icloud"
   case "backup": return "clock.arrow.circlepath"
   case "monitoring": return "bell"
@@ -169,48 +179,44 @@ struct NativeDashboard: View {
   let openOneReset: () -> Void
   @Local private var search = ""
   @Local private var resultIndex = 0
-  @Local private var visibility = NavigationSplitViewVisibility.all
-  private enum ToolbarSize { case narrow, compact, full }
-  @Local private var toolbarSize = ToolbarSize.full
+  @Local private var sidebarVisible = true
+  @Environment(\.pixelLength) private var pixel
   @FocusState private var focused: Bool
   private var current: DashboardSnapshot? { model.snapshot }
 
   var body: some View {
-    NavigationSplitView(columnVisibility: $visibility) {
-      navigation
-        .navigationSplitViewColumnWidth(min: 190, ideal: 225, max: 320)
-        .disabled(current?.modal == true)
-    } detail: {
-      ZStack {
-        SharedEditor(web: model.web)
-          .opacity(current?.native == true ? 0 : 1)
-          .allowsHitTesting(current?.native != true)
-          .accessibilityHidden(current?.native == true)
-        if let view = current {
-          if !view.advanced {
-            GeometryReader { bounds in
-              nativeBody(view)
-                .frame(
-                  width: bounds.size.width / model.zoom, height: bounds.size.height / model.zoom
-                )
-                .scaleEffect(model.zoom, anchor: .topLeading)
-            }.clipped()
-              .opacity(view.native ? 1 : 0)
-              .allowsHitTesting(view.native)
-              .accessibilityHidden(!view.native)
-          }
+    GeometryReader { bounds in
+      let narrow = bounds.size.width < 960
+      HStack(spacing: 0) {
+        if sidebarVisible {
+          navigation(short: bounds.size.height < 655)
+            .frame(width: narrow ? 210 : 222)
+            .frame(maxHeight: .infinity)
+            .background(DashboardTheme.sidebar)
+            .overlay(alignment: .trailing) {
+              Rectangle().fill(.white.opacity(0.07)).frame(width: pixel)
+            }
+            .disabled(current?.modal == true)
         }
+        VStack(spacing: 0) {
+          if let view = current {
+            header(view, compact: narrow).disabled(view.modal)
+            if let section = view.sections.first(where: { $0.id == view.group }),
+              section.items.count > 1
+            {
+              DashboardPills(section: section, selected: view.selected) {
+                model.send("goto", $0)
+              }.disabled(view.modal)
+            }
+          }
+          content
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .onGeometryChange(for: ToolbarSize.self) {
-        $0.size.width < 680 ? .narrow : $0.size.width < 940 ? .compact : .full
-      } action: {
-        toolbarSize = $0
-      }
-      .navigationTitle(current?.title ?? "Argus AI Usage")
-      .toolbar { if let view = current { controls(view) } }
     }
-    .navigationSplitViewStyle(.balanced)
+    .ignoresSafeArea(.container, edges: .top)
+    .dashboardCanvas()
+    .preferredColorScheme(.dark)
     .sheet(isPresented: Binding(get: { model.guide != nil }, set: { _ in })) {
       if let guide = model.guide {
         DashboardWelcome(
@@ -218,35 +224,121 @@ struct NativeDashboard: View {
           changeLanguage: { model.guideAction("language", $0) },
           finish: { model.guideAction("finish", $0) }, islandEnabled: model.islandEnabledBinding,
           islandPreferences: model.islandBinding
-        )
+        ).preferredColorScheme(.dark)
       }
     }
-    .onChange(of: current?.searchFocus) { _, newValue in
-      if (newValue ?? 0) > 0 { showSearch() }
+    .onChange(of: current?.searchFocus) { _, value in
+      if (value ?? 0) > 0 { showSearch() }
     }
     .onChange(of: current?.route) { _, _ in
       search = ""
       focused = false
     }
-    .background {
-      Group {
-        Button(tr("搜索功能")) { showSearch() }.keyboardShortcut("f", modifiers: .command)
-        Button(tr("搜索功能")) { showSearch() }.keyboardShortcut("k", modifiers: .command)
-        ForEach(0..<8, id: \.self) { page in
-          Button("⌘" + String(page + 1)) {
-            model.send("goto", page == 7 ? "general" : String(page))
-          }
-          .keyboardShortcut(KeyEquivalent(Character(String(page + 1))), modifiers: .command)
-        }
-      }.frame(width: 0, height: 0).opacity(0).accessibilityHidden(true).disabled(
-        current?.modal == true)
+    .background { shortcuts }
+  }
+
+  // Keep a single WebKit tree alive so switching to a detailed tool preserves filters and drafts.
+  private var content: some View {
+    ZStack {
+      SharedEditor(web: model.web)
+        .opacity(current?.native == true ? 0 : 1)
+        .allowsHitTesting(current?.native != true)
+        .accessibilityHidden(current?.native == true)
+      if let view = current, !view.advanced {
+        GeometryReader { bounds in
+          nativeBody(view)
+            .frame(width: bounds.size.width / model.zoom, height: bounds.size.height / model.zoom)
+            .scaleEffect(model.zoom, anchor: .topLeading)
+        }.clipped()
+          .opacity(view.native ? 1 : 0)
+          .allowsHitTesting(view.native)
+          .accessibilityHidden(!view.native)
+      }
+    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private var shortcuts: some View {
+    Group {
+      Button(tr("搜索功能")) { showSearch() }.keyboardShortcut("f", modifiers: .command)
+      Button(tr("搜索功能")) { showSearch() }.keyboardShortcut("k", modifiers: .command)
+      Button(tr("返回")) { model.send("back") }.keyboardShortcut("[", modifiers: .command)
+        .disabled(current?.back != true)
+      Button(tr("前进")) { model.send("forward") }.keyboardShortcut("]", modifiers: .command)
+        .disabled(current?.forward != true)
+      ForEach(DashboardSnapshot.shortcuts.indices, id: \.self) { index in
+        Button("⌘" + String(index + 1)) {
+          model.send("goto", DashboardSnapshot.shortcuts[index])
+        }.keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+      }
     }
+    .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true).disabled(
+      current?.modal == true)
   }
 
   private func showSearch() {
-    visibility = .all
+    sidebarVisible = true
     DispatchQueue.main.async { focused = true }
   }
+
+  private func header(_ view: DashboardSnapshot, compact: Bool) -> some View {
+    let title = view.sections.first { $0.id == view.group }?.label ?? view.title
+    return HStack(spacing: compact ? 6 : 10) {
+      if !sidebarVisible { sidebarButton }
+      Text(title)
+        .font(.system(size: compact ? 21 : 24, weight: .bold)).tracking(-0.45)
+        .lineLimit(2).minimumScaleFactor(0.78).fixedSize(horizontal: false, vertical: true)
+        .accessibilityAddTraits(.isHeader)
+      Spacer(minLength: 4)
+      Button(action: openOneReset) {
+        HStack(spacing: 6) {
+          Image(systemName: "calendar.badge.clock").foregroundStyle(DashboardTheme.accent)
+          Text(verbatim: "One Reset").font(.system(size: 13, weight: .semibold))
+        }
+        .fixedSize().padding(.horizontal, 13).frame(height: 32)
+        .background(DashboardTheme.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: pixel))
+        .contentShape(Capsule())
+      }.buttonStyle(.plain).fixedSize().help(tr("公开重置公告")).accessibilityLabel("One Reset")
+      headerAction("arrow.clockwise", tr("立即同步")) { model.send("sync") }
+        .disabled(view.busy).keyboardShortcut("r", modifiers: .command)
+      headerAction(view.alerts > 0 ? "bell.badge" : "bell", tr("提醒")) { model.send("alerts") }
+        .accessibilityValue(String(view.alerts))
+      if view.expandable {
+        let name = view.advanced ? tr("返回概览") : tr("详细工具")
+        Button {
+          model.send(view.advanced ? "summary" : "advanced")
+        } label: {
+          HStack(spacing: 6) {
+            Image(systemName: view.advanced ? "rectangle.grid.2x2" : "wrench.and.screwdriver")
+            if !compact { Text(name).font(.system(size: 13, weight: .medium)) }
+          }.fixedSize().padding(.horizontal, compact ? 8 : 12).frame(height: 32)
+            .background(DashboardTheme.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.09), lineWidth: pixel))
+        }.buttonStyle(.plain).accessibilityLabel(name)
+          .help(view.advanced ? name : tr("在详细工具中打开完整表格、编辑和导出功能"))
+      }
+    }
+    .padding(.leading, sidebarVisible ? 24 : 92).padding(.trailing, compact ? 16 : 24)
+    .frame(minHeight: 64)
+    .padding(.top, 4)
+  }
+
+  private func headerAction(_ icon: String, _ label: String, action: @escaping () -> Void)
+    -> some View
+  {
+    Button(action: action) {
+      Image(systemName: icon).font(.system(size: 15, weight: .medium))
+        .frame(width: 32, height: 32).contentShape(Circle())
+    }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+  }
+
+  private var sidebarButton: some View {
+    headerAction("sidebar.left", tr("切换侧边栏")) {
+      sidebarVisible.toggle()
+      search = ""
+    }.keyboardShortcut("s", modifiers: [.control, .command])
+  }
+
   private func matches(_ view: DashboardSnapshot) -> [DashboardSnapshot.Destination] {
     let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !query.isEmpty else { return [] }
@@ -277,14 +369,99 @@ struct NativeDashboard: View {
     resultIndex = (resultIndex + count + change) % count
     return .handled
   }
-  @ViewBuilder private var navigation: some View {
+  private func sidebarSection(
+    _ title: String, _ items: ArraySlice<DashboardSnapshot.Section>,
+    view: DashboardSnapshot, short: Bool
+  ) -> some View {
+    VStack(alignment: .leading, spacing: short ? 2 : 4) {
+      Text(tr(title)).font(.system(size: 11.5, weight: .semibold))
+        .foregroundStyle(.white.opacity(0.56)).padding(.leading, 13).padding(.bottom, 4)
+        .accessibilityAddTraits(.isHeader)
+      ForEach(items) { section in
+        let active = view.group == section.id
+        Button {
+          if !active { model.send("section", section.id) }
+        } label: {
+          HStack(spacing: 10) {
+            Image(systemName: dashboardSymbol(section.id))
+              .symbolRenderingMode(.monochrome)
+              .font(.system(size: 15, weight: active ? .semibold : .regular)).frame(width: 19)
+            Text(section.label).font(
+              .system(size: short ? 13 : 14, weight: active ? .semibold : .medium)
+            )
+            .lineLimit(1).minimumScaleFactor(0.84).allowsTightening(true).multilineTextAlignment(
+              .leading
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+          }
+          .foregroundStyle(active ? Color.white : .white.opacity(0.81))
+          .padding(.horizontal, 11).frame(minHeight: short ? 32 : 40)
+          .background(active ? DashboardTheme.accent : Color.clear, in: Capsule())
+          .contentShape(Capsule())
+        }
+        .buttonStyle(DashboardSidebarStyle(active: active))
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .help(
+          section.label + "   ⌘"
+            + String((view.sections.firstIndex { $0.id == section.id } ?? 0) + 1))
+      }
+    }
+  }
+
+  private func destinations(_ view: DashboardSnapshot, short: Bool) -> some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: short ? 13 : 23) {
+        sidebarSection("监控与账本", view.sections.prefix(5), view: view, short: short)
+        sidebarSection("灵动岛与系统", view.sections.dropFirst(5), view: view, short: short)
+      }.padding(.horizontal, 12).padding(.vertical, short ? 4 : 8)
+    }.scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden)
+  }
+
+  @ViewBuilder private func searchResults(_ view: DashboardSnapshot) -> some View {
+    let results = matches(view)
+    if results.isEmpty {
+      ContentUnavailableView.search(text: search)
+    } else {
+      ScrollViewReader { proxy in
+        ScrollView {
+          VStack(spacing: 4) {
+            ForEach(results) { item in
+              Button {
+                search = ""
+                model.send("goto", item.id)
+              } label: {
+                Label(item.label, systemImage: dashboardSymbol(item.id))
+                  .multilineTextAlignment(.leading)
+                  .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                  .background(
+                    item.id == results[min(resultIndex, results.count - 1)].id
+                      ? DashboardTheme.accent.opacity(0.20) : .clear,
+                    in: RoundedRectangle(cornerRadius: 10)
+                  )
+                  .contentShape(Rectangle())
+              }.buttonStyle(.plain).id(item.id)
+            }
+          }.padding(.horizontal, 12)
+        }.onChange(of: resultIndex) { _, index in
+          if results.indices.contains(index) { proxy.scrollTo(results[index].id) }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func navigation(short: Bool) -> some View {
     VStack(spacing: 5) {
+      HStack {
+        Spacer()
+        sidebarButton
+      }.padding(.horizontal, 12).padding(.top, 3)
       HStack(spacing: 8) {
         Image(nsImage: NSApplication.shared.applicationIconImage)
           .resizable().interpolation(.high).frame(width: 27, height: 27)
         Text("Argus AI Usage").font(.headline).lineLimit(1).minimumScaleFactor(0.82)
         Spacer()
-      }.padding(.horizontal, 16).padding(.top, 6)
+      }.padding(.horizontal, 18).padding(.vertical, short ? 1 : 6)
       HStack(spacing: 7) {
         Image(systemName: "magnifyingglass")
           .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
@@ -320,69 +497,23 @@ struct NativeDashboard: View {
         }
       }
       .padding(.horizontal, 10).frame(height: 32)
-      .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
+      .background(DashboardTheme.card, in: RoundedRectangle(cornerRadius: 9))
       .overlay {
         RoundedRectangle(cornerRadius: 9).strokeBorder(
-          focused ? Color.accentColor : .primary.opacity(0.085), lineWidth: focused ? 2 : 0.5)
+          focused ? DashboardTheme.accent : .primary.opacity(0.085), lineWidth: focused ? 2 : 0.5)
       }
-      .padding(.horizontal, 13).padding(.vertical, 8)
+      .padding(.horizontal, 13).padding(.vertical, short ? 4 : 8)
       if let view = current {
-        if search.isEmpty {
-          List(
-            selection: Binding<String?>(
-              get: { view.group },
-              set: { if let id = $0, id != view.group { model.send("section", id) } })
-          ) {
-            ForEach(view.sections) { section in
-              let active = view.group == section.id
-              Label {
-                Text(section.label).font(.system(size: 14, weight: active ? .bold : .regular))
-                  .foregroundStyle(.primary)
-              } icon: {
-                Image(systemName: dashboardSymbol(section.id))
-                  .symbolRenderingMode(.monochrome)
-                  .symbolVariant(active ? .fill : .none)
-                  .font(.system(size: 16, weight: active ? .semibold : .regular))
-                  .foregroundStyle(active ? Color.accentColor : .primary.opacity(0.73))
-              }
-              .padding(.vertical, 7)
-              .tag(section.id)
-            }
-          }.listStyle(.sidebar)
-        } else {
-          let results = matches(view)
-          if results.isEmpty {
-            ContentUnavailableView.search(text: search)
-          } else {
-            ScrollViewReader { proxy in
-              List(results) { item in
-                Button {
-                  search = ""
-                  model.send("goto", item.id)
-                } label: {
-                  Label(item.label, systemImage: dashboardSymbol(item.id))
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }.buttonStyle(.plain).padding(.vertical, 5)
-                  .id(item.id).listRowBackground(
-                    RoundedRectangle(cornerRadius: 7).fill(
-                      item.id == results[min(resultIndex, results.count - 1)].id
-                        ? Color.primary.opacity(0.1) : Color.clear))
-              }.listStyle(.sidebar).onChange(of: resultIndex) { _, index in
-                if results.indices.contains(index) { proxy.scrollTo(results[index].id) }
-              }
-            }
-          }
-        }
+        if search.isEmpty { destinations(view, short: short) } else { searchResults(view) }
         Spacer(minLength: 0)
         if !view.sync.isEmpty {
-          DashboardDivider().padding(.horizontal, 14)
           Button {
             model.send(view.issue.isEmpty ? "sync" : "issue")
           } label: {
             HStack(spacing: 9) {
               Circle().fill(statusColor(view)).frame(width: 8, height: 8)
                 .accessibilityHidden(true)
-              Text(view.sync).lineLimit(2).multilineTextAlignment(.leading)
+              Text(view.sync).lineLimit(2).minimumScaleFactor(0.88).multilineTextAlignment(.leading)
                 .font(.system(size: 12, weight: .medium)).monospacedDigit()
               Spacer(minLength: 0)
               Image(
@@ -390,9 +521,19 @@ struct NativeDashboard: View {
                   ? "arrow.triangle.2.circlepath" : "exclamationmark.triangle"
               )
               .foregroundStyle(.secondary)
-            }.contentShape(Rectangle())
+            }
+            .padding(12)
+            .background(
+              Color(.sRGB, red: 24 / 255, green: 26 / 255, blue: 30 / 255),
+              in: RoundedRectangle(cornerRadius: 12)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 12).strokeBorder(
+                .white.opacity(0.09), lineWidth: pixel)
+            )
+            .contentShape(Rectangle())
           }.buttonStyle(.plain).help(view.issue.isEmpty ? tr("立即同步") : view.issue)
-            .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 16)
+            .padding(.horizontal, 12).padding(.bottom, 14)
         }
       } else {
         Spacer()
@@ -401,10 +542,10 @@ struct NativeDashboard: View {
   }
 
   private func statusColor(_ snapshot: DashboardSnapshot) -> Color {
-    if !snapshot.issue.isEmpty { return .orange }
+    if !snapshot.issue.isEmpty { return DashboardTheme.warning }
     if snapshot.busy { return .blue }
     if snapshot.sync == tr("手动模式") || snapshot.sync.hasSuffix("—") { return .secondary }
-    return .green
+    return DashboardTheme.healthy
   }
 
   @ViewBuilder private func nativeBody(_ v: DashboardSnapshot) -> some View {
@@ -429,14 +570,23 @@ struct NativeDashboard: View {
         if let overview = v.overview {
           DashboardOverview(model: overview, action: model.send)
         } else if let analysis = v.analysis {
-          DashboardAnalysis(model: analysis, action: model.send)
+          if analysis.page == 5, let activity = model.liveActivity {
+            DashboardLive(
+              activity: activity, enabled: model.islandEnabled, analysis: analysis,
+              action: model.send)
+          } else {
+            DashboardAnalysis(
+              model: analysis, action: model.send, pageID: v.route, sessions: v.liveSessions ?? [])
+          }
+        } else if v.route == "island" {
+          DashboardIslandPage(enabled: model.islandEnabledBinding, preferences: model.islandBinding)
+          {
+            model.send("locate")
+          }
         } else if let settings = v.settings {
-          DashboardSettings(
-            model: settings, action: model.send, islandEnabled: model.islandEnabledBinding,
-            islandPreferences: model.islandBinding,
-            focusIsland: model.focusIsland)
+          DashboardSettings(model: settings, action: model.send)
         } else if let accounts = v.accounts {
-          DashboardAccounts(model: accounts, action: model.send)
+          DashboardAccounts(model: accounts, action: model.send, openReset: openOneReset)
         } else if let catalog = v.catalog {
           DashboardCatalog(model: catalog, action: model.send)
         } else if let data = v.data {
@@ -454,78 +604,101 @@ struct NativeDashboard: View {
       }
     }
   }
-  @ToolbarContentBuilder private func controls(_ v: DashboardSnapshot) -> some ToolbarContent {
-    ToolbarItemGroup(placement: .navigation) {
-      Button {
-        model.send("back")
-      } label: {
-        Label(tr("返回"), systemImage: "chevron.backward")
-      }
-      .disabled(!v.back || v.modal).help(tr("返回")).keyboardShortcut("[", modifiers: .command)
-      Button {
-        model.send("forward")
-      } label: {
-        Label(tr("前进"), systemImage: "chevron.forward")
-      }
-      .disabled(!v.forward || v.modal).help(tr("前进")).keyboardShortcut("]", modifiers: .command)
-    }
-    ToolbarItem(placement: .principal) {
-      if let section = v.sections.first(where: { $0.id == v.group }), section.items.count > 1 {
-        let pages = Picker(
-          section.label, selection: Binding(get: { v.selected }, set: { model.send("goto", $0) })
-        ) {
-          ForEach(section.items) { item in Text(item.short).tag(item.id) }
-        }.labelsHidden().disabled(v.modal)
-        if toolbarSize == .narrow {
-          pages.pickerStyle(.menu).controlSize(.small).frame(maxWidth: 100)
-        } else if toolbarSize == .compact && section.items.count > 2 {
-          pages.pickerStyle(.menu).frame(maxWidth: 180)
+}
+
+private struct DashboardSidebarStyle: ButtonStyle {
+  let active: Bool
+  @Local private var hovering = false
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .background(
+        Color.white.opacity(configuration.isPressed ? 0.12 : hovering && !active ? 0.06 : 0),
+        in: Capsule()
+      )
+      .onHover { hovering = $0 }
+  }
+}
+
+// Use the longest labels that fit. At minimum width secondary dictionaries
+// wrap as one unit so neither a translated label nor a price tool disappears.
+private struct DashboardPills: View {
+  let section: DashboardSnapshot.Section
+  let selected: String
+  let choose: (String) -> Void
+  @Environment(\.pixelLength) private var pixel
+  private var main: [DashboardSnapshot.Destination] {
+    section.items.filter { !["prices", "rates"].contains($0.id) }
+  }
+  private var secondary: [DashboardSnapshot.Destination] {
+    section.items.filter { ["prices", "rates"].contains($0.id) }
+  }
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      single(compact: false)
+      single(compact: true)
+      VStack(alignment: .leading, spacing: 8) {
+        if secondary.isEmpty {
+          row(Array(main.prefix(3)), compact: true)
+          row(Array(main.dropFirst(3)), compact: true)
         } else {
-          pages.pickerStyle(.segmented).fixedSize()
+          row(main, compact: true)
+          row(secondary, compact: true, minor: true)
         }
-      } else {
-        Text(v.title).font(.dashboardTitle).lineLimit(1).minimumScaleFactor(0.8)
-          .frame(maxWidth: toolbarSize == .narrow ? 112 : nil)
-      }
+      }.frame(maxWidth: .infinity, alignment: .leading)
     }
-    ToolbarItem(placement: .primaryAction) {
-      Button(action: openOneReset) {
-        HStack(spacing: 5) {
-          if toolbarSize != .narrow { Image(systemName: "calendar.badge.clock") }
-          Text("One Reset").font(.system(size: 13, weight: .semibold))
-        }.fixedSize()
-      }
-      .buttonStyle(.borderedProminent)
-      .help(tr("公开重置公告")).accessibilityLabel("One Reset")
-      .disabled(v.modal)
+    .padding(.horizontal, 24).padding(.top, 3).padding(.bottom, 2)
+  }
+  private func single(compact: Bool) -> some View {
+    HStack(spacing: 10) {
+      row(main, compact: compact)
+      Spacer(minLength: 0)
+      if !secondary.isEmpty { row(secondary, compact: compact, minor: true) }
     }
-    ToolbarItemGroup(placement: .primaryAction) {
-      if v.expandable {
-        let name = v.advanced ? tr("返回概览") : tr("详细工具")
-        let short = v.advanced ? tr("概览") : tr("工具箱")
+  }
+  private func row(_ items: [DashboardSnapshot.Destination], compact: Bool, minor: Bool = false)
+    -> some View
+  {
+    HStack(spacing: compact ? 5 : 8) {
+      ForEach(items) { item in
+        let active = selected == item.id
+        let label =
+          compact
+          ? (item.compact ?? item.short) : section.id == "platforms" ? item.short : item.label
         Button {
-          model.send(v.advanced ? "summary" : "advanced")
+          choose(item.id)
         } label: {
           HStack(spacing: 5) {
-            if toolbarSize != .narrow {
-              Image(systemName: v.advanced ? "rectangle.grid.2x2" : "wrench.and.screwdriver")
-            }
-            Text(toolbarSize == .narrow ? short : name).font(.system(size: 13, weight: .medium))
-          }.fixedSize()
-        }.help(v.advanced ? name : tr("在详细工具中打开完整表格、编辑和导出功能"))
-          .accessibilityLabel(name).disabled(v.modal)
+            if minor && !compact { Image(systemName: dashboardSymbol(item.id)) }
+            Text(label)
+          }
+          .font(.system(size: compact || minor ? 12 : 13, weight: active ? .semibold : .medium))
+          .foregroundStyle(active ? .white : Color.white.opacity(minor ? 0.69 : 0.8))
+          .padding(.horizontal, compact ? 10 : 14).frame(height: minor ? 30 : 33)
+          .background(
+            active ? DashboardTheme.accent.opacity(0.14) : DashboardTheme.card, in: Capsule()
+          )
+          .overlay(
+            Capsule().strokeBorder(
+              active ? DashboardTheme.accent : .white.opacity(0.08), lineWidth: pixel)
+          )
+          .contentShape(Capsule())
+        }.buttonStyle(.plain).help(item.label).accessibilityLabel(item.label)
+          .accessibilityAddTraits(active ? .isSelected : [])
       }
-      Button {
-        model.send("sync")
-      } label: {
-        Label(tr("立即同步"), systemImage: "arrow.clockwise")
-      }
-      .help(tr("立即同步")).disabled(v.busy || v.modal).keyboardShortcut("r", modifiers: .command)
-      Button {
-        model.send("alerts")
-      } label: {
-        Label(tr("提醒"), systemImage: v.alerts > 0 ? "bell.badge" : "bell")
-      }.help(tr("提醒")).disabled(v.modal).accessibilityValue(String(v.alerts))
-    }
+    }.fixedSize()
+  }
+}
+
+// Subscribe only while this page is mounted. In particular, no React rebuild
+// or dashboard-wide one-second timer is needed to show an expiring session.
+private struct DashboardLive: View {
+  @ObservedObject var activity: LiveSessionFeed
+  let enabled: Bool
+  let analysis: DashboardAnalysisData
+  let action: (String, String) -> Void
+  var body: some View {
+    DashboardAnalysis(
+      model: analysis, action: action, pageID: "5", sessions: enabled ? activity.sessions : [],
+      activityEnabled: enabled)
   }
 }

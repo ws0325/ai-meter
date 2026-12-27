@@ -77,23 +77,29 @@ import WebKit
   static func main() async throws {
     let app = NSApplication.shared
     if let logo = NSImage(named: "preview-icon") { app.applicationIconImage = logo }
+    app.appearance = NSAppearance(named: .darkAqua)
     app.setActivationPolicy(.prohibited)
     let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
     let pages = [
-      "0", "1", "2", "3", "4", "5", "6", "accounts", "general", "monitoring", "privacy", "sources",
-      "backup", "sync", "api", "prices", "rates", "gateway",
+      "0", "1", "2", "3", "4", "5", "6", "accounts", "general", "island", "privacy", "sources",
+      "backup", "sync", "api", "prices", "rates", "budgets",
     ]
+    precondition(Set(pages) == DashboardSnapshot.expectedRoutes)
+    precondition(DashboardTheme.health(usedPercent: 64.99) == DashboardTheme.healthy)
+    precondition(DashboardTheme.health(usedPercent: 65) == DashboardTheme.warning)
+    precondition(DashboardTheme.health(usedPercent: 84.99) == DashboardTheme.warning)
+    precondition(DashboardTheme.health(usedPercent: 85) == DashboardTheme.critical)
     var count = 0
     for locale in ["", "ja", "ko", "en"] {
       let base = folder.appendingPathComponent(locale, isDirectory: true)
       let language = locale.isEmpty ? "zh-Hans" : locale
       _ = AppLanguage.select(language)
-      // A fresh native toolbar prevents stale segmented labels and material
-      // transitions when switching appearance or language.
+      // Keep the four language runs independent, including search and navigation state.
       let config = WKWebViewConfiguration()
       config.websiteDataStore = .nonPersistent()
       let store = DashboardModel(web: WKWebView(frame: .zero, configuration: config), zoom: 1)
-      let root = NSHostingController(rootView: NativeDashboard(model: store, openOneReset: {}))
+      let root = NSHostingController(
+        rootView: NativeDashboard(model: store, openOneReset: {}).preferredColorScheme(.dark))
       root.sizingOptions = []
       let frame = NSRect(x: 0, y: 0, width: 1380, height: 992)
       let window = NSWindow(
@@ -102,9 +108,9 @@ import WebKit
         backing: .buffered, defer: false)
       window.titlebarAppearsTransparent = true
       window.titlebarSeparatorStyle = .none
-      window.toolbarStyle = .unified
+      window.backgroundColor = NSColor(DashboardTheme.canvas)
       window.titleVisibility = .hidden
-      window.appearance = NSAppearance(named: locale == "en" ? .darkAqua : .aqua)
+      window.appearance = NSAppearance(named: .darkAqua)
       window.contentViewController = root
       window.setFrame(frame, display: false)
       window.ignoresMouseEvents = true
@@ -121,11 +127,17 @@ import WebKit
         window.contentViewController = nil
       }
       for page in pages {
-        let capture = locale.isEmpty || page == "0" || page == "2"
+        let capture = locale.isEmpty || ["0", "2", "island", "4", "general"].contains(page)
         let data = try Data(contentsOf: base.appendingPathComponent(page + ".json"))
         do {
           let content = try JSONDecoder().decode(DashboardSnapshot.self, from: data)
-          guard content.native, content.route == page else {
+          guard content.native, content.route == page, content.theme == "dark",
+            window.effectiveAppearance.name == .darkAqua,
+            content.sections.map(\.id) == [
+              "overview", "live", "accounts", "platforms", "billing", "island", "sources",
+            ],
+            content.sections.map({ $0.items.map(\.id) }) == DashboardSnapshot.routesBySection
+          else {
             print("No SwiftUI page", page)
             exit(1)
           }
@@ -139,18 +151,23 @@ import WebKit
         try await Task.sleep(for: .milliseconds(page == "0" ? 420 : 285))
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
-        if locale.isEmpty || page == "0" {
+        if locale.isEmpty || ["0", "island"].contains(page) {
           try await render(window, to: base.appendingPathComponent(page + ".png"))
         }
-        if page == "0" || page == "2" {
+        if ["0", "2", "4", "general", "island"].contains(page) {
           window.setFrame(NSRect(x: 0, y: 0, width: 1024, height: 740), display: true)
           try await Task.sleep(for: .milliseconds(320))
-          let name = page == "0" ? "compact.png" : "compact-table.png"
+          let name =
+            page == "0"
+            ? "compact.png" : page == "2" ? "compact-table.png" : "compact-" + page + ".png"
           try await render(window, to: base.appendingPathComponent(name))
-          if page == "2" {
+          if ["2", "4", "general", "island"].contains(page) {
             window.setFrame(NSRect(x: 0, y: 0, width: 760, height: 560), display: true)
             try await Task.sleep(for: .milliseconds(300))
-            try await render(window, to: base.appendingPathComponent("minimum.png"))
+            try await render(
+              window,
+              to: base.appendingPathComponent(
+                page == "2" ? "minimum.png" : "minimum-" + page + ".png"))
           }
           window.setFrame(frame, display: true)
         }
@@ -160,14 +177,15 @@ import WebKit
       window.styleMask = .borderless
       let tours: [(String, Int, IslandPreferences)] = [
         ("welcome", 0, IslandPreferences()),
-        ("welcome-live", 1, IslandPreferences()),
+        ("welcome-smart", 1, IslandPreferences()),
+        ("welcome-live", 1, IslandPreferences(mode: .live)),
         ("welcome-pinned", 1, IslandPreferences(mode: .pinned, pinned: [.gemini, .claude])),
       ]
       for (name, page, preferences) in tours {
         let welcome = DashboardWelcome(
           language: language, busy: false, message: "", changeLanguage: { _ in }, finish: { _ in },
           islandEnabled: .constant(true), islandPreferences: .constant(preferences), page: page)
-        let sheet = NSHostingController(rootView: welcome)
+        let sheet = NSHostingController(rootView: welcome.preferredColorScheme(.dark))
         window.contentViewController = sheet
         window.setContentSize(sheet.view.fittingSize)
         try await Task.sleep(for: .milliseconds(300))
@@ -181,6 +199,7 @@ import WebKit
       }
     }
     print(
-      "Decoded", count, "SwiftUI dashboards. Saved 21 full-width, 12 narrow and 12 guide previews.")
+      "Decoded", count,
+      "SwiftUI dashboards. Saved 24 full-width, 36 narrow and 16 guide previews in dark mode.")
   }
 }

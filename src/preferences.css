@@ -1,11 +1,4 @@
 /* A single persistent rail leaves the full detail width for the current task. */
-.app {
-  --rule: color-mix(in srgb, var(--text) 12%, transparent);
-  --rail: color-mix(in srgb, var(--bg) 76%, var(--panel));
-  --accent-fill: #0864cf;
-  --control: color-mix(in srgb, var(--text) 6%, transparent);
-  --rail-hover: color-mix(in srgb, var(--text) 6%, transparent);
-}
 .app:not(.collapsed) {
   --side: clamp(216px, 17vw, 248px);
 }
@@ -90,37 +83,27 @@
   min-width: 0;
   padding-top: 5px;
 }
-.workspace-nav [data-section='accounts'] {
-  margin-top: 20px;
-  position: relative;
-}
-.workspace-nav [data-section='accounts']::before {
-  content: '';
-  height: 1px;
-  top: -13px;
-  left: 9px;
-  right: 9px;
-  position: absolute;
-  background: var(--rule);
-}
-.workspace-nav [data-section='general'] {
-  margin-top: auto;
-}
-.workspace-nav kbd {
-  margin-left: auto;
-  font: inherit;
+.nav-heading {
   font-size: 12px;
+  margin: 0 10px 3px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   color: var(--dim);
 }
-.workspace-nav .selected kbd {
-  color: inherit;
+.workspace-nav button + .nav-heading {
+  margin-top: 14px;
+  border-top: 1px solid var(--rule);
+  padding-top: 20px;
+}
+.workspace-nav > button:last-child:not([data-section]) {
+  margin-top: auto;
 }
 .app > aside .nav {
   min-width: 0;
   height: auto;
   min-height: 41px;
-  padding: 6px 10px;
-  border-radius: 10px;
+  padding: 6px 12px;
+  border-radius: 999px;
   gap: 10px;
   font-size: 15px;
   font-weight: 480;
@@ -139,12 +122,12 @@
 .app > aside .nav.selected,
 .nav-hit[aria-selected='true'] {
   background: var(--accent-fill);
-  color: #fff;
-  font-weight: 540;
+  color: white;
+  font-weight: 660;
 }
 .app > aside .nav.selected svg,
 .nav-hit[aria-selected='true'] small {
-  color: #fff;
+  color: white;
 }
 .workspace-nav .nav .active-dot {
   width: 7px;
@@ -235,10 +218,6 @@ main > header .left h1 {
   font-weight: 640;
   letter-spacing: -0.02em;
   color: var(--text);
-}
-.parent-pane {
-  white-space: nowrap;
-  font-size: 14px;
 }
 main > header .right {
   flex: none;
@@ -414,123 +393,6 @@ main h1:focus {
   justify-content: flex-end;
   gap: 10px;
 }
-.theme-choices {
-  display: flex;
-  justify-content: center;
-  gap: clamp(16px, 4.4vw, 56px);
-  align-items: start;
-  padding: 21px 14px 16px;
-}
-.theme-choice {
-  flex-direction: column;
-  gap: 10px;
-  font-size: 13px;
-  min-width: 0;
-  flex: 0 1 130px;
-  font-weight: 470;
-  border-radius: 9px;
-}
-.theme-sample {
-  width: 100%;
-  aspect-ratio: 1.63;
-  position: relative;
-  display: grid;
-  place-items: center;
-  border-radius: 9px;
-  overflow: hidden;
-  background: linear-gradient(144deg, #88d9ff, #6087f8 52%, #6553dd);
-  box-shadow: inset 0 0 0 1px #0000000a;
-}
-.theme-choice[aria-pressed='true'] {
-  font-weight: 600;
-  color: var(--blue);
-}
-.theme-choice[aria-pressed='true'] .theme-sample {
-  outline: 2.5px solid var(--blue);
-  outline-offset: 3px;
-}
-.theme-choice.dark .theme-sample {
-  background: linear-gradient(144deg, #284095, #241e58 50%, #6752ec);
-}
-.theme-choice.auto .theme-sample {
-  background: linear-gradient(119deg, #76cbff, #8b9cfc 49%, #363779 50%, #4334ad);
-}
-.sample-window {
-  display: block;
-  position: relative;
-  border-radius: 5px;
-  width: 75%;
-  height: 74%;
-  background: linear-gradient(to right, #edf0f6 30%, #fff 30%);
-  box-shadow: 0px 2px 5px #10133d40;
-  overflow: hidden;
-}
-.sample-window::before {
-  content: '';
-  position: absolute;
-  width: 4px;
-  height: 4px;
-  left: 6%;
-  top: 11%;
-  border-radius: 50%;
-  background: #f87566;
-  box-shadow:
-    6px 0 #ffc155,
-    12px 0 #40ca78;
-}
-.sample-window::after {
-  content: '';
-  position: absolute;
-  width: 24%;
-  height: 11%;
-  background: #2778ee;
-  border-radius: 2px;
-  top: 32%;
-  left: 3%;
-}
-.theme-choice.dark .sample-window {
-  background: linear-gradient(to right, #343446 30%, #1b1e2e 30%);
-}
-.theme-choice.auto .sample-window {
-  background:
-    linear-gradient(119deg, transparent 49%, #1d1e30 50%), linear-gradient(to right, #eef0f8 30%, white 30%);
-}
-.sample-window i {
-  position: absolute;
-  left: 38%;
-  top: 33%;
-  width: 53%;
-  height: 10%;
-  border-radius: 2px;
-  background: #dfe3ef;
-}
-.sample-window i:nth-child(2) {
-  top: 51%;
-  width: 37%;
-}
-.sample-window i:nth-child(3) {
-  top: 69%;
-  width: 46%;
-}
-.dark .sample-window i {
-  background: #494b63;
-}
-.auto .sample-window i {
-  background: linear-gradient(119deg, #dfe3ef 27%, #555569 28%);
-}
-.theme-sample b {
-  display: grid;
-  place-items: center;
-  position: absolute;
-  right: 5px;
-  bottom: 5px;
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
-  background: var(--accent-fill);
-  color: white;
-  box-shadow: 0 0 0 1px #fff;
-}
 .pref-warning {
   display: flex;
   gap: 10px;
@@ -650,7 +512,7 @@ main[data-page='0'] .panel:not(.kpi) {
     display: flex;
     margin: auto;
   }
-  .collapsed .workspace-nav kbd {
+  .collapsed .nav-heading {
     display: none;
   }
   .collapsed .word {
@@ -722,9 +584,6 @@ main[data-page='0'] .panel:not(.kpi) {
     min-width: 0;
     max-width: 57%;
   }
-  .theme-choices {
-    gap: 14px;
-  }
   main > header {
     padding: 0 10px;
     gap: 8px;
@@ -766,9 +625,6 @@ main[data-page='0'] .panel:not(.kpi) {
   .in-settings .pref-row:has(select) select {
     max-width: 100%;
   }
-  .theme-choice {
-    font-size: 12px;
-  }
 }
 @media (max-height: 858px) and (min-width: 821px) {
   .app .word {
@@ -784,6 +640,12 @@ main[data-page='0'] .panel:not(.kpi) {
   }
 }
 @media (prefers-contrast: more) {
+  .app > aside .nav.selected,
+  .app > aside .nav.selected svg,
+  .nav-hit[aria-selected='true'],
+  .nav-hit[aria-selected='true'] small {
+    color: var(--on-accent);
+  }
   .app {
     --rule: var(--dim);
   }
@@ -796,7 +658,8 @@ main[data-page='0'] .panel:not(.kpi) {
 @media (forced-colors: active) {
   .app > aside .nav.selected,
   .nav-hit[aria-selected='true'],
-  .theme-choice[aria-pressed='true'] {
+  .page-choice[aria-pressed='true'],
+  .island-modes button[aria-pressed='true'] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

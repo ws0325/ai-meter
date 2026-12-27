@@ -5,6 +5,7 @@ struct DashboardAccountsData: Decodable {
     struct Limit: Decodable {
       let label, text, alternate, reset: String
       let value: Double
+      let usedPercent: Double?
       let warning: Bool
     }
     let id, name, plan, status, checked, message, local: String
@@ -35,6 +36,7 @@ struct DashboardAccounts: View {
   typealias Model = DashboardAccountsData
   let model: Model
   let action: (String, String) -> Void
+  var openReset: () -> Void = {}
 
   var body: some View {
     GeometryReader { geometry in
@@ -77,6 +79,28 @@ struct DashboardAccounts: View {
   }
 
   @ViewBuilder private func accountList(_ accounts: [Model.Account], wide: Bool) -> some View {
+    Button(action: openReset) {
+      DashboardHoverRow {
+        HStack(spacing: 14) {
+          Image(systemName: "arrow.clockwise")
+            .font(.system(size: 22, weight: .medium)).foregroundStyle(DashboardTheme.accent)
+            .frame(width: 42, height: 42)
+            .background(DashboardTheme.well, in: RoundedRectangle(cornerRadius: 10))
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+              Text("One Reset").font(.dashboardSection)
+              Text(tr("公开重置公告")).font(.dashboardTitle).foregroundStyle(DashboardTheme.accent)
+            }
+            Text(tr("公开公告不代表个人额度已重置。"))
+              .font(.callout).foregroundStyle(DashboardTheme.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          Spacer(minLength: 0)
+          Image(systemName: "chevron.right").foregroundStyle(DashboardTheme.secondary)
+        }.padding(.horizontal, 16).padding(.vertical, 14)
+      }
+    }.buttonStyle(.plain).dashboardCard(padding: 0)
     ViewThatFits(in: .horizontal) {
       HStack {
         Text(tr("官方额度")).font(.dashboardSection)
@@ -103,7 +127,7 @@ struct DashboardAccounts: View {
         action("advanced", "")
       } label: {
         HStack(spacing: 10) {
-          Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+          Image(systemName: "clock.arrow.circlepath").foregroundStyle(DashboardTheme.secondary)
           Text(tr("历史会话与额度快照")).font(.dashboardTitle)
           Spacer()
           Image(systemName: "chevron.right").foregroundStyle(.tertiary)
@@ -113,7 +137,8 @@ struct DashboardAccounts: View {
         tr("时间按") + " " + (model.zone ?? "") + " "
           + tr("显示。Claude 额度包含同一订阅下的 Cloud 用量。API 等效费用只按已记录的 Token 计算。断开仅停止查询。")
       )
-      .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      .font(.callout).foregroundStyle(DashboardTheme.secondary).fixedSize(
+        horizontal: false, vertical: true)
     }.dashboardCard()
   }
 
@@ -122,7 +147,7 @@ struct DashboardAccounts: View {
     return VStack(alignment: .leading, spacing: 15) {
       HStack(spacing: 9) {
         DashboardBrand(name: a.name, size: 27)
-        Text(a.name).font(.dashboardTitle).lineLimit(1).layoutPriority(1)
+        Text(a.name).font(.dashboardTitle).fixedSize(horizontal: false, vertical: true)
         if !a.plan.isEmpty { DashboardBadge(a.plan) }
         Spacer(minLength: 2)
         if a.linked && !gemini {
@@ -141,25 +166,35 @@ struct DashboardAccounts: View {
             ? "arrow.triangle.2.circlepath"
             : (a.limits.isEmpty ? "person.crop.circle" : "checkmark.circle.fill")
         )
-        .foregroundStyle(a.checking || a.limits.isEmpty ? Color.secondary : .green)
+        .foregroundStyle(
+          a.checking || a.limits.isEmpty ? DashboardTheme.secondary : DashboardTheme.healthy
+        )
         .accessibilityHidden(true)
         Text(a.status).font(.body.weight(.medium))
         Spacer(minLength: 2)
         if !a.checked.isEmpty {
           Text(a.checked).font(.callout).multilineTextAlignment(.trailing)
-            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(DashboardTheme.secondary).fixedSize(horizontal: false, vertical: true)
         }
       }
       if !a.message.isEmpty {
-        Text(a.message).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-          .dashboardWell()
+        Text(a.message).foregroundStyle(DashboardTheme.secondary).fixedSize(
+          horizontal: false, vertical: true
+        )
+        .dashboardWell()
       }
       if !a.limits.isEmpty {
-        let count = gemini && a.limits.count > 1 ? 2 : 1
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: count)
+        let columns = [
+          gemini ? GridItem(.adaptive(minimum: 330), spacing: 12) : GridItem(.flexible())
+        ]
         LazyVGrid(columns: columns, spacing: 10) {
           ForEach(a.limits.indices, id: \.self) { index in
-            limit(a.limits[index], brand: dashboardProviderColor(a.name))
+            let item = a.limits[index]
+            DashboardQuotaWindow(
+              label: item.label, reset: item.reset, text: item.text,
+              alternate: item.alternate, value: item.value, usedPercent: item.usedPercent,
+              remaining: model.quota == "remaining",
+              showAlternate: true)
           }
         }
       }
@@ -183,7 +218,8 @@ struct DashboardAccounts: View {
       DashboardDivider()
       if gemini {
         HStack {
-          Label("Antigravity CLI (agy)", systemImage: "terminal").foregroundStyle(.secondary)
+          Label("Antigravity CLI (agy)", systemImage: "terminal").foregroundStyle(
+            DashboardTheme.secondary)
           Spacer(minLength: 4)
           if let help = URL(string: "https://antigravity.google/docs/cli/commands/usage/") {
             Link(destination: help) {
@@ -198,30 +234,13 @@ struct DashboardAccounts: View {
           HStack(spacing: 8) {
             Label(tr("本机用量"), systemImage: "internaldrive")
             Spacer(minLength: 4)
-            Text(a.local).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
+            Text(a.local).multilineTextAlignment(.trailing).foregroundStyle(
+              DashboardTheme.secondary)
             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
           }.font(.callout).contentShape(Rectangle())
         }.buttonStyle(.plain).help(tr("管理数据源"))
       }
     }.dashboardCard()
-  }
-
-  private func limit(_ limit: Model.Account.Limit, brand: Color) -> some View {
-    VStack(spacing: 8) {
-      HStack(alignment: .firstTextBaseline) {
-        Text(limit.label).font(.dashboardTitle).fixedSize(horizontal: false, vertical: true)
-        Spacer()
-        Text(limit.text).font(.system(size: 16, weight: .semibold, design: .rounded))
-          .fixedSize()
-      }
-      DashboardMeterBar(value: limit.value / 100, tint: limit.warning ? .orange : brand)
-        .accessibilityHidden(true)
-      HStack {
-        Text(limit.alternate)
-        Spacer()
-        Text(limit.reset).multilineTextAlignment(.trailing)
-      }.font(.callout).foregroundStyle(.secondary)
-    }.dashboardWell().accessibilityElement(children: .combine)
   }
 
   private func billingTools(_ b: Model.Billing) -> some View {
@@ -256,7 +275,7 @@ struct DashboardAccounts: View {
   private func amount(_ title: String, _ value: String) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 6) {
-        Text(tr(title)).foregroundStyle(.secondary).font(.callout)
+        Text(tr(title)).foregroundStyle(DashboardTheme.secondary).font(.callout)
         if title == "本期 API 等效" { DashboardBadge(tr("估算")) }
       }.frame(minHeight: 20)
       Text(value).font(.system(size: 17, weight: .semibold, design: .rounded))
@@ -270,7 +289,7 @@ struct DashboardAccounts: View {
       HStack {
         Label(tr("实际总支出"), systemImage: "wallet.pass").font(.dashboardTitle)
         Spacer()
-        Text(b.range).foregroundStyle(.secondary)
+        Text(b.range).foregroundStyle(DashboardTheme.secondary)
       }
       Text(b.total).font(.dashboardKPI)
         .lineLimit(1).minimumScaleFactor(0.7)
@@ -278,11 +297,11 @@ struct DashboardAccounts: View {
       HStack {
         amount("订阅实付", b.subscriptions)
         amount("充值金额", b.topups)
-        Text(tr("不计入消费")).font(.callout).foregroundStyle(.secondary)
+        Text(tr("不计入消费")).font(.callout).foregroundStyle(DashboardTheme.secondary)
       }
       if b.missing {
         Label(tr("部分金额缺少汇率，未计入合计。"), systemImage: "exclamationmark.triangle")
-          .font(.callout).foregroundStyle(.secondary)
+          .font(.callout).foregroundStyle(DashboardTheme.secondary)
       }
     }.dashboardCard()
     HStack(spacing: 12) {
@@ -292,9 +311,11 @@ struct DashboardAccounts: View {
           Text(tr("API 等效费用")).font(.dashboardTitle)
           DashboardBadge(tr("估算"))
         }
-        Text([b.hint, b.coverage].filter { !$0.isEmpty }.joined(separator: " · "))
-          .font(.callout).foregroundStyle(.secondary)
+        Text(b.hint).font(.callout).foregroundStyle(DashboardTheme.secondary)
           .fixedSize(horizontal: false, vertical: true)
+        if !b.coverage.isEmpty {
+          Text(b.coverage).font(.callout).foregroundStyle(DashboardTheme.secondary)
+        }
       }
       Spacer()
       Text(b.estimate).font(.system(size: 18, weight: .semibold, design: .rounded))
@@ -302,11 +323,15 @@ struct DashboardAccounts: View {
     }.dashboardWell()
     HStack {
       Text(tr("订阅价值")).font(.dashboardSection)
-      if !b.plans.isEmpty { Text(b.planCount).foregroundStyle(.secondary) }
+      if !b.plans.isEmpty { Text(b.planCount).foregroundStyle(DashboardTheme.secondary) }
     }
     if b.plans.isEmpty {
-      Text(tr("暂无订阅记录。在「添加账单」中选择「订阅」，就能对比实付金额和 API 等效费用。"))
-        .foregroundStyle(.secondary).dashboardCard()
+      VStack(alignment: .leading, spacing: 12) {
+        Text(tr("暂无订阅记录。在「添加账单」中选择「订阅」，就能对比实付金额和 API 等效费用。"))
+          .foregroundStyle(DashboardTheme.secondary)
+        Button(tr("管理账单")) { action("advanced", "") }.buttonStyle(.plain).foregroundStyle(
+          DashboardTheme.accent)
+      }.dashboardCard()
     } else {
       LazyVGrid(
         columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: wide ? 2 : 1),
@@ -315,21 +340,27 @@ struct DashboardAccounts: View {
         ForEach(b.plans.indices, id: \.self) { i in plan(b.plans[i]) }
       }
     }
-    HStack {
-      Text(tr("收支明细")).font(.dashboardSection)
-      Text(b.rowCount).foregroundStyle(.secondary)
-      Spacer()
-      Button(tr("账单明细")) { action("advanced", "") }.buttonStyle(.link)
-    }
-    VStack(alignment: .leading, spacing: 12) {
-      if b.rows.isEmpty {
-        Text(tr("当前时段暂无收支记录")).foregroundStyle(.secondary)
+    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+      Section {
+        if b.rows.isEmpty {
+          Text(tr("当前时段暂无收支记录")).foregroundStyle(DashboardTheme.secondary).padding(18)
+        }
+        ForEach(b.rows.indices, id: \.self) { index in
+          if index > 0 { DashboardDivider().padding(.horizontal, 18) }
+          DashboardHoverRow {
+            entry(b.rows[index]).padding(.horizontal, 18).padding(.vertical, 12)
+          }
+        }
+      } header: {
+        HStack {
+          Text(tr("收支明细")).font(.dashboardTitle)
+          DashboardBadge(b.rowCount)
+          Spacer()
+          Button(tr("账单明细")) { action("advanced", "") }.buttonStyle(.plain).foregroundStyle(
+            DashboardTheme.accent)
+        }.padding(.horizontal, 18).padding(.vertical, 11).dashboardTableHeader()
       }
-      ForEach(b.rows.indices, id: \.self) { index in
-        if index > 0 { DashboardDivider() }
-        entry(b.rows[index])
-      }
-    }.dashboardCard()
+    }.dashboardCard(padding: 0)
   }
 
   private func plan(_ plan: Model.Billing.Plan) -> some View {
@@ -338,13 +369,14 @@ struct DashboardAccounts: View {
         DashboardBrand(name: plan.name, size: 21)
         Text(plan.name).font(.dashboardTitle)
         Spacer()
-        Text(plan.plan).foregroundStyle(.secondary)
+        Text(plan.plan).foregroundStyle(DashboardTheme.secondary)
       }
       HStack {
         amount("本期实付", plan.paid)
         amount("本期 API 等效", plan.estimate)
       }
-      Text(plan.period + " · " + plan.coverage).font(.callout).foregroundStyle(.secondary)
+      Text(plan.period + " · " + plan.coverage).font(.callout).foregroundStyle(
+        DashboardTheme.secondary)
     }.dashboardCard()
   }
 
@@ -353,14 +385,17 @@ struct DashboardAccounts: View {
       DashboardBrand(name: entry.name, size: 21)
       VStack(alignment: .leading, spacing: 2) {
         Text(entry.name).font(.body.weight(.medium))
-        Text(entry.day + " · " + entry.kind).font(.callout).foregroundStyle(.secondary)
+        Text(entry.day + " · " + entry.kind).font(.callout).foregroundStyle(
+          DashboardTheme.secondary)
       }
       Spacer(minLength: 4)
-      if !entry.included { Text(tr("不计入消费")).font(.callout).foregroundStyle(.secondary) }
+      if !entry.included {
+        Text(tr("不计入消费")).font(.callout).foregroundStyle(DashboardTheme.secondary)
+      }
       VStack(alignment: .trailing, spacing: 2) {
         Text(entry.paid).fontWeight(.medium)
         if !entry.original.isEmpty {
-          Text(entry.original).font(.callout).foregroundStyle(.secondary)
+          Text(entry.original).font(.callout).foregroundStyle(DashboardTheme.secondary)
         }
       }
     }

@@ -23,7 +23,7 @@ import {
   type QuotaDisplay,
 } from '../shared/types'
 import { api, type View, compact, full, countdown, summarize } from './core'
-import { Logo, windowLabel, Limits, Panel, Modal, form, Field } from './ui'
+import { Logo, quotaColor, windowLabel, Limits, Panel, Modal, form, Field } from './ui'
 import { suggestions } from './billing'
 import { ClaudeConnect } from './claude'
 const handlers = () => (window as any).webkit?.messageHandlers
@@ -88,7 +88,7 @@ function UsageBar({ v, w }: { v: View; w: WindowInfo }) {
       <i
         style={{
           width: display.value + '%',
-          background: w.percent >= v.state.prefs.threshold ? 'var(--amber)' : 'var(--accent)',
+          background: quotaColor(w.percent),
         }}
       />
     </div>
@@ -104,11 +104,11 @@ function QuotaDial({ w, v }: { w: WindowInfo; v: View }) {
   return (
     <span
       className="dial-row"
-      style={{ '--level': value.value + '%' } as React.CSSProperties}
+      style={{ '--level': value.value + '%', '--health': quotaColor(w.percent) } as React.CSSProperties}
       title={tr('{0} 重置', reset) + ' · ' + value.alternate}
     >
       <span
-        className={'usage-dial' + (w.percent >= v.state.prefs.threshold ? ' warning' : '')}
+        className="usage-dial"
         role="meter"
         aria-label={tr('{0} · {1} 额度', label, value.label)}
         aria-valuemin={0}
@@ -173,7 +173,7 @@ export function AccountOverview({
               )}
             </div>
             {actual.length ? (
-              <button className="dial-pair" onClick={open} title={tr('账号与额度')}>
+              <button className="dial-pair" onClick={open} title={tr('额度与重置')}>
                 {actual.slice(0, 2).map((w) => (
                   <QuotaDial key={w.id} w={w} v={v} />
                 ))}

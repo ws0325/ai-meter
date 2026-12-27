@@ -261,6 +261,7 @@ private struct IslandOutline {
   }
   func cancel() {
     stopSpring()
+    foreground.layer?.removeAnimation(forKey: "slots")
     current = nil
     leaving?.removeFromSuperview()
     leaving = nil
@@ -291,6 +292,18 @@ private struct IslandOutline {
     pose = next
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    // A smart takeover usually changes agents without changing the outline.
+    // Crossfade only the text and icons, never the sampling surface.
+    foreground.layer?.removeAnimation(forKey: "slots")
+    if animate, !moving, let previous, let next, previous.phase == next.phase,
+      next.phase != .expanded, previous.active != next.active
+    {
+      let dissolve = CATransition()
+      dissolve.type = .fade
+      dissolve.duration = 0.24
+      dissolve.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      foreground.layer?.add(dissolve, forKey: "slots")
+    }
     leaving?.removeFromSuperview()
     leaving = face
     face = next.map { IslandFace($0, data: data, model: model) }

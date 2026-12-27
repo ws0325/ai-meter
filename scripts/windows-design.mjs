@@ -38,8 +38,8 @@ const account = (platform, plan, short, long, reset, weekly) => ({
   })),
 })
 const accounts = {
-  claude: account('Claude Code', 'pro', 38, 62, 136, 3252),
-  codex: account('Codex', 'plus', 57, 24, 81, 6122),
+  claude: account('Claude Code', 'pro', 38, 78, 136, 3252),
+  codex: account('Codex', 'plus', 87, 24, 81, 6122),
 }
 const events = []
 const volumes = [
@@ -244,9 +244,9 @@ async function macSnapshots(browser) {
     'prices',
     'api',
     'rates',
-    'monitoring',
+    'island',
     'privacy',
-    'gateway',
+    'budgets',
   ]
   const root = '/Users/Demo'
   const folders = [
@@ -264,8 +264,31 @@ async function macSnapshots(browser) {
       ...state,
       language,
       systemLanguage: language,
+      quotaDisplay: language === 'en' ? 'remaining' : 'used',
       os: 'Mac',
       windowsLive: false,
+      liveSessions: [
+        {
+          provider: 'Claude Code',
+          model: 'claude-opus-4-6',
+          state: 'streaming',
+          tokensPerSecond: 48,
+          sessionTokens: 21140,
+          elapsedSeconds: 36,
+          updatedAt: now,
+          until: now + 4000,
+        },
+        {
+          provider: 'Gemini CLI',
+          model: 'gemini-3-pro',
+          state: 'thinking',
+          tokensPerSecond: null,
+          sessionTokens: 1280,
+          elapsedSeconds: 4,
+          updatedAt: now,
+          until: now + 3200,
+        },
+      ],
       sources: state.sources.map((s, i) => ({ ...s, dir: root + '/' + folders[i] })),
       storagePath: root + '/Library/Application Support/Argus AI Usage',
       deviceFolders: {
@@ -346,6 +369,21 @@ async function macSnapshots(browser) {
       const snapshot = await page.evaluate(() => window.snapshot)
       assert.equal(snapshot.language, language)
       assert.equal(snapshot.route, route)
+      assert.equal(snapshot.theme, 'dark')
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark')
+      assert.deepEqual(
+        snapshot.sections.map((section) => section.id),
+        ['overview', 'live', 'accounts', 'platforms', 'billing', 'island', 'sources'],
+      )
+      if (route === 'general') assert.ok(snapshot.settings.general && snapshot.settings.monitoring)
+      if (route === '0' || route === 'accounts') {
+        const cards = route === '0' ? snapshot.overview.accounts : snapshot.accounts.providers
+        const codex = cards.find((item) => item.name === 'Codex')
+        assert.equal(codex.limits[0].usedPercent, 87)
+        assert.equal(codex.limits[0].value, profile.quotaDisplay === 'remaining' ? 13 : 87)
+      }
+      if (route === 'budgets') assert.ok(snapshot.analysis.budgets)
+      if (route === '5') assert.equal(snapshot.liveSessions.length, 2)
       assert.equal(snapshot.modal, false)
       writeFileSync(join(dir, route + '.json'), JSON.stringify(snapshot, null, 2) + '\n')
     }
@@ -392,8 +430,13 @@ async function windowsPreviews(browser) {
           })
           const receive = new Set()
           const client = { desktop: true, source: 'bundled' }
+          const feeds = Object.fromEntries(
+            ['codex', 'claude', 'gemini'].map((id) => [id, { enabled: false, unread: false }]),
+          )
+          state.oneReset = { feeds, unread: false }
           const replies = {
             state,
+            'windows-live': { ok: true },
             'windows-tools': { claude: client, codex: client },
             'update-state': { version, automatic: true, available: true },
           }
@@ -402,7 +445,8 @@ async function windowsPreviews(browser) {
               if (event === 'message') receive.add(cb)
             },
             postMessage(text) {
-              const { id, op } = JSON.parse(text)
+              const { id, op, payload } = JSON.parse(text)
+              if (op === 'windows-live') state.windowsLive = payload.enabled
               if (!(op in replies)) throw Error('Unexpected desktop command ' + op)
               queueMicrotask(() =>
                 receive.forEach((f) => f({ data: 'argus:' + JSON.stringify({ id, result: replies[op] }) })),
@@ -427,17 +471,31 @@ async function windowsPreviews(browser) {
       }
       await page.goto('https://argus.invalid/')
       await page.locator('main[data-page="0"]').waitFor()
+      assert.equal(await page.locator('html').evaluate((el) => getComputedStyle(el).colorScheme), 'dark')
+      assert.equal(await page.locator('aside [data-section]').count(), 7)
       await capture('overview')
       await page.emulateMedia({ colorScheme: 'dark' })
       await capture('dark')
       await page.emulateMedia({ colorScheme: 'light' })
-      for (const pane of ['accounts', 'general']) {
+      for (const pane of ['accounts', 'general', 'island', 'budgets']) {
         await page.evaluate(
           (pane) => window.dispatchEvent(new CustomEvent('meter-restore', { detail: { pane } })),
           pane,
         )
         await page.locator('main[data-settings="' + pane + '"]').waitFor()
         await capture(pane)
+        if (pane === 'island') {
+          const toggle = page.getByRole('switch')
+          await toggle.click()
+          await page.locator('.taskbar-preview span').waitFor({ state: 'detached' })
+          await toggle.click()
+          await page.locator('.taskbar-preview span').waitFor()
+        } else if (pane === 'accounts') {
+          await page.locator('.reset-shortcut').click()
+          await page.locator('dialog.one-reset').waitFor()
+          await page.keyboard.press('Escape')
+          await page.locator('dialog.one-reset').waitFor({ state: 'hidden' })
+        }
       }
       await page.close()
     }),

@@ -3,11 +3,10 @@ import SwiftUI
 
 enum IslandPhase: Equatable { case idle, preview, expanded }
 enum IslandPage: String, CaseIterable {
-  case quota = "额度"
-  case tokens = "Token"
-  case cost = "API 等效"
-  case live = "实时会话"
+  case live = "实时与额度"
+  case usage = "用量与费用"
 }
+
 enum IslandChart: String, CaseIterable {
   case rail, ring, grid, steps, history
   var title: String {
@@ -59,7 +58,8 @@ enum IslandProvider: String, CaseIterable {
     }
   }
   // Use the ledger's own day boundary, device deduplication and Token totals.
-  // Only a live tool is eligible. The total stays stable across its sessions.
+  // Rank running tools before the brief finished state. Then let the selected
+  // mode decide whether unused slots stay empty or show their favorites.
   static func top(_ data: MeterSummary, at time: Date, preferences: IslandPreferences = .init())
     -> [Self]
   {
@@ -67,8 +67,10 @@ enum IslandProvider: String, CaseIterable {
     if config.mode == .pinned { return config.pinned }
     var priority = [Self: Int]()
     if let sessions = data.liveSessions {
-      for item in sessions where item.visible(at: time) {
-        guard let provider = item.tool else { continue }
+      let ms = time.timeIntervalSince1970 * 1000
+      for raw in sessions {
+        let item = raw.islandState(at: ms)
+        guard item.visible(at: time), let provider = item.tool else { continue }
         priority[provider] = max(priority[provider] ?? 0, item.state.running ? 2 : 1)
       }
     } else {
@@ -83,7 +85,7 @@ enum IslandProvider: String, CaseIterable {
       let y = b.group(today)?.tokens ?? 0
       return x == y ? a.rawValue < b.rawValue : x > y
     }
-    return Array(ranked.prefix(config.slotCount))
+    return config.slots(for: ranked)
   }
   func account(_ data: MeterSummary?) -> MeterSummary.Account? {
     data?.accounts.first { $0.platform == displayName }
@@ -236,21 +238,29 @@ struct IslandPlacement: Equatable {
     sessions.first { $0.tool == provider }
   }
   var providers: [IslandProvider] { active.isEmpty ? preferencesConfig.pinned : active }
-  var pages: [IslandPage] {
-    providers.contains(where: \.supportsQuota) ? IslandPage.allCases : [.tokens, .cost, .live]
+  let pages = IslandPage.allCases
+  @Published private(set) var quotaFocus: IslandProvider?
+  var showingSessions: Bool { page == .live && quotaFocus == nil && !sessions.isEmpty }
+  var showingQuota: Bool { page == .live && !showingSessions }
+  var quotaProviders: [IslandProvider] {
+    let favorites = preferencesConfig.mode == .live ? providers : preferencesConfig.pinned
+    guard let focus = quotaFocus, !favorites.contains(focus) else { return favorites }
+    return Array(([focus] + favorites).prefix(preferencesConfig.slotCount))
+  }
+  func showQuota(for provider: IslandProvider) {
+    quotaFocus = provider
+    page = .live
+  }
+  func showSessions() {
+    quotaFocus = nil
+    page = .live
+  }
+  func clearQuotaFocus() {
+    if quotaFocus != nil { quotaFocus = nil }
   }
   var bounds: CGRect { placement.rect(phase, count: providers.count) }
   var hasCompactPanel: Bool { !active.isEmpty }
-  private(set) var pageDirection: CGFloat = 1
-  @Published var page: IslandPage = .quota {
-    willSet {
-      let order = IslandPage.allCases
-      if let from = order.firstIndex(of: page), let to = order.firstIndex(of: newValue), from != to
-      {
-        pageDirection = to > from ? 1 : -1
-      }
-    }
-  }
+  @Published var page: IslandPage = .live
   @Published var placement: IslandPlacement
   @Published var chart: IslandChart {
     didSet { preferences?.set(chart.rawValue, forKey: "islandChart") }
@@ -265,6 +275,13 @@ struct IslandPlacement: Equatable {
     self.preferences = preferences
     chart = IslandChart(rawValue: preferences?.string(forKey: "islandChart") ?? "") ?? .steps
     relative = preferences?.object(forKey: "relativeReset") as? Bool ?? true
+  }
+  func reloadDisplayPreferences() {
+    guard let preferences else { return }
+    let style = IslandChart(rawValue: preferences.string(forKey: "islandChart") ?? "") ?? .steps
+    let countdown = preferences.object(forKey: "relativeReset") as? Bool ?? true
+    if chart != style { chart = style }
+    if relative != countdown { relative = countdown }
   }
   func cycleChart() {
     let charts = IslandChart.allCases

@@ -1,37 +1,6 @@
 import AppKit
 import SwiftUI
 
-extension MeterSummary.LiveSession {
-  // Project a service snapshot onto the local wall clock. The legacy 60 s
-  // activity window is never a heartbeat, even if an older service sent it.
-  fileprivate func islandState(at ms: Double) -> Self {
-    let hold: Double = 2_200
-    let quiet: Double
-    let final: MeterSummary.SessionState
-    switch tool {
-    case .gemini, .kimi, .qwen:
-      quiet = 3_200
-      final = .completed
-    default:
-      quiet = state == .streaming ? 4_000 : 18_000
-      final = state == .streaming ? .completed : .stopped
-    }
-    let limit = updatedAt + (state.running ? quiet : hold)
-    let end = min(until ?? limit, limit)
-    guard state.running, ms >= end else {
-      var current = self
-      current.until = end
-      return current
-    }
-    // Freeze at the actual deadline even if the app resumed from sleep later.
-    return .init(
-      provider: provider, model: model, state: final,
-      tokensPerSecond: tokensPerSecond, sessionTokens: sessionTokens,
-      elapsedSeconds: elapsedSeconds + max(0, end - updatedAt) / 1000,
-      updatedAt: end, until: end + hold)
-  }
-}
-
 @MainActor private final class IslandPanel: NSPanel {
   weak var owner: MeterIsland?
   override var canBecomeKey: Bool { owner?.model.phase == .expanded }
@@ -45,10 +14,17 @@ extension MeterSummary.LiveSession {
   }
 }
 
+// Shares the island's deadline timer. The dashboard must not inherit the
+// island's pinned-provider filter or its manually expanded final frame.
+@MainActor final class LiveSessionFeed: ObservableObject {
+  @Published fileprivate(set) var sessions: [MeterSummary.LiveSession] = []
+}
+
 // The panel has the bounds of the current presentation only. An idle island never
 // owns a transparent dashboard-sized hit area or an always-on pointer monitor.
 @MainActor final class MeterIsland: NSResponder {
   let model: IslandModel
+  let liveActivity = LiveSessionFeed()
   private let bar: MeterBar
   private let panel: IslandPanel
   private var host: IslandCanvas?
@@ -98,7 +74,7 @@ extension MeterSummary.LiveSession {
     self.clock = clock
     self.bar = bar
     self.test = test
-    let state = IslandModel(placement: placement, preferences: test ? nil : .standard)
+    let state = IslandModel(placement: placement, preferences: bar.displayDefaults)
     state.preferencesConfig = bar.islandPreferences
     model = state
     panel = IslandPanel(
@@ -184,6 +160,8 @@ extension MeterSummary.LiveSession {
     manuallyOpened = false
     model.active = []
     model.sessions = []
+    liveActivity.sessions = []
+    model.clearQuotaFocus()
     model.phase = .idle
     removeMonitors()
     panel.orderOut(nil)
@@ -221,15 +199,15 @@ extension MeterSummary.LiveSession {
   func preferencesChanged() {
     if model.preferencesConfig != bar.islandPreferences {
       model.preferencesConfig = bar.islandPreferences
+      model.clearQuotaFocus()
     }
-    if !model.pages.contains(model.page) { model.page = .tokens }
     guard bar.islandEnabled, !suspended, !shuttingDown else { return }
     // Keep the controls under the pointer when unpinning the last idle provider.
     if model.phase == .expanded { manuallyOpened = true }
     if let value = bar.summary {
       receive(value)
     } else {
-      model.active = bar.islandPreferences.mode == .pinned ? bar.islandPreferences.pinned : []
+      model.active = bar.islandPreferences.slots(for: [])
       transition(model.phase)
     }
   }
@@ -249,27 +227,33 @@ extension MeterSummary.LiveSession {
     let ms = now.timeIntervalSince1970 * 1000
     var value = summary
     value.liveSessions = summary.liveSessions?.map { $0.islandState(at: ms) }
-    var sessions = (value.liveSessions ?? []).filter { $0.visible(at: now) }.sorted { a, b in
-      if a.state.running != b.state.running { return a.state.running }
-      return a.updatedAt > b.updatedAt
+    let config = model.preferencesConfig
+    var sessions = (value.liveSessions ?? []).filter { $0.visible(at: now) && $0.tool != nil }
+      .sorted { a, b in
+        if a.state.running != b.state.running { return a.state.running }
+        return a.updatedAt > b.updatedAt
+      }
+    if sessions != liveActivity.sessions { liveActivity.sessions = sessions }
+    if config.mode == .pinned {
+      sessions = sessions.filter { item in item.tool.map(config.pinned.contains) == true }
     }
     // Keep the last result readable while the user is looking at the panel.
     // It must not keep a wing, an elapsed timer or a deadline alive.
-    if sessions.isEmpty, model.phase == .expanded, model.page == .live {
+    if config.mode == .live, sessions.isEmpty, model.phase == .expanded, model.showingSessions {
       let last = model.sessions.map { $0.islandState(at: ms) }
       if last.allSatisfy({ !$0.state.running }) { sessions = last }
     }
+    if sessions.isEmpty { model.clearQuotaFocus() }
     if sessions != model.sessions { model.sessions = sessions }
     let list = IslandProvider.top(value, at: now, preferences: model.preferencesConfig)
     if list != model.active {
       let wasEmpty = model.active.isEmpty
-      let hadQuota = model.pages.contains(.quota)
       model.active = list
-      if !hadQuota && model.pages.contains(.quota) && model.page == .tokens { model.page = .quota }
-      if !model.pages.contains(model.page) { model.page = .tokens }
       if !wasEmpty && list.isEmpty && !manuallyOpened {
         collapseToHidden()
-      } else {
+      } else if model.phase != .expanded {
+        // Expanded content observes the model directly. Replacing its view
+        // tree on a slot change would discard scroll and keyboard focus.
         transition(model.phase)
       }
     }
@@ -346,8 +330,7 @@ extension MeterSummary.LiveSession {
     if !test, let placement = Self.placement(for: bar), model.placement != placement {
       model.placement = placement
     }
-    if !model.pages.contains(model.page) { model.page = .tokens }
-    if model.sessions.contains(where: { $0.state.running }) { model.page = .live }
+    model.showSessions()
     transition(.expanded)
     if !test { bar.refreshForIsland() }
   }
@@ -372,10 +355,7 @@ extension MeterSummary.LiveSession {
       manuallyOpened = false
       removeMonitors()
     }
-    if !test, phase != .idle {
-      let relative = UserDefaults.standard.object(forKey: "relativeReset") as? Bool ?? true
-      if relative != model.relative { model.relative = relative }
-    }
+    if !test, phase != .idle { model.reloadDisplayPreferences() }
     if model.phase != phase { model.phase = phase }
     let hidden = phase == .idle && !model.hasCompactPanel
     if hidden && (host == nil || !animated) {
@@ -434,7 +414,7 @@ extension MeterSummary.LiveSession {
         expand()
         return true
       }
-      if event.modifierFlags.contains(.command), model.page == .quota {
+      if event.modifierFlags.contains(.command), model.showingQuota {
         model.cycleChart()
         return true
       }
@@ -461,7 +441,7 @@ extension MeterSummary.LiveSession {
         model.movePage(1)
         return true
       case 8
-      where model.page == .quota
+      where model.showingQuota
         && event.modifierFlags.intersection([.command, .option, .control]).isEmpty:
         model.cycleChart()
         return true

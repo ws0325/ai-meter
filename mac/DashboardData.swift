@@ -8,6 +8,8 @@ struct DashboardDataState: Decodable {
   struct Sources: Decodable {
     let rows: [Source]
     let busy, failed, gateway: Bool
+    let gatewayTarget: String?
+    let gatewayActive: Int?
     let checked: String
   }
   struct Device: Decodable {
@@ -71,6 +73,24 @@ struct DashboardData: View {
           .foregroundStyle(.red)
       }
     }
+    DashboardPreferenceGroup(
+      title: tr("本地 API 网关"), symbol: "point.3.connected.trianglepath.dotted"
+    ) {
+      HStack(spacing: 10) {
+        DashboardBadge(
+          tr(data.gateway ? "运行中" : "已关闭"),
+          tint: data.gateway ? DashboardTheme.healthy : DashboardTheme.secondary)
+        if data.gateway, let target = data.gatewayTarget {
+          Text(target).font(.dashboardTitle)
+          if let count = data.gatewayActive {
+            Text(tr("进行中") + "  " + String(count)).foregroundStyle(.secondary)
+          }
+        }
+        Spacer(minLength: 4)
+        Button(tr(data.gateway ? "管理网关" : "配置网关")) { action("advanced", "gateway") }
+      }
+      DashboardPreferenceNote(tr("只有主动指向网关的客户端会通过本机转发请求。仅在上游返回用量时记账，不保存对话正文或密钥。"))
+    }
     ForEach([true, false], id: \.self) { enabled in
       let items = data.rows.filter { $0.enabled == enabled }
       if let first = items.first {
@@ -84,13 +104,6 @@ struct DashboardData: View {
           }
         }
       }
-    }
-    DashboardPreferenceGroup(title: tr("高级"), symbol: "slider.horizontal.3") {
-      link(
-        "API 网关", "point.3.connected.trianglepath.dotted", "pane", "gateway",
-        detail: tr(data.gateway ? "已启用" : "已关闭"))
-      DashboardDivider()
-      link("导入与备份", "square.and.arrow.down", "pane", "backup")
     }
   }
 
@@ -142,7 +155,7 @@ struct DashboardData: View {
       if data.enabled && !data.location.isEmpty {
         LabeledContent {
           Text(data.location).foregroundStyle(.secondary).textSelection(.enabled)
-            .multilineTextAlignment(.trailing).lineLimit(3).truncationMode(.middle)
+            .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
             .help(data.location)
         } label: {
           Text(tr("同步位置")).font(.dashboardTitle).fixedSize()

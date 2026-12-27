@@ -16,7 +16,8 @@ const periods = [
   '自定义',
 ]
 
-export const geminiLoginHint = '请先在 Antigravity CLI（agy）登录 Google 账号，再回来核实 Gemini 额度和重置时间。'
+export const geminiLoginHint =
+  '请先在 Antigravity CLI（agy）登录 Google 账号，再回来核实 Gemini 额度和重置时间。'
 
 // Keep the native account page and overview on the same verified, unexpired readings.
 export function macLimits(v: View, id: QuotaProvider) {
@@ -39,6 +40,7 @@ export function macLimits(v: View, id: QuotaProvider) {
       return {
         label: (w.name === w.platform ? '' : w.name + ' · ') + windowLabel(w.minutes),
         value: q.value,
+        usedPercent: w.percent,
         text: q.text,
         alternate: q.alternate,
         warning: w.percent >= v.state.prefs.threshold,
@@ -193,16 +195,14 @@ function billing(v: View, preset: string) {
     coverage: data.coverage == null ? '' : tr('计价覆盖 ') + pct(data.coverage, 2),
     plans: plans.slice(0, 4).map((x) => subscription(v, x)),
     planCount: full(plans.length),
-    rows: sorted
-      .slice(0, 12)
-      .map((x) => ({
-        name: x.platform,
-        day: x.day,
-        kind: tr(x.kind),
-        original: x.currency === v.state.prefs.currency ? '' : money(x.amount, x.currency),
-        paid: ctx.fmt(amount(x)),
-        included: costKind(x),
-      })),
+    rows: sorted.slice(0, 12).map((x) => ({
+      name: x.platform,
+      day: x.day,
+      kind: tr(x.kind),
+      original: x.currency === v.state.prefs.currency ? '' : money(x.amount, x.currency),
+      paid: ctx.fmt(amount(x)),
+      included: costKind(x),
+    })),
     rowCount: full(sorted.length),
   }
 }

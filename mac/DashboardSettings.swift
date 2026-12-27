@@ -101,28 +101,13 @@ struct DashboardPreferenceLink: View {
 struct DashboardSettings: View {
   let model: DashboardSettingsData
   let action: (String, String) -> Void
-  @Binding var islandEnabled: Bool
-  @Binding var islandPreferences: IslandPreferences
-  var focusIsland: Int = 0
-
   var body: some View {
-    ScrollViewReader { proxy in
-      DashboardPreferencePage {
-        if let general = model.general {
-          generalSection(general)
-        } else if let monitoring = model.monitoring {
-          MonitoringSettings(model: monitoring, action: action)
-        } else if let privacy = model.privacy {
-          privacySection(privacy)
-        }
+    DashboardPreferencePage {
+      if let general = model.general { generalSection(general) }
+      if let monitoring = model.monitoring {
+        MonitoringSettings(model: monitoring, action: action)
       }
-      .task(id: focusIsland) {
-        guard focusIsland > 0, model.general != nil else { return }
-        // Allow the freshly opened page to register the section with the scroll view.
-        await Task.yield()
-        guard !Task.isCancelled else { return }
-        proxy.scrollTo("island-settings", anchor: .top)
-      }
+      if let privacy = model.privacy { privacySection(privacy) }
     }.id(model.pane)
   }
 
@@ -132,17 +117,6 @@ struct DashboardSettings: View {
 
   @ViewBuilder
   private func generalSection(_ value: DashboardSettingsData.General) -> some View {
-    DashboardPreferenceGroup(title: tr("外观"), symbol: "circle.lefthalf.filled") {
-      Picker(tr("外观"), selection: choice("theme", value.theme)) {
-        Text(tr("跟随系统")).tag("auto")
-        Text(tr("浅色")).tag("light")
-        Text(tr("深色")).tag("dark")
-      }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
-    }
-    DashboardPreferenceGroup(title: tr("灵动岛"), symbol: "menubar.rectangle") {
-      Toggle(tr("启用灵动岛"), isOn: $islandEnabled).toggleStyle(.switch)
-      if islandEnabled { DashboardIslandSettings(preferences: $islandPreferences) }
-    }.id("island-settings")
     DashboardPreferenceGroup(title: tr("语言与地区"), symbol: "globe") {
       LabeledContent {
         Picker(tr("界面语言"), selection: choice("language", value.language)) {
@@ -170,12 +144,6 @@ struct DashboardSettings: View {
       DashboardPreferenceNote(tr("决定每日、每周和每月的起止时间。"))
     }
     DashboardPreferenceGroup(title: tr("更多设置"), symbol: "slider.horizontal.3") {
-      if value.locate {
-        DashboardPreferenceLink(title: tr("定位菜单栏图标"), symbol: "menubar.rectangle", detail: "⇧⌘M") {
-          action("locate", "")
-        }
-        DashboardDivider()
-      }
       DashboardPreferenceLink(title: tr("使用引导"), symbol: "questionmark.circle") {
         action("guide", "")
       }
@@ -241,7 +209,7 @@ private struct ZonePicker: View {
       open = true
     } label: {
       HStack(spacing: 6) {
-        Text(zone).lineLimit(1).truncationMode(.middle)
+        Text(zone).lineLimit(2).minimumScaleFactor(0.82)
         Image(systemName: "chevron.up.chevron.down").font(.caption2)
       }
     }

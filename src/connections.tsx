@@ -316,12 +316,6 @@ export function LocalSources({ v }: { v: View }) {
           </section>
         )
       })}
-      <section className="pref-section">
-        <h2>{tr('高级')}</h2>
-        <div className="pref-list">
-          <PreferenceLink v={v} pane="gateway" detail={tr(v.state.gateway ? '已启用' : '已关闭')} />
-        </div>
-      </section>
       {src && <Local src={src} v={v} close={() => set(undefined)} />}
     </div>
   )

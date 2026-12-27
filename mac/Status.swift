@@ -107,7 +107,30 @@ struct MeterSummary: Decodable {
     let sessionTokens, elapsedSeconds, updatedAt: Double
     var until: Double? = nil
     var tool: IslandProvider? { IslandProvider.resolve(provider) }
-    var deadline: Double { until ?? updatedAt + (state.running ? 60_000 : 6_000) }
+    private static let hold: Double = 2_200
+    private var byWrites: Bool {
+      switch tool {
+      case .gemini, .qwen, .kimi: return true
+      default: return false
+      }
+    }
+    // Never let a legacy 60 s statistical window keep a session running.
+    var deadline: Double {
+      let silence: Double = byWrites ? 3_200 : (state == .streaming ? 4_000 : 18_000)
+      let limit = updatedAt + (state.running ? silence : Self.hold)
+      return min(until ?? limit, limit)
+    }
+    func islandState(at ms: Double) -> Self {
+      let end = deadline
+      guard state.running, ms >= end else { return self }
+      // Freeze at the actual deadline even if the app resumed from sleep later.
+      return .init(
+        provider: provider, model: model,
+        state: byWrites || state == .streaming ? .completed : .stopped,
+        tokensPerSecond: tokensPerSecond, sessionTokens: sessionTokens,
+        elapsedSeconds: elapsedSeconds + max(0, end - updatedAt) / 1000,
+        updatedAt: end, until: end + Self.hold)
+    }
     func visible(at time: Date) -> Bool {
       let now = time.timeIntervalSince1970 * 1000
       return updatedAt <= now && deadline > now && tool != nil
@@ -182,6 +205,7 @@ final class MeterBar: NSObject, ObservableObject {
     }
   }
   @Published private(set) var islandPreferences: IslandPreferences
+  private(set) var unpinnedMode: IslandMode = .smart
   var islandPreferencesChanged: ((IslandPreferences) -> Void)?
   var islandEnabledChanged: ((Bool) -> Void)?
   private var savingPreferences = false
@@ -205,9 +229,17 @@ final class MeterBar: NSObject, ObservableObject {
   @Published var mode: Int {
     didSet {
       compacted = false
-      if !test { UserDefaults.standard.set(mode, forKey: "barMode") }
+      if let displayDefaults, displayDefaults.integer(forKey: "barMode") != mode {
+        displayDefaults.set(mode, forKey: "barMode")
+      }
       render()
     }
+  }
+  static var modeTitles: [String] {
+    [
+      tr("今日等效费用"), tr("今日 Token"), tr("本月等效费用"), tr("仅图标"), tr("Claude 5 小时额度"),
+      tr("Claude 每周额度"), tr("Codex 首个窗口额度"),
+    ]
   }
   @Published var menuOnly: Bool {
     didSet { if !test { UserDefaults.standard.set(menuOnly, forKey: "menuOnly") } }
@@ -235,18 +267,22 @@ final class MeterBar: NSObject, ObservableObject {
   private let reveal: (String) -> Void
   private let net = URLSession(configuration: .ephemeral)
   private let test: Bool
+  let displayDefaults: UserDefaults?
   var rendered: Bool { summary?.periods.count == 3 && button?.image != nil && !failed }
   init(
-    server: URL, test: Bool, quotaChanged: @escaping () -> Void, reveal: @escaping (String) -> Void
+    server: URL, test: Bool, displayDefaults: UserDefaults? = nil,
+    quotaChanged: @escaping () -> Void, reveal: @escaping (String) -> Void
   ) {
     self.server = server
+    let settings = displayDefaults ?? (test ? nil : UserDefaults.standard)
+    self.displayDefaults = settings
     self.islandPreferences = test ? .init() : (IslandPreferences.saved() ?? .init())
     self.islandEnabled =
       test || (UserDefaults.standard.object(forKey: "islandEnabled") as? Bool ?? true)
     self.test = test
     self.reveal = reveal
     self.quotaChanged = quotaChanged
-    self.mode = UserDefaults.standard.integer(forKey: "barMode")
+    self.mode = settings?.integer(forKey: "barMode") ?? 0
     self.menuOnly = UserDefaults.standard.bool(forKey: "menuOnly")
     if !test {
       // Pre-1.1 smoke tests inadvertently persisted the hidden state for the default item.
@@ -282,6 +318,11 @@ final class MeterBar: NSObject, ObservableObject {
       button.sendAction(on: [.leftMouseUp, .rightMouseUp])
       button.setAccessibilityLabel(tr("Argus AI Usage 用量"))
     }
+    if let settings {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(defaultsChanged(_:)), name: UserDefaults.didChangeNotification,
+        object: settings)
+    }
     #if ISLAND_TESTS
       if test { return }
     #endif
@@ -301,6 +342,14 @@ final class MeterBar: NSObject, ObservableObject {
     t.tolerance = 6
     RunLoop.main.add(t, forMode: .common)
     timer = t
+  }
+  @objc nonisolated private func defaultsChanged(_ notification: Notification) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.stopped, let settings = self.displayDefaults else { return }
+      let next = settings.integer(forKey: "barMode")
+      if self.mode != next && Self.modeTitles.indices.contains(next) { self.mode = next }
+      self.island?.model.reloadDisplayPreferences()
+    }
   }
   private var compacted = false
   var visibleOnScreen: Bool {
@@ -348,9 +397,12 @@ final class MeterBar: NSObject, ObservableObject {
   func openIslandSettings() { openWindow("island-settings") }
   func toggleIslandPin() {
     var next = islandPreferences
-    next.mode = islandEnabled && next.mode == .pinned ? .live : .pinned
+    next.mode = islandEnabled && next.mode == .pinned ? unpinnedMode : .pinned
     if !islandEnabled { islandEnabled = true }
-    if next.mode == .pinned { next.pinned = (island?.model.active ?? []) + next.pinned }
+    // Lock a live-only selection, but never save a temporary smart takeover as a favorite.
+    if next.mode == .pinned && islandPreferences.mode == .live {
+      next.pinned = (island?.model.active ?? []) + next.pinned
+    }
     setIslandPreferences(next)
   }
   func setIslandPreferences(_ value: IslandPreferences) {
@@ -360,6 +412,7 @@ final class MeterBar: NSObject, ObservableObject {
     if !test { sendIslandPreferences() }
   }
   private func applyPreferences(_ value: IslandPreferences) {
+    if islandPreferences.mode != .pinned { unpinnedMode = islandPreferences.mode }
     islandPreferences = value
     if !test { value.save() }
     islandPreferencesChanged?(value)
@@ -451,11 +504,7 @@ final class MeterBar: NSObject, ObservableObject {
     menu.addItem(.separator())
     let display = NSMenu(title: tr("菜单栏显示"))
     menu.addItem(withTitle: display.title, action: nil, keyEquivalent: "").submenu = display
-    let modes = [
-      tr("今日等效费用"), tr("今日 Token"), tr("本月等效费用"), tr("仅图标"), tr("Claude 5 小时额度"),
-      tr("Claude 每周额度"), tr("Codex 首个窗口额度"),
-    ]
-    for (index, title) in modes.enumerated() {
+    for (index, title) in Self.modeTitles.enumerated() {
       let item = add(title, #selector(chooseMode(_:)), to: display)
       item.tag = index
       item.state = mode == index ? .on : .off

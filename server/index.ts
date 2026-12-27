@@ -397,6 +397,8 @@ if (!isMainThread) {
             accounts: links,
             oneReset: resets.state(),
             windowsLive: windowsDesktop && !!activity,
+            // The dashboard only receives the same anonymized, short-lived samples as the bar.
+            liveSessions: activity?.liveSessions(liveEnabled, Date.now(), sessionTotal) ?? [],
             islandPreferences,
             quotaMinutes: accounts.interval(),
             quotaDisplay: store.quotaDisplay(),

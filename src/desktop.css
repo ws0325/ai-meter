@@ -1,27 +1,8 @@
 /* Desktop controls follow the host's density, contrast and keyboard conventions. */
 html[data-platform='windows'] {
   font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
-  --bg: #f3f5f8;
-  --blue: #075fbe;
-  --text: #17202e;
-  --dim: #566578;
-  --secondary: #405064;
-  --signal: #1464ea;
-  --radius: 11px;
-  --hairline: color-mix(in srgb, var(--text) 9%, transparent);
-  --card-shade: none;
-  --series-1: #1c6fe5;
-  --series-2: #149480;
-  --series-3: #845ec4;
-  --series-4: #d78e2b;
-  --rail-on: #dee8fa;
-  --claude: #ce6137;
+  --claude: #ff996f;
   --codex: var(--series-1);
-  --panel: #fff;
-  .app {
-    --rail: var(--bg);
-    --rule: var(--hairline);
-  }
   .app > aside {
     padding-inline: 14px;
     border: 0;
@@ -57,10 +38,9 @@ html[data-platform='windows'] {
   }
   .app > aside .nav,
   .nav-hit {
-    border-radius: 7px;
     min-height: 42px;
-    gap: 12px;
-    padding-inline: 13px;
+    gap: 8px;
+    padding-inline: 11px;
     font-size: 14px;
     font-weight: 450;
     position: relative;
@@ -69,37 +49,14 @@ html[data-platform='windows'] {
   .pref-icon {
     color: var(--secondary);
   }
-  .app > aside .nav.selected,
-  .nav-hit[aria-selected='true'] {
-    background: var(--rail-on);
-    color: var(--text);
-    font-weight: 600;
-  }
-  .app > aside .nav.selected svg,
-  .nav-hit[aria-selected='true'] .pref-icon,
-  .nav-hit[aria-selected='true'] small {
-    color: var(--blue);
-  }
-  .app > aside .nav.selected:after {
-    position: absolute;
-    left: 0;
-    top: calc(50% - 9px);
-    width: 3px;
-    height: 18px;
-    border-radius: 3px;
-    background: var(--blue);
-    content: '';
-  }
   .app > aside .nav svg {
     width: 19px;
     height: 19px;
     stroke-width: 1.65;
   }
-  .app > aside .nav kbd {
-    font-size: 11px;
-  }
-  .app > aside .nav[data-section='accounts']::before {
-    background: var(--hairline);
+  .app > aside .nav:not([data-section]) {
+    font-size: 13px;
+    font-weight: 500;
   }
   main > header {
     height: 61px;
@@ -114,22 +71,6 @@ html[data-platform='windows'] {
   }
   main > header .sync {
     font-size: 13px;
-  }
-  main > header .section-switch {
-    gap: 3px;
-    border-radius: 8px;
-    background: var(--control);
-    padding: 3px;
-  }
-  main > header .section-switch .page-choice {
-    padding-inline: 16px;
-    border-radius: 6px;
-    color: var(--secondary);
-  }
-  main > header .section-switch .page-choice[aria-pressed='true'] {
-    background: var(--panel);
-    box-shadow: 0 1px 2px #0001;
-    color: var(--text);
   }
   main .content {
     padding-top: 12px;
@@ -161,12 +102,6 @@ html[data-platform='windows'] {
     gap: 17px;
     border-color: var(--hairline);
   }
-  .overview-account[data-provider='claude'] {
-    --provider: var(--claude);
-  }
-  .overview-account[data-provider='codex'] {
-    --provider: var(--codex);
-  }
   .overview-account .provider-name strong {
     font-size: 17px;
     letter-spacing: -0.3px;
@@ -189,8 +124,8 @@ html[data-platform='windows'] {
   .overview-account .usage-dial {
     display: block;
     position: absolute;
-    right: 0;
-    top: -2px;
+    right: 10px;
+    top: 8px;
     height: auto;
     width: auto;
     color: var(--text);
@@ -221,15 +156,12 @@ html[data-platform='windows'] {
   .overview-account .dial-row:after {
     content: '';
     position: absolute;
-    bottom: 27px;
-    left: 0;
-    right: 0;
+    bottom: 37px;
+    left: 10px;
+    right: 10px;
     height: 5px;
     border-radius: 4px;
-    background: linear-gradient(to right, var(--provider) var(--level), var(--control) var(--level));
-  }
-  .overview-account .dial-row:has(.warning) {
-    --provider: var(--amber);
+    background: linear-gradient(to right, var(--health) var(--level), var(--control) var(--level));
   }
   .overview-bottom {
     font-size: 13px;
@@ -237,19 +169,6 @@ html[data-platform='windows'] {
   .overview-bottom small {
     font-size: 12px;
   }
-  .summary-band .kpi .kvalue {
-    font-weight: 600;
-    font-size: clamp(22px, 1.9vw, 29px);
-    letter-spacing: -0.65px;
-  }
-  .summary-band .kpi.equivalent .kvalue {
-    font-size: clamp(20px, 1.7vw, 26px);
-  }
-  .summary-band .kpi .khead {
-    font-weight: 500;
-    color: var(--dim);
-  }
-  .kpi .kicon,
   .hint {
     background: none;
     box-shadow: none;
@@ -260,6 +179,48 @@ html[data-platform='windows'] {
   }
   .panelhead h2 {
     font-weight: 600;
+  }
+  .taskbar-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 16px 0 0;
+    min-height: 168px;
+    background: #111215;
+  }
+  .taskbar-preview small {
+    text-align: right;
+    margin: 0 16px auto;
+  }
+  .taskbar-preview span {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: fit-content;
+    height: 56px;
+    margin-left: 14px;
+    padding-inline: 16px;
+    border-radius: 24px;
+    background: #15181e;
+    border: 1px solid var(--hairline);
+    font-size: 15px;
+  }
+  .taskbar-preview i {
+    width: 7px;
+    height: 7px;
+    background: #77e4be;
+  }
+  .taskbar-preview b:first-of-type {
+    border-right: 1px solid var(--line);
+    padding-right: 12px;
+    margin-right: 4px;
+  }
+  .taskbar-preview div {
+    display: flex;
+    justify-content: center;
+    padding: 8px;
+    border-top: 1px solid var(--hairline);
+    background: var(--control);
   }
   .pref-row input[role='switch'] {
     appearance: none;
@@ -286,38 +247,12 @@ html[data-platform='windows'] {
     border-radius: 50%;
   }
   .pref-row input[role='switch']:checked {
-    background: #1065cc;
-    border-color: #1065cc;
+    background: var(--accent-fill);
+    border-color: var(--accent-fill);
   }
   .pref-row input[role='switch']:checked::before {
     background: #fff;
     left: 22px;
-  }
-}
-html[data-platform='windows'][data-theme='dark'] {
-  --bg: #191c22;
-  --panel: #242830;
-  --dim: #b4bfcc;
-  --secondary: #ccd4df;
-  --text: #f0f4fc;
-  --blue: #80b7ff;
-  --series-1: #71aaff;
-  --series-2: #4bc2a5;
-  --rail-on: #243c59;
-  --claude: #ff996f;
-}
-@media (prefers-color-scheme: dark) {
-  html[data-platform='windows'][data-theme='auto'] {
-    --bg: #191c22;
-    --panel: #242830;
-    --dim: #b4bfcc;
-    --secondary: #ccd4df;
-    --text: #f0f4fc;
-    --blue: #80b7ff;
-    --series-1: #71aaff;
-    --series-2: #4bc2a5;
-    --rail-on: #243c59;
-    --claude: #ff996f;
   }
 }
 @media (forced-colors: active) {
@@ -327,7 +262,7 @@ html[data-platform='windows'][data-theme='dark'] {
   }
   html[data-platform='windows'] .overview-account .dial-row:after {
     forced-color-adjust: none;
-    --provider: Highlight;
+    --health: Highlight;
     --control: ButtonFace;
   }
 }
@@ -355,9 +290,7 @@ html[data-platform='windows'][data-theme='dark'] {
   border-radius: 0;
   box-shadow: none;
 }
-html[data-platform='windows'] .app > aside .nav.selected .pref-icon svg {
-  color: var(--text);
-}
+
 .sync-issue {
   color: var(--red);
   background: color-mix(in srgb, var(--red) 7%, transparent);
@@ -373,7 +306,6 @@ html[data-platform='windows'] .app > aside .nav.selected .pref-icon svg {
 html[data-platform='mac'] .app {
   display: block;
   --side: 0px;
-  --radius: 16px;
   --pad: min(18px, 4vw);
   --hover: color-mix(in srgb, var(--accent) 9%, var(--panel));
 }
@@ -392,30 +324,6 @@ html[data-platform='mac'] .app > main {
 }
 html[data-platform='mac'] .app > main .content {
   padding-top: 18px;
-}
-/* Match DashboardTheme when WebKit takes over for editing and detail sheets. */
-html[data-platform='mac'] {
-  --bg: #f4f5f7;
-  --panel: #fff;
-  --soft: var(--bg);
-  --hairline: rgb(0 0 0 / 7%);
-  --card-shade: 0 1px 3px rgb(0 0 0 / 4.5%);
-}
-html[data-platform='mac'][data-theme='dark'] {
-  --bg: #151618;
-  --panel: #1f2024;
-  --soft: #2c2d31;
-  --hairline: rgb(255 255 255 / 9%);
-  --card-shade: none;
-}
-@media (prefers-color-scheme: dark) {
-  html[data-platform='mac'][data-theme='auto'] {
-    --bg: #151618;
-    --panel: #1f2024;
-    --soft: #2c2d31;
-    --hairline: rgb(255 255 255 / 9%);
-    --card-shade: none;
-  }
 }
 html[data-platform='mac'] :is(.panelhead, .section-tools, .pref-section) > h2 {
   font-size: 17px;

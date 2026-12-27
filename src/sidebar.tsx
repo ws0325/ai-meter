@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Activity,
   LayoutGrid,
@@ -12,6 +12,8 @@ import {
   ChevronLeft,
   ChevronRight,
   PanelLeft,
+  PanelTop,
+  Wallet,
   Settings,
   Bell,
   CircleUserRound,
@@ -28,6 +30,7 @@ import {
 } from 'lucide-react'
 import {
   groups,
+  parentPane,
   groupOf,
   destination,
   routeOf,
@@ -55,6 +58,8 @@ const pageIcons: [LucideIcon, string][] = [
   [ChartNoAxesCombined, 'gold'],
 ]
 const paneIcons: Record<Pane, [LucideIcon, string]> = {
+  island: [PanelTop, 'indigo'],
+  budgets: [Wallet, 'green'],
   general: [Settings, 'slate'],
   monitoring: [Bell, 'red'],
   accounts: [CircleUserRound, 'blue'],
@@ -100,15 +105,20 @@ export function useNavigation() {
   const [pending, confirmNavigation] = useState<Move>()
   const visit = useCallback((next: Move, discard = false) => {
     const items = stack.current
+    const anchor = typeof next !== 'string' && next.pane && parentPane[next.pane] ? next.pane : undefined
+    if (anchor) next = { page: 7, pane: parentPane[anchor] }
+
     const current = items[cursor.current]
     const moving =
       typeof next === 'string'
         ? !!items[cursor.current + (next === 'back' ? -1 : 1)]
         : !sameRoute(current, next)
     if (!discard && moving && document.querySelector('main form[data-managed-draft][data-draft]')) {
-      confirmNavigation(next)
+      confirmNavigation(anchor ? { page: 7, pane: anchor } : next)
       return
     }
+    if (anchor)
+      requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: 'start' }))
     confirmNavigation(undefined)
     current.top = document.querySelector('main')?.scrollTop ?? 0
     query('')
@@ -125,7 +135,6 @@ export function useNavigation() {
       cursor.current = items.length - 1
     }
     const target = items[cursor.current]
-    // A detail view (e.g. the gateway) never hides its parent on the next visit.
     const section = groupOf(target)
     remembered.current.set(section.id, destination(target) as Destination)
     moved.current = true
@@ -139,8 +148,7 @@ export function useNavigation() {
     [visit],
   )
   const settings = useCallback(() => {
-    const last = remembered.current.get('general')
-    go(7, typeof last === 'string' ? last : 'general')
+    go(7, 'general')
   }, [go])
   const toggle = useCallback(() => {
     query('')
@@ -407,7 +415,7 @@ export function Sidebar({ nav, v }: { nav: Navigation; v: View }) {
                 >
                   <PreferenceIcon pane={hit} />
                   <span>
-                    {titleOf(hit)}
+                    {!mac && hit === 'island' ? tr('任务栏实时用量') : titleOf(hit)}
                     {detail && <small>{detail}</small>}
                   </span>
                 </button>
@@ -427,25 +435,36 @@ export function Sidebar({ nav, v }: { nav: Navigation; v: View }) {
         </>
       ) : (
         <nav className="workspace-nav" aria-label={tr('功能导航')}>
-          {groups.map(({ id, title, items }) => {
+          {groups.map(({ id, title, items, heading }, index) => {
+            const label = tr(id === 'island' && !mac ? '实时栏' : title)
             const selected = items.some((item) => item === active)
             const target = routeOf(nav.remembered.current.get(id) ?? items[0])
             return (
-              <button
-                type="button"
-                key={id}
-                className={'nav ' + (selected ? 'selected' : '')}
-                data-section={id}
-                aria-current={selected ? 'page' : undefined}
-                aria-label={tr(title)}
-                title={tr(title) + (items.length > 1 ? ' · ' + items.map(titleOf).join(' / ') : '')}
-                onClick={() => v.go(target.page, target.pane)}
-              >
-                <PreferenceIcon pane={items[0]} />
-                <span>{tr(title)}</span>
-                {id === 'overview' && v.state.gateway && <i className="active-dot" title={tr('本地网关')} />}
-                {id === 'general' && <kbd>{shortcut},</kbd>}
-              </button>
+              <Fragment key={id}>
+                {heading && <h2 className="nav-heading">{tr(!mac && id === 'island' ? '设置' : heading)}</h2>}
+                <button
+                  type="button"
+                  aria-keyshortcuts={(mac ? 'Meta+' : 'Control+') + (index + 1)}
+                  className={'nav ' + (selected ? 'selected' : '')}
+                  data-section={id}
+                  aria-current={selected ? 'page' : undefined}
+                  aria-label={label}
+                  title={
+                    label +
+                    '  ' +
+                    shortcut +
+                    (index + 1) +
+                    (items.length > 1 ? ' · ' + items.map(titleOf).join(' / ') : '')
+                  }
+                  onClick={() => v.go(target.page, target.pane)}
+                >
+                  <PreferenceIcon pane={items[0]} />
+                  <span>{label}</span>
+                  {id === 'overview' && v.state.gateway && (
+                    <i className="active-dot" title={tr('本地网关')} />
+                  )}
+                </button>
+              </Fragment>
             )
           })}
           {windowsDesktop && <WindowsQuit notify={v.notify} />}
@@ -464,8 +483,6 @@ export function PageSwitcher({ nav, v }: { nav: Navigation; v: View }) {
     <div className="section-switch" role="group" aria-label={tr(group.title)}>
       {group.items.map((id) => {
         const item = routeOf(id)
-        const shortcut =
-          typeof id === 'number' ? '  ' + (v.state.os === 'Mac' ? '⌘' : 'Ctrl+') + (id + 1) : ''
         return (
           <button
             key={id}
@@ -473,7 +490,7 @@ export function PageSwitcher({ nav, v }: { nav: Navigation; v: View }) {
             className="page-choice"
             data-page={item.page}
             data-pane={item.pane}
-            title={titleOf(id) + shortcut}
+            title={titleOf(id)}
             aria-label={titleOf(id)}
             aria-pressed={id === active}
             onKeyDown={(event) => {

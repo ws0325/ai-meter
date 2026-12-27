@@ -11,7 +11,6 @@ import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import { RefreshCw, CalendarDays, Check, ChevronDown, Bell, ChevronRight, X } from 'lucide-react'
 import {
   api,
-  names,
   dateRange,
   context,
   enrich,
@@ -29,7 +28,7 @@ import {
 import { adapters, readIssue, type State, type Usage } from '../shared/types'
 import { Detail, Select, Modal, Field, form, windowLabel } from './ui'
 import { AccountOverview, AccountSlot, QuotaSwitch } from './accounts'
-import { isPane, panes, parentPane, type Pane } from './navigation'
+import { groups, groupOf, routeOf, isPane, type Pane } from './navigation'
 import { NavigationControls, PageSwitcher, Sidebar, useNavigation } from './sidebar'
 import { ClaudeConnect } from './claude'
 import { Overview } from './dashboard'
@@ -42,6 +41,7 @@ import './desktop.css'
 import './windows-accounts.css'
 import './oneReset.css'
 
+document.documentElement.dataset.theme = 'dark'
 if (windowsDesktop) document.documentElement.dataset.platform = 'windows'
 const pages = [Overview, Platforms, Models, Projects, Billing, Live, Reports, SettingsPage]
 const periods = [
@@ -159,11 +159,14 @@ function App() {
       document.removeEventListener('visibilitychange', visibility)
     }
   }, [refresh, refreshAfterChange])
+  const showingSession = page === 5 && state?.liveSessions?.some((s) => s.until > now)
   useEffect(() => {
     let id: ReturnType<typeof setInterval> | undefined
     function scheduleTime() {
       clearInterval(id)
-      if (!document.hidden) id = setInterval(() => tick(Date.now()), page === 5 ? 5000 : 30000)
+      if (document.hidden) return
+      if (page === 5) tick(Date.now())
+      id = setInterval(() => tick(Date.now()), showingSession ? 1000 : page === 5 ? 5000 : 30000)
     }
     scheduleTime()
     document.addEventListener('visibilitychange', scheduleTime)
@@ -171,15 +174,12 @@ function App() {
       clearInterval(id)
       document.removeEventListener('visibilitychange', scheduleTime)
     }
-  }, [page])
+  }, [page, showingSession])
   useEffect(() => {
     if (!toast) return
     const id = setTimeout(() => notify(''), 4200)
     return () => clearTimeout(id)
   }, [toast])
-  useEffect(() => {
-    document.documentElement.dataset.theme = state?.prefs.theme || 'auto'
-  }, [state?.prefs.theme])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !document.querySelector('dialog.one-reset[open]')) showMenu('')
@@ -192,7 +192,8 @@ function App() {
         !document.querySelector('dialog[open]')
       ) {
         e.preventDefault()
-        go(+e.key - 1)
+        const target = routeOf(groups[Number(e.key) - 1]?.items[0] ?? 'general')
+        go(target.page, target.pane)
       }
     }
     const openGuide = () => showGuide(true)
@@ -402,10 +403,11 @@ function App() {
   )
   const alertCount = active.length + renew.length + overBudget.length
   const isRange = [0, 1, 2, 3, 4, 6].includes(page)
-  const parent = nav.route.pane && parentPane[nav.route.pane]
   const settings = page === 7
   const advancedPage = advanced === String(nav.route.pane ?? page)
-  const title = tr(settings ? panes[pane].title : names[page])
+  // If AppKit cannot decode a snapshot, it yields the whole window to the Web dashboard.
+  const webShell = !macDesktop || document.documentElement.dataset.platform === 'shared'
+  const title = tr(pane === 'island' && state.os !== 'Mac' ? '任务栏实时用量' : groupOf(nav.route).title)
   return (
     <div className={'app ' + (nav.small ? 'collapsed ' : '') + (settings ? 'in-settings' : '')}>
       <Sidebar nav={nav} v={v} />
@@ -441,6 +443,10 @@ function App() {
               switch (key) {
                 case 'advanced':
                   showAdvanced(String(nav.route.pane ?? page))
+                  if (value === 'gateway')
+                    requestAnimationFrame(() =>
+                      document.getElementById('gateway')?.scrollIntoView({ block: 'start' }),
+                    )
                   break
                 case 'summary':
                   if (document.querySelector('main .content [data-draft]')) confirmReturn(true)
@@ -479,7 +485,6 @@ function App() {
                   })
                   break
                 case 'currency':
-                case 'theme':
                 case 'zone':
                   void setPref({ [key]: value })
                   break
@@ -544,17 +549,8 @@ function App() {
         <header>
           <div className="left">
             <NavigationControls nav={nav} />
-            {parent && (
-              <>
-                <button className="link parent-pane" onClick={() => go(7, parent)}>
-                  {tr(panes[parent].title)}
-                </button>
-                <ChevronRight size={14} />
-              </>
-            )}
             <h1 tabIndex={-1}>{title}</h1>
           </div>
-          <PageSwitcher nav={nav} v={v} />
           <div className="right">
             {windowsDesktop && <WindowsUpdate />}
             {issue ? (
@@ -600,8 +596,16 @@ function App() {
             </button>
           </div>
         </header>
-        {(!macDesktop || advancedPage) && (
+        {(webShell || advancedPage) && (
           <div className="content">
+            {webShell && <PageSwitcher nav={nav} v={v} />}
+            {webShell && pane === 'accounts' && state.oneReset && (
+              <button className="reset-shortcut" type="button" onClick={() => openReset(true)}>
+                <strong>One Reset</strong>
+                <span>{tr('轻点查看公开的重置公告与下次时间。')}</span>
+                <ChevronRight aria-hidden="true" />
+              </button>
+            )}
             {state.firstScan && page === 0 && (
               <div className="first-scan" role="status">
                 <div>
@@ -751,7 +755,7 @@ function App() {
           </div>
         )}
       </main>
-      {windowsDesktop && resetOpen && state.oneReset && <OneReset v={v} close={() => openReset(false)} />}
+      {resetOpen && state.oneReset && <OneReset v={v} close={() => openReset(false)} />}
       {(returnPending || nav.pending) && (
         <Modal
           title={tr('要放弃未保存的更改吗？')}
@@ -846,7 +850,7 @@ function App() {
               </p>
             ))}
             {overBudget.length > 0 && (
-              <button className="btn" onClick={() => go(3)}>
+              <button className="btn" onClick={() => go(7, 'budgets')}>
                 {tr('查看项目预算')}
               </button>
             )}

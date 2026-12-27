@@ -5,8 +5,13 @@ import { islandProviders } from '../shared/types'
 
 test('灵动岛的偏好仅接受一或两个不同的受支持工具，拒绝多余字段', () => {
   const one = { islandMode: 'pinned', islandSlotCount: 1, islandPinnedProviders: ['gemini'] }
-  const defaults = { islandMode: 'live', islandSlotCount: 2, islandPinnedProviders: ['claude', 'codex'] }
+  const defaults = { islandMode: 'smart', islandSlotCount: 2, islandPinnedProviders: ['claude', 'codex'] }
   assert.deepEqual(initialIslandPreferences(undefined, null), defaults)
+  for (const islandMode of ['smart', 'live', 'pinned']) {
+    const existing = { ...defaults, islandMode }
+    assert.deepEqual(initialIslandPreferences(undefined, existing), existing)
+    assert.deepEqual(initialIslandPreferences(JSON.stringify(existing), one), existing)
+  }
   assert.deepEqual(initialIslandPreferences(JSON.stringify(one), defaults), one)
   assert.deepEqual(initialIslandPreferences('{', one), one)
   assert.deepEqual(initialIslandPreferences(undefined, { islandSlotCount: 0 }), defaults)

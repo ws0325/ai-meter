@@ -48,7 +48,7 @@ export type ClaudeAuth = {
 export const islandProviders = ['claude', 'codex', 'gemini', 'qwen', 'kimi', 'zcode', 'opencode'] as const
 export type IslandPreferences = {
   islandSlotCount: 1 | 2
-  islandMode: 'live' | 'pinned'
+  islandMode: 'smart' | 'live' | 'pinned'
   islandPinnedProviders: (typeof islandProviders)[number][]
 }
 export type LiveSession = {
@@ -208,6 +208,7 @@ export type DeviceSync = {
 }
 export type State = Data & {
   islandPreferences?: IslandPreferences
+  liveSessions?: LiveSession[]
   language?: Language
   storagePath?: string
   systemLanguage?: string

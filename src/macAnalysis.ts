@@ -66,7 +66,7 @@ function totals(v: View, rows: Row[], page: number) {
   ]
 }
 
-function usage(v: View, page: number) {
+function usage(v: View, page: number, showBudgets: boolean) {
   const rows = visible(v, page)
   const groups = ranked(rows, page === 1 ? (r) => r.platform : page === 2 ? byModel : (r) => r.projectName)
   const total = sum(groups, (x) => x.total) ?? 0
@@ -114,27 +114,25 @@ function usage(v: View, page: number) {
       id: g.name,
     }
   })
-  const budgets =
-    page === 3
-      ? monthlyBudgets(
-          v.state.budgets ?? [],
-          v.all,
-          v.today,
-          v.state.prices,
-          v.state.fx,
-          v.state.prefs.threshold,
-        )
-          .sort((a, b) => b.ratio - a.ratio)
-          .slice(0, 5)
-          .map((b) => ({
-            name: (v.state.names[b.id] || tr('项目')) + ' · ' + b.id.slice(0, 6),
-            value: money(b.spent, b.currency) + ' / ' + money(b.amount, b.currency),
-            fraction: b.ratio,
-            label: pct(b.ratio),
-            warning: b.alert,
-            missing: b.missing ? full(b.missing) + ' ' + tr('条尚未计价') : '',
-          }))
-      : []
+  const budgets = showBudgets
+    ? monthlyBudgets(
+        v.state.budgets ?? [],
+        v.all,
+        v.today,
+        v.state.prices,
+        v.state.fx,
+        v.state.prefs.threshold,
+      )
+        .sort((a, b) => b.ratio - a.ratio)
+        .map((b) => ({
+          name: (v.state.names[b.id] || tr('项目')) + ' · ' + b.id.slice(0, 6),
+          value: money(b.spent, b.currency) + ' / ' + money(b.amount, b.currency),
+          fraction: b.ratio,
+          label: pct(b.ratio),
+          warning: b.alert,
+          missing: b.missing ? full(b.missing) + ' ' + tr('条尚未计价') : '',
+        }))
+    : []
   const parts =
     page === 2
       ? ['输入（不含缓存）', '缓存读取', '缓存写入', '输出（含推理）'].map((name, i) => {
@@ -168,18 +166,16 @@ function live(v: View) {
   }
   const s = summarize(recent),
     active = v.state.gateway?.active
-  const entries = v.all
-    .slice(0, limit)
-    .map((r) => ({
-      id: r.id,
-      name: r.platform,
-      subtitle: byModel(r),
-      tokens: compact(r.total),
-      amount: v.ctx.fmt(r.equiv),
-      extra: r.recordedDay || v.ctx.when(r.timestamp).slice(5),
-      detail: '',
-      fraction: 0,
-    }))
+  const entries = v.all.slice(0, limit).map((r) => ({
+    id: r.id,
+    name: r.platform,
+    subtitle: byModel(r),
+    tokens: compact(r.total),
+    amount: v.ctx.fmt(r.equiv),
+    extra: r.recordedDay || v.ctx.when(r.timestamp).slice(5),
+    detail: '',
+    fraction: 0,
+  }))
   const watching = v.state.sources.some((s) => s.enabled)
   return {
     entries,
@@ -245,10 +241,10 @@ function report(v: View) {
   }
 }
 
-export function macAnalysis(v: View, page: number, preset: string) {
+export function macAnalysis(v: View, page: number, preset: string, showBudgets = false) {
   if (page !== 1 && page !== 2 && page !== 3 && page !== 5 && page !== 6) return undefined
   const [title, column, advanced] = sections[page]
-  const data = page === 5 ? live(v) : page === 6 ? report(v) : usage(v, page)
+  const data = page === 5 ? live(v) : page === 6 ? report(v) : usage(v, page, showBudgets)
   const saved = page === 2 || page === 3 ? v.filters?.[page === 2 ? 'models' : 'projects'] : undefined
   return {
     page,

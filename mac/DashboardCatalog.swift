@@ -67,7 +67,7 @@ struct DashboardCatalog: View {
 
   private func searchField(_ placeholder: String, count: Int) -> some View {
     HStack(spacing: 8) {
-      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      Image(systemName: "magnifyingglass").foregroundStyle(DashboardTheme.secondary)
       TextField(tr(placeholder), text: $search).textFieldStyle(.plain)
       if !search.isEmpty {
         Button {
@@ -75,7 +75,8 @@ struct DashboardCatalog: View {
         } label: {
           Image(systemName: "xmark.circle.fill")
         }
-        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(tr("清除搜索"))
+        .buttonStyle(.plain).foregroundStyle(DashboardTheme.secondary).accessibilityLabel(
+          tr("清除搜索"))
       }
       DashboardBadge(String(count))
     }.dashboardCard(padding: 10)
@@ -87,7 +88,7 @@ struct DashboardCatalog: View {
   }
 
   private func note(_ key: String) -> some View {
-    Text(tr(key)).font(.callout).foregroundStyle(.secondary).fixedSize(
+    Text(tr(key)).font(.callout).foregroundStyle(DashboardTheme.secondary).fixedSize(
       horizontal: false, vertical: true)
   }
 
@@ -99,30 +100,41 @@ struct DashboardCatalog: View {
           DashboardBrand(name: provider.name, size: 24)
           Text(provider.name).font(.dashboardTitle)
           Spacer(minLength: 8)
-          Text(provider.hint).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
+          Text(provider.hint).multilineTextAlignment(.trailing).foregroundStyle(
+            DashboardTheme.secondary)
         }
       }
       DashboardDivider()
       note("查询只使用本次输入的密钥。快照单独用于核对，不会叠加到本地用量。")
     }.dashboardCard()
 
-    Text(tr("对账快照")).font(.dashboardSection)
     let rows = api.snapshots.filter { matches($0.name, $0.alias, $0.checked) }
     if !api.snapshots.isEmpty { searchField("搜索服务商或账户", count: rows.count) }
-    if rows.isEmpty { note(api.snapshots.isEmpty ? "暂无对账快照" : "没有匹配的记录") }
-    ForEach(rows) { row in
-      HStack(alignment: .top, spacing: 10) {
-        DashboardBrand(name: row.name, size: 23)
-        VStack(alignment: .leading, spacing: 4) {
-          Text(row.name + " · " + row.alias).font(.dashboardTitle)
-          Text(tr("查询于") + " " + row.checked).foregroundStyle(.secondary).font(.callout)
-          Text(row.range).font(.callout).foregroundStyle(.secondary)
+    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+      Section {
+        if rows.isEmpty { note(api.snapshots.isEmpty ? "暂无对账快照" : "没有匹配的记录").padding(18) }
+        ForEach(rows) { row in
+          if row.id != rows.first?.id { DashboardDivider().padding(.horizontal, 18) }
+          DashboardHoverRow {
+            HStack(alignment: .top, spacing: 10) {
+              DashboardBrand(name: row.name, size: 23)
+              VStack(alignment: .leading, spacing: 4) {
+                Text(row.name + " · " + row.alias).font(.dashboardTitle)
+                Text(tr("查询于") + " " + row.checked).foregroundStyle(DashboardTheme.secondary).font(
+                  .callout)
+                Text(row.range).font(.callout).foregroundStyle(DashboardTheme.secondary)
+              }
+              Spacer(minLength: 8)
+              Text(row.values.isEmpty ? "—" : row.values.joined(separator: "\n"))
+                .fontWeight(.medium).multilineTextAlignment(.trailing)
+            }.padding(.horizontal, 18).padding(.vertical, 12)
+          }
         }
-        Spacer(minLength: 8)
-        Text(row.values.isEmpty ? "—" : row.values.joined(separator: "\n"))
-          .fontWeight(.medium).multilineTextAlignment(.trailing)
-      }.dashboardCard()
-    }
+      } header: {
+        Text(tr("对账快照")).font(.dashboardTitle).padding(.horizontal, 18).padding(.vertical, 10)
+          .dashboardTableHeader()
+      }
+    }.dashboardCard(padding: 0)
   }
 
   @ViewBuilder private func priceBook(_ book: Model.Prices) -> some View {
@@ -131,16 +143,17 @@ struct DashboardCatalog: View {
       VStack(alignment: .leading, spacing: 9) {
         if !book.missing.isEmpty {
           Label(tr("有 {0} 个模型缺少价格", book.missing.count), systemImage: "exclamationmark.triangle")
-            .font(.dashboardTitle).foregroundStyle(.orange)
+            .font(.dashboardTitle).foregroundStyle(DashboardTheme.warning)
           Text(book.missing.joined(separator: " · ")).textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
         }
         if !book.issues.isEmpty {
           HStack {
-            Text(book.issues).foregroundStyle(.secondary)
+            Text(book.issues).foregroundStyle(DashboardTheme.secondary)
             if book.missingRate {
               Spacer()
-              Button(tr("汇率")) { action("pane", "rates") }.buttonStyle(.link)
+              Button(tr("汇率")) { action("pane", "rates") }.buttonStyle(.plain).foregroundStyle(
+                DashboardTheme.accent)
             }
           }
         }
@@ -149,22 +162,22 @@ struct DashboardCatalog: View {
     note("内置价取自官方标准文本 API。早于首份报价的用量按内置参考价回算。获取更新时只访问 OpenAI、Anthropic、Z.AI 公开文档，不发送本机用量，保留历史版本。")
     let rows = book.items.filter { matches($0.name, $0.source, $0.date, $0.currency) }
     searchField("搜索价格表", count: rows.count)
-    LazyVStack(spacing: 0) {
-      HStack(spacing: 10) {
-        Text(tr("模型")).frame(maxWidth: .infinity, alignment: .leading)
-        priceColumn(tr("输入"))
-        priceColumn(tr("输出"))
-      }
-      .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
-      .padding(.horizontal, 18).padding(.vertical, 10).dashboardTableHeader()
-      if rows.isEmpty {
-        note("没有匹配的记录").padding(.vertical, 28)
-      }
-      ForEach(rows) { item in
-        DashboardHoverRow {
-          price(item).padding(.horizontal, 18).padding(.vertical, 11)
+    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+      Section {
+        if rows.isEmpty { note("没有匹配的记录").padding(.vertical, 28) }
+        ForEach(rows) { item in
+          if item.id != rows.first?.id { DashboardDivider().padding(.horizontal, 18) }
+          DashboardHoverRow {
+            price(item).padding(.horizontal, 18).padding(.vertical, 11)
+          }
         }
-        if item.id != rows.last?.id { DashboardDivider().padding(.horizontal, 18) }
+      } header: {
+        HStack(spacing: 10) {
+          Text(tr("模型")).frame(maxWidth: .infinity, alignment: .leading)
+          priceColumn(tr("输入"))
+          priceColumn(tr("输出"))
+        }.font(.callout.weight(.semibold)).foregroundStyle(DashboardTheme.secondary)
+          .padding(.horizontal, 18).padding(.vertical, 11).dashboardTableHeader()
       }
     }.dashboardCard(padding: 0)
   }
@@ -190,7 +203,7 @@ struct DashboardCatalog: View {
         VStack(alignment: .leading, spacing: 3) {
           Text(item.name).font(.dashboardTitle).fixedSize(horizontal: false, vertical: true)
           Text(item.date + " · " + item.currency + (item.reference ? " " + tr("· 参考") : ""))
-            .font(.callout).foregroundStyle(.secondary)
+            .font(.callout).foregroundStyle(DashboardTheme.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
         priceColumn(item.input).accessibilityLabel(tr("输入") + " " + item.input)
         priceColumn(item.output).accessibilityLabel(tr("输出") + " " + item.output)
@@ -205,11 +218,12 @@ struct DashboardCatalog: View {
         HStack {
           Text(book.today).font(.dashboardTitle)
           Spacer()
-          Text(tr("汇率日期") + " · " + active.date).foregroundStyle(.secondary)
+          Text(tr("汇率日期") + " · " + active.date).foregroundStyle(DashboardTheme.secondary)
         }
         ratePair(active).font(.system(size: 17, weight: .semibold, design: .rounded))
       } else {
-        Label(tr("缺少汇率"), systemImage: "exclamationmark.triangle")
+        Label(tr("缺少汇率"), systemImage: "exclamationmark.triangle").foregroundStyle(
+          DashboardTheme.warning)
       }
       note("按原币和日期换算，1 USD 对应以下金额。缺少当天报价时沿用最近此前报价，首份报价前不换算。最新汇率取自 Frankfurter。手动修改会重新折算对应时段。")
     }.dashboardCard()
@@ -218,19 +232,29 @@ struct DashboardCatalog: View {
     if rows.isEmpty {
       note("没有匹配的记录")
     } else {
-      LazyVStack(spacing: 0) {
-        ForEach(rows) { row in
-          DashboardHoverRow {
-            VStack(alignment: .leading, spacing: 8) {
-              HStack(alignment: .firstTextBaseline) {
-                Text(row.date).font(.dashboardTitle)
-                Spacer()
-                Text(row.source).foregroundStyle(.secondary).font(.callout)
-              }
-              ratePair(row)
-            }.padding(.horizontal, 18).padding(.vertical, 12)
+      LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+        Section {
+          ForEach(rows) { row in
+            if row.id != rows.first?.id { DashboardDivider().padding(.horizontal, 18) }
+            DashboardHoverRow {
+              HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(row.date).font(.dashboardTitle)
+                  Text(row.source).foregroundStyle(DashboardTheme.secondary).font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                priceColumn(row.cny)
+                priceColumn(row.myr)
+              }.padding(.horizontal, 18).padding(.vertical, 12)
+            }
           }
-          if row.id != rows.last?.id { DashboardDivider().padding(.horizontal, 18) }
+        } header: {
+          HStack(spacing: 10) {
+            Text(tr("汇率日期")).frame(maxWidth: .infinity, alignment: .leading)
+            priceColumn("1 USD → CNY")
+            priceColumn("1 USD → MYR")
+          }.font(.callout.weight(.semibold)).foregroundStyle(DashboardTheme.secondary)
+            .padding(.horizontal, 18).padding(.vertical, 11).dashboardTableHeader()
         }
       }.dashboardCard(padding: 0)
     }
@@ -261,20 +285,21 @@ struct DashboardCatalog: View {
           systemImage: gateway.running ? "play.circle" : "stop.circle"
         )
         .font(.dashboardTitle)
+        .foregroundStyle(gateway.running ? DashboardTheme.healthy : DashboardTheme.secondary)
         Spacer()
         if gateway.running { Text(tr("进行中") + " · " + String(gateway.active)) }
       }
       DashboardDivider()
       HStack(spacing: 8) {
         Label(tr("客户端"), systemImage: "desktopcomputer")
-        Image(systemName: "arrow.right").foregroundStyle(.secondary)
+        Image(systemName: "arrow.right").foregroundStyle(DashboardTheme.secondary)
         Text(tr("本地网关")).fontWeight(.medium)
-        Image(systemName: "arrow.right").foregroundStyle(.secondary)
+        Image(systemName: "arrow.right").foregroundStyle(DashboardTheme.secondary)
         if gateway.running {
           DashboardBrand(name: gateway.target, size: 21)
           Text(gateway.target)
         } else {
-          Text(tr("目标服务")).foregroundStyle(.secondary)
+          Text(tr("目标服务")).foregroundStyle(DashboardTheme.secondary)
         }
       }
       Label(tr("开启后，请求正文和 Bearer 密钥将转发至所选服务。本机仅保存用量元数据，退出时停止。"), systemImage: "lock.shield")

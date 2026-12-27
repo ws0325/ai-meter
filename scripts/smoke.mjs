@@ -66,24 +66,34 @@ try {
   })
   if (out.stdout.includes('FAILED:')) throw Error(out.stdout)
   const result = JSON.parse(out.stdout.trim())
-  assert.deepEqual(result.sections, ['overview', 'platforms', 'billing', 'accounts', 'sources', 'general'])
+  assert.equal(result.theme, 'dark')
+  assert.deepEqual(result.sections, [
+    'overview',
+    'live',
+    'accounts',
+    'platforms',
+    'billing',
+    'island',
+    'sources',
+  ])
   assert.deepEqual(result.pages, [
     '0',
     '5',
+    'accounts',
     '1',
     '2',
     '3',
     '6',
     '4',
+    'budgets',
     'api',
     'prices',
     'rates',
-    'accounts',
+    'island',
     'sources',
     'sync',
     'backup',
     'general',
-    'monitoring',
     'privacy',
   ])
   assert.equal(result.search, true)

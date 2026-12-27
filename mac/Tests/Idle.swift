@@ -31,6 +31,10 @@ final class IdleProbe: NSObject, NSApplicationDelegate {
       "HOME": home.path, "AI_METER_HOME": base.appendingPathComponent("data").path,
       "PATH": "/usr/bin:/bin", "AIMETER_PARENT": String(getpid()), "AIMETER_DESKTOP": "1",
       "AIMETER_ISLAND": "1",
+      // This fixture measures the hidden, live-only idle baseline. Smart
+      // mode intentionally keeps the selected providers visible at rest.
+      "AIMETER_ISLAND_PREFERENCES":
+        #"{"islandSlotCount":2,"islandMode":"live","islandPinnedProviders":["claude","codex"]}"#,
     ]
     service.standardInput = Pipe()
     service.standardOutput = pipe
@@ -59,6 +63,7 @@ final class IdleProbe: NSObject, NSApplicationDelegate {
         exit(1)
       }
       let menu = MeterBar(server: url, test: true, quotaChanged: {}, reveal: { _ in exit(1) })
+      menu.setIslandPreferences(.init(mode: .live))
       bar = menu
       if let placement = MeterIsland.placement(for: menu) {
         island = MeterIsland(bar: menu, placement: placement, test: true)

@@ -140,7 +140,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       backing: .buffered, defer: false
     )
     window.title = "Argus AI Usage"
-    window.toolbarStyle = .unified
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.backgroundColor = NSColor(DashboardTheme.canvas)
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
     window.titlebarSeparatorStyle = .none
@@ -184,11 +185,14 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     config.userContentController.add(self, name: "claudeDesktop")
     config.userContentController.add(self, name: "claudeCLI")
     web = WKWebView(frame: .zero, configuration: config)
+    web.appearance = NSAppearance(named: .darkAqua)
+    web.underPageBackgroundColor = NSColor(DashboardTheme.canvas)
     web.pageZoom = CGFloat(zoomPercent) / 100
     web.uiDelegate = self
     web.navigationDelegate = self
     let frame = window.frame
     let root = DashboardModel(web: web, zoom: web.pageZoom)
+    root.liveActivity = island?.liveActivity
     root.islandEnabled = bar?.islandEnabled ?? true
     root.changeIslandEnabled = { [weak self] enabled in self?.bar?.islandEnabled = enabled }
     root.islandPreferences = bar?.islandPreferences ?? .init()
@@ -217,12 +221,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     }
     if pendingTarget == "island-settings", let root = nativeDashboard {
       pendingTarget = ""
-      root.focusIsland += 1
-      if root.snapshot?.route == "general" && root.snapshot?.settings == nil {
-        root.send("summary")
-      } else {
-        root.send("goto", "general")
-      }
+      root.send("goto", "island")
       return
     }
     guard let event = targets[pendingTarget] else { return }
@@ -478,7 +477,10 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   }
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     if !closing, service != nil, let url = address, webView === web {
-      if smoke { error("Web content process stopped during navigation"); return }
+      if smoke {
+        error("Web content process stopped during navigation")
+        return
+      }
       ready = false
       webView.load(URLRequest(url: url))
     }
@@ -544,13 +546,6 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
           smokeTrace("Decoded native pages: \(dashboard.nativePages.count)")
         }
       }
-      let appearance: NSAppearance?
-      switch nativeDashboard?.snapshot?.theme {
-      case "dark": appearance = NSAppearance(named: .darkAqua)
-      case "light": appearance = NSAppearance(named: .aqua)
-      default: appearance = nil
-      }
-      if window.appearance?.name != appearance?.name { window.appearance = appearance }
       return
     }
     if message.name == "dashboardReady" {
@@ -648,6 +643,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         window.webkit.messageHandlers.download.postMessage({filename:'probe.csv',body:'test'})
         const sections = all('aside .nav[data-section]')
         const result = {
+          theme: document.documentElement.dataset.theme,
           sections: sections.map(s => s.dataset.section),
           pages: [],
           search: !!one('aside input[type=search]'),
@@ -669,18 +665,17 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
           button.click()
           await until(check)
         }
-        for (const section of sections) {
+        // The native pills dispatch goto. Only standalone Web renders .page-choice buttons.
+        for (const [index, section] of sections.entries()) {
           await activate(section, () => section.matches('[aria-current=page]'))
-          const choices=all('main .page-choice')
-          if (!choices.length) result.pages.push(current())
-          for (const button of choices) {
-            const id=button.dataset.pane || button.dataset.page
-            await activate(button, () => current()===id && button.matches('[aria-pressed=true]'))
+          for (const id of routes[index]) {
+            if (current() !== id) send('goto', id)
+            await until(() => current() === id && section.matches('[aria-current=page]'))
             result.pages.push(current())
           }
         }
         return JSON.stringify(result)
-        """, arguments: [:], in: nil, in: .page
+        """, arguments: ["routes": DashboardSnapshot.routesBySection], in: nil, in: .page
       ) { result in
         guard case .success(let value) = result, let out = value as? String else {
           self.error("WebKit navigation failed")
@@ -691,7 +686,9 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
           print(
             self.verifiedDownload && self.bar?.rendered == true
               && self.nativeDashboard?.nativeMetrics == 4
-              && self.nativeDashboard?.nativePages.count == 17
+              && self.nativeDashboard?.nativePages == DashboardSnapshot.expectedRoutes
+              && self.window.effectiveAppearance.name == .darkAqua
+              && self.nativeDashboard?.snapshot?.theme == "dark"
               ? out
               : "FAILED: native integration "
                 + (self.nativeDashboard?.nativePages.sorted().joined(separator: ",")
@@ -706,6 +703,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   @MainActor static func main() {
     UserDefaults.standard.register(defaults: ["menuOnly": true])
     let app = NSApplication.shared
+    app.appearance = NSAppearance(named: .darkAqua)
     let delegate = MeterApp()
     app.setActivationPolicy(
       CommandLine.arguments.contains("--smoke-test")

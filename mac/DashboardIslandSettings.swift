@@ -2,64 +2,170 @@ import SwiftUI
 
 private typealias IslandSettingsState<Value> = SwiftUI.State<Value>
 
-// Both the tour and Settings edit the same preferences. Only the simulated
-// number of active tools is local, so the example never changes live activity.
+struct DashboardIslandPage: View {
+  @Binding var enabled: Bool
+  @Binding var preferences: IslandPreferences
+  let locate: () -> Void
+  @AppStorage("islandChart") private var chart = IslandChart.steps.rawValue
+  @AppStorage("barMode") private var barMode = 0
+
+  var body: some View {
+    DashboardPreferencePage {
+      VStack(alignment: .leading, spacing: 14) {
+        HStack {
+          Label(tr("灵动岛"), systemImage: "menubar.rectangle").font(.dashboardSection)
+          Spacer()
+          Toggle(tr("启用灵动岛"), isOn: $enabled).labelsHidden().toggleStyle(.switch)
+        }
+        if enabled {
+          DashboardIslandSettings(preferences: $preferences)
+          DashboardDivider()
+          HStack {
+            Label(tr("默认图表样式"), systemImage: "chart.bar").font(.dashboardTitle)
+            Spacer()
+            Picker(tr("默认图表样式"), selection: $chart) {
+              ForEach(IslandChart.allCases, id: \.self) { item in
+                Label(item.title, systemImage: item.symbol).tag(item.rawValue)
+              }
+            }.pickerStyle(.menu).labelsHidden().fixedSize()
+          }
+        } else {
+          DashboardPreferenceNote(tr("悬停预览，点按展开。所有 Mac 都能从菜单栏打开。"))
+        }
+      }.dashboardCard()
+      DashboardPreferenceGroup(title: tr("菜单栏"), symbol: "menubar.rectangle") {
+        LabeledContent {
+          let titles = MeterBar.modeTitles
+          Picker(tr("显示内容"), selection: $barMode) {
+            ForEach(titles.indices, id: \.self) { index in Text(titles[index]).tag(index) }
+          }.labelsHidden().pickerStyle(.menu).fixedSize()
+        } label: {
+          Label(tr("显示内容"), systemImage: "text.alignleft").font(.dashboardTitle)
+        }
+        DashboardDivider()
+        DashboardPreferenceLink(
+          title: tr("定位菜单栏图标"), symbol: "scope", detail: "⇧⌘M", perform: locate)
+      }
+    }
+  }
+}
+
+extension IslandMode {
+  fileprivate var label: String {
+    switch self {
+    case .smart: tr("智能混合")
+    case .live: tr("仅实时浮现")
+    case .pinned: tr("纯固定锁定")
+    }
+  }
+  fileprivate var note: String {
+    switch self {
+    case .smart: tr("空闲时显示常驻工具，运行时自动切换到活跃工具。")
+    case .live: tr("只在有任务时显示，结束后自动收起。")
+    case .pinned: tr("始终显示选定的工具，不被其他任务替换。")
+    }
+  }
+  fileprivate var symbol: String {
+    switch self {
+    case .smart: "sparkles"
+    case .live: "bolt.fill"
+    case .pinned: "pin.fill"
+    }
+  }
+  fileprivate var color: Color {
+    switch self {
+    case .smart: DashboardTheme.accent
+    case .live: DashboardTheme.token
+    case .pinned: DashboardTheme.estimate
+    }
+  }
+}
+
+// The sheet and the preferences page edit one binding. Only the demo tasks
+// are simulated, using the very same slot selection as the live island.
 struct DashboardIslandSettings: View {
   @Binding var preferences: IslandPreferences
   var compact = false
-  @IslandSettingsState private var tools = 2
+  @IslandSettingsState private var demo: Int?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.colorScheme) private var scheme
-
+  @Environment(\.pixelLength) private var pixel
   private var current: IslandPreferences { preferences.normalized() }
-  private var visible: [IslandProvider] {
-    if current.mode == .pinned { return current.pinned }
-    return Array([IslandProvider.codex, .claude].prefix(min(tools, current.slotCount)))
-  }
-
-  private func selection<Value>(_ path: WritableKeyPath<IslandPreferences, Value>) -> Binding<Value>
-  {
-    Binding(
-      get: { current[keyPath: path] },
-      set: { next in
-        var updated = current
-        updated[keyPath: path] = next
-        preferences = updated.normalized()
-      })
+  private var example: Int { demo ?? (current.mode == .live ? current.slotCount : 0) }
+  private var guests: [IslandProvider] {
+    let favorites = current.pinned
+    let tools = [IslandProvider.gemini, .codex, .claude, .qwen, .opencode]
+    let order =
+      current.mode == .smart ? tools.filter { !favorites.contains($0) } : [.codex, .claude]
+    return Array(order.prefix(min(example, current.slotCount)))
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: compact ? 9 : 14) {
+    VStack(alignment: .leading, spacing: compact ? 9 : 16) {
       preview
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 18) { displayControls }
-        VStack(alignment: .leading, spacing: 10) { displayControls }
+      VStack(spacing: compact ? 6 : 8) {
+        ForEach(IslandMode.allCases, id: \.self) { mode in modeButton(mode) }
+      }.accessibilityElement(children: .contain).accessibilityLabel(tr("显示模式"))
+      HStack(spacing: 12) {
+        Text(tr("槽位数量")).font(.dashboardTitle)
+        Spacer(minLength: 4)
+        Picker(
+          tr("槽位数量"),
+          selection: Binding(
+            get: { current.slotCount },
+            set: { count in
+              var next = current
+              next.slotCount = count
+              demo = nil
+              preferences = next.normalized()
+            })
+        ) {
+          Text(tr("一个槽位")).tag(1)
+          Text(tr("两个槽位")).tag(2)
+        }.pickerStyle(.segmented).labelsHidden().fixedSize()
       }
-      if current.mode == .pinned {
+      if current.mode != .live {
         pinControls
       }
-      DashboardPreferenceNote(
-        current.mode == .pinned
-          ? tr("始终显示选定的工具，空闲时也会保留。")
-          : tr("按今天累计 Token 排列活跃工具，空闲时自动隐藏。"))
     }
   }
 
-  @ViewBuilder private var displayControls: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      Text(tr("槽位数量")).font(.dashboardTitle)
-      Picker(tr("槽位数量"), selection: selection(\.slotCount)) {
-        Text(tr("一个槽位")).tag(1)
-        Text(tr("两个槽位")).tag(2)
-      }.pickerStyle(.segmented).labelsHidden()
-    }.frame(maxWidth: .infinity, alignment: .leading)
-    VStack(alignment: .leading, spacing: 5) {
-      Text(tr("显示模式")).font(.dashboardTitle)
-      Picker(tr("显示模式"), selection: selection(\.mode)) {
-        Text(tr("实时活跃")).tag(IslandMode.live)
-        Text(tr("固定常驻")).tag(IslandMode.pinned)
-      }.pickerStyle(.segmented).labelsHidden()
-    }.frame(maxWidth: .infinity, alignment: .leading)
+  private func modeButton(_ mode: IslandMode) -> some View {
+    let selected = current.mode == mode
+    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    return Button {
+      var next = current
+      next.mode = mode
+      demo = nil
+      preferences = next
+    } label: {
+      HStack(spacing: 12) {
+        Image(systemName: mode.symbol)
+          .font(.system(size: 16, weight: .semibold))
+          .foregroundStyle(.white)
+          .frame(width: 34, height: 34)
+          .background(mode.color, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        VStack(alignment: .leading, spacing: 3) {
+          Text(mode.label).font(.dashboardTitle).foregroundStyle(.white)
+          Text(mode.note).font(.system(size: compact ? 12 : 13)).foregroundStyle(
+            DashboardTheme.secondary
+          )
+          .fixedSize(horizontal: false, vertical: true)
+        }.multilineTextAlignment(.leading)
+        Spacer(minLength: 4)
+        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+          .font(.system(size: 18, weight: .medium))
+          .foregroundStyle(selected ? DashboardTheme.accent : Color.white.opacity(0.28))
+      }
+      .padding(.horizontal, 12).padding(.vertical, compact ? 7 : 11)
+      .background(compact ? DashboardTheme.card : DashboardTheme.well, in: shape)
+      .overlay {
+        shape.fill(DashboardTheme.accent.opacity(selected ? 0.06 : 0))
+          .strokeBorder(
+            selected ? DashboardTheme.accent : .white.opacity(0.08), lineWidth: selected ? 1 : pixel
+          )
+          .allowsHitTesting(false)
+      }.contentShape(shape)
+    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
   }
 
   @ViewBuilder private var pinControls: some View {
@@ -90,16 +196,17 @@ struct DashboardIslandSettings: View {
       updated.pinned.swapAt(0, 1)
       preferences = updated
     } label: {
-      Image(systemName: "arrow.left.arrow.right")
-    }.accessibilityLabel(tr("交换左右位置")).help(tr("交换左右位置"))
+      Image(systemName: "arrow.left.arrow.right").frame(width: 26, height: 26)
+    }.buttonStyle(.plain).accessibilityLabel(tr("交换左右位置")).help(tr("交换左右位置"))
   }
 
   private func providerPicker(_ index: Int) -> some View {
-    let title = index == 0 ? tr("左侧") : tr("右侧")
+    let title = tr("槽位 {0}", index + 1)
     let selected = current.pinned[index]
-    let items = IslandProvider.allCases.filter { $0 == selected || !current.pinned.contains($0) }
-    return HStack(spacing: 7) {
-      Text(title).foregroundStyle(.secondary)
+    return HStack(spacing: 8) {
+      Text(title).font(.callout.weight(.medium)).foregroundStyle(DashboardTheme.secondary)
+        .fixedSize()
+      Spacer(minLength: 0)
       DashboardBrand(name: selected.displayName, size: 18)
       Picker(
         title,
@@ -111,87 +218,74 @@ struct DashboardIslandSettings: View {
               return
             }
             updated.pinned[index] = next
+            demo = nil
             preferences = updated
           })
       ) {
-        ForEach(items, id: \.self) { item in
-          Text(item.displayName).tag(item)
+        ForEach(IslandProvider.allCases, id: \.self) { item in
+          Text(item.displayName).tag(item).disabled(
+            selected != item && current.pinned.contains(item))
         }
-      }.pickerStyle(.menu).labelsHidden().frame(minWidth: 168)
-    }
+      }.pickerStyle(.menu).labelsHidden().fixedSize()
+    }.dashboardWell(padding: 9)
   }
 
   private var preview: some View {
-    let shown = visible
+    let active = guests
+    let shown = current.slots(for: active)
+    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     return ZStack(alignment: .top) {
-      LinearGradient(
-        colors: [
-          Color(red: 0.16, green: 0.26, blue: 0.52),
-          Color(red: 0.30, green: 0.54, blue: 0.84),
-          Color(red: 0.78, green: 0.75, blue: 0.91),
-        ], startPoint: .topLeading, endPoint: .bottomTrailing
-      ).brightness(scheme == .dark ? -0.14 : 0)
-      HStack {
-        ViewThatFits(in: .horizontal) {
-          Text("Argus AI Usage").fixedSize()
-          Image(systemName: "chart.bar.fill")
-        }.frame(maxWidth: .infinity, alignment: .leading)
-        Color.clear.frame(width: 302)
-        Text(tr("示例")).frame(maxWidth: .infinity, alignment: .trailing)
-      }
-      .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-      .padding(.horizontal, 14).frame(height: 34)
-      .background(Color.black.opacity(0.25))
-      // The cutout stays centered while the first tool expands to the left.
+      Color(.sRGB, red: 17 / 255, green: 18 / 255, blue: 21 / 255)
       HStack(spacing: 0) {
-        if let left = shown.first { wing(left, left: true) }
-        Color.clear.frame(width: 88)
-        if shown.count > 1 { wing(shown[1], left: false) }
+        if let first = shown.first { wing(first, left: true, active: active.contains(first)) }
+        Capsule().fill(.white.opacity(0.04)).frame(width: 8, height: 8).frame(width: 84)
+        if shown.count > 1 { wing(shown[1], left: false, active: active.contains(shown[1])) }
       }
-      .padding(.horizontal, 14).frame(height: 34)
+      .padding(.horizontal, 16).frame(height: 36)
       .background(Color.black)
-      .overlay(alignment: .bottom) {
-        if current.mode == .live && !shown.isEmpty {
-          IslandAura(style: .lip).frame(height: 4)
-        }
-      }
       .clipShape(IslandSurface(attached: true, expanded: false))
-      .offset(x: shown.count == 1 ? -45 : 0)
+      .offset(x: shown.count == 1 ? -46 : 0)
       .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: shown)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(tr("示例"))
+      .accessibilityValue(
+        shown.isEmpty ? tr("空闲") : shown.map(\.displayName).joined(separator: ", "))
     }
-    .frame(height: compact ? 64 : 88)
-    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(tr("示例"))
-    .accessibilityValue(shown.isEmpty ? tr("空闲") : shown.map(\.displayName).joined(separator: ", "))
+    .frame(height: compact ? 77 : 98)
+    .clipShape(shape)
+    .overlay(shape.strokeBorder(.white.opacity(0.08), lineWidth: pixel))
     .overlay(alignment: .bottom) {
-      if current.mode == .live {
-        Picker(tr("示例"), selection: $tools) {
-          Text(tr("空闲")).tag(0)
-          Text(tr("一个工具")).tag(1)
-          Text(tr("两个工具")).tag(2)
-        }.pickerStyle(.segmented).labelsHidden().colorScheme(.dark)
-          .padding(.bottom, compact ? 5 : 13)
-      }
+      Group {
+        if current.mode == .pinned {
+          Label(tr("纯固定锁定"), systemImage: "pin.fill").font(.callout).foregroundStyle(.secondary)
+            .frame(height: 24)
+        } else {
+          Picker(tr("示例"), selection: Binding(get: { example }, set: { demo = $0 })) {
+            Text(tr("空闲")).tag(0)
+            Text(tr("一个工具")).tag(1)
+            if current.slotCount == 2 { Text(tr("两个工具")).tag(2) }
+          }.pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
+        }
+      }.padding(.bottom, compact ? 9 : 15)
     }
   }
 
-  private func wing(_ provider: IslandProvider, left: Bool) -> some View {
-    let isLive = current.mode == .live
+  private func wing(_ provider: IslandProvider, left: Bool, active: Bool) -> some View {
+    let isLive = current.mode != .pinned && active
     let example =
       isLive
       ? (left ? "48 tok/s" : "32 tok/s")
       : (provider.supportsQuota ? (left ? "26%" : "46%") : MeterSummary.compact(18000) + " tok")
     let label = Text(verbatim: example)
       .font(.system(size: 11, weight: .semibold, design: .rounded))
-      .foregroundStyle(isLive ? Color.white : provider.color)
+      .foregroundStyle(isLive ? Color.white : DashboardTheme.healthy)
     return HStack(spacing: 5) {
       if left { label }
       if left && isLive { Circle().fill(.cyan).frame(width: 5, height: 5) }
-      DashboardBrand(name: provider.displayName, size: 19).environment(\.colorScheme, .dark)
+      DashboardBrand(name: provider.displayName, size: 19)
       if !left && isLive { Circle().fill(.cyan).frame(width: 5, height: 5) }
       if !left { label }
-    }.frame(width: 90, alignment: left ? .trailing : .leading).id(provider)
+    }.frame(width: 92, alignment: left ? .trailing : .leading).id(provider)
       .lineLimit(1).minimumScaleFactor(0.82)
       .transition(.scale(scale: 0.8).combined(with: .opacity))
   }

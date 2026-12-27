@@ -351,6 +351,10 @@ export function Detail({ row: r, v, close }: { row: Row; v: View; close: () => v
 export const windowLabel = (m: number) =>
   tr(({ 300: '5 小时', 1440: '每日', 10080: '每周', 43200: '每月' } as Record<number, string>)[m] || '') ||
   tr('{0} 分钟', m)
+// Use utilization for color, even when the value is shown as remaining.
+export const quotaColor = (used: number) =>
+  used < 65 ? 'var(--green)' : used < 85 ? 'var(--amber)' : 'var(--red)'
+
 export function Limits({ v, mini = false }: { v: View; mini?: boolean }) {
   const list = v.state.windows
     .slice()
@@ -367,8 +371,7 @@ export function Limits({ v, mini = false }: { v: View; mini?: boolean }) {
     <div className="limits">
       {list.slice(0, mini ? 3 : undefined).map((w) => {
         const q = quotaView(w.percent, v.state.quotaDisplay)
-        const expired = w.reset <= v.now,
-          alert = w.percent >= v.state.prefs.threshold
+        const expired = w.reset <= v.now
         return (
           <div key={w.id} className={'limit ' + (expired ? 'expired' : '')}>
             <div className="between">
@@ -388,7 +391,7 @@ export function Limits({ v, mini = false }: { v: View; mini?: boolean }) {
             {!expired && (
               <>
                 <div className="meter">
-                  <i style={{ width: q.value + '%', background: alert ? 'var(--amber)' : 'var(--blue)' }} />
+                  <i style={{ width: q.value + '%', background: quotaColor(w.percent) }} />
                 </div>
                 <div className="between sub">
                   <span>

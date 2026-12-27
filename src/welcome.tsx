@@ -9,6 +9,9 @@ import {
   X,
   Languages,
   ArrowLeftRight,
+  Sparkles,
+  Zap,
+  Pin,
 } from 'lucide-react'
 import { languages, languageNames, type Language } from '../shared/locale'
 import { islandProviders, type IslandPreferences } from '../shared/types'
@@ -109,24 +112,35 @@ function islandChoice(choice?: Partial<IslandPreferences>): IslandPreferences {
   const pinned = new Set<IslandProvider>([...(choice?.islandPinnedProviders ?? []), 'claude', 'codex'])
   return {
     islandSlotCount,
-    islandMode: choice?.islandMode === 'pinned' ? 'pinned' : 'live',
+    islandMode:
+      choice?.islandMode === 'live' || choice?.islandMode === 'pinned' ? choice.islandMode : 'smart',
     islandPinnedProviders: [...pinned]
       .filter((id) => Object.hasOwn(islandNames, id))
       .slice(0, islandSlotCount),
   }
 }
 
-function IslandIntro({ v, saving }: { v: View; saving: (value: boolean) => void }) {
-  const [tools, show] = useState(2)
+export function IslandIntro({ v, saving }: { v: View; saving: (value: boolean) => void }) {
+  const [demo, show] = useState<number>()
   const [pending, setPending] = useState<IslandPreferences>()
   const [failed, setFailed] = useState(false)
   const choice = pending ?? islandChoice(v.state.islandPreferences)
   const { islandSlotCount: slots, islandMode: mode, islandPinnedProviders: pinned } = choice
+  const tools = demo ?? (mode === 'live' ? slots : 0)
+  // Like IslandPreferences.slots, the first guest takes the rightmost idle slot.
+  const guests: IslandProvider[] = ['gemini', 'codex', 'claude', 'qwen', 'opencode']
   const live: IslandProvider[] = ['codex', 'claude']
-  const visible = mode === 'pinned' ? pinned : live.slice(0, Math.min(slots, tools))
+  const active = (mode === 'smart' ? guests.filter((id) => !pinned.includes(id)) : live).slice(0, tools)
+  const visible =
+    mode === 'pinned'
+      ? pinned
+      : mode === 'live'
+        ? active
+        : [...pinned.slice(0, slots - active.length), ...active]
   const update = async (patch: Partial<IslandPreferences>) => {
     if (pending) return
     const next = islandChoice({ ...choice, ...patch })
+    show(undefined)
     setPending(next)
     saving(true)
     setFailed(false)
@@ -157,18 +171,17 @@ function IslandIntro({ v, saving }: { v: View; saving: (value: boolean) => void 
     </label>
   )
   const wing = (id: IslandProvider, left: boolean) => {
-    const example =
-      mode === 'live'
+    const example = active.includes(id)
+      ? left
+        ? '48 tok/s'
+        : '32 tok/s'
+      : id === 'codex' || id === 'claude' || id === 'gemini'
         ? left
-          ? '48 tok/s'
-          : '32 tok/s'
-        : id === 'codex' || id === 'claude' || id === 'gemini'
-          ? left
-            ? '26%'
-            : '46%'
-          : compact(18000) + ' tok'
+          ? '26%'
+          : '46%'
+        : compact(18000) + ' tok'
     return (
-      <div className="intro-wing" data-provider={id}>
+      <div className="intro-wing" data-provider={id} data-live={active.includes(id)}>
         <span className="intro-reading">{example}</span>
         <span className="intro-logo">
           <Logo name={islandNames[id]} size={19} />
@@ -193,44 +206,63 @@ function IslandIntro({ v, saving }: { v: View; saving: (value: boolean) => void 
         </div>
         <strong>{tr('示例')}</strong>
       </div>
-      {mode === 'live' && (
+      {mode !== 'pinned' && (
         <div className="tabs" role="group" aria-label={tr('示例')}>
-          {[0, 1, 2].map((n) => (
+          {[0, 1, 2].slice(0, slots + 1).map((n) => (
             <button key={n} type="button" aria-pressed={tools === n} onClick={() => show(n)}>
               {n === 0 ? tr('空闲') : n === 1 ? tr('一个工具') : tr('两个工具')}
             </button>
           ))}
         </div>
       )}
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 12 }}>
-        <div className="tabs" role="group" aria-label={tr('槽位数量')}>
-          {([1, 2] as const).map((n) => (
-            <button
-              key={n}
-              type="button"
-              aria-pressed={slots === n}
-              disabled={!!pending}
-              onClick={() => void update({ islandSlotCount: n })}
-            >
-              {n === 1 ? tr('一个槽位') : tr('两个槽位')}
-            </button>
-          ))}
-        </div>
-        <div className="tabs" role="group" aria-label={tr('显示模式')}>
-          {(['live', 'pinned'] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={mode === value}
-              disabled={!!pending}
-              onClick={() => void update({ islandMode: value })}
-            >
-              {value === 'live' ? tr('实时活跃') : tr('固定常驻')}
-            </button>
-          ))}
-        </div>
+      <div className="island-modes" role="group" aria-label={tr('显示模式')}>
+        {(
+          [
+            ['smart', tr('智能混合'), Sparkles],
+            ['live', tr('仅实时浮现'), Zap],
+            ['pinned', tr('纯固定锁定'), Pin],
+          ] as const
+        ).map(([value, title, Icon]) => (
+          <button
+            type="button"
+            key={value}
+            data-mode={value}
+            aria-pressed={mode === value}
+            disabled={!!pending}
+            onClick={() => {
+              if (mode === value) return
+              void update({ islandMode: value })
+            }}
+          >
+            <i>
+              <Icon size={19} aria-hidden="true" />
+            </i>
+            <span>{title}</span>
+            {mode === value && <Check size={15} aria-hidden="true" />}
+          </button>
+        ))}
       </div>
-      {mode === 'pinned' && (
+      <p>
+        {mode === 'smart'
+          ? tr('空闲时显示常驻工具，运行时自动切换到活跃工具。')
+          : mode === 'pinned'
+            ? tr('始终显示选定的工具，不被其他任务替换。')
+            : tr('只在有任务时显示，结束后自动收起。')}
+      </p>
+      <div className="tabs" role="group" aria-label={tr('槽位数量')}>
+        {([1, 2] as const).map((n) => (
+          <button
+            key={n}
+            type="button"
+            aria-pressed={slots === n}
+            disabled={!!pending}
+            onClick={() => void update({ islandSlotCount: n })}
+          >
+            {n === 1 ? tr('一个槽位') : tr('两个槽位')}
+          </button>
+        ))}
+      </div>
+      {mode !== 'live' && (
         <div
           style={{
             display: 'flex',
@@ -258,11 +290,6 @@ function IslandIntro({ v, saving }: { v: View; saving: (value: boolean) => void 
           )}
         </div>
       )}
-      <p>
-        {mode === 'pinned'
-          ? tr('始终显示选定的工具，空闲时也会保留。')
-          : tr('按今天累计 Token 排列活跃工具，空闲时自动隐藏。')}
-      </p>
       {failed && <p role="alert">{tr('未能保存更改，请重试')}</p>}
     </div>
   )

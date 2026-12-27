@@ -9,7 +9,7 @@ html[data-platform='windows'] {
   .account-panel .claude-tools,
   .account-panel > .panel {
     border: 1px solid var(--hairline);
-    border-radius: 10px;
+    border-radius: var(--radius);
     box-shadow: none;
   }
   .account-panel .quota-controls {
@@ -40,7 +40,7 @@ html[data-platform='windows'] {
     min-width: 0;
     background: var(--panel);
     border: 1px solid var(--hairline);
-    border-radius: 10px;
+    border-radius: var(--radius);
     font-size: 14px;
     overflow-wrap: anywhere;
     container: account / inline-size;

@@ -88,7 +88,7 @@ try {
   assert.deepEqual(initial.liveSessions, [])
   assert.ok(initial.accounts.some((a) => a.platform === 'Gemini · Antigravity'))
   assert.deepEqual(initial.islandPreferences, {
-    islandMode: 'live',
+    islandMode: 'smart',
     islandSlotCount: 2,
     islandPinnedProviders: ['claude', 'codex'],
   })
@@ -125,10 +125,25 @@ try {
   assert.equal(gemini[0].model, '')
   assert.equal(active.periods[0].tokens, 21)
   assert.ok(!JSON.stringify(active).includes('local-session'))
-  assert.ok(!('liveSessions' in (await post('state'))))
+  const dashboard = (await post('state')).liveSessions
+  assert.ok(dashboard.some((s) => s.provider === 'Gemini CLI'))
+  assert.ok(!JSON.stringify(dashboard).includes('local-session'))
+  for (const session of dashboard) {
+    assert.deepEqual(Object.keys(session).sort(), [
+      'elapsedSeconds',
+      'model',
+      'provider',
+      'sessionTokens',
+      'state',
+      'tokensPerSecond',
+      'until',
+      'updatedAt',
+    ])
+  }
   await post('island', { enabled: false })
   appendFileSync(opaque, marker)
   assert.equal((await waitFor(undefined)).liveSessions, undefined)
+  assert.deepEqual((await post('state')).liveSessions, [])
   await post('island', { enabled: true })
   await waitFor([])
   await post('sync')

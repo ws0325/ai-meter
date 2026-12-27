@@ -134,7 +134,7 @@ import SwiftUI
     model.placement = notch
     model.active = [.codex]
     model.phase = .idle
-    model.page = .quota
+    model.page = .live
     model.chart = .steps
     let window = NSPanel(
       contentRect: model.bounds, styleMask: [.borderless, .nonactivatingPanel],
@@ -323,6 +323,7 @@ import SwiftUI
     let bar = MeterBar(
       server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
     var now = clock
+    bar.setIslandPreferences(.init(mode: .live))
     let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { now })
     defer { owner.stop() }
     let model = owner.model
@@ -404,6 +405,129 @@ import SwiftUI
     print("Verified 3.2/4/18 s heartbeats, immediate terminal events and 2.2 s dismissal")
   }
 
+  static func smartTests() throws {
+    let smart = IslandPreferences()
+    precondition(smart.mode == .smart && smart.pinned == [.claude, .codex])
+    precondition(smart.slots(for: []) == smart.pinned)
+    precondition(smart.slots(for: [.codex]) == smart.pinned)
+    precondition(smart.slots(for: [.gemini]) == [.claude, .gemini])
+    precondition(smart.slots(for: [.gemini, .gemini, .codex, .claude]) == [.gemini, .codex])
+    precondition(smart.slots(for: [.kimi, .opencode, .claude]) == [.kimi, .opencode])
+    let suite = "local.argus.smart." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    precondition(IslandPreferences.saved(in: defaults) == nil)
+    defaults.set("live", forKey: "islandMode")
+    precondition(IslandPreferences.saved(in: defaults)?.mode == .live)
+    let fallback = try JSONDecoder().decode(IslandPreferences.self, from: Data("{}".utf8))
+    precondition(fallback == smart)
+    for mode in IslandMode.allCases {
+      let sample = IslandPreferences(mode: mode, pinned: [.codex, .gemini])
+      sample.save(in: defaults)
+      precondition(IslandPreferences.saved(in: defaults) == sample)
+      let payload = try JSONEncoder().encode(sample)
+      let restored = try JSONDecoder().decode(IslandPreferences.self, from: payload)
+      precondition(restored == sample)
+    }
+    // Exercise the same defaults observer the settings page uses, without
+    // reopening the panel, touching the real status bar or polling a server.
+    let settingsBar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, displayDefaults: defaults,
+      quotaChanged: {}, reveal: { _ in })
+    let local = MeterIsland(bar: settingsBar, placement: notch, test: true, clock: { clock })
+    precondition(local.model.chart == .steps && settingsBar.mode == 0)
+    defaults.set("ring", forKey: "islandChart")
+    defaults.set(3, forKey: "barMode")
+    let timeout = Date().addingTimeInterval(0.5)
+    while (local.model.chart != .ring || settingsBar.mode != 3) && Date() < timeout {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+    }
+    precondition(local.model.phase == .idle && local.model.chart == .ring && settingsBar.mode == 3)
+    local.model.chart = .history
+    settingsBar.mode = 1
+    precondition(defaults.string(forKey: "islandChart") == "history")
+    precondition(defaults.integer(forKey: "barMode") == 1)
+    local.stop()
+    precondition(DashboardTheme.health(usedPercent: 64.99) == DashboardTheme.healthy)
+    precondition(DashboardTheme.health(usedPercent: 65) == DashboardTheme.warning)
+    precondition(DashboardTheme.health(usedPercent: 84.99) == DashboardTheme.warning)
+    precondition(DashboardTheme.health(usedPercent: 85) == DashboardTheme.critical)
+
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    var now = clock
+    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { now })
+    defer { owner.stop() }
+    let model = owner.model
+    var data = fixture(gemini: true)
+    data.liveSessions = []
+    bar.summary = data
+    precondition(model.pages == [.live, .usage] && model.active == smart.pinned)
+    precondition(owner.nextExpiry == nil && model.hasCompactPanel && model.showingQuota)
+    try render("smart-idle", bar, model)
+    owner.expand()
+    try render("smart-quota", bar, model)
+    owner.collapse()
+    let guest = MeterSummary.LiveSession(
+      provider: "Gemini · Antigravity", model: "gemini-3-pro", state: .streaming,
+      tokensPerSecond: 83, sessionTokens: 12_500, elapsedSeconds: 42, updatedAt: ms)
+    data.liveSessions = [guest]
+    bar.summary = data
+    precondition(model.active == [.claude, .gemini] && model.session(for: .gemini) == guest)
+    precondition(bar.islandPreferences == smart && owner.nextExpiry == ms + 3_200)
+    try render("smart-takeover", bar, model)
+    bar.toggleIslandPin()
+    precondition(model.active == smart.pinned && model.sessions.isEmpty)
+    precondition(owner.liveActivity.sessions == [guest])
+    bar.toggleIslandPin()
+    precondition(bar.islandPreferences == smart && model.active == [.claude, .gemini])
+    owner.expand()
+    precondition(model.showingSessions)
+    model.showQuota(for: .gemini)
+    precondition(model.showingQuota && model.quotaProviders == [.gemini, .claude])
+    precondition(owner.handle(key(8)) && model.chart == .history)
+    try render("smart-details", bar, model)
+    model.showSessions()
+    precondition(model.showingSessions && !owner.handle(key(8)))
+    precondition(owner.handle(key(124)) && model.page == .usage)
+    precondition(owner.handle(key(123)) && model.showingSessions)
+    now = clock.addingTimeInterval(3.2)
+    owner.updateTools(data, now: now)
+    precondition(model.session(for: .gemini)?.state == .completed && model.showingSessions)
+    now = clock.addingTimeInterval(5.399)
+    owner.updateTools(data, now: now)
+    precondition(model.active == [.claude, .gemini])
+    now = clock.addingTimeInterval(5.4)
+    owner.updateTools(data, now: now)
+    precondition(model.active == smart.pinned && model.showingQuota && owner.nextExpiry == nil)
+    precondition(owner.liveActivity.sessions.isEmpty)
+    precondition(model.phase == .expanded && model.sessions.isEmpty)
+    model.page = .usage
+    try render("smart-usage", bar, model)
+    owner.collapse()
+    owner.expand()
+    precondition(model.page == .live && model.showingQuota)
+    owner.collapse()
+
+    now = clock
+    bar.setIslandPreferences(.init(slotCount: 1, mode: .smart, pinned: [.codex]))
+    data.liveSessions = [guest]
+    bar.summary = data
+    precondition(model.active == [.gemini])
+    data.liveSessions = [
+      .init(
+        provider: guest.provider, model: guest.model, state: .stopped,
+        tokensPerSecond: nil, sessionTokens: guest.sessionTokens, elapsedSeconds: 42, updatedAt: ms)
+    ]
+    bar.summary = data
+    precondition(model.active == [.gemini] && owner.nextExpiry == ms + 2_200)
+    now = clock.addingTimeInterval(2.2)
+    owner.updateTools(data, now: now)
+    precondition(model.active == [.codex] && model.phase == .idle && owner.nextExpiry == nil)
+    precondition(owner.currentFrame == notch.rect(.idle, count: 1))
+    print("Verified smart slot takeover, restoration, old preferences, two pages and quota colors")
+  }
+
   static func liveTests() throws {
     let single = IslandPreferences(slotCount: 1, mode: .pinned, pinned: [.gemini, .gemini])
     let double = IslandPreferences(mode: .pinned, pinned: [.gemini, .gemini])
@@ -427,7 +551,9 @@ import SwiftUI
     precondition(history.points(for: rows[1]).first?.used == 54)
     precondition(IslandProvider.top(data, at: clock) == [.claude, .gemini])
     precondition(IslandProvider.top(data, at: clock, preferences: .init(slotCount: 1)) == [.claude])
-    precondition(IslandProvider.top(data, at: clock.addingTimeInterval(62)).isEmpty)
+    precondition(
+      IslandProvider.top(data, at: clock.addingTimeInterval(62), preferences: .init(mode: .live))
+        .isEmpty)
     precondition(
       IslandProvider.top(data, at: clock.addingTimeInterval(62), preferences: single) == [.gemini])
     var target = ""
@@ -435,6 +561,7 @@ import SwiftUI
       server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {},
       reveal: { target = $0 })
     var liveTime = clock
+    bar.setIslandPreferences(.init(mode: .live))
     let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { liveTime })
     defer { owner.stop() }
     bar.summary = data
@@ -452,7 +579,8 @@ import SwiftUI
     precondition(
       model.preferencesConfig.pinned == [.claude, .gemini]
         && model.preferencesConfig.mode == .pinned)
-    model.page = .quota
+    model.showQuota(for: .gemini)
+    precondition(model.showingQuota && model.quotaProviders.contains(.gemini))
     try render("gemini-quota", bar, model)
     var idle = data
     idle.liveSessions = []
@@ -470,9 +598,10 @@ import SwiftUI
     precondition(master >= 0)
     preferencesMenu.performActionForItem(at: master)
     precondition(!bar.islandEnabled && !owner.hasAttachedContent)
+    precondition(owner.liveActivity.sessions.isEmpty)
     preferencesMenu.performActionForItem(at: master)
     precondition(bar.islandEnabled && model.active == [.gemini] && owner.hasAttachedContent)
-    bar.setIslandPreferences(.init())
+    bar.setIslandPreferences(.init(mode: .live))
     precondition(model.active.isEmpty && !owner.hasAttachedContent)
     var same = data
     same.liveSessions = [data.liveSessions![0], data.liveSessions![0], data.liveSessions![2]]
@@ -502,7 +631,7 @@ import SwiftUI
     bar.summary = idle
     precondition(
       model.active == [.opencode] && owner.currentFrame == external.rect(.idle, count: 1))
-    precondition(!model.pages.contains(.quota) && model.pages.contains(.live))
+    precondition(model.pages == [.live, .usage])
     print(
       "Verified slot limits, pin/unpin, settings, simultaneous sessions, state ranking, expiry and Gemini quotas"
     )
@@ -669,6 +798,7 @@ import SwiftUI
       }
     }
     heartbeatTests()
+    try smartTests()
     try liveTests()
     precondition(notch.cutout == 185 && notch.center == 864)
     precondition(external.statusAnchored && !external.hasNotch)
@@ -718,6 +848,7 @@ import SwiftUI
     let bar = MeterBar(
       server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {},
       reveal: { target = $0 })
+    bar.setIslandPreferences(.init(mode: .live))
     let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { clock })
     let model = owner.model
     var sample = data
@@ -750,7 +881,7 @@ import SwiftUI
     precondition(!owner.hasAttachedContent)
     sample.activeTools = [.init(platform: "Gemini CLI", until: ms + 60000)]
     bar.summary = sample
-    precondition(model.active == [.gemini] && model.pages == [.quota, .tokens, .cost, .live])
+    precondition(model.active == [.gemini] && model.pages == [.live, .usage])
     owner.preview()
     try render("solo-gemini", bar, model)
     owner.collapse()
@@ -766,9 +897,9 @@ import SwiftUI
     owner.updateTools(sample, now: clock.addingTimeInterval(52))
     precondition(model.active == [.gemini])
     sample.activeTools = [.init(platform: "Qwen Code", until: ms + 30000)]
-    precondition(IslandProvider.top(sample, at: clock) == [.qwen])
+    precondition(IslandProvider.top(sample, at: clock, preferences: .init(mode: .live)) == [.qwen])
     print("Verified zero, one, two, four, duplicate sessions, daily ranking and expiry")
-    model.page = .quota
+    model.page = .live
     bar.summary = data
     model.history = IslandHistory()
     for i in 0...7 { model.history.observe(fixture(i), now: clock) }
@@ -786,13 +917,12 @@ import SwiftUI
       model.chart = style
       try render(style.rawValue, bar, model)
     }
-    precondition(owner.handle(key(124)) && model.page == .tokens)
-    try render("tokens", bar, model)
-    precondition(owner.handle(key(124)) && model.page == .cost)
-    try render("cost", bar, model)
+    precondition(owner.handle(key(124)) && model.page == .usage)
+    try render("usage-cost", bar, model)
+    precondition(owner.handle(key(124)) && model.page == .usage)
     bar.summary = fixture(missing: true)
     try render("missing-price", bar, model)
-    model.page = .quota
+    precondition(owner.handle(key(123)) && model.page == .live)
     bar.summary = fixture(linked: false)
     try render("unlinked", bar, model)
     bar.summary = data

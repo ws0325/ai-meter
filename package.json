@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "tsc --noEmit && vite build && npm run server",
-    "server": "esbuild server/index.ts --bundle --platform=node --format=esm --target=node22.24 --outfile=dist/server.mjs",
+    "server": "esbuild server/index.ts --bundle --platform=node --format=esm --target=node22.24 --minify-syntax --outfile=dist/server.mjs",
     "start": "node dist/server.mjs",
     "dev": "npm run build && npm start",
     "test": "tsx --test tests/*.test.ts",

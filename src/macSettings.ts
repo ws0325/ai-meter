@@ -6,7 +6,7 @@ import { tr } from './i18n'
 let availableZones: string[] | undefined
 
 // Send only the pane on screen. In particular, the storage path and device
-// identifier are not needed by the appearance or monitoring controls.
+// identifier are not needed by the language or monitoring controls.
 export function macSettings(v: View, pane: string) {
   const state = v.state
   const prefs = state.prefs
@@ -15,8 +15,9 @@ export function macSettings(v: View, pane: string) {
     const systemZone = Intl.DateTimeFormat().resolvedOptions().timeZone
     return {
       pane,
+      monitoring: { interval: prefs.interval, threshold: prefs.threshold },
       general: {
-        theme: prefs.theme,
+        theme: 'dark',
         language: state.language ?? 'auto',
         languages: languages.map((id) => ({ id, label: id === 'auto' ? tr('跟随系统') : languageNames[id] })),
         currency: prefs.currency,

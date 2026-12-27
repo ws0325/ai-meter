@@ -109,7 +109,8 @@ const bundle = await build({
         language=lang??language
         theme=appearance??theme
         applyLanguage(language)
-        document.documentElement.dataset.theme=theme
+        // Older profiles can still contain a light preference.
+        document.documentElement.dataset.theme='dark'
         const oneReset={feeds:structuredClone(feeds),unread:Object.values(feeds).some(f=>f.unread)}
         const v={now,ctx,state:{language,os:'Windows',prefs:{theme,zone},oneReset},
           go:(...args)=>window.navigate.push(args),
@@ -348,7 +349,10 @@ try {
   for (const lang of ['zh-Hans', 'en', 'ja', 'ko']) {
     for (const appearance of ['light', 'dark']) {
       await page.setViewportSize({ width: 366, height: 700 })
+      await page.emulateMedia({ colorScheme: appearance })
       await render({ lang, appearance })
+      assert.equal(await dialog.evaluate((el) => getComputedStyle(el).colorScheme), 'dark')
+      assert.equal(await dialog.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(22, 23, 26)')
       for (const p of Object.keys(resetSources)) {
         await choose(p)
         const fits = await dialog.evaluate((el) => {
@@ -366,7 +370,7 @@ try {
         })
         assert.ok(fits, [lang, appearance, p, 'dialog overflow'].join(' '))
       }
-      await capture('narrow-' + lang + '-' + appearance)
+      await capture('narrow-' + lang + '-system-' + appearance)
     }
   }
   await toggle.click()
@@ -388,7 +392,7 @@ try {
   assert.equal(context.pages().length, 1)
   assert.deepEqual(errors, [])
   console.log(
-    'Windows One Reset UI ✓ previous/next, deadlines, manual and unconfirmed notices, expiry, opt-in, read, links, retry, four languages × light/dark',
+    'Windows One Reset UI ✓ previous/next, deadlines, manual and unconfirmed notices, expiry, opt-in, read, links, retry, dark in four languages under both system appearances',
   )
   console.log('Synthetic previews:', directory)
 } finally {

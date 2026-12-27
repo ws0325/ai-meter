@@ -9,6 +9,8 @@ function sources(v: View) {
   return {
     busy: v.state.busy,
     gateway: !!v.state.gateway,
+    gatewayTarget: v.state.gateway?.target,
+    gatewayActive: v.state.gateway?.active,
     checked: v.state.lastSync ? v.ctx.when(v.state.lastSync) : '',
     failed: !!v.state.scanFailed,
     rows: v.state.sources.map((s) => {

@@ -1,5 +1,6 @@
 import { tr } from './i18n'
-import { General, Monitoring, Privacy } from './preferences'
+import { Budgets } from './budgets'
+import { General, IslandSettings, Monitoring, Privacy } from './preferences'
 import { AccountSettings } from './accounts'
 import type { Pane } from './navigation'
 import { Devices } from './devices'
@@ -378,7 +379,7 @@ function Backups({ v }: { v: View }) {
             <p>
               {tr('准备核对')} {full(data.events.length)}{' '}
               {tr(
-                '条用量，并合并账单、价格、额度和项目名称。相同 ID 保留现有记录，外观、时区和扫描间隔按备份恢复。不会授权新目录。',
+                '条用量，并合并账单、价格、额度和项目名称。相同 ID 保留现有记录，时区和扫描间隔按备份恢复。不会授权新目录。',
               )}
             </p>
             <button
@@ -493,11 +494,23 @@ function Gateway({ v }: { v: View }) {
     </Panel>
   )
 }
+function Sources({ v }: { v: View }) {
+  return (
+    <>
+      <LocalSources v={v} />
+      <div id="gateway">
+        <Gateway v={v} />
+      </div>
+    </>
+  )
+}
 const components = {
+  island: IslandSettings,
+  budgets: Budgets,
   general: General,
   monitoring: Monitoring,
   accounts: AccountSettings,
-  sources: LocalSources,
+  sources: Sources,
   api: CloudSources,
   sync: Devices,
   prices: Prices,
