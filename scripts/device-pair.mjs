@@ -100,7 +100,7 @@ try {
     [0, 78],
     [1, 100],
   ]) {
-    const start = Date.now()
+    const start = performance.now()
     await pair[writer]('import', {
       content: log('live-' + writer, (writer + 1) * 10),
       format: 'claude-jsonl',
@@ -109,7 +109,20 @@ try {
     while (true) {
       const bars = await Promise.all(pair.map((post) => post('status')))
       if (bars.every((b) => b.periods[0].tokens === expected)) break
-      if (Date.now() - start > 24000) throw Error('Automatic peer update timed out')
+      if (performance.now() - start > 24000) {
+        const details = await Promise.all(
+          pair.map(async (post, i) => {
+            const { deviceSync } = await post('state')
+            return {
+              tokens: bars[i].periods[0].tokens,
+              checked: deviceSync?.checked,
+              savedAt: deviceSync?.savedAt,
+              hasError: Boolean(deviceSync?.error),
+            }
+          }),
+        )
+        throw Error(`Automatic peer update timed out: ${JSON.stringify({ writer, expected, details })}`)
+      }
       await new Promise((r) => setTimeout(r, 150))
     }
     for (const post of pair) {
@@ -126,7 +139,7 @@ try {
       1 - writer,
       expected,
       'tokens in',
-      Date.now() - start,
+      Math.round(performance.now() - start),
       'ms',
     )
   }

@@ -94,9 +94,13 @@ export function watchExchange(s: Store, exchange: () => Promise<unknown>) {
       local = setTimeout(
         () => {
           local = undefined
-          lastLocal = Date.now()
           const saved = publication()
-          if (saved?.version !== s.version() || saved.epoch !== s.get('epoch', '')) run()
+          // A manual or peer exchange may have already published this revision.
+          // Only throttle the next edit if this timer actually requests work.
+          if (saved?.version !== s.version() || saved.epoch !== s.get('epoch', '')) {
+            lastLocal = Date.now()
+            run()
+          }
         },
         Math.max(1500, wait),
       ).unref()
