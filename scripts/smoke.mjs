@@ -37,7 +37,7 @@ try {
       timeout: hosted ? 105000 : 45000,
       killSignal: 'SIGKILL',
       encoding: 'utf8',
-      env: { ...process.env, AI_METER_HOME: dir },
+      env: { ...process.env, HOME: dir, AI_METER_HOME: dir },
     },
   )
   // Limit diagnostics to the launch we own on GitHub's throwaway hosts.
@@ -56,7 +56,8 @@ try {
       )
       if (trace.status === 0) {
         const frames = readFileSync(join(dir, 'profile.txt'), 'utf8').split('Call graph:')[1]
-        if (frames) console.error(frames.split('\n').slice(0, 22).join('\n'))
+        // Include the application frame below the first dispatch thunk, not just the run loop.
+        if (frames) console.error(frames.split('\n').slice(0, 55).join('\n'))
       }
     }, 35000)
   const out = await run.finally(() => {

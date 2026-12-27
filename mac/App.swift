@@ -170,6 +170,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     guard web == nil, service != nil, let url = address else { return }
     ready = false
     let config = WKWebViewConfiguration()
+    // The probe never shows a window. Only its private web view must keep running offscreen.
+    if smoke { config.preferences.inactiveSchedulingPolicy = .none }
     config.userContentController.addScriptMessageHandler(
       self, contentWorld: .page, name: "icloudStatus")
     config.userContentController.add(self, name: "dashboardReady")
@@ -356,6 +358,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       env["AIMETER_ISLAND"] = enabled ? "1" : "0"
     }
     if smoke, let dir = ProcessInfo.processInfo.environment["AI_METER_HOME"] {
+      env["HOME"] = dir
       env["AI_METER_HOME"] = dir
     }
     proc.environment = env
@@ -449,6 +452,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   }
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     if !closing, service != nil, let url = address, webView === web {
+      if smoke { error("Web content process stopped during navigation"); return }
       ready = false
       webView.load(URLRequest(url: url))
     }
@@ -498,7 +502,17 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       local(message.frameInfo.request.url)
     else { return }
     if message.name == "nativeDashboard", let text = message.body as? String {
+      let previousCount = smoke ? nativeDashboard?.nativePages.count : nil
       nativeDashboard?.update(text)
+      if smoke {
+        guard let dashboard = nativeDashboard, dashboard.snapshot != nil else {
+          error("Cannot decode native dashboard snapshot")
+          return
+        }
+        if dashboard.nativePages.count != previousCount {
+          smokeTrace("Decoded native pages: \(dashboard.nativePages.count)")
+        }
+      }
       let appearance: NSAppearance?
       switch nativeDashboard?.snapshot?.theme {
       case "dark": appearance = NSAppearance(named: .darkAqua)
@@ -577,13 +591,29 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       }
     }
   }
+  private func smokeTrace(_ stage: String) {
+    FileHandle.standardError.write(Data("[smoke] \(stage)\n".utf8))
+  }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard smoke else { return }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+    smokeTrace("Web view loaded")
+    DispatchQueue.main.async {
       webView.callAsyncJavaScript(
         """
         const all = (s) => [...document.querySelectorAll(s)]
         const one = (s) => document.querySelector(s)
+        // Wait for the React commit itself, not a chain of timers on an invisible page.
+        // The host process applies a hard timeout even if WebKit stops responding.
+        const until = (check) => new Promise(resolve => {
+          if (check()) return resolve()
+          const observer = new MutationObserver(() => {
+            if (!check()) return
+            observer.disconnect()
+            resolve()
+          })
+          observer.observe(document.documentElement, { childList: true, attributes: true, subtree: true })
+        })
+        await until(() => one('main') && one('aside .nav[data-section]'))
         window.webkit.messageHandlers.download.postMessage({filename:'probe.csv',body:'test'})
         const sections = all('aside .nav[data-section]')
         const result = {
@@ -597,21 +627,16 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         }
         const send = (key,value = '') => window.dispatchEvent(new CustomEvent('argus-native',{detail:{key,value}}))
         send('advanced')
-        for (let i=0; i<40 && !one('.kpi'); i++) await new Promise(r=>setTimeout(r,15))
+        await until(() => one('.kpi'))
         result.cards = all('.kpi').length
         result.chart = !!one('.plot svg')
         send('summary')
-        for (let i=0; i<40 && one('.kpi'); i++) await new Promise(r=>setTimeout(r,15))
-        if (one('.kpi')) throw Error('Native summary did not take over')
+        await until(() => !one('.kpi'))
         const current = () => one('main').dataset.settings || one('main').dataset.page
         // Exercise the actual React routes in WebKit without changing preferences or authorizing a source.
         const activate = async (button, check) => {
           button.click()
-          for (let i=0; i<20; i++) {
-            if (check()) return
-            await new Promise(r=>setTimeout(r,10))
-          }
-          throw Error('Dashboard navigation failed')
+          await until(check)
         }
         for (const section of sections) {
           await activate(section, () => section.matches('[aria-current=page]'))
@@ -626,13 +651,17 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         return JSON.stringify(result)
         """, arguments: [:], in: nil, in: .page
       ) { result in
-        let out = try? result.get()
+        guard case .success(let value) = result, let out = value as? String else {
+          self.error("WebKit navigation failed")
+          return
+        }
+        self.smokeTrace("Navigation complete")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
           print(
             self.verifiedDownload && self.bar?.rendered == true
               && self.nativeDashboard?.nativeMetrics == 4
               && self.nativeDashboard?.nativePages.count == 17
-              ? (out as? String ?? "FAILED: WebKit")
+              ? out
               : "FAILED: native integration "
                 + (self.nativeDashboard?.nativePages.sorted().joined(separator: ",")
                   ?? "no dashboard"))

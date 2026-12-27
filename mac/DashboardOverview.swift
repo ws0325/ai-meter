@@ -91,6 +91,7 @@ private let ocean = Color(red: 0.18, green: 0.48, blue: 0.94)
 private func seriesColor(_ name: String, _ index: Int) -> Color {
   if name == "Claude Code" { return tangerine }
   if name == "Codex" { return ocean }
+  if name == "Gemini · Antigravity" { return .indigo }
   let palette: [Color] = [.teal, .purple, .pink, .indigo, .mint, .cyan, .yellow]
   return palette[index % palette.count]
 }
@@ -132,7 +133,10 @@ struct DashboardOverview: View {
             }.labelsHidden().pickerStyle(.segmented).fixedSize()
           }
           cards {
-            ForEach(model.accounts, id: \.name) { account in accountCard(account) }
+            ForEach(model.accounts.prefix(2), id: \.name) { account in accountCard(account) }
+          }
+          ForEach(model.accounts.dropFirst(2), id: \.name) { account in
+            accountCard(account)
           }
           filters.padding(.top, 5)
           if !model.notice.isEmpty {
@@ -163,8 +167,7 @@ struct DashboardOverview: View {
   }
 
   private func accountCard(_ account: Model.Account) -> some View {
-    let claude = account.name == "Claude Code"
-    let tint = claude ? tangerine : ocean
+    let tint = seriesColor(account.name, 0)
     let verified = !account.limits.isEmpty
     return VStack(alignment: .leading, spacing: 15) {
       Button {
@@ -221,17 +224,19 @@ struct DashboardOverview: View {
           Button(tr("连接并核实")) { action("pane", "accounts") }.buttonStyle(.link)
         }.frame(minHeight: 68)
       }
-      HStack {
-        Button {
-          action("today", account.name)
-        } label: {
-          HStack {
-            Text(account.today)
-            if account.hasUsage { Image(systemName: "chevron.right").font(.caption) }
-          }
-        }.buttonStyle(.plain).disabled(!account.hasUsage).lineLimit(1).minimumScaleFactor(0.86)
-        Spacer(minLength: 0)
-      }.foregroundStyle(.secondary).font(.callout)
+      if !account.today.isEmpty {
+        HStack {
+          Button {
+            action("today", account.name)
+          } label: {
+            HStack {
+              Text(account.today)
+              if account.hasUsage { Image(systemName: "chevron.right").font(.caption) }
+            }
+          }.buttonStyle(.plain).disabled(!account.hasUsage).lineLimit(1).minimumScaleFactor(0.86)
+          Spacer(minLength: 0)
+        }.foregroundStyle(.secondary).font(.callout)
+      }
     }.overviewCard()
   }
 

@@ -324,7 +324,7 @@ function fromExport(r: Record<string, unknown>) {
 }
 // A correction changes token accounting, never an existing payment, project or
 // request identity. Re-price even when the total is unchanged but the split moved.
-function changedTokens(a: Usage, b: Usage) {
+export function changedTokens(a: Usage, b: Usage) {
   return (
     a.input !== b.input ||
     a.output !== b.output ||
@@ -336,7 +336,7 @@ function changedTokens(a: Usage, b: Usage) {
   )
 }
 
-function corrected(old: Usage, next: Usage): Usage {
+export function corrected(old: Usage, next: Usage): Usage {
   const precise = old.source === 'orcaClaude' && next.source === 'claude-import' && !next.recordedDay
   return {
     ...old,

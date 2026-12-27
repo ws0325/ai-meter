@@ -33,9 +33,10 @@ function fixture(t: TestContext) {
   function next(r: Response) {
     queue.push(() => r)
   }
-  const client = (timeoutMs?: number) =>
+  const client = (timeoutMs?: number, transport: 'auto' | 'rest' = 'rest') =>
     createResetFeed(db, {
       now: () => time,
+      transport,
       timeoutMs,
       fetch: async (url, options) => {
         calls.push({ url: String(url), options })
@@ -243,5 +244,235 @@ test('oversized payloads, unexpected 304, HTTP errors and timeouts preserve prio
     assert.equal(result.failed, true)
     assert.equal(result.latest?.id, '1')
     assert.equal(result.checkedAt, start)
+  }
+})
+
+test('Tibo MCP only invokes the read-only timeline and keeps the session local to one check', async (t) => {
+  const { client, next, calls, tick, db } = fixture(t)
+  const feed = client(undefined, 'auto')
+  const session = 'throwaway-session'
+  const first = post('111')
+  const queueMCP = () => {
+    next(
+      Response.json(
+        { jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-03-26', capabilities: { tools: {} } } },
+        { headers: { 'Mcp-Session-Id': session } },
+      ),
+    )
+    next(new Response(null, { status: 202 }))
+    next(
+      Response.json({
+        jsonrpc: '2.0',
+        id: 2,
+        result: {
+          isError: false,
+          content: [
+            { type: 'text', text: JSON.stringify({ events: [{ ...first, announcement_state: undefined }] }) },
+          ],
+        },
+      }),
+    )
+  }
+  feed.setEnabled(true)
+  queueMCP()
+  const baseline = await feed.refresh()
+  assert.equal(baseline.latest?.id, '111')
+  assert.equal(baseline.latest?.confirmed, false)
+  assert.equal(baseline.unread, false)
+  const messages = calls.map((c) => JSON.parse(String(c.options?.body)))
+  assert.deepEqual(
+    messages.map((m) => m.method),
+    ['initialize', 'notifications/initialized', 'tools/call'],
+  )
+  assert.deepEqual(messages[2].params, {
+    name: 'get_reset_timeline',
+    arguments: { group: 'reset', limit: 10 },
+  })
+  for (const [i, c] of calls.entries()) {
+    assert.equal(c.url, 'https://codex-reset.com/mcp')
+    assert.equal(c.options?.redirect, 'error')
+    assert.equal(c.options?.credentials, 'omit')
+    assert.equal(new Headers(c.options?.headers).get('mcp-session-id'), i === 0 ? null : session)
+  }
+  assert.doesNotMatch(JSON.stringify(db.get('resetFeed-v1', {})), /throwaway-session|original post/)
+  tick()
+  next(batch({ ...first, effective_at: '2026-01-01T12:30:00Z' }))
+  const detail = await feed.refresh()
+  assert.equal(detail.latest?.confirmed, true)
+  assert.equal(detail.latest?.effectiveAt, Date.parse('2026-01-01T12:30:00Z'))
+  tick()
+  queueMCP()
+  assert.deepEqual((await feed.refresh()).latest, detail.latest)
+  tick()
+  next(batch(post('222', { announced_at: '2026-01-01T12:32:00Z' })))
+  assert.equal((await feed.refresh()).unread, true)
+})
+test('MCP rejects wrong reply IDs and waits for the next check before fallback', async (t) => {
+  const { client, next, calls, tick } = fixture(t)
+  const feed = client(undefined, 'auto')
+  feed.setEnabled(true)
+  next(Response.json({ jsonrpc: '2.0', id: 500, result: {} }))
+  assert.equal((await feed.refresh()).failed, true)
+  await feed.refresh()
+  assert.equal(calls.length, 1)
+  tick()
+  next(batch(post('321')))
+  assert.equal((await feed.refresh()).latest?.id, '321')
+  assert.equal(calls[1].url, 'https://codex-reset.com/api/timeline')
+})
+
+test('same-post snapshots preserve confirmation, effective time and read state across an out-of-order replay', async (t) => {
+  const { client, next, tick } = fixture(t)
+  const feed = client()
+  feed.setEnabled(true)
+  async function poll(...events: unknown[]) {
+    next(batch(...events))
+    const state = await feed.refresh()
+    tick()
+    return state
+  }
+  const early = post('10', { announced_at: '2026-01-01T10:30:00Z' })
+  const confirmed = post('20', { effective_at: '2026-01-01T11:15:00Z' })
+  const incomplete = post('20', { announcement_state: 'none', announced_at: '2026-01-01T10:00:00Z' })
+  await poll(early)
+  assert.equal(feed.takeConfirmation(), undefined)
+  const first = await poll(confirmed)
+  assert.equal(first.unread, true)
+  assert.equal(feed.takeConfirmation(), '20')
+  feed.markRead('20')
+  for (const reply of [
+    [incomplete],
+    [early],
+    [confirmed],
+    [confirmed, incomplete],
+    [incomplete, confirmed],
+  ]) {
+    const current = await poll(...reply)
+    assert.deepEqual(current.latest, first.latest)
+    assert.equal(current.unread, false)
+    assert.equal(client().takeConfirmation(), undefined)
+  }
+})
+
+test('marking an unconfirmed post read does not consume its one later account check', async (t) => {
+  const { client, next, tick } = fixture(t)
+  const feed = client()
+  feed.setEnabled(true)
+  next(batch(post('1', { announcement_state: 'none' })))
+  await feed.refresh()
+  tick()
+  next(batch(post('1')))
+  await feed.refresh()
+  assert.equal(feed.takeConfirmation(), undefined)
+  tick()
+  next(batch(post('2', { announcement_state: 'none' })))
+  assert.equal((await feed.refresh()).unread, true)
+  assert.equal(feed.takeConfirmation(), undefined)
+  assert.equal(feed.markRead('2').unread, false)
+  tick()
+  next(batch(post('2')))
+  assert.equal((await client().refresh()).unread, false)
+  assert.equal(client().takeConfirmation(), '2')
+  assert.equal(feed.takeConfirmation(), undefined)
+  tick()
+  next(batch(post('3')))
+  assert.equal((await feed.refresh()).unread, true)
+  assert.equal(feed.takeConfirmation(), '3')
+  assert.equal(feed.state().unread, true)
+  feed.setEnabled(false)
+  assert.equal(feed.takeConfirmation(), undefined)
+})
+
+test('malformed reset candidates do not set a REST baseline or replace previously valid data', async (t) => {
+  const { client, next, tick, calls } = fixture(t)
+  const feed = client()
+  feed.setEnabled(true)
+  next(Response.json({ events: [post('9', { url: 'invalid' })] }, { headers: { etag: '"broken"' } }))
+  const broken = await feed.refresh()
+  assert.equal(broken.failed, true)
+  assert.equal(broken.checkedAt, undefined)
+  tick()
+  next(batch(post('1')))
+  const baseline = await feed.refresh()
+  assert.equal(new Headers(calls[1].options?.headers).has('if-none-match'), false)
+  assert.equal(baseline.unread, false)
+  tick()
+  next(batch(post('2', { announced_at: 'invalid' }), null))
+  const failed = await feed.refresh()
+  assert.equal(failed.failed, true)
+  assert.equal(failed.checkedAt, baseline.checkedAt)
+  assert.deepEqual(failed.latest, baseline.latest)
+  tick()
+  next(batch(post('3', { preview: true }), post('4', { type: 'forecast' })))
+  assert.equal((await feed.refresh()).failed, false)
+})
+
+test('MCP accepts a bounded event-stream response, ignoring keepalives and unrelated notifications', async (t) => {
+  const { client, next } = fixture(t)
+  const feed = client(500, 'auto')
+  feed.setEnabled(true)
+  let cancelled = 0
+  const stream = (id: number, result: unknown) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          const text =
+            ': heartbeat\r\n\r\ndata: {"jsonrpc":"2.0","method":"ignored"}\r\n\r\n' +
+            'event: message\r\ndata: ' +
+            JSON.stringify({ jsonrpc: '2.0', id, result }) +
+            '\r\n\r\n'
+          const data = new TextEncoder().encode(text)
+          controller.enqueue(data.slice(0, 14))
+          controller.enqueue(data.slice(14, -1))
+          controller.enqueue(data.slice(-1))
+        },
+        cancel() {
+          cancelled++
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream; charset=utf-8' } },
+    )
+  next(stream(1, { protocolVersion: '2025-03-26', capabilities: { tools: {} } }))
+  next(new Response(null, { status: 202 }))
+  next(stream(2, { content: [{ type: 'text', text: JSON.stringify({ events: [post('3')] }) }] }))
+  const state = await feed.refresh()
+  assert.equal(state.latest?.id, '3')
+  assert.equal(state.failed, false)
+  assert.equal(cancelled, 2)
+})
+
+test('a Pacific next-day deadline stays a deadline across the UTC date boundary, without granting usage', async (t) => {
+  const { client, next, tick, db } = fixture(t)
+  const feed = client()
+  feed.setEnabled(true)
+  const event = (summary: string) =>
+    post('39', {
+      announcement_state: 'none',
+      source: 'live',
+      scope: 'global',
+      announced_at: '2026-01-01T01:00:00Z',
+      summary,
+    })
+  next(
+    batch(
+      post('38', { announced_at: '2025-12-31T23:20:00Z' }),
+      event('Tomorrow there will be another reset. Lands by 4pm PST.'),
+    ),
+  )
+  const state = await feed.refresh()
+  assert.equal(state.previous?.id, '38')
+  assert.equal(state.next?.byTime, true)
+  assert.equal(state.next?.effectiveAt, Date.parse('2026-01-02T00:00:00Z'))
+  assert.equal(state.latest?.confirmed, false)
+  assert.equal(feed.takeConfirmation(), undefined)
+  assert.ok(!JSON.stringify(db.get('resetFeed-v1', null)).includes('Lands'))
+  for (const text of [
+    'Likely by 4pm PST.',
+    'Tomorrow there is another reset. Lands by 4pm.',
+    'Tomorrow there is another reset. Lands by 4pm PST. Cancelled.',
+  ]) {
+    tick()
+    next(batch(event(text)))
+    assert.equal((await feed.refresh()).next, undefined)
   }
 })

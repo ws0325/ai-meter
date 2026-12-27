@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import { join, relative, basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { randomUUID } from 'node:crypto'
 import { type Adapter, type Source, type Usage, type WindowInfo } from '../shared/types'
 import type { LocalActivity } from './activity'
 import { discoversLogs, logRoots, logRootState } from './windowsLogs'
@@ -52,7 +53,7 @@ export function files(key: Adapter, dir: string, unavailable?: (error: unknown) 
         key === 'claudeDesktop'
           ? /^local_[a-zA-Z0-9_-]+\.json$/.test(f.name)
           : key === 'gemini'
-            ? /\/chats\/[^/]+\.jsonl?$/.test(portable)
+            ? /\/chats\/(?:[^/]+\/)?[^/]+\.jsonl?$/.test(portable)
             : key === 'qwen'
               ? /\/chats\/(archive\/)?[^/]+\.jsonl$/.test(portable)
               : key === 'kimi'
@@ -301,6 +302,7 @@ export function scanSource(
           },
         }
         const rows: Usage[] = [],
+          gemini = key === 'gemini' ? new Map<string, Usage>() : undefined,
           limits = new Map<string, WindowInfo>()
         function emit(d: any) {
           if (!d || typeof d !== 'object') {
@@ -315,7 +317,8 @@ export function scanSource(
           }
           const { row, windows, invalid } = normalize(key, d, cp.state, store.device)
           if (row) {
-            rows.push(row)
+            if (gemini) gemini.set(row.id, row)
+            else rows.push(row)
             if (key === 'claude' && row.session) cp.loggedSession = row.session
           }
           if (invalid) cp.skipped++
@@ -334,7 +337,7 @@ export function scanSource(
           cp.offset = stat.size
         } else if (doc) {
           if (stat.size > 256 * 1024 * 1024) throw Error()
-          const d = JSON.parse(readFileSync(file, 'utf8'))
+          const d = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
           if (Array.isArray(d)) d.forEach(emit)
           else emit(d)
           bytes += stat.size
@@ -406,11 +409,16 @@ export function scanSource(
         }
         skipped += cp.skipped
         store.tx(() => {
-          for (const u of rows) {
+          // Keep only the final complete snapshot per message before
+          // comparing with the ledger, including on a full replay.
+          let corrected = false
+          for (const u of gemini?.values() ?? rows) {
             const n = store.write(u)
             added += n
             if (n && activity) activity.committed(u)
+            if (gemini && !n && store.correctGemini(u, mtime)) corrected = true
           }
+          if (corrected) store.set('epoch', randomUUID())
           for (const w of limits.values()) store.saveWindow(w)
           save.run(cid, JSON.stringify(cp))
         })

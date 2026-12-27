@@ -1,5 +1,6 @@
 import { windowsLogSource } from './windowsLogs'
-import { combinedView } from './combined'
+import { combinedView, eventKey } from './combined'
+import { changedTokens, corrected } from './import'
 import { sourceDir } from './desktop'
 import { windowsTool } from './windowsTools'
 import { DatabaseSync } from 'node:sqlite'
@@ -146,6 +147,31 @@ export function openStore(dir = root) {
     return hits.length === 1 ? String(hits[0].id) : u.id
   }
   const put = db.prepare('INSERT OR IGNORE INTO events(id,source,at,body) VALUES(?,?,?,?)')
+  const gemini = db.prepare(`SELECT e.body, c.edited,
+    (SELECT max(edited) FROM peer_events WHERE id=?) AS peerEdit
+    FROM events e LEFT JOIN sync_edits c ON c.id=e.id WHERE e.id=? AND e.source='gemini'`)
+  const replaceGemini = db.prepare("UPDATE events SET body=? WHERE id=? AND source='gemini'")
+  const markEdit = db.prepare('INSERT OR REPLACE INTO sync_edits VALUES(?,?)')
+  // Gemini CLI appends a revised snapshot with the same message ID. Unlike
+  // a manual import, a historical rescan must not outrank a newer peer edit.
+  function correctGemini(u: Usage, mtime: number) {
+    if (!u.request || u.source !== 'gemini' || u.device !== device) return false
+    const raw = gemini.get(eventKey(u), u.id)
+    const edited = Math.min(Date.now(), Math.floor(mtime))
+    if (!raw || edited < Number(raw.edited) || edited <= Number(raw.peerEdit)) return false
+    const old = JSON.parse(String(raw.body)) as Usage
+    if (
+      old.device !== device ||
+      old.platform !== u.platform ||
+      old.account !== u.account ||
+      old.request !== u.request ||
+      !changedTokens(old, u)
+    )
+      return false
+    replaceGemini.run(JSON.stringify(corrected(old, u)), u.id)
+    markEdit.run(u.id, edited)
+    return true
+  }
   const refine = db.prepare("UPDATE events SET source=?,at=?,body=? WHERE id=? AND source='orcaClaude'")
   const write = (u: Usage) => {
     const key = resolveId(u)
@@ -196,6 +222,7 @@ export function openStore(dir = root) {
     set,
     tx,
     write,
+    correctGemini,
     resolveId,
     version,
     saveWindow,

@@ -100,8 +100,9 @@ struct DashboardAccounts: View {
     }
     let layout = columns(wide)
     layout {
-      ForEach(accounts) { provider in account(provider) }
+      ForEach(accounts.prefix(2)) { provider in account(provider) }
     }
+    ForEach(accounts.dropFirst(2)) { provider in account(provider) }
     VStack(alignment: .leading, spacing: 12) {
       Button {
         action("advanced", "")
@@ -122,14 +123,15 @@ struct DashboardAccounts: View {
   }
 
   private func account(_ a: Model.Account) -> some View {
-    VStack(alignment: .leading, spacing: 15) {
+    let gemini = a.id == "gemini"
+    return VStack(alignment: .leading, spacing: 15) {
       HStack(spacing: 9) {
         DashboardBrand(name: a.name, size: 27)
         Text(a.name).font(.system(size: 17, weight: .semibold))
         if !a.plan.isEmpty { Text(a.plan).foregroundStyle(.secondary) }
         Spacer(minLength: 2)
         if a.checking { ProgressView().controlSize(.small) }
-        if a.linked {
+        if a.linked && !gemini {
           Menu {
             Button(tr("断开")) { action("disconnect", a.id) }
           } label: {
@@ -149,41 +151,71 @@ struct DashboardAccounts: View {
       if !a.message.isEmpty {
         Text(a.message).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
-      ForEach(a.limits.indices, id: \.self) { index in
-        limit(a.limits[index], claude: a.id == "claude")
+      if gemini && !a.limits.isEmpty {
+        let columns = Array(
+          repeating: GridItem(.flexible(), spacing: 24), count: min(2, a.limits.count))
+        LazyVGrid(columns: columns, spacing: 18) {
+          ForEach(a.limits.indices, id: \.self) { index in
+            limit(a.limits[index], brand: .indigo)
+          }
+        }
+      } else {
+        let brand = a.id == "claude"
+          ? Color(red: 0.89, green: 0.40, blue: 0.22) : Color(red: 0.18, green: 0.48, blue: 0.94)
+        ForEach(a.limits.indices, id: \.self) { index in
+          limit(a.limits[index], brand: brand)
+        }
       }
       HStack {
         if a.missing {
           Button(tr("管理账号")) { action("advanced", "") }
         } else {
-          Button(a.signed ? tr("重新登录") : tr("登录 ") + a.name) { action("login", a.id) }
+          if gemini {
+            if a.linked {
+              Button(tr("断开")) { action("disconnect", a.id) }
+                .help(tr("停止刷新，保留官方客户端登录"))
+            }
+          } else {
+            Button(a.signed ? tr("重新登录") : tr("登录 ") + a.name) { action("login", a.id) }
+          }
           Spacer(minLength: 4)
           Button(a.linked ? tr("刷新额度") : tr("连接并核实")) { action("account", a.id) }
             .buttonStyle(.borderedProminent)
         }
       }.disabled(a.checking)
       Divider()
-      Button {
-        action("pane", "sources")
-      } label: {
-        HStack(spacing: 8) {
-          Label(tr("本机用量"), systemImage: "internaldrive")
+      if gemini {
+        HStack {
+          Label("Antigravity CLI (agy)", systemImage: "terminal").foregroundStyle(.secondary)
           Spacer(minLength: 4)
-          Text(a.local).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
-          Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-        }.font(.callout).contentShape(Rectangle())
-      }.buttonStyle(.plain).help(tr("管理数据源"))
+          if let help = URL(string: "https://antigravity.google/docs/cli/commands/usage/") {
+            Link(destination: help) {
+              Label(tr("官方说明"), systemImage: "arrow.up.right.square")
+            }
+          }
+        }.font(.callout)
+      } else {
+        Button {
+          action("pane", "sources")
+        } label: {
+          HStack(spacing: 8) {
+            Label(tr("本机用量"), systemImage: "internaldrive")
+            Spacer(minLength: 4)
+            Text(a.local).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
+            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+          }.font(.callout).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(tr("管理数据源"))
+      }
     }.accountSurface()
   }
 
-  private func limit(_ limit: Model.Account.Limit, claude: Bool) -> some View {
-    let brand =
-      claude ? Color(red: 0.89, green: 0.40, blue: 0.22) : Color(red: 0.18, green: 0.48, blue: 0.94)
-    return VStack(spacing: 6) {
+  private func limit(_ limit: Model.Account.Limit, brand: Color) -> some View {
+    VStack(spacing: 6) {
       HStack(alignment: .firstTextBaseline) {
-        Text(limit.label).font(.headline)
+        Text(limit.label).font(.headline).fixedSize(horizontal: false, vertical: true)
         Spacer()
         Text(limit.text).font(.system(size: 16, weight: .semibold, design: .rounded))
+          .fixedSize()
       }
       ProgressView(value: limit.value, total: 100).tint(limit.warning ? .orange : brand)
         .accessibilityHidden(true)

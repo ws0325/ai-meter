@@ -61,23 +61,17 @@ export const panes = {
   },
   monitoring: {
     title: '扫描与提醒',
-    terms: [
-      'Tibo',
-      'Codex 临时重置提醒',
-      'reset',
-      '扫描间隔（秒）',
-      '额度提醒阈值（%）',
-      '后台',
-      '通知',
-      'alerts',
-      'threshold',
-    ],
+    terms: ['扫描间隔（秒）', '额度提醒阈值（%）', '后台', '通知', 'alerts', 'threshold'],
   },
   accounts: {
     title: '账号与额度',
     terms: [
       'Claude Code',
       'Codex',
+      'Gemini',
+      'Antigravity',
+      'agy',
+      'Google',
       '账号额度',
       '登录与同步',
       'Claude Code 历史用量与云端会话',

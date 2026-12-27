@@ -13,8 +13,9 @@ import {
   monday,
 } from './core'
 import { deviceName } from './devices'
-import { windowLabel } from './ui'
-import { quotaView, systemText, tr } from './i18n'
+import { quotaPlatforms, type QuotaProvider } from '../shared/types'
+import { geminiLoginHint, macLimits } from './macAccounts'
+import { systemText, tr } from './i18n'
 
 const periods = [
   '今天',
@@ -29,14 +30,12 @@ const periods = [
 ]
 const item = (id: string, label: string) => ({ id, label })
 
-function limits(v: View, all: Row[], provider: 'codex' | 'claude') {
+function limits(v: View, all: Row[], provider: QuotaProvider) {
   const account = v.state.accounts?.[provider]
-  const name = provider === 'claude' ? 'Claude Code' : 'Codex'
-  const windows = account?.verified
-    ? account.windows.filter((w) => w.origin === '账号' && w.reset > v.now)
-    : []
-  const plan = windows[0]?.plan
-  const daily = summarize(all.filter((r) => r.day === v.today && r.platform === name))
+  const name = quotaPlatforms[provider]
+  const { limits: windows, plan } = macLimits(v, provider)
+  const daily =
+    provider === 'gemini' ? undefined : summarize(all.filter((r) => r.day === v.today && r.platform === name))
   const checking = v.state.checking?.includes(provider)
   return {
     name,
@@ -57,23 +56,16 @@ function limits(v: View, all: Row[], provider: 'codex' | 'claude') {
         ? account.verified
           ? tr('额度窗口已结束，等待刷新')
           : systemText(account.message) || tr('等待核实')
-        : tr('连接官方客户端，查看额度和重置时间'),
-    today:
-      daily.total == null
+        : provider === 'gemini'
+          ? tr(geminiLoginHint)
+          : tr('连接官方客户端，查看额度和重置时间'),
+    today: !daily
+      ? ''
+      : daily.total == null
         ? tr('今日暂未记录 Token')
         : [tr('今日'), compact(daily.total), tr('Token · 等效'), v.ctx.fmt(daily.equiv)].join(' '),
-    hasUsage: daily.total != null,
-    limits: windows.map((w) => {
-      const display = quotaView(w.percent, v.state.quotaDisplay)
-      return {
-        label: (w.name === w.platform ? '' : w.name + ' · ') + windowLabel(w.minutes),
-        value: display.value,
-        text: display.value + '%',
-        alternate: display.alternate,
-        warning: w.percent >= v.state.prefs.threshold,
-        reset: tr('{0} 重置', v.ctx.when(w.reset).slice(5, 16).replace('-', '/')),
-      }
-    }),
+    hasUsage: daily?.total != null,
+    limits: windows.map((w) => ({ ...w, text: w.value + '%' })),
   }
 }
 
@@ -184,8 +176,11 @@ export function macOverview(
     .filter(Boolean)
     .join(' ')
   const sync = v.state.deviceSync
+  const accounts = [limits(v, all, 'claude'), limits(v, all, 'codex')]
+  if (v.state.accounts?.gemini?.linked || v.state.checking?.includes('gemini'))
+    accounts.push(limits(v, all, 'gemini'))
   return {
-    accounts: [limits(v, all, 'claude'), limits(v, all, 'codex')],
+    accounts,
     quota: v.state.quotaDisplay || 'used',
     currency: v.state.prefs.currency,
     platform,

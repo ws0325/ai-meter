@@ -1,3 +1,5 @@
+import { readGemini, geminiErrors } from './gemini'
+import { quotaPlatforms, quotaProviders } from '../shared/types'
 import { setTimeout as wait } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
 import { checkClaude, readClaude, claudeErrors } from './claude'
@@ -278,6 +280,7 @@ export function accountManager(store: Store, reader?: Reader) {
   async function read(provider: QuotaProvider, current: () => boolean) {
     if (reader) return reader(provider)
     if (provider === 'codex') return readCodex()
+    if (provider === 'gemini') return readGemini()
     const auth = await checkClaude(store.sources().find((s) => s.key === 'claude')!.dir)
     if (!current()) return []
     store.set('claudeAuth', auth)
@@ -322,7 +325,7 @@ export function accountManager(store: Store, reader?: Reader) {
         }
         verified = windows.some((w) => w.reset > Date.now())
         message = verified
-          ? (provider === 'claude' ? 'Claude' : 'Codex') + ' 额度已更新'
+          ? (provider === 'claude' ? 'Claude' : quotaPlatforms[provider]) + ' 额度已更新'
           : '当前账号未返回有效额度'
       } catch (e) {
         message =
@@ -332,6 +335,7 @@ export function accountManager(store: Store, reader?: Reader) {
             'Codex 额度核实需要可用的官方命令行',
             '未安装 Codex 命令行',
             ...claudeErrors,
+            ...Object.values(geminiErrors),
           ].includes(e.message)
             ? e.message
             : '无法核实账号额度，请检查登录及网络'
@@ -355,7 +359,7 @@ export function accountManager(store: Store, reader?: Reader) {
   async function refresh(ifStale = false) {
     const snapshots = links()
     return Promise.all(
-      (['claude', 'codex'] as const)
+      quotaProviders
         .filter((p) => (ifStale ? due(snapshots[p], interval()) : snapshots[p]?.linked))
         .map((provider) => check(provider)),
     )
@@ -369,8 +373,8 @@ export function visibleWindows(windows: WindowInfo[], links: AccountLinks) {
   const list: WindowInfo[] = []
   for (const w of windows) {
     if (w.origin === 'Orca') continue
-    const account =
-      w.platform === 'Claude Code' ? links.claude : w.platform === 'Codex' ? links.codex : undefined
+    const provider = quotaProviders.find((key) => quotaPlatforms[key] === w.platform)
+    const account = provider && links[provider]
     if (!account?.linked || w.origin === '手动') list.push(w)
   }
   for (const link of Object.values(links)) {

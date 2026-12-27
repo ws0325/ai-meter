@@ -27,5 +27,5 @@ cp i18n/catalog.json "$app/Resources"
 node scripts/mac-icons.mjs "$app/Resources"
 sips -s format png -z 256 256 public/mark.svg --out "$app/Resources/preview-icon.png" >/dev/null
 swiftc -swift-version 5 -parse-as-library -D ISLAND_TESTS -target "$(uname -m)-apple-macos14.4" \
- mac/Dashboard*.swift mac/Localization.swift mac/Status.swift mac/Island*.swift mac/Tests/DashboardPreview.swift -o "$app/MacOS/Preview"
+ mac/Dashboard*.swift mac/Localization.swift mac/Status.swift mac/OneReset.swift mac/Island*.swift mac/Tests/DashboardPreview.swift -o "$app/MacOS/Preview"
 "$app/MacOS/Preview" "$PWD/.build/mac-design"

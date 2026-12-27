@@ -1,7 +1,7 @@
 import { MacBridge, macDesktop } from './macBridge'
-import { ResetNotice } from './resetFeed'
 import { Welcome } from './welcome'
-import { windowsDesktop } from './windows'
+import { OneReset } from './oneReset'
+import { windowsDesktop, onOneReset } from './windows'
 import { WindowsUpdate } from './windowsUpdate'
 import { applyLanguage, quotaView, tr, systemText } from './i18n'
 import { monthlyBudgets } from '../shared/budgets'
@@ -27,7 +27,7 @@ import {
   unique,
 } from './core'
 import { adapters, readIssue, type State, type Usage } from '../shared/types'
-import { Detail, Select, Modal, Field, form } from './ui'
+import { Detail, Select, Modal, Field, form, windowLabel } from './ui'
 import { AccountOverview, AccountSlot, QuotaSwitch } from './accounts'
 import { isPane, panes, parentPane, type Pane } from './navigation'
 import { NavigationControls, PageSwitcher, Sidebar, useNavigation } from './sidebar'
@@ -39,8 +39,8 @@ import './style.css'
 import './preferences.css'
 import './dashboard.css'
 import './desktop.css'
-import './resetFeed.css'
 import './windows-accounts.css'
+import './oneReset.css'
 
 if (windowsDesktop) document.documentElement.dataset.platform = 'windows'
 const pages = [Overview, Platforms, Models, Projects, Billing, Live, Reports, SettingsPage]
@@ -69,6 +69,8 @@ function App() {
     [error, fail] = useState(''),
     [toast, notify] = useState('')
   const [menu, showMenu] = useState('')
+  const [resetOpen, openReset] = useState(false)
+  useEffect(() => onOneReset(() => openReset(true)), [])
   useEffect(() => showMenu((current) => (current === 'date' ? '' : current)), [nav.route, nav.searchFocus])
   const [now, tick] = useState(Date.now()),
     [chosen, detail] = useState<Row>(),
@@ -180,7 +182,7 @@ function App() {
   }, [state?.prefs.theme])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') showMenu('')
+      if (e.key === 'Escape' && !document.querySelector('dialog.one-reset[open]')) showMenu('')
       if (
         (e.metaKey || e.ctrlKey) &&
         !e.altKey &&
@@ -398,7 +400,7 @@ function App() {
   const renew = state.expenses.filter(
     (x) => x.renew && x.renew >= today && x.renew <= dayAdd(today, 3) && !x.end,
   )
-  const alertCount = active.length + renew.length + overBudget.length + (state.resetFeed?.unread ? 1 : 0)
+  const alertCount = active.length + renew.length + overBudget.length
   const isRange = [0, 1, 2, 3, 4, 6].includes(page)
   const parent = nav.route.pane && parentPane[nav.route.pane]
   const settings = page === 7
@@ -508,6 +510,7 @@ function App() {
                   void act('account-check', { provider: value })
                   break
                 case 'login':
+                  if (value !== 'claude' && value !== 'codex') break
                   ;(window as any).webkit.messageHandlers.claudeCLI.postMessage(
                     value === 'codex' ? 'codex-login' : 'login',
                   )
@@ -520,9 +523,6 @@ function App() {
                   break
                 case 'alerts':
                   showMenu('alerts')
-                  break
-                case 'feed':
-                  void act('reset-feed', { enabled: value === 'on' })
                   break
                 case 'monitoring': {
                   const { interval, threshold } = JSON.parse(value)
@@ -752,6 +752,7 @@ function App() {
           </div>
         )}
       </main>
+      {windowsDesktop && resetOpen && state.oneReset && <OneReset v={v} close={() => openReset(false)} />}
       {(returnPending || nav.pending) && (
         <Modal
           title={tr('要放弃未保存的更改吗？')}
@@ -826,11 +827,11 @@ function App() {
       {menu === 'alerts' && (
         <Modal title={tr('用量与续费提醒')} close={() => showMenu('')}>
           <div className="pad stack">
-            <ResetNotice v={v} close={() => showMenu('')} />
             {active.map((x) => (
-              <p key={x.id}>
-                {x.platform} · {quotaView(x.percent, state.quotaDisplay).text} · {ctx.when(x.reset)}{' '}
-                {tr('重置')}
+              <p key={x.id} style={{ overflowWrap: 'anywhere' }}>
+                {x.platform}
+                {x.minutes > 0 ? ' · ' + windowLabel(x.minutes) : ''} ·{' '}
+                {quotaView(x.percent, state.quotaDisplay).text} · {ctx.when(x.reset)} {tr('重置')}
               </p>
             ))}
             {renew.map((x) => (
@@ -850,7 +851,7 @@ function App() {
                 {tr('查看项目预算')}
               </button>
             )}
-            {!active.length && !renew.length && !overBudget.length && !state.resetFeed?.enabled && (
+            {!active.length && !renew.length && !overBudget.length && (
               <p>
                 {tr('当前没有达到')} {prefs.threshold}
                 {tr('% 的有效额度快照、1 小时内的重置或 3 天内的续费。')}

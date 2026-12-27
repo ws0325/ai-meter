@@ -26,6 +26,7 @@ func alert(message string) {
 
 type summary struct {
 	Live                             json.RawMessage
+	OneReset                         oneResetStatus
 	Currency, QuotaDisplay, Language string
 	DeviceCount                      int
 	Periods                          []struct {
@@ -340,6 +341,8 @@ func run(smoke bool) error {
 	claude.Disable()
 	codex := systray.AddMenuItem("Codex", "")
 	codex.Disable()
+	resetTitle := oneResetStatus{}.title()
+	reset := systray.AddMenuItem(resetTitle, "")
 	systray.AddSeparator()
 	refresh := systray.AddMenuItem(tr("立即同步"), "")
 	systray.AddSeparator()
@@ -400,6 +403,8 @@ func run(smoke bool) error {
 			select {
 			case <-show.ClickedCh:
 				open()
+			case <-reset.ClickedCh:
+				d.notify(wmOneReset)
 			case <-move.ClickedCh:
 				move.Disable()
 				move.SetTitle(tr("正在准备安装向导…"))
@@ -519,6 +524,10 @@ func run(smoke bool) error {
 				systray.SetTooltip("Argus AI Usage · " + text)
 				claude.SetTitle(s.quota("Claude Code"))
 				codex.SetTitle(s.quota("Codex"))
+				if title := s.OneReset.title(); title != resetTitle {
+					resetTitle = title
+					reset.SetTitle(title)
+				}
 			case <-exit.ClickedCh:
 				releases.prepareQuit()
 				systray.Quit()

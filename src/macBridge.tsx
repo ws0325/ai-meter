@@ -74,6 +74,8 @@ export function MacBridge({
         return
       }
       if (document.querySelector('dialog[open]')) return
+      // Only these two clients have a native login launcher. Gemini is verified in place.
+      if (key === 'login' && value !== 'claude' && value !== 'codex') return
       if (key === 'back' || key === 'forward') {
         nav.visit(key)
         return

@@ -28,8 +28,8 @@ async function preload() {
   net.Server.prototype.listen = block
   globalThis.fetch = block
   if (!isMainThread) return
-  let clock = Date.UTC(2026, 0, 1, 9),
-    requests = 0
+  let clock = Date.UTC(2026, 0, 1, 9)
+  const requests = { mcp: 0, codex: 0, claude: 0, gemini: 0 }
   Date.now = () => clock
   const timers = new Map()
   const original = globalThis.setTimeout,
@@ -56,34 +56,97 @@ async function preload() {
   })
   globalThis.fetch = async (url, options) => {
     if (
-      url !== 'https://codex-reset.com/api/timeline' ||
-      options?.method !== 'GET' ||
+      options?.redirect !== 'error' ||
       options.credentials !== 'omit' ||
-      options.redirect !== 'error' ||
-      options.body ||
-      Object.keys(options.headers).some((k) => !['Accept', 'User-Agent', 'If-None-Match'].includes(k))
+      options.referrerPolicy !== 'no-referrer'
     )
       block()
-    requests++
-    const post = (id, offset) => ({
+    const time = new Date(clock - 60_000).toISOString()
+    const post = (id) => ({
       id,
       url: 'https://x.com/thsottiaux/status/' + id,
       group: 'reset',
       type: 'reset',
       preview: false,
       announcement_state: 'announced',
-      announced_at: new Date(clock - offset).toISOString(),
+      announced_at: id === '100' ? '2026-01-01T09:14:00Z' : '2026-01-01T09:29:00Z',
       effective_at: null,
       summary: 'synthetic-body-do-not-retain',
     })
-    if (requests > 2) {
-      if (options.headers['If-None-Match'] !== '"second"') block()
-      return new Response(null, { status: 304 })
+    if (url === 'https://codex-reset.com/mcp') {
+      if (options.method !== 'POST') block()
+      requests.mcp++
+      const message = JSON.parse(options.body)
+      if (message.method === 'initialize')
+        return Response.json({
+          jsonrpc: '2.0',
+          id: 1,
+          result: { protocolVersion: '2025-03-26', capabilities: { tools: {} } },
+        })
+      if (message.method === 'notifications/initialized') return new Response(null, { status: 202 })
+      if (message.method !== 'tools/call' || message.params.name !== 'get_reset_timeline') block()
+      const item = post('200')
+      delete item.announcement_state
+      return Response.json({
+        jsonrpc: '2.0',
+        id: 2,
+        result: { isError: false, content: [{ type: 'text', text: JSON.stringify({ events: [item] }) }] },
+      })
     }
-    return Response.json(
-      { events: [post(requests === 1 ? '100' : '200', 60_000)] },
-      { headers: { etag: requests === 1 ? '"first"' : '"second"' } },
+    const provider = new Map([
+      ['https://codex-reset.com/api/timeline', 'codex'],
+      ['https://clauderesets.com/feed.json', 'claude'],
+      ['https://agyresets.com/api/v1/status', 'gemini'],
+    ]).get(url)
+    if (
+      !provider ||
+      options.method !== 'GET' ||
+      options.body ||
+      Object.keys(options.headers).some((k) => !['Accept', 'User-Agent', 'If-None-Match'].includes(k))
     )
+      block()
+    const count = ++requests[provider]
+    const previous = options.headers['If-None-Match']
+    if (previous !== (count === 1 ? undefined : '"' + provider + '-' + Math.min(2, count - 1) + '"')) block()
+    if (count > 2) return new Response(null, { status: 304 })
+    const headers = { etag: '"' + provider + '-' + count + '"' }
+    const id = count === 1 ? '100' : '200'
+    if (provider === 'claude')
+      return Response.json(
+        {
+          home_page_url: 'https://clauderesets.com/',
+          items: [
+            {
+              id: 'https://clauderesets.com/resets/reset-' + id,
+              external_url: 'https://x.com/ClaudeDevs/status/' + id,
+              tags: ['confirmed', 'usage_reset'],
+              date_published: time,
+              content_text: 'synthetic-body-do-not-retain',
+              _claude_resets: { event_status: 'confirmed', time_precision: 'exact' },
+            },
+          ],
+        },
+        { headers },
+      )
+    if (provider === 'gemini')
+      return Response.json(
+        {
+          data: {
+            scheduled_reset: null,
+            latest_reset: {
+              id,
+              announced_at: time,
+              kind: 'weekly',
+              models: ['gemini'],
+              source: { type: 'x_post', author: '_mohansolo', url: 'https://x.com/_mohansolo/status/' + id },
+            },
+          },
+        },
+        { headers },
+      )
+    const events = [post('100')]
+    if (count > 1) events.push({ ...post('200'), effective_at: '2026-01-01T10:00:00Z' })
+    return Response.json({ events }, { headers })
   }
 }
 
@@ -133,44 +196,85 @@ async function run() {
       return reply.result
     }
   }
-  async function tick(advance, requests, timers) {
+  async function tick(advance, mcp, codex, claude, gemini, timers = 1) {
     const response = once(child, 'message')
     child.send({ advance })
     const reply = await Promise.race([response, closed])
-    assert.deepEqual(reply[0], { requests, timers })
+    assert.deepEqual(reply[0], { requests: { mcp, codex, claude, gemini }, timers })
   }
-  const state = async () => (await request('state')).resetFeed
+  const state = async () => {
+    const oneReset = (await request('status')).oneReset
+    assert.deepEqual((await request('state')).oneReset, oneReset)
+    assert.doesNotMatch(JSON.stringify(oneReset), /synthetic-body/)
+    return oneReset
+  }
+  const toggle = (provider, enabled) => request('reset-feed', { provider, enabled })
+  const read = (provider, id) => request('reset-read', { provider, id })
   const interval = 900_000
   try {
     while ((await line()) !== 'argus-ready') {}
     const before = await request('state')
     assert.equal(before.events.length, 0)
-    assert.equal(before.resetFeed.enabled, false)
-    await tick(interval, 0, 0)
-    await request('reset-feed', { enabled: true })
-    await tick(1000, 1, 1)
+    const initial = await state()
+    assert.equal(initial.unread, false)
+    const sources = {
+      codex: 'https://codex-reset.com/',
+      claude: 'https://clauderesets.com/',
+      gemini: 'https://agyresets.com/',
+    }
+    for (const [provider, source] of Object.entries(sources)) {
+      assert.deepEqual(initial.feeds[provider], { enabled: false, source, unread: false, failed: false })
+    }
+    await tick(interval, 0, 0, 0, 0, 0)
+    for (const provider of Object.keys(sources)) await toggle(provider, true)
+    await tick(1000, 0, 1, 1, 1)
     const first = await state()
-    assert.equal(first.enabled, true)
-    assert.equal(first.source, 'https://codex-reset.com/')
-    assert.equal(first.latest.id, '100')
     assert.equal(first.unread, false)
-    await tick(interval - 1, 1, 1)
-    await tick(1, 2, 1)
+    assert.equal(first.feeds.codex.latest.id, '100')
+    assert.equal(first.feeds.claude.latest.id, 'reset-100')
+    assert.equal(first.feeds.gemini.latest.id, '100')
+    for (const feed of Object.values(first.feeds)) {
+      assert.equal(feed.previous.id, feed.latest.id)
+      assert.equal(feed.next, undefined)
+    }
+    await tick(interval - 1, 0, 1, 1, 1)
+    await tick(1, 3, 1, 2, 2)
     const latest = await state()
-    assert.equal(latest.latest.id, '200')
-    assert.equal(latest.latest.confirmed, true)
     assert.equal(latest.unread, true)
-    assert.ok(!JSON.stringify(latest).includes('synthetic-body'))
-    await request('reset-read', { id: '100' })
+    for (const feed of Object.values(latest.feeds)) assert.equal(feed.unread, true)
+    assert.equal(latest.feeds.codex.latest.confirmed, false)
+    assert.equal(latest.feeds.codex.previous.id, '100')
+    assert.equal(latest.feeds.codex.next, undefined)
+    assert.equal(latest.feeds.claude.previous.id, 'reset-200')
+    assert.equal(latest.feeds.gemini.previous.id, '200')
+    await read('codex', '100')
+    assert.equal((await state()).feeds.codex.unread, true)
+    await read('codex', '200')
+    await read('claude', 'reset-200')
+    const partial = await state()
+    assert.equal(partial.feeds.codex.unread, false)
+    assert.equal(partial.feeds.claude.unread, false)
+    assert.equal(partial.feeds.gemini.unread, true)
+    assert.equal(partial.unread, true)
+    await toggle('claude', false)
+    await tick(interval, 3, 2, 2, 3)
+    const followUp = await state()
+    assert.deepEqual(followUp.feeds.claude, initial.feeds.claude)
+    assert.equal(followUp.feeds.codex.latest.confirmed, true)
+    assert.equal(followUp.feeds.codex.unread, false)
+    assert.equal(followUp.feeds.codex.previous.id, '100')
+    assert.equal(followUp.feeds.codex.next.id, '200')
+    assert.equal(followUp.feeds.codex.next.effectiveAt, Date.parse('2026-01-01T10:00:00Z'))
+    await toggle('codex', false)
+    assert.deepEqual((await state()).feeds.codex, initial.feeds.codex)
+    await tick(interval, 3, 2, 2, 4)
     assert.equal((await state()).unread, true)
-    await request('reset-read', { id: '200' })
+    await read('gemini', '200')
     assert.equal((await state()).unread, false)
-    await tick(interval, 3, 1)
-    assert.equal((await state()).unread, false)
-    await request('reset-feed', { enabled: false })
-    await tick(interval * 4, 3, 0)
+    await toggle('gemini', false)
+    await tick(interval * 4, 3, 2, 2, 4, 0)
     const after = await request('state')
-    assert.deepEqual(after.resetFeed, before.resetFeed)
+    assert.deepEqual(await state(), initial)
     assert.deepEqual(after.accounts, before.accounts)
     assert.deepEqual(after.windows, before.windows)
     assert.equal(after.events.length, 0)
@@ -184,7 +288,7 @@ async function run() {
 try {
   await run()
   console.log(
-    'Passed: offline reset feed through the packaged service, baseline, timer, read state and opt-out',
+    'Passed: offline One Reset service, three isolated feeds, shared timer, read state and per-source opt-out',
   )
 } finally {
   rmSync(root, { recursive: true, force: true })

@@ -1,4 +1,3 @@
-import { ResetSetting } from './resetFeed'
 import { useState, type ReactNode } from 'react'
 import { ChevronRight, CircleHelp, PanelTop, Check, ArrowDownToLine } from 'lucide-react'
 import { currencies } from '../shared/types'
@@ -261,7 +260,6 @@ export function Monitoring({ v }: Props) {
           </button>
         </div>
       </form>
-      <ResetSetting v={v} />
     </div>
   )
 }

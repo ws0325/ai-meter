@@ -28,16 +28,11 @@ export function macSettings(v: View, pane: string) {
     }
   }
   if (pane === 'monitoring') {
-    const feed = state.resetFeed
     return {
       pane,
       monitoring: {
         interval: prefs.interval,
         threshold: prefs.threshold,
-        enabled: !!feed?.enabled,
-        failed: !!feed?.failed,
-        lastCheck: feed?.checkedAt ? v.ctx.when(feed.checkedAt) : '',
-        waiting: !!feed?.nextCheckAt && feed.nextCheckAt > v.now,
       },
     }
   }

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,6 +26,7 @@ const (
 	wmReplies  = 0x8043
 	wmFailed   = 0x8044
 	wmVerified = 0x8045
+	wmOneReset = 0x8047
 )
 
 var (
@@ -35,7 +35,6 @@ var (
 	showWindow        = ui.NewProc("ShowWindow")
 	foregroundWindow  = ui.NewProc("SetForegroundWindow")
 	exitLoop          = ui.NewProc("PostQuitMessage")
-	resetPostURL      = regexp.MustCompile(`^https://x\.com/thsottiaux/status/[1-9][0-9]{0,19}$`)
 	allowedAsset      = regexp.MustCompile(`^assets/[a-zA-Z0-9_-]+\.(js|css|svg|woff2)$`)
 )
 
@@ -49,6 +48,7 @@ type windowClass struct {
 }
 
 type desktopWindow struct {
+	resetRoute                                                      oneResetRoute
 	surface                                                         uint32
 	followsSystem                                                   bool
 	hwnd, icon                                                      uintptr
@@ -254,7 +254,7 @@ func (d *desktopWindow) handle(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 		ret, _, _ := defaultWindowProc.Call(hwnd, msg, wp, lp)
 		return ret
-	case wmOpen:
+	case wmOpen, wmOneReset:
 		if d.ready {
 			d.visible, d.minimized = true, false
 			_ = d.view.Show()
@@ -268,6 +268,9 @@ func (d *desktopWindow) handle(hwnd, msg, wp, lp uintptr) uintptr {
 			d.view.Focus()
 			d.send("active")
 			d.send("changed")
+			if msg == wmOneReset && d.resetRoute.open() {
+				d.send(oneResetMessage)
+			}
 		}
 	case 0x10: // WM_CLOSE
 		if d.quitOnClose {
@@ -338,6 +341,7 @@ func (d *desktopWindow) handle(hwnd, msg, wp, lp uintptr) uintptr {
 		if d.smoke {
 			exitLoop.Call(1)
 		} else if d.ready {
+			d.resetRoute.ready = false
 			d.view.Navigate(appOrigin)
 		}
 	default:
@@ -413,6 +417,9 @@ func (d *desktopWindow) message(text string, _ *edge.ICoreWebView2, args *edge.I
 	if json.Unmarshal([]byte(text), &req) != nil || req.ID <= 0 || req.Op == "" {
 		return
 	}
+	if req.Op == "state" && d.resetRoute.mount() {
+		d.enqueue(oneResetMessage)
+	}
 	if req.Op == "app-quit" || req.Op == "update-state" || req.Op == "update-check" || req.Op == "update-download" || req.Op == "update-toggle" || req.Op == "update-install" {
 		if d.smoke {
 			var target struct{ Version string }
@@ -470,18 +477,4 @@ func (d *desktopWindow) message(text string, _ *edge.ICoreWebView2, args *edge.I
 		}
 		d.respond(reply)
 	}()
-}
-
-func trustedDashboardLink(raw string) bool {
-	target, err := url.Parse(raw)
-	if err != nil || target.Scheme != "https" || target.User != nil {
-		return false
-	}
-	switch target.Host {
-	case "chatgpt.com", "claude.ai", "code.claude.com", "github.com", "cli.github.com", "developers.openai.com", "learn.microsoft.com":
-		return true
-	case "codex-reset.com", "x.com":
-		return raw == "https://codex-reset.com/" || resetPostURL.MatchString(raw)
-	}
-	return false
 }

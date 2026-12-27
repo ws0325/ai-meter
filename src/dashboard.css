@@ -346,6 +346,7 @@ main .price-coverage > strong {
   display: grid;
   gap: 11px;
   min-width: 0;
+  container: quota-overview / inline-size;
 }
 .current-quotas > .between,
 .section-tools {
@@ -1045,4 +1046,74 @@ main > header:has(.section-switch) {
   .section-switch button[aria-pressed='true'] {
     outline: 1px solid currentColor;
   }
+}
+
+/* Antigravity reports a shared short window and a weekly Gemini limit. */
+[data-provider='gemini'] {
+  --provider: var(--series-3);
+  --accent: var(--series-3);
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+@container quota-overview (min-width: 1120px) {
+  .account-overview {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .overview-account[data-provider='gemini'] {
+    grid-column: auto;
+  }
+}
+.overview-account[data-provider='gemini'] .dial-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  white-space: normal;
+  text-align: left;
+}
+.overview-account[data-provider='gemini'] .dial-copy {
+  min-width: 0;
+}
+.overview-account[data-provider='gemini'] .dial-copy strong {
+  overflow-wrap: anywhere;
+}
+@container (max-width: 420px) {
+  .overview-account[data-provider='gemini'] .dial-pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+}
+.gemini-windows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 16px 28px;
+}
+.gemini-quota {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+}
+.gemini-quota .between,
+.gemini-account .tools,
+[data-provider='gemini'] .provider-name {
+  gap: 6px 10px;
+  flex-wrap: wrap;
+}
+.gemini-quota b {
+  font-size: 18px;
+  font-weight: 600;
+}
+.gemini-account .tools .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+html[data-platform='windows'] .gemini-account {
+  border-color: var(--hairline);
+  border-radius: 10px;
+  padding: 20px;
+  font-size: 14px;
+}
+html[data-platform='windows'] .gemini-account .provider-name strong {
+  font-size: 17px;
+}
+html[data-platform='windows'] .gemini-account :is(small, p, .btn, .primary, .quota-status) {
+  font-size: 13px;
 }

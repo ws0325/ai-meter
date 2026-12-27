@@ -264,10 +264,123 @@ import SwiftUI
     print("Verified coalesced dashboard updates and stale close callbacks")
   }
 
+  static func resetMenu() throws {
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/#fixture")!, test: true, quotaChanged: {},
+      reveal: { _ in preconditionFailure("reset action opened dashboard") })
+    var sent: [URLRequest] = []
+    bar.resetProbe = { sent.append($0) }
+    func entry() -> NSMenuItem {
+      let items = bar.makeMenu().items.filter { $0.identifier?.rawValue == "OneReset" }
+      precondition(items.count == 1 && items[0].submenu == nil && items[0].action != nil)
+      return items[0]
+    }
+    func load(_ json: String) throws {
+      var state = fixture()
+      state.oneReset = try JSONDecoder().decode(OneResetState.self, from: Data(json.utf8))
+      bar.summary = state
+    }
+    let off = #"{"enabled":false,"failed":false,"unread":false}"#
+    precondition(entry().title == "One Reset")
+    bar.setResetFeed(.codex, enabled: true)
+    precondition(sent.isEmpty)
+    try load("""
+      {"unread":false,"feeds":{"codex":\(off),"claude":\(off),"gemini":\(off)}}
+      """)
+    for provider in ResetProvider.allCases {
+      bar.setResetFeed(provider, enabled: false)
+      bar.setResetFeed(provider, enabled: true)
+      let req = sent.last!
+      precondition(req.httpMethod == "POST" && req.url?.fragment == nil)
+      precondition(req.url?.path == "/api/reset-feed")
+      let body = try JSONSerialization.jsonObject(with: req.httpBody!) as! [String: Any]
+      precondition(body["provider"] as? String == provider.rawValue && body["enabled"] as? Bool == true)
+    }
+    precondition(sent.count == 3)
+    try load("""
+      {"unread":true,"feeds":{
+      "codex":{"enabled":true,"failed":false,"unread":false,
+        "latest":{"id":"123","url":"https://x.com/thsottiaux/status/123","announcedAt":1730000000000,"confirmed":true}},
+      "claude":{"enabled":true,"failed":false,"unread":true,
+        "latest":{"id":"bonus-1","url":"https://support.claude.com/en/articles/456","announcedOn":"2026-01-01",
+        "banked":true,"expiresAt":1730000000000,"confirmed":true}},
+      "gemini":{"enabled":true,"failed":true,"unread":true,
+        "latest":{"id":"789","url":"https://x.com/_mohansolo/status/789","announcedAt":1730000000000,"confirmed":false}}
+      }}
+      """)
+    let active = bar.summary!.oneReset!
+    precondition(active.firstUnread == .claude && entry().title == "● One Reset")
+    precondition(sent.count == 3)
+    for provider in ResetProvider.allCases {
+      let post = active[provider]!.latest!
+      precondition(provider.original(post)?.absoluteString == post.url)
+      for another in ResetProvider.allCases where another != provider {
+        precondition(another.original(post) == nil)
+      }
+      let malicious = ResetPost(id: post.id, url: post.url.replacingOccurrences(of: ".com/", with: ".com.invalid/"),
+        announcedAt: nil, announcedOn: nil, effectiveAt: nil, expiresAt: nil, confirmed: true, banked: nil)
+      precondition(provider.original(malicious) == nil)
+      bar.markResetRead(provider, id: "stale")
+      bar.markResetRead(provider, id: post.id)
+      if provider != .codex {
+        precondition(sent.last?.url?.path == "/api/reset-read")
+        let body = try JSONDecoder().decode([String: String].self, from: sent.last!.httpBody!)
+        precondition(body == ["provider": provider.rawValue, "id": post.id])
+      }
+    }
+    let claude = active[.claude]!.latest!
+    let asia = claude.announcement(zone: TimeZone(identifier: "Asia/Shanghai")!)
+    let us = claude.announcement(zone: TimeZone(identifier: "America/Los_Angeles")!)
+    precondition(asia.day == us.day && asia.time == nil && us.time == nil)
+    precondition(claude.status(clock) == tr("Claude 重置券") + " · " + tr("已过期"))
+    precondition(claude.status(clock.addingTimeInterval(-1)) == tr("Claude 重置券") + " · " + tr("需手动使用"))
+    precondition(active[.codex]!.latest!.announcement(zone: .current).time != nil)
+    let schedule = """
+      {"enabled":true,"failed":false,"unread":true,"nextCheckAt":1730000005000,
+       "previous":{"id":"123","url":"https://x.com/thsottiaux/status/123","announcedAt":1729999999000,"confirmed":true},
+       "next":{"id":"124","url":"https://x.com/thsottiaux/status/124","announcedAt":1729999999000,
+         "effectiveAt":1730003600000,"confirmed":true}}
+      """
+    var times = try JSONDecoder().decode(OneResetState.Feed.self, from: Data(schedule.utf8))
+    let pair = times.times(at: clock)
+    precondition(pair.previous?.id == "123" && pair.next?.id == "124")
+    let zone = TimeZone(identifier: "Asia/Shanghai")!
+    precondition(pair.previous?.announcement(zone: zone).time == String(fixture().clock(ms - 1000).prefix(5)))
+    precondition(pair.next?.announcement(zone: zone, preferEffective: true).time
+      == String(fixture().clock(ms + 3600000).prefix(5)))
+    let rolled = times.times(at: clock.addingTimeInterval(3600))
+    precondition(rolled.previous?.id == "123" && rolled.next == nil)
+    var deadline = pair.next!
+    deadline.byTime = true
+    precondition(deadline.announcement(zone: zone, preferEffective: true).time
+      == tr("{0} 前", String(fixture().clock(ms + 3600000).prefix(5))))
+    let later = clock.addingTimeInterval(3601)
+    precondition(deadline.status(later) == tr("重置尚未确认"))
+    times.previous = deadline
+    times.next = deadline
+    precondition(times.times(at: later).previous == nil && times.times(at: later).next == nil)
+    times.next = pair.previous
+    precondition(times.times(at: clock).next == nil)
+    times.previous = claude
+    times.next = active[.gemini]?.latest
+    precondition(times.times(at: clock).previous == nil && times.times(at: clock).next == nil)
+    times.previous = active[.gemini]?.latest
+    precondition(times.times(at: clock).previous == nil)
+    precondition(active[.claude]?.times(at: clock).previous == nil)
+    precondition(!ResetProvider.claude.validID("-123") && !ResetProvider.gemini.validID("123x"))
+    precondition(sent.count == 5)
+    bar.setResetFeed(.gemini, enabled: false)
+    let disabled = try JSONSerialization.jsonObject(with: sent.last!.httpBody!) as! [String: Any]
+    precondition(disabled["provider"] as? String == "gemini" && disabled["enabled"] as? Bool == false)
+    precondition(sent.count == 6)
+    print("Verified One Reset menu, three feeds, date precision, expiry, stale reads and source links")
+  }
+
   static func main() throws {
     dashboardLifecycle()
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.accessory)
+    try resetMenu()
     let iconFolder =
       ProcessInfo.processInfo.environment["ARGUS_TEST_RESOURCES"]
       ?? "release/Argus AI Usage.app/Contents/Resources"

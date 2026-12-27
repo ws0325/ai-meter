@@ -382,7 +382,7 @@ export function Limits({ v, mini = false }: { v: View; mini?: boolean }) {
               </span>
             </div>
             <div className="between">
-              <span>{tr('{0}额度', windowLabel(w.minutes))}</span>
+              <span>{w.minutes ? tr('{0}额度', windowLabel(w.minutes)) : tr('额度')}</span>
               <strong>{expired ? tr('快照已过期') : q.text}</strong>
             </div>
             {!expired && (

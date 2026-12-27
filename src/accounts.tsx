@@ -14,18 +14,31 @@ import {
   ScanSearch,
   UserRoundCheck,
 } from 'lucide-react'
-import { readIssue, type QuotaProvider, type WindowInfo, type QuotaDisplay } from '../shared/types'
+import {
+  quotaPlatforms as products,
+  quotaProviders as providers,
+  readIssue,
+  type QuotaProvider,
+  type WindowInfo,
+  type QuotaDisplay,
+} from '../shared/types'
 import { api, type View, compact, full, countdown, summarize } from './core'
 import { Logo, windowLabel, Limits, Panel, Modal, form, Field } from './ui'
 import { suggestions } from './billing'
 import { ClaudeConnect } from './claude'
 const handlers = () => (window as any).webkit?.messageHandlers
-const products = { claude: 'Claude Code', codex: 'Codex' }
 function activeWindows(v: View, provider: QuotaProvider) {
   const a = v.state.accounts?.[provider]
-  return a?.verified ? a.windows.filter((w) => w.origin === '账号' && w.reset > v.now) : []
+  if (!a?.linked || !a.verified) return []
+  const active = a.windows.filter((w) => w.origin === '账号' && w.reset > v.now)
+  if (provider !== 'gemini') return active
+  // Older Gemini CLI model snapshots are unrelated to Antigravity limits.
+  return active
+    .filter((w) => w.platform === products.gemini && (w.minutes === 300 || w.minutes === 10080))
+    .sort((a, b) => a.minutes - b.minutes)
 }
 function limitName(w: WindowInfo) {
+  if (!w.minutes) return w.name
   const label = w.name === w.platform ? '' : w.name + ' · '
   return label + windowLabel(w.minutes)
 }
@@ -136,11 +149,14 @@ export function AccountOverview({
 }) {
   return (
     <div className="account-overview">
-      {(['claude', 'codex'] as const).map((provider) => {
+      {providers.map((provider) => {
         const name = products[provider],
           a = v.state.accounts?.[provider]
         const actual = activeWindows(v, provider)
-        const daily = summarize(v.all.filter((r) => r.platform === name && r.day === v.today))
+        const daily =
+          provider === 'gemini'
+            ? undefined
+            : summarize(v.all.filter((r) => r.platform === name && r.day === v.today))
         return (
           <article key={provider} data-provider={provider} className="overview-account">
             <div className="between">
@@ -149,9 +165,9 @@ export function AccountOverview({
                 <strong>{name}</strong>
                 {actual[0]?.plan && <span className="plan-name">{planName(actual[0].plan)}</span>}
               </div>
-              {(!a?.linked || (v.state.os === 'Windows' && !actual.length)) && (
+              {(!a?.linked || ((v.state.os === 'Windows' || provider === 'gemini') && !actual.length)) && (
                 <button className="link" onClick={open}>
-                  {v.state.os === 'Windows' ? tr('检查连接') : tr('登录 ') + name}
+                  {v.state.os === 'Windows' || provider === 'gemini' ? tr('检查连接') : tr('登录 ') + name}
                   <ChevronRight size={14} />
                 </button>
               )}
@@ -174,9 +190,13 @@ export function AccountOverview({
               </p>
             )}
             <div className="overview-bottom">
-              {daily.total != null ? (
+              {!daily ? (
+                <span>
+                  Antigravity CLI · <code>agy usage</code>
+                </span>
+              ) : daily.total != null ? (
                 <button
-                  className={provider === 'claude' ? 'claude-note' : 'codex-note'}
+                  className={provider + '-note'}
                   title={tr('今日已记录 ') + full(daily.total) + ' Token'}
                   onClick={() => today(name)}
                 >
@@ -200,18 +220,131 @@ export function AccountOverview({
   )
 }
 
-type AccountProps = { v: View; provider: QuotaProvider }
+type DesktopProvider = Exclude<QuotaProvider, 'gemini'>
+type AccountProps = { v: View; provider: DesktopProvider }
 type ClientInfo = { desktop: boolean; source: string }
 
-export function AccountSlot(props: AccountProps) {
-  return props.v.state.os === 'Windows' ? <WindowsAccount {...props} /> : <StandardAccount {...props} />
+export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider }) {
+  if (provider === 'gemini') return <GeminiAccount v={v} />
+  return v.state.os === 'Windows' ? (
+    <WindowsAccount v={v} provider={provider} />
+  ) : (
+    <StandardAccount v={v} provider={provider} />
+  )
+}
+
+// Antigravity handles its own Google sign-in. Local Gemini CLI logs are a separate data source.
+function GeminiAccount({ v }: { v: View }) {
+  const { state } = v
+  const account = state.accounts?.gemini
+  const windows = activeWindows(v, 'gemini')
+  const valid = windows.length > 0
+  const [action, setAction] = useState<'check' | 'disconnect'>()
+  const checking = action === 'check' || !!state.checking?.includes('gemini')
+  const busy = !!action || checking
+  const status = checking
+    ? tr('核实中…')
+    : valid
+      ? tr('额度已核实')
+      : account?.linked
+        ? tr('等待核实')
+        : tr('未连接')
+  async function check(disconnect = false) {
+    if (busy) return
+    setAction(disconnect ? 'disconnect' : 'check')
+    try {
+      await v.act('account-check', { provider: 'gemini', disconnect })
+    } finally {
+      setAction(undefined)
+    }
+  }
+  return (
+    <article className="quota-account gemini-account" data-provider="gemini" aria-label={products.gemini}>
+      <div className="between">
+        <div className="provider-name">
+          <Logo name={products.gemini} size={26} />
+          <strong>{products.gemini}</strong>
+          {windows[0]?.plan && <span className="plan-name">{planName(windows[0].plan)}</span>}
+        </div>
+        <span role="status" className={'quota-status ' + (valid && !checking ? 'ok' : '')}>
+          {valid && !checking ? <CircleCheck size={14} /> : <Clock3 size={14} />}
+          {status}
+        </span>
+      </div>
+      {!account?.linked && !checking && <p>{tr('先在终端运行 agy，登录 Google 账号后回来核实额度。')}</p>}
+      {account?.linked && !valid && !checking && (
+        <p className="danger" role="status">
+          {account.verified ? tr('上次额度已到重置时间，请重新核实。') : systemText(account.message)}
+        </p>
+      )}
+      {valid && (
+        <div className="gemini-windows">
+          {windows.map((w) => {
+            const q = quotaView(w.percent, state.quotaDisplay)
+            return (
+              <div key={w.id} className="gemini-quota">
+                <div className="between">
+                  <strong>{limitName(w)}</strong>
+                  <span title={q.alternate}>
+                    {q.label} <b>{q.value}%</b>
+                  </span>
+                </div>
+                <UsageBar v={v} w={w} />
+                <small className="between">
+                  <span>{tr('{0} 重置', v.ctx.when(w.reset).slice(5, 16).replace('-', '/'))}</span>
+                  <span>{tr('{0}后重置', countdown(w.reset - v.now))}</span>
+                </small>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {valid && account?.checked ? (
+        <small>
+          Antigravity CLI · <code>agy usage</code> · {tr('{0} 核实', v.ctx.when(account.checked))}
+        </small>
+      ) : null}
+      <div className="tools">
+        <button
+          type="button"
+          className={valid ? 'btn' : 'primary'}
+          disabled={busy}
+          onClick={() => void check()}
+        >
+          {valid ? <RefreshCw size={15} /> : <UserRoundCheck size={15} />}
+          {checking ? tr('核实中…') : valid ? tr('刷新额度') : tr('核实账号')}
+        </button>
+        <a
+          className="link"
+          href="https://antigravity.google/docs/cli/commands/usage/"
+          target="_blank"
+          rel="noreferrer"
+        >
+          {tr('Antigravity 额度指南')}
+          <ArrowUpRight size={14} />
+        </a>
+        {account?.linked && (
+          <button
+            type="button"
+            className="link disconnect"
+            disabled={busy}
+            title={tr('停止刷新，保留官方客户端登录')}
+            onClick={() => void check(true)}
+          >
+            <Unplug size={14} />
+            {tr('断开')}
+          </button>
+        )}
+      </div>
+    </article>
+  )
 }
 
 // Both cards share the in-flight probe. Reopening the page or explicitly
 // rescanning always asks the desktop service for fresh installation data.
-let detecting: Promise<Record<QuotaProvider, ClientInfo>> | undefined
+let detecting: Promise<Record<DesktopProvider, ClientInfo>> | undefined
 function detectClients() {
-  return (detecting ??= api<Record<QuotaProvider, ClientInfo>>('windows-tools').finally(() => {
+  return (detecting ??= api<Record<DesktopProvider, ClientInfo>>('windows-tools').finally(() => {
     detecting = undefined
   }))
 }
@@ -522,7 +655,7 @@ function WindowsAccount({ v, provider }: AccountProps) {
   )
 }
 
-function StandardAccount({ v, provider }: { v: View; provider: QuotaProvider }) {
+function StandardAccount({ v, provider }: AccountProps) {
   const [busy, wait] = useState(false)
   const [loginPending, pending] = useState(false)
   const a = v.state.accounts?.[provider],
@@ -738,7 +871,7 @@ export function AccountSettings({ v }: { v: View }) {
   const [history, showHistory] = useState(false)
   // Keep historical and manually recorded windows without repeating the
   // current account meters above.
-  const shown = new Set([...activeWindows(v, 'claude'), ...activeWindows(v, 'codex')].map((w) => w.id))
+  const shown = new Set(providers.flatMap((provider) => activeWindows(v, provider).map((w) => w.id)))
   const others = v.state.windows.filter((w) => !shown.has(w.id))
   return (
     <div className="stack account-panel">
@@ -761,6 +894,7 @@ export function AccountSettings({ v }: { v: View }) {
       <div className="quota-grid">
         <AccountSlot v={v} provider="claude" />
         <AccountSlot v={v} provider="codex" />
+        <AccountSlot v={v} provider="gemini" />
       </div>
       <button className="pref-row pref-jump claude-tools" onClick={() => showHistory(true)}>
         <Logo name="Claude Code" />

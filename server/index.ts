@@ -1,4 +1,6 @@
-import { createResetFeed } from './resetFeed'
+import { quotaProviders } from '../shared/types'
+import { resetProviders } from '../shared/resetFeed'
+import { createOneReset } from './resetFeed'
 import { languages, type Language } from '../shared/locale'
 import { Worker, isMainThread, parentPort } from 'node:worker_threads'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -98,7 +100,7 @@ if (!isMainThread) {
     const links = accounts.links()
     const interval = accounts.interval()
     const now = Date.now()
-    const at = Math.min(nextCheck(links.claude, interval, now), nextCheck(links.codex, interval, now))
+    const at = Math.min(...quotaProviders.map((key) => nextCheck(links[key], interval, now)))
     if (Number.isFinite(at)) accountTimer = setTimeout(pollAccounts, Math.max(250, at - now)).unref()
   }
   function pollAccounts() {
@@ -113,32 +115,36 @@ if (!isMainThread) {
     )
   }
   pollAccounts()
-  const feed = createResetFeed(store)
+  const resets = createOneReset(store)
   let feedTimer: NodeJS.Timeout | undefined
   function scheduleFeed(retry = 0) {
     clearTimeout(feedTimer)
-    const snapshot = feed.state()
-    if (!snapshot.enabled) return
-    const delay = Math.min(86400_000, Math.max(1000, retry, (snapshot.nextCheckAt || 0) - Date.now()))
+    const { feeds } = resets.state()
+    const at = Math.min(
+      ...resetProviders.map((k) => (feeds[k].enabled ? (feeds[k].nextCheckAt ?? 0) : Infinity)),
+    )
+    if (!Number.isFinite(at)) return
+    const delay = Math.min(86400_000, Math.max(1000, retry, at - Date.now()))
     feedTimer = setTimeout(async () => {
       try {
-        const fresh = await feed.refresh()
-        if (fresh.enabled && host && process.env.AIMETER_PARENT) process.stdout.write('changed\n')
-        // A public post can prompt a fresh official check. It never sets the
-        // account's usage or timer and cannot opt a manual account into polling.
-        if (
-          fresh.unread &&
-          fresh.latest?.confirmed &&
-          fresh.latest.id !== snapshot.latest?.id &&
-          accounts.interval() > 0
-        ) {
-          const a = accounts.links().codex
-          if (a?.linked && Date.now() - a.checked > 60_000) {
-            await accounts.check('codex')
-            scheduleAccounts()
-            changed()
-          }
-        }
+        await Promise.all(
+          resetProviders.map(async (k) => {
+            const feed = resets.feeds[k]
+            const s = feed.state()
+            if (!s.enabled || (s.nextCheckAt ?? 0) > Date.now()) return
+            const fresh = await feed.refresh()
+            if (fresh.enabled && host && process.env.AIMETER_PARENT) process.stdout.write('changed\n')
+            // Only a new, confirmed Tibo announcement can trigger a lookup.
+            // Never write announcement data into personal quota windows.
+            if (k !== 'codex' || !feed.takeConfirmation() || !accounts.interval()) return
+            const a = accounts.links().codex
+            if (a?.linked && Date.now() - a.checked > 60_000) {
+              await accounts.check('codex')
+              scheduleAccounts()
+              changed()
+            }
+          }),
+        )
         scheduleFeed()
       } catch {
         scheduleFeed(15 * 60_000)
@@ -306,6 +312,7 @@ if (!isMainThread) {
         }
         return {
           ...data,
+          oneReset: resets.state(),
           live: data.live && {
             ...data.live,
             language: language() === 'auto' ? process.env.AIMETER_LOCALE : language(),
@@ -332,7 +339,7 @@ if (!isMainThread) {
             ...data,
             windows: visibleWindows(data.windows, links),
             accounts: links,
-            resetFeed: feed.state(),
+            oneReset: resets.state(),
             windowsLive: windowsDesktop && !!activity,
             quotaMinutes: accounts.interval(),
             quotaDisplay: store.quotaDisplay(),
@@ -415,15 +422,15 @@ if (!isMainThread) {
       case 'sync':
         return manualScan()
       case 'reset-feed': {
-        feed.setEnabled(z.boolean().parse(b.enabled))
+        resets.feeds[z.enum(resetProviders).parse(b.provider)].setEnabled(z.boolean().parse(b.enabled))
         scheduleFeed()
         return { ok: true }
       }
       case 'reset-read': {
-        feed.markRead(
+        resets.feeds[z.enum(resetProviders).parse(b.provider)].markRead(
           z
             .string()
-            .regex(/^[1-9]\d{0,19}$/)
+            .regex(/^[a-z0-9-]{1,128}$/)
             .parse(b.id),
         )
         return { ok: true }
@@ -511,7 +518,7 @@ if (!isMainThread) {
         return { message: '请在官方页面完成登录，然后点击「连接并核实」或「刷新额度」' }
       }
       case 'account-check': {
-        const provider = z.enum(['claude', 'codex']).parse(b.provider)
+        const provider = z.enum(quotaProviders).parse(b.provider)
         if (b.disconnect === true) {
           accounts.disconnect(provider)
           scheduleAccounts()

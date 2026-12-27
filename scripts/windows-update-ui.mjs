@@ -4,6 +4,9 @@ import { build } from 'esbuild'
 import { readFileSync } from 'node:fs'
 import { compileLayout } from './dashboardLayout.ts'
 import { chromium } from 'playwright'
+const geminiIcon =
+  'data:image/svg+xml;base64,' +
+  readFileSync('node_modules/@lobehub/icons-static-svg/icons/gemini-color.svg', 'base64')
 const bundle = await build({
   bundle: true,
   plugins: [
@@ -19,8 +22,8 @@ const bundle = await build({
   ],
   write: false,
   jsx: 'automatic',
-  define: { 'import.meta.glob': 'emptyIcons' },
-  banner: { js: 'const emptyIcons = () => ({});' },
+  define: { 'import.meta.glob': 'testIcons' },
+  banner: { js: `const testIcons = () => ({'icons/gemini-color.svg':${JSON.stringify(geminiIcon)}});` },
   stdin: {
     loader: 'tsx',
     resolveDir: process.cwd(),
@@ -28,9 +31,11 @@ const bundle = await build({
       import { createRoot } from 'react-dom/client'
       import { WindowsUpdate } from './src/windowsUpdate'
       import { WindowsQuit } from './src/sidebar'
-      import { AccountSlot, AccountSettings } from './src/accounts'
-      import { windowsRequest } from './src/windows'
+      import { AccountSlot, AccountSettings, AccountOverview } from './src/accounts'
+      import { onOneReset, windowsRequest } from './src/windows'
+      window.onOneReset = onOneReset
       import { applyLanguage } from './src/i18n'
+      import { windowLabel } from './src/ui'
       import { General } from './src/preferences'
       const v = {state:{prefs:{theme:'light',zone:'UTC'}, language:'zh-Hans',os:'Windows'}}
       const root = createRoot(document.querySelector('main'))
@@ -43,6 +48,32 @@ const bundle = await build({
           sources:[{key:'claude',enabled:true,exists:true}],windows:[],...state}
       })
       window.openClient = (provider, state) => root.render(<AccountSlot key={provider} provider={provider} v={view(state)} />)
+      window.openGemini = (mode, language='en', quotaDisplay='used') => {
+        applyLanguage(language)
+        const name='Gemini · Antigravity'
+        const at=Date.UTC(2026,1,12,8)
+        const common={platform:name,name,origin:'账号',at}
+        const windows=[
+          {...common,id:'gemini-weekly',minutes:10080,percent:73,reset:at+89*3600000},
+          {...common,id:'gemini-5h',minutes:300,percent:45,reset:mode==='expired'?at:at+2*3600000},
+          {...common,id:'old-model',platform:'Gemini CLI',name:'old-model',minutes:0,percent:99,reset:at+7200000},
+        ]
+        window.expectedLabels=[windowLabel(300),windowLabel(10080)]
+        const gemini={linked:true, verified:mode!=='unverified', checked:at, windows, message:'test unavailable'}
+        const v = view({quotaDisplay,accounts:mode==='off'?{}:{gemini},
+          sources:[{key:'gemini',enabled:true,exists:true}],
+          events:[{source:'gemini',device:'this',total:321},{source:'gemini',device:'other',total:987}]})
+        v.now=at
+        v.today=new Date(at).toISOString().slice(0,10)
+        v.all=[{platform:'Gemini CLI',day:v.today,total:321}]
+        v.ctx.clock=ms=>new Date(ms).toISOString().slice(11,16)
+        root.render(<>
+          <section className="current-quotas">
+            <AccountOverview v={v} open={()=>v.go(7,'accounts')} today={()=>{}}/>
+          </section>
+          <div className="account-panel"><div className="quota-grid"><AccountSlot v={v} provider="gemini"/></div></div>
+        </>)
+      }
       window.openAccounts = (language='zh-Hans')=>{
         applyLanguage(language)
         root.render(<AccountSettings v={view({
@@ -68,6 +99,7 @@ try {
   await page.evaluate(() => {
     let receive
     window.historyOps = []
+    window.sendHostMessage = (data) => receive({ data })
     window.sendUpdate = (u) => receive({ data: 'argus:update:' + JSON.stringify(u) })
     window.chrome.webview = {
       addEventListener: (_, callback) => {
@@ -91,6 +123,25 @@ try {
     }
   })
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
+  const navigations = await page.evaluate(() => {
+    const clicks = []
+    const send = () => window.sendHostMessage('argus:one-reset')
+    send()
+    send()
+    const stop = window.onOneReset(() => clicks.push('first'))
+    window.sendHostMessage('argus:one-reset:invalid')
+    send()
+    stop()
+    send()
+    const stopNext = window.onOneReset(() => clicks.push('next'))
+    const stopLast = window.onOneReset(() => clicks.push('last'))
+    stopNext()
+    send()
+    stopLast()
+    return clicks
+  })
+  assert.deepEqual(navigations, ['first', 'first', 'next', 'last'])
+  console.log('One Reset bridge ✓ pending clicks, immediate navigation, cleanup and remount')
   const click = (name) => page.getByRole('button', { name, exact: true }).click()
   const status = (state) =>
     page.evaluate(
@@ -213,6 +264,71 @@ try {
   await page.locator('.quota-account').waitFor()
   assert.equal(await page.locator('.win-account').count(), 0)
   console.log('Windows desktop-only UI ✓ local usage, recheck, hidden optional CLI install, sign-in handoff')
+
+  // The real components use the in-memory WebView bridge above. No account,
+  // desktop client, browser sign-in or network access is required.
+  await page.addStyleTag({ content: readFileSync('src/desktop.css', 'utf8') })
+  await page.evaluate(() => {
+    window.historyOps = []
+    window.openGemini('off')
+  })
+  const gemini = page.locator('.gemini-account')
+  const overview = page.locator('.overview-account[data-provider="gemini"]')
+  const windows = gemini.locator('.gemini-quota')
+  const guide = 'https://antigravity.google/docs/cli/commands/usage/'
+  await gemini.waitFor()
+  assert.equal(await gemini.getByRole('meter').count(), 0)
+  for (const card of [gemini, overview]) {
+    assert.match(await card.innerText(), /Antigravity/)
+    assert.doesNotMatch(await card.innerText(), /Gemini CLI|321|987/)
+    assert.equal(await card.locator('img.logo').getAttribute('src'), geminiIcon)
+  }
+  await gemini.locator('a[href="' + guide + '"]').click()
+  await gemini.locator('.tools .primary').click()
+  await page.evaluate(() => window.openGemini('active'))
+  await windows.first().waitFor()
+  assert.equal(await windows.count(), 2)
+  const labels = await page.evaluate(() => window.expectedLabels)
+  assert.deepEqual(await windows.locator('strong').allTextContents(), labels)
+  assert.deepEqual(await overview.locator('.dial-copy strong').allTextContents(), labels)
+  assert.match(await windows.nth(0).innerText(), /02\/12 10:00/)
+  assert.match(await windows.nth(1).innerText(), /02\/16 01:00/)
+  const meterValues = (card) =>
+    card.getByRole('meter').evaluateAll((items) => items.map((i) => i.getAttribute('aria-valuenow')))
+  for (const card of [gemini, overview]) assert.deepEqual(await meterValues(card), ['45', '73'])
+  await gemini.locator('.tools .btn').click()
+  await gemini.locator('.disconnect').click()
+  assert.deepEqual(await page.evaluate(() => window.historyOps), [
+    ['external-link', { url: guide }],
+    ['account-check', { provider: 'gemini', disconnect: false }],
+    ['account-check', { provider: 'gemini', disconnect: false }],
+    ['account-check', { provider: 'gemini', disconnect: true }],
+  ])
+  for (const width of [1440, 1100, 800, 366]) {
+    await page.setViewportSize({ width, height: 850 })
+    for (const language of ['zh-Hans', 'en', 'ja', 'ko']) {
+      await page.evaluate((lang) => window.openGemini('active', lang, 'remaining'), language)
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+      for (const card of [gemini, overview]) assert.deepEqual(await meterValues(card), ['55', '27'])
+      const overflow = await page
+        .locator('.gemini-account, .gemini-quota, .overview-account[data-provider="gemini"]')
+        .evaluateAll((rows) => rows.some((r) => r.scrollWidth > r.clientWidth + 1))
+      assert.equal(overflow, false, 'Gemini overflow at ' + width + ' in ' + language)
+    }
+  }
+  await page.evaluate(() => window.openGemini('expired'))
+  await windows.nth(1).waitFor({ state: 'detached' })
+  for (const card of [gemini, overview]) assert.deepEqual(await meterValues(card), ['73'])
+  await page.evaluate(() => window.openGemini('unverified'))
+  await windows.first().waitFor({ state: 'detached' })
+  assert.equal(
+    await overview.getByRole('meter').count(),
+    0,
+    'unverified cached quotas must not appear current',
+  )
+  console.log(
+    'Antigravity UI ✓ guide, check, refresh, disconnect, 5h and weekly Gemini limits, 4 languages and 4 widths',
+  )
   assert.deepEqual(errors, [])
   console.log(
     'Windows UI ✓ automatic offer, download, progress, retry, background completion, settings, draft guard, restart',

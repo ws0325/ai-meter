@@ -198,14 +198,6 @@ async function macSnapshots(browser) {
         onedrive: root + '/Library/CloudStorage/OneDrive-Personal',
         icloud: root + '/Library/Mobile Documents/com~apple~CloudDocs',
       },
-      resetFeed: {
-        enabled: true,
-        source: 'https://codex-reset.com/',
-        checkedAt: checked,
-        nextCheckAt: now + 480000,
-        unread: false,
-        failed: false,
-      },
     }
     const page = await browser.newPage({
       locale: language,

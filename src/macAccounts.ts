@@ -1,5 +1,5 @@
 import type { Expense, QuotaProvider } from '../shared/types'
-import { readIssue } from '../shared/types'
+import { quotaPlatforms, quotaProviders, readIssue } from '../shared/types'
 import { type View, compact, costKind, full, money, paidValue, pct, sum, summarize } from './core'
 import { quotaView, systemText, tr } from './i18n'
 import { windowLabel } from './ui'
@@ -16,22 +16,43 @@ const periods = [
   '自定义',
 ]
 
-function account(v: View, id: QuotaProvider) {
-  const { state, ctx } = v
-  const claude = id === 'claude'
-  const name = claude ? 'Claude Code' : 'Codex'
-  const auth = claude ? state.claudeAuth : undefined
-  const a = state.accounts?.[id]
-  const checking = !!state.checking?.includes(id)
-  const windows = a?.verified ? a.windows.filter((w) => w.origin === '账号' && w.reset > v.now) : []
-  const verified = windows.length > 0
-  const signed =
-    verified ||
-    (auth?.state === 'signedIn' &&
-      auth.method === 'claude.ai' &&
-      a?.message !== 'Claude 登录已失效，请重新登录')
-  const plan = windows[0]?.plan ?? (signed ? auth?.plan : undefined)
-  const sources = claude ? ['claude', 'claudeDesktop'] : ['codex', 'archive']
+export const geminiLoginHint = '请先在 Antigravity CLI（agy）登录 Google 账号，再回来核实 Gemini 额度和重置时间。'
+
+// Keep the native account page and overview on the same verified, unexpired readings.
+export function macLimits(v: View, id: QuotaProvider) {
+  const a = v.state.accounts?.[id]
+  const windows =
+    a?.linked && a.verified
+      ? a.windows.filter(
+          (w) =>
+            w.platform === quotaPlatforms[id] &&
+            w.origin === '账号' &&
+            w.reset > v.now &&
+            (id !== 'gemini' || (w.name === w.platform && (w.minutes === 300 || w.minutes === 10080))),
+        )
+      : []
+  if (id === 'gemini') windows.sort((x, y) => x.minutes - y.minutes)
+  return {
+    plan: windows[0]?.plan,
+    limits: windows.map((w) => {
+      const q = quotaView(w.percent, v.state.quotaDisplay)
+      return {
+        label: (w.name === w.platform ? '' : w.name + ' · ') + windowLabel(w.minutes),
+        value: q.value,
+        text: q.text,
+        alternate: q.alternate,
+        warning: w.percent >= v.state.prefs.threshold,
+        reset: tr('{0} 重置', v.ctx.when(w.reset).slice(5, 16).replace('-', '/')),
+      }
+    }),
+  }
+}
+
+function localUsage(v: View, id: QuotaProvider) {
+  // Gemini CLI usage logs do not describe the account signed into Antigravity.
+  if (id === 'gemini') return ''
+  const { state } = v
+  const sources = id === 'claude' ? ['claude', 'claudeDesktop'] : ['codex', 'archive']
   const logs = state.sources.filter((s) => sources.includes(s.key))
   const tokens = sum(state.events, (r) =>
     r.device === state.device && sources.includes(r.source) && r.total > 0 ? r.total : undefined,
@@ -45,6 +66,24 @@ function account(v: View, id: QuotaProvider) {
       : logs.some((s) => s.exists)
         ? tr('已发现用量目录，尚未启用')
         : tr('暂未发现本机用量日志')
+  return [tokens != null ? compact(tokens) + ' Token' : '', local].filter(Boolean).join(' · ')
+}
+
+function account(v: View, id: QuotaProvider) {
+  const { state, ctx } = v
+  const claude = id === 'claude'
+  const name = quotaPlatforms[id]
+  const auth = claude ? state.claudeAuth : undefined
+  const a = state.accounts?.[id]
+  const checking = !!state.checking?.includes(id)
+  const { limits, plan: verifiedPlan } = macLimits(v, id)
+  const verified = limits.length > 0
+  const signed =
+    verified ||
+    (auth?.state === 'signedIn' &&
+      auth.method === 'claude.ai' &&
+      a?.message !== 'Claude 登录已失效，请重新登录')
+  const plan = verifiedPlan ?? (signed ? auth?.plan : undefined)
   return {
     id,
     name,
@@ -71,21 +110,13 @@ function account(v: View, id: QuotaProvider) {
           ? a.verified
             ? tr('上次额度已到重置时间，请重新核实。')
             : systemText(a.message) || tr('等待核实')
-          : claude
-            ? tr('使用 Claude Code 的订阅账号，核实 5 小时和每周限额。')
-            : tr('使用 Codex 当前登录的账号，读取可用的额度窗口。'),
-    limits: windows.map((w) => {
-      const q = quotaView(w.percent, state.quotaDisplay)
-      return {
-        label: (w.name === w.platform ? '' : w.name + ' · ') + windowLabel(w.minutes),
-        value: q.value,
-        text: q.text,
-        alternate: q.alternate,
-        warning: w.percent >= state.prefs.threshold,
-        reset: tr('{0} 重置', ctx.when(w.reset).slice(5, 16).replace('-', '/')),
-      }
-    }),
-    local: [tokens != null ? compact(tokens) + ' Token' : '', local].filter(Boolean).join(' · '),
+          : id === 'gemini'
+            ? tr(geminiLoginHint)
+            : claude
+              ? tr('使用 Claude Code 的订阅账号，核实 5 小时和每周限额。')
+              : tr('使用 Codex 当前登录的账号，读取可用的额度窗口。'),
+    limits,
+    local: localUsage(v, id),
   }
 }
 
@@ -179,7 +210,7 @@ function billing(v: View, preset: string) {
 export function macAccounts(v: View, page: number, pane: string, preset: string) {
   if (page === 7 && pane === 'accounts')
     return {
-      providers: [account(v, 'claude'), account(v, 'codex')],
+      providers: quotaProviders.map((id) => account(v, id)),
       quota: v.state.quotaDisplay || 'used',
       interval: String(v.state.quotaMinutes ?? 5),
       zone: v.state.prefs.zone,

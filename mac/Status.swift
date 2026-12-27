@@ -93,6 +93,7 @@ struct MeterSummary: Decodable {
     let platform: String
     let until: Double
   }
+  var oneReset: OneResetState? = nil
   var language: String? = nil
   var activeTools: [ActiveTool]? = nil
   func quota(_ platform: String) -> [Limit] {
@@ -184,6 +185,13 @@ final class MeterBar: NSObject, ObservableObject {
   private var stopped = false
   private var polling = false
   private var pollAgain = false
+  private var resetWindow: NSWindow?
+  @Published private(set) var changingReset: ResetProvider?
+  @Published private(set) var resetSaveFailed: ResetProvider?
+  var resetAvailable: Bool { !stopped && summary?.oneReset != nil }
+  #if ISLAND_TESTS
+    var resetProbe: ((URLRequest) -> Void)?
+  #endif
   @Published private(set) var savingDisplay = false
   private let quotaChanged: () -> Void
   private let reveal: (String) -> Void
@@ -355,6 +363,7 @@ final class MeterBar: NSObject, ObservableObject {
     ] {
       add(title, #selector(navigate(_:)), to: menu).representedObject = target
     }
+    addResetMenu(to: menu)
     menu.addItem(.separator())
     let display = NSMenu(title: tr("菜单栏显示"))
     menu.addItem(withTitle: display.title, action: nil, keyEquivalent: "").submenu = display
@@ -380,6 +389,71 @@ final class MeterBar: NSObject, ObservableObject {
       keyEquivalent: "q"
     ).target = NSApp
     return menu
+  }
+
+  // Read only the service snapshot. Opening the window does not mark anything read.
+  private func addResetMenu(to menu: NSMenu) {
+    let unread = summary?.oneReset?.firstUnread != nil
+    let entry = menu.addItem(
+      withTitle: unread ? "● One Reset" : "One Reset",
+      action: #selector(showOneReset), keyEquivalent: "")
+    entry.identifier = NSUserInterfaceItemIdentifier("OneReset")
+    entry.target = self
+    entry.toolTip = tr("公开重置公告")
+  }
+
+  @objc private func showOneReset() {
+    guard !test else { return }
+    island?.collapse()
+    let window = resetWindow ?? OneResetPanel.window(bar: self)
+    resetWindow = window
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    window.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  }
+
+  func releaseOneReset(_ window: NSWindow) {
+    guard window === resetWindow else { return }
+    resetWindow = nil
+  }
+
+  func setResetFeed(_ provider: ResetProvider, enabled: Bool) {
+    guard let feed = summary?.oneReset?[provider], feed.enabled != enabled else { return }
+    changeReset(provider, "reset-feed", ["provider": provider.rawValue, "enabled": enabled])
+  }
+
+  func markResetRead(_ provider: ResetProvider, id: String) {
+    guard let feed = summary?.oneReset?[provider], feed.hasUnread,
+      feed.latest?.id == id, provider.validID(id)
+    else { return }
+    changeReset(provider, "reset-read", ["provider": provider.rawValue, "id": id])
+  }
+
+  private func changeReset(
+    _ provider: ResetProvider, _ operation: String, _ payload: [String: Any]
+  ) {
+    guard !stopped, changingReset == nil else { return }
+    var req = request(operation)
+    req.timeoutInterval = 8
+    req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+    #if ISLAND_TESTS
+      if test {
+        resetProbe?(req)
+        return
+      }
+    #endif
+    guard !test else { return }
+    changingReset = provider
+    resetSaveFailed = nil
+    net.dataTask(with: req) { [weak self] _, response, _ in
+      let success = (response as? HTTPURLResponse)?.statusCode == 200
+      DispatchQueue.main.async {
+        guard let self, !self.stopped else { return }
+        self.changingReset = nil
+        self.resetSaveFailed = success ? nil : provider
+        self.poll(afterChange: true)
+      }
+    }.resume()
   }
   @objc private func navigate(_ item: NSMenuItem) {
     openWindow(item.representedObject as? String ?? "")
@@ -459,6 +533,7 @@ final class MeterBar: NSObject, ObservableObject {
   func serviceStopped() {
     guard !stopped else { return }
     stopped = true
+    changingReset = nil
     timer?.invalidate()
     timer = nil
     net.invalidateAndCancel()

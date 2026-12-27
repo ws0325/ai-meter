@@ -82,6 +82,8 @@ jobs:
         run: go test -v -timeout 3m ./...
       - name: Check first launch and cross-device accounting
         run: npx tsx --test tests/desktop.test.ts tests/windowsTools.test.ts tests/windowsLogs.test.ts tests/codexAccount.test.ts tests/deviceSync.test.ts tests/reimport.test.ts tests/budgets.test.ts tests/locale.test.ts tests/accountSync.test.ts tests/activity.test.ts tests/status.test.ts
+      - name: Check One Reset, Gemini usage and sync scheduling
+        run: npx tsx --test tests/oneReset.test.ts tests/resetFeed.test.ts tests/geminiLogs.test.ts tests/geminiQuota.test.ts tests/driveWatch.test.ts
       - name: Build native and Universal installers
         shell: pwsh
         run: |
@@ -91,6 +93,8 @@ jobs:
           npm run windows
       - name: Disconnect during blocked OneDrive refresh over private IPC
         run: node scripts/windows-sync-test.mjs
+      - name: Verify the packaged One Reset service over private IPC with offline feeds
+        run: node scripts/reset-feed-check.mjs
       - uses: actions/upload-artifact@v7
         with:
           name: windows-installers

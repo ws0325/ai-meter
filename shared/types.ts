@@ -1,3 +1,4 @@
+import type { OneResetState } from './resetFeed'
 import type { Language } from './locale'
 export const currencies = ['USD', 'CNY', 'MYR'] as const
 export type Currency = (typeof currencies)[number]
@@ -210,9 +211,9 @@ export type State = Data & {
   lastSync?: number
   claudeAuth?: ClaudeAuth
   accounts?: AccountLinks
+  oneReset?: OneResetState
   previousClaude?: WindowInfo[]
   quotaMinutes?: number
-  resetFeed?: import('./resetFeed').ResetFeedState
   windowsLive?: boolean
   quotaDisplay: QuotaDisplay
   checking?: QuotaProvider[]
@@ -257,7 +258,13 @@ export function vendorOf(model = '') {
     .find(Boolean)
 }
 
-export type QuotaProvider = 'claude' | 'codex'
+export const quotaPlatforms = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  gemini: 'Gemini · Antigravity',
+} as const
+export const quotaProviders = Object.keys(quotaPlatforms) as (keyof typeof quotaPlatforms)[]
+export type QuotaProvider = keyof typeof quotaPlatforms
 export type AccountReading = {
   checked: number
   message: string

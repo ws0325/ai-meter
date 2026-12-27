@@ -11,14 +11,6 @@ struct DashboardSettingsData: Decodable {
   struct Monitoring: Decodable, Equatable {
     let interval: Int
     let threshold: Double
-    let enabled, failed: Bool
-    let lastCheck: String
-    let waiting: Bool
-    var status: String {
-      if failed { return tr("公告暂时不可用，将自动重试。") }
-      if !lastCheck.isEmpty { return tr("上次检查") + " · " + lastCheck }
-      return waiting ? tr("等待首次检查") : tr("正在检查公告…")
-    }
   }
   struct Privacy: Decodable {
     let device, path, count: String
@@ -316,26 +308,6 @@ private struct MonitoringSettings: View {
         draft = nil
         action("dirty", "off")
       }
-    }
-    Section {
-      Toggle(isOn: Binding(get: { model.enabled }, set: { action("feed", $0 ? "on" : "off") })) {
-        VStack(alignment: .leading, spacing: 4) {
-          Text(tr("Codex 临时重置提醒"))
-          Text(tr("关注 Tibo 的公开消息，仅提醒开启后新发布的重置消息。")).font(.callout).foregroundStyle(.secondary)
-        }
-      }.toggleStyle(.switch).foregroundStyle(.primary).tint(.primary)
-      HStack {
-        Link("Data: codex-reset.com", destination: URL(string: "https://codex-reset.com/")!)
-        Spacer()
-        if model.enabled {
-          Text(model.status).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
-          if model.failed {
-            Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
-          }
-        }
-      }.font(.callout)
-    } footer: {
-      Text(tr("仅在本机生效。开启后每 15 分钟最多查询一次第三方公告，不发送账号或用量。"))
     }
   }
 }
