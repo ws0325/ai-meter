@@ -1,0 +1,40 @@
+name: Recheck packaged Mac dashboards
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: macOS desktop build run on main
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  inspect:
+    if: github.repository == 'ws0325/argus-ai-usage' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Retrieve an existing build from this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          origin=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq '[.head_repository.full_name,.head_branch,.event,.path] | join(" ")')
+          [[ "$origin" == "$GITHUB_REPOSITORY main push .github/workflows/macos.yml" ]]
+          gh run download "$RUN" --name macos-installers --dir release
+      - name: Exercise the packaged dashboards with local test profiles
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash scripts/mac-smoke.sh

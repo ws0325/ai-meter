@@ -1,8 +1,9 @@
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
+import { promisify } from 'node:util'
 import { DatabaseSync, backup } from 'node:sqlite'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import assert from 'node:assert/strict'
 const dir = mkdtempSync(join(tmpdir(), 'argus-ai-usage-smoke-'))
 try {
@@ -27,16 +28,41 @@ try {
     args.find((arg) => !arg.startsWith('--')) || 'release/Argus AI Usage.app/Contents/MacOS/Argus AI Usage'
   const arch = args.find((arg) => arg.startsWith('--arch='))?.split('=')[1]
   if (arch && !['arm64', 'x86_64'].includes(arch)) throw Error('Unsupported architecture')
-  const out = spawnSync(
+  const hosted = process.env.RUNNER_ENVIRONMENT === 'github-hosted' && args.includes('--fixture')
+  const started = Date.now()
+  const run = promisify(execFile)(
     arch ? '/usr/bin/arch' : executable,
     arch ? ['-' + arch, executable, '--smoke-test'] : ['--smoke-test'],
     {
-      timeout: 45000,
+      timeout: hosted ? 105000 : 45000,
+      killSignal: 'SIGKILL',
       encoding: 'utf8',
       env: { ...process.env, AI_METER_HOME: dir },
     },
   )
-  if (out.status !== 0) throw Error(out.error?.message || out.stderr || 'smoke process failed')
+  // Limit diagnostics to the launch we own on GitHub's throwaway hosts.
+  const probe =
+    hosted &&
+    setTimeout(() => {
+      if (!run.child.pid || run.child.exitCode !== null) return
+      console.error('Native navigation probe still running at 35 s')
+      const trace = spawnSync(
+        '/usr/bin/sample',
+        [String(run.child.pid), '1', '10', '-file', join(dir, 'profile.txt')],
+        {
+          timeout: 6000,
+          encoding: 'utf8',
+        },
+      )
+      if (trace.status === 0) {
+        const frames = readFileSync(join(dir, 'profile.txt'), 'utf8').split('Call graph:')[1]
+        if (frames) console.error(frames.split('\n').slice(0, 22).join('\n'))
+      }
+    }, 35000)
+  const out = await run.finally(() => {
+    if (probe) clearTimeout(probe)
+    console.log('Native navigation probe elapsed (ms)', Date.now() - started)
+  })
   if (out.stdout.includes('FAILED:')) throw Error(out.stdout)
   const result = JSON.parse(out.stdout.trim())
   assert.deepEqual(result.sections, ['overview', 'platforms', 'billing', 'accounts', 'sources', 'general'])
