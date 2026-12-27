@@ -245,6 +245,32 @@ test('Mac 提前探针与派发之间的写入不会丢失，合并窗口内只�
   assert.deepEqual([wakes, scans, sessions(at + 200)[0].state], [2, 2, 'completed'])
 })
 
+test('Mac 定时检查与实时通知同时发现结束帧时保留优先顺序，且只扫描一次', (t) => {
+  const { append, file, dir } = fixture(t)
+  const notify = syntheticWatcher(t)
+  for (let i = 0; i < 127; i++) {
+    const old = join(dir, i + '.jsonl')
+    writeFileSync(old, '{}\n')
+    utimesSync(old, 1, 1)
+  }
+  const batches: (number[] | undefined)[] = []
+  const stop = watchSources(
+    [{ key: 'claude', dir, enabled: true, exists: true, status: '' }],
+    15,
+    (_, hot) => batches.push(hot?.get('claude')),
+    true,
+    true,
+  )
+  t.after(stop)
+  t.mock.timers.tick(14940)
+  append({ type: 'system', subtype: 'turn_duration', timestamp: Date.now() })
+  notify()
+  t.mock.timers.tick(48)
+  t.mock.timers.tick(12)
+  t.mock.timers.tick(20)
+  assert.deepEqual(batches, [[files('claude', dir).indexOf(file)]])
+})
+
 test('Claude 手动核对恰逢新结束帧时只发送新帧，重扫不会再次激活', (t) => {
   const { at, append, scan, sessions } = fixture(t)
   append(start(at))

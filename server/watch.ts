@@ -129,7 +129,19 @@ export function watchSources(
   function consumeProbe(src: Source, now: number) {
     const result = prepared.get(src.key)
     prepared.delete(src.key)
-    return result ?? probe(src, now)
+    return result ?? probe(src, now, mac && live && liveTools.has(src.key))
+  }
+
+  function dispatch(ready: Set<Adapter>) {
+    if (!ready.size) return
+    // The periodic probe may observe a change just before the OS notification,
+    // or between the early probe and the push. Keep the same fast path either way.
+    let hot: Map<Adapter, number[]> | undefined
+    for (const key of ready) {
+      const indices = stamps.get(key)?.hot
+      if (indices?.length) (hot ??= new Map()).set(key, indices)
+    }
+    scan(ready, hot)
   }
 
   function notify(key: Adapter) {
@@ -168,17 +180,14 @@ export function watchSources(
         if (stopped) return
         const now = Date.now()
         const ready = new Set<Adapter>()
-        let hot: Map<Adapter, number[]> | undefined
         for (const src of active) {
           if (!liveTools.has(src.key) || !dirty.delete(src.key)) continue
           const modified = !tracked(src.key) || consumeProbe(src, now)
           if (modified || needsRetry(src.key)) ready.add(src.key)
-          const indices = stamps.get(src.key)?.hot
-          if (modified && indices?.length) (hot ??= new Map()).set(src.key, indices)
         }
         if (ready.size) {
           lastPush = now
-          scan(ready, hot)
+          dispatch(ready)
           // A formerly quiet source now needs the normal open-file fallback.
           if (mac) schedule(now)
         }
@@ -270,7 +279,7 @@ export function watchSources(
       due.delete(key)
     }
     if (sweep && !mac) scan()
-    else if (ready.size) scan(ready)
+    else dispatch(ready)
     schedule(now)
   }
 
