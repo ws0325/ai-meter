@@ -13,7 +13,7 @@ import { createInterface } from 'node:readline'
 import { gzipSync } from 'node:zlib'
 import { z } from 'zod'
 import { defaults, openStore } from './store'
-import { LocalActivity, localSessionTotals, type ToolEdge } from './activity'
+import { LocalActivity, type ToolEdge } from './activity'
 import { watchSources } from './watch'
 import { watchAntigravity } from './antigravity'
 import { initialIslandPreferences, islandSchema } from './islandPreferences'
@@ -103,7 +103,6 @@ if (!isMainThread) {
     (macDesktop && process.env.AIMETER_ISLAND === '1') || (windowsDesktop && store.get('windowsLive', true))
       ? new LocalActivity(Date.now(), macDesktop, macDesktop ? islandChanged : undefined)
       : undefined
-  let sessionTotal = macDesktop && activity ? localSessionTotals(store) : undefined
   const enabled = (key: Adapter) => store.get('src:' + key, { enabled: false }).enabled
   const fresh = process.env.AIMETER_DESKTOP === '1' && firstScan(store)
   // Antigravity is independent of the legacy CLI's .gemini/tmp log source.
@@ -374,7 +373,7 @@ if (!isMainThread) {
           },
           language: language(),
           activeTools,
-          liveSessions: macDesktop ? activity?.liveSessions(liveEnabled, now, sessionTotal) : undefined,
+          liveSessions: macDesktop ? activity?.liveSessions(liveEnabled, now) : undefined,
           islandPreferences,
           busy,
           failed,
@@ -398,7 +397,7 @@ if (!isMainThread) {
             oneReset: resets.state(),
             windowsLive: windowsDesktop && !!activity,
             // The dashboard only receives the same anonymized, short-lived samples as the bar.
-            liveSessions: activity?.liveSessions(liveEnabled, Date.now(), sessionTotal) ?? [],
+            liveSessions: activity?.liveSessions(liveEnabled) ?? [],
             islandPreferences,
             quotaMinutes: accounts.interval(),
             quotaDisplay: store.quotaDisplay(),
@@ -516,7 +515,6 @@ if (!isMainThread) {
           activity?.stop()
           activity = undefined
         }
-        if (activity) sessionTotal ??= localSessionTotals(store)
         schedule()
         return { ok: true }
       }

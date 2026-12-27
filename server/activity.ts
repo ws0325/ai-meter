@@ -2,10 +2,8 @@ import childProcess from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { adapters, sessionTiming, type Adapter, type LiveSession, type Usage } from '../shared/types'
 import { hash, stamp } from './parse'
-import type { Store } from './store'
 
 export const recentMillis = 60_000
-export const writeMillis = sessionTiming.writes
 export const liveTools = new Set<Adapter>(['codex', 'claude', 'gemini', 'kimi', 'qwen', 'zcode', 'opencode'])
 type State = LiveSession['state']
 type Enabled = (key: Adapter) => boolean
@@ -21,6 +19,10 @@ export type ToolEdge = {
   summary?: boolean
   progress?: boolean
   tool?: 'begin' | 'end'
+  // The log names this step itself, so token counts need not imply a state.
+  step?: boolean
+  // The state was only inferred from token counts.
+  counted?: boolean
   pid?: number
   model?: string
   sample?: Counters & { id: string; duration?: number }
@@ -38,22 +40,30 @@ type Session = {
   generatedSinceSample: number
   speed: number | null
   tokens: number
-  correction: number
-  session: string
   counts: Map<string, Counters>
   tools: number
+  called: boolean
+  steps: boolean
+  heldAt: number
+  held: number
   owner?: { pid: number; timer?: NodeJS.Timeout }
 }
 const finished = (state: State) => state === 'completed' || state === 'stopped'
 const byWrites = (key: Adapter) => key === 'gemini' || key === 'kimi' || key === 'qwen'
+// These logs mark where a turn starts and ends. Silence inside a turn, however
+// long, must not restart its elapsed time or its counters.
+const marksTurns = (key: Adapter) => key === 'claude' || key === 'codex'
+// Codex logs an answer once it is whole. Silence after it is the next step of
+// an open turn. Only a stream of writes can be over because it went quiet.
+const streams = (s: Session) => s.state === 'streaming' && !(s.steps && marksTurns(s.key))
 function terminal(s: Session) {
   if (s.state === 'completed' || s.state === 'stopped') return s.state
-  return byWrites(s.key) || s.state === 'streaming' ? 'completed' : 'stopped'
+  return byWrites(s.key) || streams(s) ? 'completed' : 'stopped'
 }
 // Compute both clocks on writes only. Reading the dashboard, cooling down and
 // polling the owner's PID must never extend the lease or advance elapsed time.
 function renew(s: Session, detailed: boolean) {
-  const silence = byWrites(s.key) || s.state === 'streaming' ? writeMillis : sessionTiming.thinking
+  const silence = streams(s) ? sessionTiming.writes : s.tools ? sessionTiming.tool : sessionTiming.thinking
   s.activeUntil = finished(s.state) ? s.at : s.at + silence
   // The non-detailed Windows activity feed keeps its short terminal hint.
   s.leaseUntil = detailed
@@ -79,8 +89,9 @@ function modelId(model?: string) {
   return modelFamily.test(family) && parts.every((part) => modelPart.test(part)) ? name : ''
 }
 function priority(edge: ToolEdge) {
-  if (edge.ended) return edge.state === 'stopped' ? 5 : edge.sample ? 3 : 4
-  return edge.start ? 0 : edge.sample ? 1 : 2
+  if (edge.ended) return edge.state === 'stopped' ? 6 : edge.sample ? 4 : 5
+  // Usage normally arrives with its step. Bare counts settle a step afterwards.
+  return edge.start ? 0 : !edge.sample ? 2 : edge.counted ? 3 : 1
 }
 export function claudeState(reason: unknown): State | undefined {
   switch (reason) {
@@ -134,17 +145,28 @@ export class LocalActivity {
     const turn =
       kind === 'event_msg' && /^(?:task|turn)_(started|completed?|aborted|cancell?ed)$/.exec(event)?.[1]
     if (!turn && !this.detailed) return
+    const rest = prefix.slice(match.index + match[0].length)
     const tool =
       kind === 'response_item'
         ? /^(?:function|custom_tool)_call(_output)?$/.exec(event)
         : /^exec_command_(begin|end)$/.exec(event)
-    const streaming =
-      kind === 'event_msg' && /^(?:agent_message|agent_message_delta|agent_reasoning_delta)$/.test(event)
-    if (!turn && !tool && !streaming && !(kind === 'event_msg' && event === 'agent_reasoning')) return
+    // Current versions replace the agent_* events with whole items. Prompts use
+    // the same item type, so accept only an assistant role that directly follows
+    // the item's own identifiers, never one further on inside its text.
+    const step =
+      kind === 'response_item' &&
+      (event === 'reasoning' ||
+        (event === 'message' &&
+          /^(?:\s*,\s*"(?:id|status|phase)"\s*:\s*(?:"[\w-]*"|null))*\s*,\s*"role"\s*:\s*"assistant"/.test(
+            rest,
+          )))
+    const answer = (step && event === 'message') || /^agent_message(?:_delta)?$/.test(event)
+    const reasoning = kind === 'event_msg' && /^agent_reasoning(?:_delta)?$/.test(event)
+    if (!turn && !tool && !step && !reasoning && !(kind === 'event_msg' && answer)) return
     const at = stamp(/"timestamp"\s*:\s*"?([\dTtZz.+:-]+)/.exec(prefix)?.[1])
     if (!at) return
     const state: State = !turn
-      ? streaming
+      ? answer
         ? 'streaming'
         : 'thinking'
       : turn === 'started'
@@ -155,8 +177,7 @@ export class LocalActivity {
     let pid: number | undefined
     if (turn === 'started' && this.detailed) {
       // A nested process may belong to a command or plugin, not the agent.
-      const meta = prefix.slice(match.index + match[0].length)
-      const owner = /^[^\[{}]*?,\s*"cli(?:Pid|_pid)"\s*:\s*(\d+)\s*[,}]/.exec(meta)
+      const owner = /^[^\[{}]*?,\s*"cli(?:Pid|_pid)"\s*:\s*(\d+)\s*[,}]/.exec(rest)
       if (owner) pid = Number(owner[1])
     }
     this.record({
@@ -169,6 +190,7 @@ export class LocalActivity {
       ended: finished(state),
       start: turn === 'started',
       progress: !turn,
+      step,
       tool: !tool ? undefined : tool[1] === '_output' || tool[1] === 'end' ? 'end' : 'begin',
     })
   }
@@ -190,9 +212,9 @@ export class LocalActivity {
       : row.input != null && row.total >= row.input + output + reasoning
         ? output + reasoning
         : output
+    // Reasoning is billed as output too, but it is not visible progress.
     const state =
-      options.state ??
-      (duration != null ? 'completed' : generated && !byWrites(key) ? 'streaming' : 'thinking')
+      options.state ?? (duration != null ? 'completed' : generated > reasoning ? 'streaming' : 'thinking')
     this.record({
       key,
       session: row.session || key,
@@ -201,6 +223,7 @@ export class LocalActivity {
       state,
       model: row.model,
       followup: options.followup,
+      counted: !options.state,
       sample: {
         id: key === 'claude' ? (row.request ?? row.id) : row.id,
         generated,
@@ -239,6 +262,8 @@ export class LocalActivity {
     if (edge.start) clean.start = true
     if (edge.followup) clean.followup = true
     if (edge.progress) clean.progress = true
+    if (edge.step) clean.step = true
+    if (edge.counted) clean.counted = true
     if (edge.summary) clean.summary = true
     if (edge.tool === 'begin' || edge.tool === 'end') clean.tool = edge.tool
     if (
@@ -346,7 +371,9 @@ export class LocalActivity {
     const { key, at, sample } = edge
     const id = key + ':' + edge.session
     let current = this.sessions.get(id)
-    if (edge.progress && (!current || finished(current.state) || at >= current.at + recentMillis)) return
+    // A tool can run for minutes. Its result still belongs to the open turn.
+    if (edge.progress && (!current || finished(current.state) || at >= retainedUntil(current, this.detailed)))
+      return
     // A stop-hook summary may follow Esc, an API error or a proper end_turn.
     // It must not change the result or extend its brief visibility.
     if (edge.summary && current && finished(current.state)) return
@@ -368,7 +395,7 @@ export class LocalActivity {
     )
       return
     const began = at - (sample?.duration ?? 0)
-    const continuous = current && !finished(current.state) && at < current.activeUntil
+    const continuous = current && !finished(current.state) && (at < current.activeUntil || marksTurns(key))
     if (!current || at >= retainedUntil(current, this.detailed)) {
       if (current) this.detach(current)
       current = {
@@ -384,40 +411,46 @@ export class LocalActivity {
         generatedSinceSample: 0,
         speed: null,
         tokens: 0,
-        correction: 0,
-        session: edge.session,
         counts: new Map(),
         tools: 0,
+        called: false,
+        steps: false,
+        heldAt: at,
+        held: 0,
       }
       this.sessions.set(id, current)
     }
+    // Token counts only imply a state when nothing better is known. Codex and
+    // Kimi settle a step after its tool, long after that text was visible.
+    const state =
+      edge.counted && !edge.ended && (current.steps || current.called) ? current.state : edge.state!
     const old = sample && current.counts.get(sample.id)
     if (
       sample &&
       old &&
       old.generated === sample.generated &&
       old.total === sample.total &&
-      (!edge.ended || current.state === edge.state)
+      current.state === state
     )
       return
     if (edge.start || (!continuous && !edge.followup && (sample || !edge.ended))) {
       current.tools = 0
+      current.called = false
       current.began = current.sampledAt = began
+      current.held = 0
       current.generatedSinceSample = 0
       current.speed = null
-      // The previous model remains useful until this turn names its model.
-      // Speed sampling starts fresh so idle time cannot dilute the new rate.
+      // Tokens, elapsed time and speed all describe the same turn. Earlier
+      // turns stay in the ledger. The model remains useful until it changes.
+      current.tokens = 0
     }
     if (sample) {
       const { total, generated } = sample
       current.tokens += total - (old?.total ?? 0)
-      // The ledger deduplicates Claude request IDs. New partials can raise
-      // the displayed live count without changing the historical bill.
-      if (edge.followup && old) current.correction += total - old.total
       current.counts.set(sample.id, { total, generated })
       if (current.counts.size > 2048) current.counts.delete(current.counts.keys().next().value!)
       const delta = generated - (old?.generated ?? 0)
-      const ms = sample.duration ?? at - current.sampledAt
+      const ms = sample.duration ?? at - current.sampledAt - current.held
       // The first snapshot has no preceding interval. Combine subsequent
       // rapid updates until the timing baseline is long enough to measure.
       if (sample.duration != null || at > current.sampledAt || current.generatedSinceSample) {
@@ -428,25 +461,24 @@ export class LocalActivity {
             current.speed = current.speed == null ? rate : 0.65 * current.speed + 0.35 * rate
           }
           current.sampledAt = at
+          current.held = 0
+          current.heldAt = at
           current.generatedSinceSample = 0
         }
       }
     }
-    if (edge.tool === 'begin') current.tools++
-    if (edge.tool === 'end') current.tools = Math.max(0, current.tools - 1)
-    const writing = byWrites(key) && continuous && !edge.start && (at > current.at || !!sample?.generated)
+    // Nothing is generated while a tool runs, so leave that time out of tok/s.
+    if (edge.tool === 'begin' && !current.tools++) current.heldAt = at
+    if (edge.tool === 'end' && current.tools && !--current.tools) current.held += at - current.heldAt
+    if (edge.progress) current.called = !!edge.tool
+    if (edge.step) current.steps = true
     current.at = at
     current.model = edge.model || current.model
-    current.state = edge.ended
-      ? edge.state!
-      : current.tools
-        ? 'thinking'
-        : writing
-          ? 'streaming'
-          : edge.state!
-    renew(current, this.detailed)
+    // An open call outranks any text that surrounds it in the log.
+    current.state = current.tools && !edge.ended ? 'thinking' : state
     if (edge.ended) current.tools = 0
-    else if (edge.pid) this.watchOwner(current, edge.pid)
+    renew(current, this.detailed)
+    if (!edge.ended && edge.pid) this.watchOwner(current, edge.pid)
   }
   private flush(enabled: Enabled, now: number) {
     const edges = this.drain()
@@ -475,7 +507,7 @@ export class LocalActivity {
     }
     return [...live].map(([key, until]) => ({ platform: adapters[key].name, until }))
   }
-  liveSessions(enabled: Enabled, now = Date.now(), total?: SessionTotal): LiveSession[] {
+  liveSessions(enabled: Enabled, now = Date.now()): LiveSession[] {
     this.flush(enabled, now)
     const result: LiveSession[] = []
     for (const s of this.sessions.values()) {
@@ -483,15 +515,16 @@ export class LocalActivity {
       if (leaseUntil <= now) continue
       const running = now < activeUntil
       const updatedAt = running ? s.at : activeUntil
-      const state = running ? s.state : terminal(s)
-      const ledger = total?.(s.key, s.session)
+      // An answer only counts as output right after it is written.
+      const quiet = s.state === 'streaming' && now >= s.at + sessionTiming.writes
+      const state = !running ? terminal(s) : quiet ? 'thinking' : s.state
       result.push({
         sessionKey: s.sessionKey,
         provider: adapters[s.key].name,
         model: s.model,
         state: state === 'completed' && now >= activeUntil + sessionTiming.notice ? 'waiting' : state,
         tokensPerSecond: s.speed,
-        sessionTokens: ledger == null ? s.tokens : Math.max(0, ledger + s.correction),
+        sessionTokens: s.tokens,
         elapsedSeconds: (updatedAt - s.began) / 1000,
         updatedAt,
         activeUntil,
@@ -500,19 +533,5 @@ export class LocalActivity {
       })
     }
     return result.sort((a, b) => b.updatedAt - a.updatedAt)
-  }
-}
-
-type SessionTotal = (key: Adapter, session: string) => number | undefined
-
-// Look up only the requested local session, including turns from before this launch.
-// No remote events or archived copies. The index contains source and anonymous ID only.
-export function localSessionTotals(store: Store): SessionTotal {
-  store.db.exec(`CREATE INDEX IF NOT EXISTS byLocalSession ON events(source,json_extract(body,'$.session'))`)
-  const query = store.db.prepare(`SELECT sum(json_extract(body,'$.total')) AS tokens FROM events
-    WHERE source=? AND json_extract(body,'$.session')=? AND json_extract(body,'$.device')=?`)
-  return (key, session) => {
-    const tokens = query.get(key, session, store.device)?.tokens
-    return tokens == null ? undefined : Number(tokens)
   }
 }

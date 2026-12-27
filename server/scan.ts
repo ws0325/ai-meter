@@ -35,17 +35,48 @@ type Checkpoint = {
   lastFrame?: number
   lastClaudeSample?: { request: string; at: number; signature: string }
 }
-// Claude labels Esc / Ctrl+C as a user message. Compare only its fixed
-// control prefix, never pass the block or the text to activity or a cursor.
-function interrupted(d: any): boolean {
-  if (d.isApiErrorMessage === true) return true
+// Claude labels Esc, Ctrl+C and local commands as a user message. Compare only
+// a fixed control prefix, never pass the block or the text on.
+function opens(d: any, marker: RegExp): boolean {
   if (d.type !== 'user') return false
   const blocks = d.message?.content ?? d.content
   const first = Array.isArray(blocks) ? blocks[0] : blocks
-  const marker = '[Request interrupted by user'
-  if (typeof first === 'string') return first.startsWith(marker)
-  return first?.type === 'text' && typeof first.text === 'string' && first.text.startsWith(marker)
+  const text = typeof first === 'string' ? first : first?.type === 'text' ? first.text : undefined
+  return typeof text === 'string' && marker.test(text)
 }
+const interrupted = (d: any) => d.isApiErrorMessage === true || opens(d, /^\[Request interrupted by user/)
+// /model and similar commands run in the CLI and never reach the model. A
+// command that does prompt it, such as /init, starts with <command-message>.
+const localCommand = /^\s*<(?:command-name|local-command-[a-z]{1,16})>/
+
+// Only answer text is visible output. Reasoning, tool calls and empty frames
+// are not. Look at block types and whether text exists, never at the text.
+function answers(content: unknown): boolean {
+  if (typeof content === 'string') return content !== ''
+  return (
+    Array.isArray(content) &&
+    content.some((part) => (part?.type ?? 'text') === 'text' && !!part?.text && !part.thought)
+  )
+}
+// The state a record names by itself, or undefined if it only has token counts.
+function stateOf(key: Adapter, d: any): LiveSession['state'] | undefined {
+  if (key === 'kimi') {
+    if (d.message?.type === 'ContentPart' && answers([d.message.payload])) return 'streaming'
+    return kimiSteps.has(d.message?.type) ? 'thinking' : undefined
+  }
+  if (!['gemini', 'model', 'assistant'].includes(d.type)) return
+  const content = d.message?.content ?? d.message?.parts ?? d.content
+  if (key === 'claude') {
+    // A subagent finishing its own answer leaves the calling session at work.
+    if (d.isSidechain || d.agentId) return 'thinking'
+    const reason = claudeState(d.message?.stop_reason ?? d.stop_reason)
+    return reason ?? (answers(content) ? 'streaming' : 'thinking')
+  }
+  const called =
+    !!d.toolCalls?.length || (Array.isArray(content) && content.some((part) => part?.functionCall))
+  return called ? 'thinking' : content == null ? undefined : answers(content) ? 'streaming' : 'thinking'
+}
+const kimiSteps = new Set(['StepBegin', 'ContentPart', 'ThinkPart', 'ToolCall', 'ToolResult'])
 
 // Check the allowlist on raw bytes so historical, unrelated and large tool
 // records can skip JSON decoding. In particular, system end frames have no usage.
@@ -81,7 +112,8 @@ function userTurn(d: any) {
     d.toolCallId ||
     d.toolCalls?.length ||
     d.toolResults?.length ||
-    (d.message?.role && d.message.role !== 'user')
+    (d.message?.role && d.message.role !== 'user') ||
+    opens(d, localCommand)
   )
     return false
   const blocks = d.message?.content ?? d.content
@@ -407,7 +439,8 @@ export function scanSource(
         }
         const rows: Usage[] = [],
           gemini = key === 'gemini' ? new Map<string, Usage>() : undefined,
-          claude = detailed && key === 'claude' ? new WeakMap<Usage, LiveSession['state']>() : undefined,
+          states = detailed ? new WeakMap<Usage, LiveSession['state']>() : undefined,
+          claude = detailed && key === 'claude' ? new Map<string, Usage>() : undefined,
           limits = new Map<string, WindowInfo>()
         let appended = !prev
         function emit(d: any) {
@@ -423,8 +456,7 @@ export function scanSource(
           }
           const { row, windows, invalid } = normalize(key, d, cp.state, store.device)
           const abort = turns && key === 'claude' && interrupted(d)
-          const reason = key === 'claude' ? (d.message?.stop_reason ?? d.stop_reason) : undefined
-          const state = abort ? 'stopped' : reason ? claudeState(reason) : undefined
+          const state = abort ? 'stopped' : detailed ? stateOf(key, d) : undefined
           if (turns && !d.isSidechain && !d.agentId) {
             const at = stamp(key === 'kimi' ? (d.time ?? d.timestamp) : (d.timestamp ?? d.created_at))
             const session =
@@ -455,14 +487,20 @@ export function scanSource(
                 })
               } else if (!close) {
                 const blocks = d.message?.content
-                const has = (kind: string) => Array.isArray(blocks) && blocks.some((b) => b?.type === kind)
+                const count = (kind: string) =>
+                  Array.isArray(blocks) ? blocks.filter((b) => b?.type === kind).length : 0
                 // A stop reason already marks its sample as thinking. Only
                 // latch a pending call if the log also supplies an actual block.
-                const begin = d.type === 'assistant' && has('tool_use')
-                const end = d.type === 'user' && (d.toolUseResult != null || has('tool_result'))
+                // Calls and results may share a line or not, so count blocks.
+                const begin = d.type === 'assistant'
                 const inTurn =
-                  (cp.lastTurn ?? 0) >= activity.since || !!cp.lastClaudeSample || rows.length > 0
-                if (begin || (end && inTurn))
+                  begin || (cp.lastTurn ?? 0) >= activity.since || !!cp.lastClaudeSample || rows.length > 0
+                let calls = begin
+                  ? count('tool_use')
+                  : d.type === 'user' && inTurn
+                    ? count('tool_result') || Number(d.toolUseResult != null)
+                    : 0
+                while (calls-- > 0)
                   activity.record({
                     key,
                     session,
@@ -477,12 +515,17 @@ export function scanSource(
               fresh &&
               session &&
               !row &&
-              (key === 'kimi'
-                ? ['ContentPart', 'ThinkPart', 'StepBegin'].includes(d.message?.type)
-                : ['gemini', 'model', 'assistant'].includes(d.type))
+              (state || ['gemini', 'model', 'assistant'].includes(d.type))
             ) {
               // Response fragments can precede the first usage sample.
-              activity.record({ key, session, at, state: 'thinking', ended: false })
+              activity.record({
+                key,
+                session,
+                at,
+                state: state ?? 'thinking',
+                ended: false,
+                step: key === 'kimi',
+              })
             }
             const start = !abort && (key === 'kimi' ? d.message?.type === 'TurnBegin' : userTurn(d))
             if (start && valid && at > (cp.lastTurn ?? 0)) {
@@ -501,9 +544,10 @@ export function scanSource(
           if (row) {
             if (gemini) gemini.set(row.id, row)
             else rows.push(row)
+            if (state) states?.set(row, state)
             if (key === 'claude') {
               if (row.session) cp.loggedSession = row.session
-              if (state && claude && activity && row.timestamp >= activity.since) claude.set(row, state)
+              claude?.set(row.request ?? row.id, row)
             }
           }
           if (invalid) cp.skipped++
@@ -604,18 +648,25 @@ export function scanSource(
           // Keep only the final complete snapshot per message before
           // comparing with the ledger, including on a full replay.
           let corrected = false
+          const sent = new Set<string>()
           for (const u of gemini?.values() ?? rows) {
             const n = store.write(u)
             added += n
             if (activity) {
-              const state = claude?.get(u)
-              if (n) activity.committed(u, { state })
-              if (claude && u.timestamp >= activity.since) {
+              const request = u.request ?? u.id
+              // Claude logs a line per block, all with the final usage and stop
+              // reason. The request itself only ends with the last of them.
+              const last = claude?.get(request) ?? u
+              const state = states?.get(last)
+              if (n) {
+                activity.committed(last, { state })
+                sent.add(request)
+              }
+              if (claude && u === last && u.timestamp >= activity.since) {
                 const prevSample = cp.lastClaudeSample
-                const request = u.request ?? u.id
                 const signature = hash(request, u.total, u.output, u.reasoning, state)
                 if (
-                  !n &&
+                  !sent.has(request) &&
                   !force &&
                   appended &&
                   prevSample?.request === request &&
@@ -634,7 +685,7 @@ export function scanSource(
               corrected = true
               // Gemini rewrites a single request while preserving its original
               // timestamp. Only a genuine ledger change can renew activity.
-              activity?.committed(u, { at: Math.floor(mtime) })
+              activity?.committed(u, { at: Math.floor(mtime), state: states?.get(u) })
             }
           }
           if (corrected) store.set('epoch', randomUUID())

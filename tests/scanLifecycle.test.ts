@@ -10,7 +10,11 @@ import { files, scanAll, scanSource } from '../server/scan'
 import { openStore } from '../server/store'
 import { watchSources } from '../server/watch'
 
-function fixture(t: TestContext, key: 'claude' | 'codex' | 'gemini' | 'qwen' | 'kimi' = 'claude') {
+function fixture(
+  t: TestContext,
+  key: 'claude' | 'codex' | 'gemini' | 'qwen' | 'kimi' = 'claude',
+  age = 1500,
+) {
   const root = mkdtempSync(join(tmpdir(), 'argus-lifecycle-'))
   const store = openStore(join(root, 'db'))
   const dir = join(root, 'logs')
@@ -26,7 +30,7 @@ function fixture(t: TestContext, key: 'claude' | 'codex' | 'gemini' | 'qwen' | '
     rmSync(root, { recursive: true, force: true })
   })
   const file = join(folder, key === 'kimi' ? 'wire.jsonl' : 'private-file.jsonl')
-  const at = Date.now() - 1500
+  const at = Date.now() - age
   const main = new LocalActivity(at - 100)
   function scan(force = false) {
     const worker = new LocalActivity(main.since)
@@ -131,30 +135,207 @@ test('Claude 同一时间戳的工具事件、用户标记和用量快照不能�
   assert.deepEqual(sessions(at + 600), [done])
 })
 
-test('Gemini、Qwen、Kimi 无用量的输出片段也按写入心跳从思考到流式，静默 3.2 秒结束', (t) => {
+// Claude Code writes one line per block. Every line repeats the usage and the
+// stop reason of the whole request, but keeps the time its own block ended.
+const block = (timestamp: number, id: string, type: string, stop_reason?: string) => ({
+  type: 'assistant',
+  timestamp,
+  sessionId: 'private-id',
+  requestId: id,
+  message: {
+    id,
+    model: 'claude-opus-5-6',
+    stop_reason,
+    usage: { input_tokens: 100, output_tokens: 400 },
+    content: [{ type, text: type === 'text' ? 'private-output' : undefined }],
+  },
+})
+const result = (timestamp: number) => ({
+  type: 'user',
+  timestamp,
+  sessionId: 'private-id',
+  message: { role: 'user', content: [{ type: 'tool_result', content: 'private-tool' }] },
+})
+
+test('Claude 提问后、只有思考块和等待工具时都算思考，出现正文才算生成，全程不丢状态', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'claude', 55_000)
+  const state = (ms: number) => sessions(at + ms).map((s) => s.state)
+  append(start(at))
+  scan()
+  assert.deepEqual(state(24_999), ['thinking'])
+  append(block(at + 20_000, 'a', 'thinking'))
+  scan()
+  assert.deepEqual(state(20_000), ['thinking'])
+  append(block(at + 21_000, 'a', 'text'))
+  scan()
+  assert.deepEqual(state(21_000), ['streaming'])
+  append(block(at + 22_000, 'a', 'tool_use', 'tool_use'))
+  scan()
+  assert.deepEqual(state(22_000), ['thinking'])
+  assert.deepEqual(state(22_000 + 599_999), ['thinking'])
+  append(result(at + 45_000))
+  scan()
+  assert.deepEqual(state(45_000 + 24_999), ['thinking'])
+  const [waiting] = sessions(at + 45_000)
+  assert.deepEqual([waiting.elapsedSeconds, waiting.sessionTokens], [45, 500])
+  append(block(at + 48_000, 'b', 'thinking', 'end_turn'), block(at + 52_000, 'b', 'text', 'end_turn'))
+  scan()
+  const [done] = sessions(at + 52_000)
+  assert.deepEqual(
+    [done.state, done.elapsedSeconds, done.sessionTokens, done.activeUntil - at],
+    ['completed', 52, 1000, 52_000],
+  )
+  assert.deepEqual(sessions(at + 59_999), [done])
+  assert.deepEqual(sessions(at + 60_000), [{ ...done, state: 'waiting' }])
+  assert.deepEqual(sessions(at + 411_999), [{ ...done, state: 'waiting' }])
+  assert.deepEqual(sessions(at + 412_000), [])
+  assert.deepEqual(scan(true), [])
+})
+
+test('Claude 并行工具按调用块计数，不论日志合并还是分行，全部返回前保持等待，返回后不残留', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'claude', 55_000)
+  const call = { type: 'tool_use', name: 'private' }
+  const back = { type: 'tool_result', content: 'private-tool' }
+  const window = (ms: number) => {
+    scan()
+    return sessions(at + ms).map((s) => [s.state, s.activeUntil - at])
+  }
+  const joined = block(at + 1000, 'a', 'tool_use', 'tool_use')
+  append(start(at), { ...joined, message: { ...joined.message, content: [call, call, call] } })
+  assert.deepEqual(window(1000), [['thinking', 601_000]])
+  append(result(at + 2000), result(at + 3000))
+  assert.deepEqual(window(3000), [['thinking', 603_000]])
+  append(result(at + 4000))
+  assert.deepEqual(window(4000), [['thinking', 29_000]])
+  for (const ms of [6000, 6100, 6200]) append(block(at + ms, 'b', 'tool_use', 'tool_use'))
+  append({ ...result(at + 9000), message: { role: 'user', content: [back, back, back] } })
+  assert.deepEqual(window(9000), [['thinking', 34_000]])
+  append(block(at + 12_000, 'c', 'text'))
+  assert.deepEqual(window(12_000), [['streaming', 15_500]])
+})
+
+test('Claude 工具运行时间不计入 tok/s，长时间静默后同一轮的耗时和 Token 不归零', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'claude', 55_000)
+  append(start(at), block(at + 4000, 'a', 'tool_use', 'tool_use'))
+  scan()
+  assert.equal(sessions(at + 4000)[0].tokensPerSecond, 100)
+  append(result(at + 44_000), block(at + 48_000, 'b', 'tool_use', 'tool_use'))
+  scan()
+  const [running] = sessions(at + 48_000)
+  assert.deepEqual([running.tokensPerSecond, running.sessionTokens, running.elapsedSeconds], [100, 1000, 48])
+})
+
+test('Claude 子代理收尾和本地命令不改变主会话，提示类命令仍算提问', (t) => {
+  const { at, append, scan, sessions, dir } = fixture(t)
+  const command = (timestamp: number, content: string) => ({
+    ...start(timestamp),
+    message: { role: 'user', content },
+  })
+  append(
+    command(at, '<command-name>/model</command-name>\n<command-args>private</command-args>'),
+    command(at + 10, '<local-command-stdout>private</local-command-stdout>'),
+  )
+  assert.deepEqual(scan(), [])
+  append(command(at + 100, '<command-message>private</command-message>\n<command-name>/init</command-name>'))
+  scan()
+  assert.equal(sessions(at + 100)[0].state, 'thinking')
+  append(block(at + 200, 'a', 'tool_use', 'tool_use'))
+  scan()
+  mkdirSync(join(dir, 'private-id', 'subagents'), { recursive: true })
+  writeFileSync(
+    join(dir, 'private-id', 'subagents', 'agent-private.jsonl'),
+    JSON.stringify({ ...block(at + 900, 'b', 'text', 'end_turn'), isSidechain: true, agentId: 'private' }) +
+      '\n',
+  )
+  scan()
+  const [parent] = sessions(at + 900)
+  assert.deepEqual([parent.state, parent.sessionTokens], ['thinking', 1000])
+  assert.equal(sessions(at + 900).length, 1)
+})
+
+test('Gemini、Qwen、Kimi 的思考片段算思考，正文片段算生成，停写 3.5 秒结束', (t) => {
   for (const key of ['gemini', 'qwen', 'kimi'] as const) {
     const { at, append, scan, sessions } = fixture(t, key)
+    const part = (ms: number, visible: boolean) => {
+      const text = { type: visible ? 'text' : 'think', text: 'private-output', thought: !visible }
+      return key === 'kimi'
+        ? { time: at + ms, message: { type: 'ContentPart', payload: text } }
+        : key === 'qwen'
+          ? {
+              timestamp: at + ms,
+              type: 'assistant',
+              sessionId: 'private-id',
+              message: { role: 'model', parts: [text] },
+            }
+          : {
+              timestamp: at + ms,
+              type: 'gemini',
+              sessionId: 'private-id',
+              content: visible ? 'private-output' : '',
+              thoughts: [{ subject: 'private' }],
+            }
+    }
     append(key === 'kimi' ? { time: at, message: { type: 'TurnBegin' } } : start(at))
     scan()
     assert.equal(sessions(at)[0].state, 'thinking')
-    append(
-      key === 'kimi'
-        ? { time: at + 250, message: { type: 'ContentPart' } }
-        : { timestamp: at + 250, type: key === 'qwen' ? 'assistant' : 'gemini', sessionId: 'private-id' },
-    )
+    append(part(150, false))
     scan()
     assert.deepEqual(
-      sessions(at + 3449).map((s) => s.state),
-      ['streaming'],
+      sessions(at + 25_149).map((s) => s.state),
+      ['thinking'],
+      key,
     )
-    assert.equal(sessions(at + 3450)[0].state, 'completed')
-    assert.equal(sessions(at + 11_450)[0].state, 'waiting')
-    assert.deepEqual(sessions(at + 363_450), [])
+    append(part(250, true))
+    scan()
+    assert.deepEqual(
+      sessions(at + 3749).map((s) => s.state),
+      ['streaming'],
+      key,
+    )
+    assert.equal(sessions(at + 3750)[0].state, 'completed')
+    assert.equal(sessions(at + 11_750)[0].state, 'waiting')
+    assert.deepEqual(sessions(at + 363_750), [])
     assert.deepEqual(scan(true), [])
   }
 })
 
-test('Codex 半行结束信号等待完整落盘，工具执行中不套用流式 3.2 秒超时', (t) => {
+test('Codex 新格式从真实长度的日志行识别回答，全链路为思考、生成、完成 8 秒、待命 6 分钟', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'codex')
+  const line = (ms: number, type: string, payload: object) => ({
+    timestamp: new Date(at + ms).toISOString(),
+    ordinal: 1234,
+    type,
+    payload,
+  })
+  append(
+    line(0, 'event_msg', { type: 'task_started', turn_id: 'private', model_context_window: 272000 }),
+    line(100, 'response_item', { type: 'reasoning', id: 'rs_' + 'a'.repeat(50), summary: [] }),
+  )
+  scan()
+  assert.equal(sessions(at + 100)[0].state, 'thinking')
+  append(
+    line(500, 'response_item', {
+      type: 'message',
+      status: 'completed',
+      id: 'msg_' + 'a'.repeat(50),
+      role: 'assistant',
+      content: [{ type: 'output_text', text: 'private-output' }],
+      phase: 'final_answer',
+    }),
+  )
+  scan()
+  assert.equal(sessions(at + 500)[0].state, 'streaming')
+  append(line(900, 'event_msg', { type: 'task_complete', last_agent_message: 'private-output' }))
+  scan()
+  const [done] = sessions(at + 900)
+  assert.deepEqual([done.state, done.elapsedSeconds], ['completed', 0.9])
+  assert.deepEqual(sessions(at + 8899), [done])
+  assert.deepEqual(sessions(at + 8900), [{ ...done, state: 'waiting' }])
+  assert.deepEqual(sessions(at + 360_899), [{ ...done, state: 'waiting' }])
+  assert.deepEqual(sessions(at + 360_900), [])
+})
+
+test('Codex 半行结束信号等待完整落盘，工具执行中不套用输出停写 3.5 秒的超时', (t) => {
   const { at, append, scan, sessions, file } = fixture(t, 'codex')
   const event = (elapsed: number, type: string) => ({
     timestamp: at + elapsed,
@@ -187,10 +368,10 @@ test('Gemini 改写整份日志只接受新片段，历史输出不续期', (t) 
   }
   push(start(at))
   assert.equal(sessions(at)[0].state, 'thinking')
-  push({ type: 'gemini', timestamp: at + 300 })
+  push({ type: 'gemini', timestamp: at + 300, content: 'private-output' })
   assert.equal(sessions(at + 300)[0].state, 'streaming')
   assert.deepEqual(push({ type: 'info', timestamp: at + 600 }), [])
-  assert.equal(sessions(at + 3500)[0].state, 'completed')
+  assert.equal(sessions(at + 3800)[0].state, 'completed')
 })
 
 function syntheticWatcher(t: TestContext) {

@@ -110,8 +110,9 @@ try {
   appendFileSync(session, task('task_complete'))
   const done = await waitFor(['Claude Code'])
   assert.equal(done.liveSessions.find((s) => s.provider === 'Codex')?.state, 'completed')
-  // The previous turn predates launch, but it belongs to the same local session.
-  assert.equal(done.liveSessions.find((s) => s.provider === 'Claude Code')?.sessionTokens, 21)
+  // The ledger also holds an earlier turn of this session. The live card counts
+  // this turn only, so its tokens match the elapsed time shown beside them.
+  assert.equal(done.liveSessions.find((s) => s.provider === 'Claude Code')?.sessionTokens, 12)
   assert.ok(done.liveSessions.find((s) => s.provider === 'Claude Code')?.tokensPerSecond > 0)
   // No .gemini/tmp, no quota link, no readable conversation payload.
   const opaque = join(agy, 'local-session.db')

@@ -54,8 +54,12 @@ export type IslandPreferences = {
 // All intervals are milliseconds. These values describe local display policy,
 // independent of the rolling minute used by traffic and usage statistics.
 export const sessionTiming = {
-  writes: 3_200,
-  thinking: 18_000,
+  // Visible output keeps writing. Reasoning can stay remote, with no local write.
+  writes: 3_500,
+  thinking: 25_000,
+  // A logged tool call that has not returned. Ten minutes is the longest
+  // command Claude Code allows, and it bounds a CLI that was killed mid-call.
+  tool: 600_000,
   notice: 8_000,
   completed: 360_000,
   stopped: 180_000,

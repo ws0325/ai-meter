@@ -1,20 +1,34 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
+import type { Usage } from '../shared/types'
 import { LocalActivity } from '../server/activity'
 
 const enabled = () => true
+const usage: Usage = {
+  id: 'one',
+  timestamp: 0,
+  platform: 'Codex',
+  client: 'Codex',
+  device: 'local',
+  source: 'codex',
+  model: 'gpt-5.4',
+  input: 100,
+  output: 40,
+  total: 140,
+  confidence: '记录',
+}
 
-test('心跳独立于最近一分钟统计，静默到点转为终态且计时冻结', () => {
+test('心跳独立于最近一分钟统计：思考等满 25 秒，输出停写 3.5 秒转为终态且计时冻结', () => {
   const at = Date.now()
   for (const key of ['claude', 'codex', 'zcode', 'opencode', 'gemini', 'qwen', 'kimi'] as const) {
     for (const state of ['thinking', 'streaming'] as const) {
       const live = new LocalActivity(at)
       live.record({ key, session: 'one', at, state, ended: false })
-      const early = ['gemini', 'qwen', 'kimi'].includes(key) || state === 'streaming'
-      const ms = early ? 3200 : 18000
+      const completes = ['gemini', 'qwen', 'kimi'].includes(key) || state === 'streaming'
+      const ms = state === 'streaming' ? 3500 : 25_000
       const deadline = at + ms
-      const lease = deadline + (early ? 360_000 : 180_000)
+      const lease = deadline + (completes ? 360_000 : 180_000)
       const [running] = live.liveSessions(enabled, deadline - 1)
       assert.equal(running.until, deadline)
       assert.equal(running.activeUntil, deadline)
@@ -23,10 +37,10 @@ test('心跳独立于最近一分钟统计，静默到点转为终态且计时�
       const [ended] = live.liveSessions(enabled, deadline)
       assert.deepEqual(
         [ended.state, ended.elapsedSeconds, ended.updatedAt, ended.until],
-        [early ? 'completed' : 'stopped', ms / 1000, deadline, lease],
+        [completes ? 'completed' : 'stopped', ms / 1000, deadline, lease],
       )
       assert.deepEqual(live.liveSessions(enabled, deadline + 7999), [ended])
-      const cooled = early ? { ...ended, state: 'waiting' } : ended
+      const cooled = completes ? { ...ended, state: 'waiting' } : ended
       assert.deepEqual(live.liveSessions(enabled, deadline + 8000), [cooled])
       assert.equal(live.snapshot(enabled, at + 59999)[0].until, at + 60000)
       assert.deepEqual(live.snapshot(enabled, at + 60000), [])
@@ -50,17 +64,116 @@ test('Codex 工具未返回时不按流式静默提前结束，完成时不接�
   assert.doesNotMatch(JSON.stringify(live.events()), /private|message/)
   const [tool] = live.liveSessions(enabled, at + 4150)
   assert.equal(tool.state, 'thinking')
-  assert.equal(tool.until, at + 18100)
+  assert.equal(tool.until, at + 600_100)
   emit(4200, 'function_call_output', 'response_item')
   emit(4300, 'agent_message')
   const [streaming] = live.liveSessions(enabled, at + 4500)
   assert.equal(streaming.state, 'streaming')
-  assert.equal(streaming.until, at + 7500)
+  assert.equal(streaming.until, at + 7800)
   emit(4700, 'turn_complete')
   emit(4900, 'agent_reasoning')
   emit(5200, 'exec_command_begin')
   const [done] = live.liveSessions(enabled, at + 6100)
   assert.deepEqual([done.state, done.elapsedSeconds, done.until], ['completed', 4.7, at + 364_700])
+})
+
+test('Codex 推理事件只算思考，只有回答正文才算生成', () => {
+  const at = Date.now() - 1000
+  const live = new LocalActivity(at)
+  for (const [ms, type, state] of [
+    [0, 'turn_started', 'thinking'],
+    [100, 'agent_reasoning_delta', 'thinking'],
+    [200, 'agent_reasoning', 'thinking'],
+    [300, 'agent_message_delta', 'streaming'],
+    [400, 'agent_reasoning_delta', 'thinking'],
+    [500, 'agent_message', 'streaming'],
+    [600, 'turn_complete', 'completed'],
+  ] as const) {
+    live.codex(
+      'one',
+      JSON.stringify({ timestamp: at + ms, type: 'event_msg', payload: { type, delta: 'private' } }),
+    )
+    assert.equal(live.liveSessions(enabled, at + ms)[0].state, state, type)
+  }
+})
+
+// Codex 0.180 has no agent_* events. It writes each finished item once, with
+// the usage of a step after the output of the tool that step called.
+test('Codex 整条落盘的新格式：推理、工具与记账都算思考，回答算生成，回合未结束不提前完成', () => {
+  const at = Date.now() - 50_000
+  const live = new LocalActivity(at)
+  const item = (ms: number, payload: object, type = 'response_item') =>
+    live.codex(
+      'one',
+      JSON.stringify({ timestamp: new Date(at + ms).toISOString(), ordinal: 7, type, payload }).slice(0, 240),
+    )
+  const message = (ms: number, role: string) =>
+    item(ms, {
+      type: 'message',
+      ...(role === 'assistant' && { status: 'completed' }),
+      id: 'msg_' + 'a'.repeat(50),
+      role,
+      content: [{ type: 'output_text', text: 'private "role":"assistant" private' }],
+    })
+  const tokens = (ms: number, id: string) =>
+    live.committed({ ...usage, id, session: 'one', timestamp: at + ms, output: 40, reasoning: 10 })
+  const seen = (ms: number) => {
+    const [s] = live.liveSessions(enabled, at + ms)
+    return [s.state, s.activeUntil - at]
+  }
+  item(0, { type: 'task_started', turn_id: 'private' }, 'event_msg')
+  item(1000, { type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: 'private' })
+  assert.deepEqual(seen(1000), ['thinking', 26_000])
+  message(2000, 'assistant')
+  assert.deepEqual(seen(2000), ['streaming', 27_000])
+  assert.deepEqual(seen(5499), ['streaming', 27_000])
+  // The answer item is already whole. Silence after it means the next step.
+  assert.deepEqual(seen(5500), ['thinking', 27_000])
+  item(6000, { type: 'custom_tool_call', status: 'completed', id: 'ctc_1', name: 'exec' })
+  assert.deepEqual(seen(40_000), ['thinking', 606_000])
+  item(41_000, { type: 'custom_tool_call_output', call_id: 'call_1', output: 'private' })
+  tokens(41_001, 'step-1')
+  assert.deepEqual(seen(41_001), ['thinking', 66_001])
+  message(42_000, 'developer')
+  message(42_100, 'user')
+  item(42_200, { type: 'agent_message', id: 'am_1', author: 'private', recipient: 'private' })
+  assert.deepEqual(seen(42_200), ['thinking', 66_001])
+  message(43_000, 'assistant')
+  tokens(43_001, 'step-2')
+  assert.deepEqual(seen(43_001), ['streaming', 68_001])
+  item(43_100, { type: 'task_complete', turn_id: 'private' }, 'event_msg')
+  const [done] = live.liveSessions(enabled, at + 43_100)
+  assert.deepEqual(
+    [done.state, done.elapsedSeconds, done.sessionTokens, done.activeUntil - at],
+    ['completed', 43.1, 280, 43_100],
+  )
+  assert.deepEqual(live.liveSessions(enabled, at + 51_099), [done])
+  assert.deepEqual(live.liveSessions(enabled, at + 51_100), [{ ...done, state: 'waiting' }])
+  assert.deepEqual(live.liveSessions(enabled, at + 403_099), [{ ...done, state: 'waiting' }])
+  assert.deepEqual(live.liveSessions(enabled, at + 403_100), [])
+})
+
+test('旧版 Codex 只有用量时，可见输出算生成，纯推理和刚付清的工具调用仍算思考', () => {
+  const at = Date.now() - 9000
+  const live = new LocalActivity(at)
+  const event = (ms: number, type: string, kind = 'event_msg') =>
+    live.codex('one', JSON.stringify({ timestamp: at + ms, type: kind, payload: { type } }))
+  const tokens = (ms: number, output: number, reasoning: number) =>
+    live.committed({ ...usage, id: 'r' + ms, session: 'one', timestamp: at + ms, output, reasoning })
+  const state = (ms: number) => live.liveSessions(enabled, at + ms)[0].state
+  event(0, 'turn_started')
+  tokens(1000, 30, 30)
+  assert.equal(state(1000), 'thinking')
+  tokens(2000, 30, 10)
+  assert.equal(state(2000), 'streaming')
+  event(3000, 'function_call', 'response_item')
+  event(4000, 'function_call_output', 'response_item')
+  tokens(4001, 30, 10)
+  assert.equal(state(4001), 'thinking')
+  event(5000, 'agent_message')
+  tokens(5001, 30, 10)
+  assert.equal(state(5001), 'streaming')
+  assert.equal(state(8501), 'completed')
 })
 
 test('Codex 时间戳位于事件类型之后时仍识别结束帧，正文中的结束字样不触发状态', () => {
@@ -75,7 +188,7 @@ test('Codex 时间戳位于事件类型之后时仍识别结束帧，正文中�
   assert.equal(live.liveSessions(enabled, at)[0].state, 'completed')
 })
 
-test('长时间阅读后同一会话续期，保留模型、累计及上一轮速度并隔离不同会话', () => {
+test('长时间阅读后同一会话续期，保留模型，Token、耗时和速度每轮重新起算，并隔离不同会话', () => {
   const at = Date.now()
   const live = new LocalActivity(at)
   const base = { key: 'claude' as const, session: 'private-session-a' }
@@ -94,6 +207,7 @@ test('长时间阅读后同一会话续期，保留模型、累计及上一轮�
   assert.equal(done.activeUntil, at + 1000)
   assert.equal(done.leaseUntil, at + 361_000)
   assert.equal(done.tokensPerSecond, 20)
+  assert.equal(done.sessionTokens, 120)
   assert.deepEqual(live.snapshot(enabled, at + 120_000), [])
   assert.deepEqual(live.liveSessions(enabled, at + 360_000), [{ ...done, state: 'waiting' }])
   const next = done.leaseUntil - 1
@@ -106,7 +220,7 @@ test('长时间阅读后同一会话续期，保留模型、累计及上一轮�
   assert.equal(first.state, 'thinking')
   assert.equal(first.elapsedSeconds, 0)
   assert.equal(first.model, done.model)
-  assert.equal(first.sessionTokens, 120)
+  assert.equal(first.sessionTokens, 0)
   assert.ok(first.leaseUntil >= next + 45_000)
   live.record(
     {
@@ -121,7 +235,7 @@ test('长时间阅读后同一会话续期，保留模型、累计及上一轮�
   assert.equal(second.sessionKey, done.sessionKey)
   assert.equal(second.leaseUntil, next + 500 + 360_000)
   assert.equal(second.tokensPerSecond, 10)
-  assert.equal(second.sessionTokens, 150)
+  assert.equal(second.sessionTokens, 30)
   live.clear('claude')
   assert.deepEqual(live.liveSessions(enabled, next + 500), [])
   live.record({ ...base, at: next + 1000, start: true, ended: false }, next + 1000)

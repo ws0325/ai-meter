@@ -1,7 +1,13 @@
 import { lstatSync, readdirSync, watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
-import { writeMillis, type LocalActivity } from './activity'
+import { sessionTiming } from '../shared/types'
+import type { LocalActivity } from './activity'
 import { hash } from './parse'
+
+// One operation saves the conversation and both transcripts together, so
+// several files changing at once is a single step. Text is streaming only if
+// writes keep arriving, without a tool-sized gap, for longer than that.
+const burst = { gap: 2_500, stream: 1_200 } as const
 
 // The database, its WAL and the matching generated logs have one anonymous
 // session identity. Neither conversation nor log files are ever opened here.
@@ -22,7 +28,8 @@ type Area = 'conversations' | 'brain'
 export function watchAntigravity(home: string, activity: LocalActivity, notify: () => void): () => void {
   const since = Math.max(activity.since, Date.now())
   const latest = new Map<string, { mtime: number; size: number }>()
-  const pending = new Map<string, { at: number; streaming: boolean }>()
+  const pending = new Map<string, number>()
+  const bursts = new Map<string, { since: number; at: number }>()
   const watchers = new Map<string, { id: string; watcher: FSWatcher }>()
   let stopped = false
   let delay: NodeJS.Timeout | undefined
@@ -59,18 +66,14 @@ export function watchAntigravity(home: string, activity: LocalActivity, notify: 
       const info = lstatSync(path, { throwIfNoEntry: false })
       if (!info?.isFile() || info.isSymbolicLink()) return
       const at = Math.floor(info.mtimeMs)
-      if (at < since || at <= now - writeMillis || at > now) return
+      if (at < since || at <= now - sessionTiming.thinking || at > now) return
       const id = hash(path)
       const last = latest.get(id)
       if (last && last.mtime === info.mtimeMs && last.size === info.size) return
       latest.set(id, { mtime: info.mtimeMs, size: info.size })
       if (initial) return
       const session = hash('antigravity', name)
-      const old = pending.get(session)
-      pending.set(session, {
-        at: Math.max(at, old?.at ?? 0),
-        streaming: !!old && (old.streaming || at !== old.at || !!last),
-      })
+      pending.set(session, Math.max(at, pending.get(session) ?? 0))
     } catch {
       /* Concurrent WAL rotation or a transient sharing violation. */
     }
@@ -85,14 +88,18 @@ export function watchAntigravity(home: string, activity: LocalActivity, notify: 
   function flush() {
     delay = undefined
     if (stopped || !pending.size) return
-    for (const [session, { at, streaming }] of pending)
+    for (const [session, at] of pending) {
+      const old = bursts.get(session)
+      const since = old && at < old.at + burst.gap ? old.since : at
+      bursts.set(session, { since, at: Math.max(at, old?.at ?? 0) })
       activity.record({
         key: 'gemini',
         session,
         at,
-        state: streaming ? 'streaming' : 'thinking',
+        state: at > since + burst.stream ? 'streaming' : 'thinking',
         ended: false,
       })
+    }
     pending.clear()
     notify()
   }
@@ -150,7 +157,8 @@ export function watchAntigravity(home: string, activity: LocalActivity, notify: 
     if (stopped) return
     probeAt = Infinity
     const now = Date.now()
-    for (const [id, last] of latest) if (last.mtime <= now - writeMillis) latest.delete(id)
+    for (const [id, last] of latest) if (last.mtime <= now - sessionTiming.thinking) latest.delete(id)
+    for (const [id, last] of bursts) if (last.at <= now - burst.gap) bursts.delete(id)
     // Watch for newly created sources without ever watching the user's home.
     if (attach(base)) detach(join(home, '.gemini'))
     else attach(['.gemini'])
@@ -189,5 +197,6 @@ export function watchAntigravity(home: string, activity: LocalActivity, notify: 
     for (const path of watchers.keys()) detach(path)
     latest.clear()
     pending.clear()
+    bursts.clear()
   }
 }

@@ -2,9 +2,33 @@ import AppKit
 import SwiftUI
 
 enum IslandPhase: Equatable { case idle, preview, expanded }
+// Three independent tabs. Quota is always first and always the one that opens,
+// so a running session can never take the place of the gauges.
 enum IslandPage: String, CaseIterable {
-  case live = "实时与额度"
+  case quota = "额度"
   case usage = "用量与费用"
+  case live = "实时会话"
+}
+
+// One 4 pt grid for every surface of the island.
+enum IslandMetrics {
+  static let gap: CGFloat = 4
+  static let group: CGFloat = 8
+  static let bar: CGFloat = 28
+  static let chip: CGFloat = 24
+  static let card: CGFloat = 56
+  static let gauge: CGFloat = 24
+  // The only three icon containers. The last one is a ring around its mark.
+  static let smallIcon: CGFloat = 16
+  static let icon: CGFloat = 20
+  static let ring: CGFloat = 24
+  static let ringLine: CGFloat = 2
+  static let mark: CGFloat = 12.5
+  // A panel with one wing leans left, which gives that wing its usual width.
+  static let lean: CGFloat = 56
+  // Every tab is exactly two session cards tall, so switching never resizes.
+  static let content = card * 2 + group
+  static let details = gap + bar + group + content + group + bar + 12
 }
 
 enum IslandChart: String, CaseIterable {
@@ -194,6 +218,8 @@ struct IslandPlacement: Equatable {
   let topBand: CGFloat
   let anchor: CGRect?
   var hasNotch: Bool { cutout > 0 }
+  // Beside a camera the panel also has shoulders. Line up with their inner edge.
+  var inset: CGFloat { hasNotch ? 28 : 24 }
   var statusAnchored: Bool { !hasNotch && anchor != nil }
   init(
     frame: CGRect, visible: CGRect, inset: CGFloat, left: CGRect?, right: CGRect?, anchor: CGRect?
@@ -210,7 +236,7 @@ struct IslandPlacement: Equatable {
     } else {
       self.center = anchor?.midX ?? frame.midX
       self.cutout = 0
-      self.topBand = 34
+      self.topBand = 32
       self.anchor = anchor
     }
   }
@@ -219,21 +245,22 @@ struct IslandPlacement: Equatable {
     let height: CGFloat
     switch phase {
     case .idle:
-      width = hasNotch ? cutout + (count == 1 ? 128 : 240) : (count == 1 ? 130 : 250)
-      height = topBand + 3
+      width = hasNotch ? cutout + (count == 1 ? 128 : 240) : (count == 1 ? 128 : 248)
+      height = topBand + 4
     case .preview:
-      width = hasNotch ? cutout + 364 : 364
+      width = hasNotch ? cutout + 368 : 368
       height = topBand + 8
     case .expanded:
-      width = max(640, cutout + 390)
-      height = topBand + 265
+      width = max(640, cutout + 392)
+      height = topBand + IslandMetrics.details
     }
     // Borderless NSPanel rounds its frame to whole points, even on Retina.
     // Leave an extra point for an odd camera width to keep the two wings centered.
     let w = min(ceil(width / 2) * 2, frame.width - 16)
-    let shift: CGFloat = hasNotch && count == 1 && phase == .idle ? -56 : 0
+    let shift: CGFloat = hasNotch && count == 1 && phase == .idle ? -IslandMetrics.lean : 0
     let x = min(max(frame.minX + 8, (center - w / 2 + shift).rounded()), frame.maxX - w - 8)
-    let top = hasNotch ? frame.maxY : min(anchor?.minY ?? visible.maxY, visible.maxY) - 5
+    let top =
+      hasNotch ? frame.maxY : min(anchor?.minY ?? visible.maxY, visible.maxY) - IslandMetrics.gap
     return CGRect(x: x, y: top - height, width: w, height: height)
   }
 }
@@ -253,28 +280,18 @@ struct IslandPlacement: Equatable {
   }
   var providers: [IslandProvider] { active.isEmpty ? preferencesConfig.pinned : active }
   let pages = IslandPage.allCases
-  @Published private(set) var quotaFocus: IslandProvider?
-  var showingSessions: Bool { page == .live && quotaFocus == nil && !sessions.isEmpty }
-  var showingQuota: Bool { page == .live && !showingSessions }
+  // The gauges follow the wings, so the panel explains what was just clicked.
+  // A visitor without an account quota hands its place back to a favorite.
   var quotaProviders: [IslandProvider] {
-    let favorites = preferencesConfig.mode == .live ? providers : preferencesConfig.pinned
-    guard let focus = quotaFocus, !favorites.contains(focus) else { return favorites }
-    return Array(([focus] + favorites).prefix(preferencesConfig.slotCount))
+    var spare = preferencesConfig.pinned.filter { $0.supportsQuota && !providers.contains($0) }
+    var list = providers.map { $0.supportsQuota || spare.isEmpty ? $0 : spare.removeFirst() }
+    list += spare.prefix(max(0, preferencesConfig.slotCount - list.count))
+    return list
   }
-  func showQuota(for provider: IslandProvider) {
-    quotaFocus = provider
-    page = .live
-  }
-  func showSessions() {
-    quotaFocus = nil
-    page = .live
-  }
-  func clearQuotaFocus() {
-    if quotaFocus != nil { quotaFocus = nil }
-  }
+  var running: MeterSummary.LiveSession? { sessions.first { $0.state.running } }
   var bounds: CGRect { placement.rect(phase, count: providers.count) }
   var hasCompactPanel: Bool { !active.isEmpty }
-  @Published var page: IslandPage = .live
+  @Published var page: IslandPage = .quota
   @Published var placement: IslandPlacement
   @Published var chart: IslandChart {
     didSet { preferences?.set(chart.rawValue, forKey: "islandChart") }

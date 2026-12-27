@@ -50,6 +50,8 @@ export function openStore(dir = root) {
    WHERE source IN ('claude','claude-import');
  CREATE INDEX IF NOT EXISTS byClaudeRequest ON events(json_extract(body,'$.request'))
    WHERE source IN ('claude','claude-import','orcaClaude');
+ -- Unreleased Mac builds indexed whole sessions for the live card. Unused now.
+ DROP INDEX IF EXISTS byLocalSession;
  CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS cursors(file TEXT PRIMARY KEY, value TEXT NOT NULL);`)
   const getKV = db.prepare('SELECT v FROM kv WHERE k=?'),

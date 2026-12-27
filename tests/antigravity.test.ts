@@ -1,6 +1,8 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import fs, { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -103,8 +105,99 @@ test('Antigravity 实时通知不导入既有文件，停止后不回调', { tim
   assert.equal(notices(), 1)
 })
 
+// Replaces the directory notifications, so that bursts can be timed exactly.
+function timeline(t: TestContext) {
+  const listeners = new Map<string, (event: string, file: string) => void>()
+  const mock = t.mock.method(
+    fs,
+    'watch',
+    (path: string, _options: unknown, fn: (event: string, file: string) => void) => {
+      listeners.set(path, fn)
+      return Object.assign(new EventEmitter(), { close: () => listeners.delete(path) })
+    },
+  )
+  // Synchronize module exports only around real timers. Later tests import them.
+  syncBuiltinESMExports()
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  t.after(() => {
+    t.mock.timers.reset()
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  })
+  const f = fixture(t)
+  const brain = join(f.home, '.gemini', 'antigravity', 'brain')
+  const logs = join('private-session', '.system_generated', 'logs')
+  mkdirSync(f.dir, { recursive: true })
+  mkdirSync(join(brain, logs), { recursive: true })
+  f.start()
+  const at = Date.now()
+  let size = 0
+  function touch(root: string, file: string) {
+    const path = join(root, file)
+    writeFileSync(path, 'private-prompt'.repeat(++size))
+    utimesSync(path, new Date(), new Date())
+    listeners.get(root)?.('change', file)
+  }
+  // One operation updates the conversation and both transcripts together.
+  const write = () => {
+    touch(f.dir, 'private-session.db-wal')
+    touch(brain, join(logs, 'transcript.jsonl'))
+    touch(brain, join(logs, 'transcript_full.jsonl'))
+  }
+  const until = (ms: number) => t.mock.timers.tick(at + ms - Date.now())
+  const sessions = (ms: number) => f.live.liveSessions(() => true, at + ms)
+  // Notifications are merged for 100 ms before they reach the island.
+  function burst(ms: number) {
+    until(ms)
+    write()
+    until(ms + 100)
+    return sessions(ms + 100).map((s) => s.state)
+  }
+  return { at, burst, sessions, until, notices: f.notices }
+}
+
+test('Antigravity 同一次操作的多个文件只算思考，持续写入超过 1.2 秒才算生成', (t) => {
+  const { at, burst, sessions, until } = timeline(t)
+  assert.deepEqual(burst(1000), ['thinking'])
+  // The same files again 0.1 s later: still one operation, not a stream.
+  assert.deepEqual(burst(1100), ['thinking'])
+  assert.deepEqual(burst(1700), ['thinking'])
+  assert.deepEqual(burst(2100), ['thinking'])
+  assert.deepEqual(burst(2300), ['streaming'])
+  assert.deepEqual(burst(4700), ['streaming'])
+  const [s] = sessions(4800)
+  assert.ok(Math.abs(s.activeUntil - (at + 8200)) <= 1)
+  assert.equal(sessions(8198)[0].state, 'streaming')
+  const [done] = sessions(8201)
+  assert.deepEqual([done.state, done.tokensPerSecond, done.sessionTokens], ['completed', null, 0])
+  until(8300)
+  assert.equal(sessions(16_198)[0].state, 'completed')
+  assert.equal(sessions(16_201)[0].state, 'waiting')
+  assert.equal(sessions(368_198)[0].state, 'waiting')
+  assert.deepEqual(sessions(368_201), [])
+})
+
+test('Antigravity 云端思考期无写入仍保持思考 25 秒，工具间隙重新回到思考', (t) => {
+  const { burst, sessions } = timeline(t)
+  assert.deepEqual(burst(1000), ['thinking'])
+  assert.deepEqual(
+    sessions(25_998).map((s) => s.state),
+    ['thinking'],
+  )
+  // 18 s without a local write is a long remote step, not the end of the task.
+  assert.deepEqual(burst(19_000), ['thinking'])
+  assert.deepEqual(burst(20_300), ['streaming'])
+  // A pause of 2.5 s or more between writes is a tool, not a stream.
+  assert.deepEqual(burst(22_900), ['thinking'])
+  assert.equal(sessions(47_898)[0].state, 'thinking')
+  assert.equal(sessions(47_901)[0].state, 'completed')
+  assert.equal(sessions(55_901)[0].state, 'waiting')
+  const [s] = sessions(23_000)
+  assert.ok(Math.abs(s.elapsedSeconds - 21.9) < 0.01)
+})
+
 test(
-  'Antigravity 只根据指定目录内的真实写入识别同一会话，3.2 秒静默后完成，8 秒后待命，6 分钟后收起',
+  'Antigravity 只根据指定目录内的真实写入识别同一会话，会话库与日志先后更新不算生成',
   { timeout: 7000 },
   async (t) => {
     const { home, dir, start, live, notices, write } = fixture(t)
@@ -127,35 +220,14 @@ test(
     const active = live.liveSessions(() => true)
     assert.equal(active.length, 1)
     assert.equal(active[0].state, 'thinking')
-    assert.equal(active[0].until, active[0].updatedAt + 3200)
+    assert.equal(active[0].until, active[0].updatedAt + 25_000)
     write(join(dir, 'private-session.pb'), Date.now() - 10)
     for (let i = 0; i < 40 && notices() < 2; i++) await wait(50)
     assert.equal(notices(), 2)
-    const streaming = live.liveSessions(() => true)
-    assert.equal(streaming.length, 1)
-    const [s] = streaming
-    assert.equal(s.state, 'streaming')
-    assert.equal(s.until, s.updatedAt + 3200)
+    const joined = live.liveSessions(() => true)
     assert.deepEqual(
-      live.liveSessions(() => true, s.until - 1),
-      [s],
-    )
-    const [done] = live.liveSessions(() => true, s.until)
-    assert.deepEqual(
-      [done.state, done.updatedAt, done.until, done.tokensPerSecond, done.sessionTokens],
-      ['completed', s.until, s.until + 360_000, null, 0],
-    )
-    assert.deepEqual(
-      live.liveSessions(() => true, s.until + 7999),
-      [done],
-    )
-    assert.deepEqual(
-      live.liveSessions(() => true, s.until + 8000),
-      [{ ...done, state: 'waiting' }],
-    )
-    assert.deepEqual(
-      live.liveSessions(() => true, s.until + 360_000),
-      [],
+      joined.map((s) => [s.sessionKey, s.state, s.until - s.updatedAt]),
+      [[active[0].sessionKey, 'thinking', 25_000]],
     )
   },
 )

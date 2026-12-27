@@ -272,18 +272,19 @@ struct DashboardIslandSettings: View {
 
   private func wing(_ provider: IslandProvider, left: Bool, active: Bool) -> some View {
     let isLive = current.mode != .pinned && active
+    let used: Double? = provider.supportsQuota ? (left ? 26 : 46) : nil
     let example =
       isLive
       ? (left ? "48 tok/s" : "32 tok/s")
-      : (provider.supportsQuota ? (left ? "26%" : "46%") : MeterSummary.compact(18000) + " tok")
-    let label = Text(verbatim: example)
-      .font(.system(size: 11, weight: .semibold, design: .rounded))
+      : used.map { String(format: "%g%%", $0) } ?? MeterSummary.compact(18000) + " tok"
+    let label = Text(verbatim: example).font(.islandLabel)
       .foregroundStyle(isLive ? Color.white : DashboardTheme.healthy)
-    return HStack(spacing: 5) {
+    // Draw the real mark and light, so this sample cannot drift from the island.
+    return HStack(spacing: 4) {
       if left { label }
-      if left && isLive { Circle().fill(.cyan).frame(width: 5, height: 5) }
-      DashboardBrand(name: provider.displayName, size: 19)
-      if !left && isLive { Circle().fill(.cyan).frame(width: 5, height: 5) }
+      if left && isLive { SessionDot(state: .streaming) }
+      IslandMark(provider: provider, value: used, color: DashboardTheme.healthy)
+      if !left && isLive { SessionDot(state: .streaming) }
       if !left { label }
     }.frame(width: 92, alignment: left ? .trailing : .leading).id(provider)
       .lineLimit(1).minimumScaleFactor(0.82)

@@ -108,6 +108,13 @@ import SwiftUI
     _ name: String, _ bar: MeterBar, _ model: IslandModel, high: Bool = false, at time: Date? = nil
   ) throws {
     guard let path = ProcessInfo.processInfo.environment["AI_METER_ISLAND_RENDERS"] else { return }
+    let target = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(name + ".png")
+    let rep = bitmap(bar, model, high: high, at: time)
+    try rep.representation(using: .png, properties: [:])!.write(to: target)
+  }
+  static func bitmap(
+    _ bar: MeterBar, _ model: IslandModel, high: Bool = false, at time: Date? = nil
+  ) -> NSBitmapImageRep {
     let rect = CGRect(origin: .zero, size: model.bounds.size)
     let window = NSWindow(
       contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
@@ -124,9 +131,8 @@ import SwiftUI
       fatalError("Missing bitmap")
     }
     view.cacheDisplay(in: rect, to: rep)
-    let target = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(name + ".png")
-    try rep.representation(using: .png, properties: [:])!.write(to: target)
     window.contentView = nil
+    return rep
   }
   // A separate, non-interactive panel below the desktop lets Core Animation
   // commit real transactions without ever activating the test app.
@@ -134,7 +140,7 @@ import SwiftUI
     model.placement = notch
     model.active = [.codex]
     model.phase = .idle
-    model.page = .live
+    model.page = .quota
     model.chart = .steps
     let window = NSPanel(
       contentRect: model.bounds, styleMask: [.borderless, .nonactivatingPanel],
@@ -226,7 +232,7 @@ import SwiftUI
       if [1, 4, 7, 11, 15].contains(i) { try save("expand-\(i)") }
     }
     advance(0.65)
-    precondition(heights.contains { $0 > 44 && $0 < 238 })
+    precondition(heights.contains { $0 > 44 && $0 < 220 })
     precondition(zip(heights, heights.dropFirst()).allSatisfy { $0 <= $1 + 0.5 })
     precondition(!view.isAnimating && view.contentCount == 1 && view.viewport == model.bounds)
     print("Motion expansion heights", heights.map { Int($0.rounded()) })
@@ -264,18 +270,22 @@ import SwiftUI
     morph(.idle, hide: true)
     advance(0.8)
     precondition(view.contentCount == 0 && !view.isAnimating)
-    model.placement = external
+    // Only a real display drives the animation. A panel on the made-up second
+    // screen would never move, and this check would pass without testing it.
+    let flat = IslandPlacement(
+      frame: screen, visible: notch.visible, inset: 0, left: nil, right: nil, anchor: nil)
+    model.placement = flat
     model.active = [.codex, .claude]
     morph(.preview, animated: false)
-    precondition(view.viewport == external.rect(.preview))
+    precondition(view.viewport == flat.rect(.preview))
     morph(.expanded)
     advance(0.095)
     let size = view.visibleOutline?.height ?? 0
-    precondition(size > 40 && size < external.rect(.expanded).height)
+    precondition(size > flat.rect(.preview).height + 1 && size < flat.rect(.expanded).height)
     morph(.preview, animated: false)
     advance(0.14)
     precondition(!view.isAnimating && view.contentCount == 1 && view.viewport == model.bounds)
-    print("Verified presentation, interruption, teardown, external monitor and reduced motion")
+    print("Verified presentation, interruption, teardown, flat panels and reduced motion")
     // Exclude PNG encoding and setup from timing. Measure actual main-thread callbacks
     // with active session animations, not a nominal screen refresh-rate setting.
     if #available(macOS 14.0, *), let screen = window.screen ?? NSScreen.main {
@@ -308,7 +318,7 @@ import SwiftUI
         tokensPerSecond: 47.9, sessionTokens: 21056, elapsedSeconds: 36, updatedAt: ms - 500),
       .init(
         provider: "Gemini CLI", model: "gemini-3-pro", state: .thinking,
-        tokensPerSecond: nil, sessionTokens: 1280, elapsedSeconds: 2, updatedAt: ms - 1000),
+        tokensPerSecond: 61, sessionTokens: 1280, elapsedSeconds: 2, updatedAt: ms - 1000),
       .init(
         provider: "Codex", model: "gpt-5.4", state: .completed,
         tokensPerSecond: 83, sessionTokens: 7350, elapsedSeconds: 42, updatedAt: ms),
@@ -372,14 +382,14 @@ import SwiftUI
       precondition(owner.nextExpiry == nil && !owner.hasAttachedContent)
     }
     for tool in [IslandProvider.gemini, .kimi, .qwen] {
-      check(session(tool, .thinking), 3_200, .completed)
-      check(session(tool, .streaming, until: ms + 60_000), 3_200, .completed)
+      check(session(tool, .thinking), 25_000, .completed)
+      check(session(tool, .streaming, until: ms + 60_000), 3_500, .completed)
     }
     for tool in [IslandProvider.claude, .codex] {
-      check(session(tool, .thinking, until: ms + 60_000), 18_000, .stopped)
+      check(session(tool, .thinking, until: ms + 60_000), 25_000, .stopped)
     }
     for tool in [IslandProvider.claude, .codex, .zcode, .opencode] {
-      check(session(tool, .streaming), 3_200, .completed)
+      check(session(tool, .streaming), 3_500, .completed)
     }
     check(session(.claude, .thinking, until: ms + 500), 500, .stopped)
     // A final frame (Esc / turn_duration) wins immediately over the previous timer.
@@ -387,7 +397,7 @@ import SwiftUI
       now = clock
       data.liveSessions = [session(.claude, .thinking)]
       bar.summary = data
-      precondition(owner.nextExpiry == ms + 18_000)
+      precondition(owner.nextExpiry == ms + 25_000)
       data.liveSessions = [session(.claude, end, until: ms + 6_000)]
       bar.summary = data
       precondition(model.sessions.first?.state == end)
@@ -396,31 +406,168 @@ import SwiftUI
       advance(end == .completed ? 360_000 : 180_000)
       precondition(model.active.isEmpty && owner.nextExpiry == nil)
     }
+    // The service knows more than a fixed timer. A tool that is still running
+    // keeps its turn at work, however long the log stays silent.
+    func work(_ state: MeterSummary.SessionState, _ length: Double) -> MeterSummary.LiveSession {
+      .init(
+        provider: "Codex", model: "", state: state, tokensPerSecond: 57, sessionTokens: 123,
+        elapsedSeconds: 1, updatedAt: ms, activeUntil: ms + length,
+        leaseUntil: ms + length + 180_000, sessionKey: "work")
+    }
+    now = clock
+    data.liveSessions = [work(.thinking, 600_000)]
+    bar.summary = data
+    precondition(owner.nextExpiry == ms + 600_000)
+    advance(599_999)
+    precondition(model.sessions.first?.state == .thinking)
+    advance(600_000)
+    precondition(model.sessions.first?.state == .stopped)
+    // Codex logs an answer whole, long before its turn is over. Once the text
+    // is out the model is thinking about the next step, not completed.
+    now = clock
+    data.liveSessions = [work(.streaming, 25_000)]
+    bar.summary = data
+    precondition(owner.nextExpiry == ms + 3_500 && model.sessions.first?.headline == "57 tok/s")
+    advance(3_499)
+    precondition(model.sessions.first?.state == .streaming)
+    advance(3_500)
+    precondition(model.sessions.first?.state == .thinking && owner.nextExpiry == ms + 25_000)
+    precondition(model.sessions.first?.headline == tr("思考中"))
+    precondition(model.sessions.first?.elapsed(at: now) == 4.5)
+    advance(25_000)
+    precondition(model.sessions.first?.state == .stopped)
+    advance(205_000)
+    precondition(model.sessions.isEmpty && owner.nextExpiry == nil)
     // The shortest deadline wins even if that provider does not fit on the wings.
     now = clock
     data.liveSessions = [
-      session(.claude, .thinking), session(.codex, .streaming), session(.gemini, .thinking),
+      session(.claude, .thinking), session(.codex, .streaming), session(.gemini, .streaming),
     ]
     bar.summary = data
-    precondition(owner.nextExpiry == ms + 3_200 && !model.active.contains(.gemini))
+    precondition(owner.nextExpiry == ms + 3_500 && !model.active.contains(.gemini))
     let seats = model.active
     let presentations = owner.presentationCount
-    advance(3_200)
-    precondition(owner.nextExpiry == ms + 11_200)
+    advance(3_500)
+    precondition(owner.nextExpiry == ms + 11_500)
     precondition(model.session(for: .gemini)?.state == .completed)
     precondition(model.session(for: .codex)?.state == .completed)
-    advance(11_200)
-    precondition(owner.nextExpiry == ms + 18_000 && model.session(for: .gemini)?.state == .waiting)
-    advance(18_000)
-    precondition(model.session(for: .claude)?.state == .stopped && owner.nextExpiry == ms + 198_000)
-    // The right-hand tool becomes the only one running at 3.2 s. Its rank
+    advance(11_500)
+    precondition(owner.nextExpiry == ms + 25_000 && model.session(for: .gemini)?.state == .waiting)
+    advance(25_000)
+    precondition(model.session(for: .claude)?.state == .stopped && owner.nextExpiry == ms + 205_000)
+    // The right-hand tool becomes the only one running at 3.5 s. Its rank
     // changes, but neither wing should switch sides or be presented again.
     precondition(model.active == seats && owner.presentationCount == presentations)
-    advance(198_000)
-    precondition(owner.nextExpiry == ms + 363_200 && model.session(for: .claude) == nil)
-    advance(363_200)
+    advance(205_000)
+    precondition(owner.nextExpiry == ms + 363_500 && model.session(for: .claude) == nil)
+    advance(363_500)
     precondition(model.sessions.isEmpty && owner.nextExpiry == nil)
-    print("Verified legacy heartbeats, immediate terminal events and independent leases")
+    print("Verified legacy heartbeats, open turns, terminal events and independent leases")
+  }
+
+  // One turn from the question to the end of its stay, as the wing words it.
+  static func turnTests() throws {
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    var now = clock
+    bar.setIslandPreferences(.init(mode: .live))
+    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { now })
+    defer { owner.stop() }
+    let model = owner.model
+    var data = fixture()
+    func sample(_ state: MeterSummary.SessionState, at offset: Double, rate: Double?)
+      -> MeterSummary.LiveSession
+    {
+      let active = ms + offset + (state == .streaming ? 3_500 : 25_000)
+      return .init(
+        provider: "Codex", model: "gpt-5.4", state: state, tokensPerSecond: rate,
+        sessionTokens: 50, elapsedSeconds: offset / 1000, updatedAt: ms + offset, until: active,
+        activeUntil: active, leaseUntil: active + 360_000, sessionKey: "turn")
+    }
+    func at(_ offset: Double, _ rows: [MeterSummary.LiveSession]? = nil) -> (
+      MeterSummary.SessionState?, String?
+    ) {
+      now = Date(timeIntervalSince1970: (ms + offset) / 1000)
+      if let rows {
+        data.liveSessions = rows
+        bar.summary = data
+      } else {
+        owner.updateTools(data, now: now)
+      }
+      return (model.sessions.first?.state, model.sessions.first?.headline)
+    }
+    let thinking = tr("思考中")
+    // 57 tok/s is left over from the last answer. It must not hide the state.
+    precondition(at(0, [sample(.thinking, at: 0, rate: 57)]) == (.thinking, thinking))
+    try render("thinking-wing", bar, model, at: now)
+    let frame = owner.currentFrame
+    let shown = owner.presentationCount
+    // A cloud model can reason for 25 s without touching the disk.
+    precondition(at(24_999) == (.thinking, thinking))
+    precondition(
+      at(24_999, [sample(.streaming, at: 24_999, rate: nil)]) == (.streaming, tr("生成中")))
+    precondition(
+      at(25_100, [sample(.streaming, at: 25_100, rate: 48)]) == (.streaming, "48 tok/s"))
+    try render("streaming-wing", bar, model, at: now)
+    precondition(at(28_599) == (.streaming, "48 tok/s"))
+    precondition(at(28_600) == (.completed, tr("已完成")))
+    precondition(at(36_599) == (.completed, tr("已完成")))
+    precondition(at(36_600) == (.waiting, tr("待命中")))
+    precondition(at(388_599) == (.waiting, tr("待命中")))
+    precondition(owner.currentFrame == frame && owner.presentationCount == shown)
+    precondition(at(388_600) == (nil, nil) && !owner.hasAttachedContent)
+    print("Verified thinking, streaming, completed for 8 s and standby for the rest of 6 minutes")
+  }
+
+  // Measure the drawn pixels. Reading the constants back would not notice a
+  // ring that is only mounted while a tool is idle.
+  static func markTests() {
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { clock })
+    defer { owner.stop() }
+    let model = owner.model
+    var data = fixture(gemini: true)
+    let states: [MeterSummary.SessionState] = [
+      .thinking, .streaming, .completed, .waiting, .stopped,
+    ]
+    for tool in IslandProvider.allCases {
+      bar.setIslandPreferences(.init(slotCount: 1, mode: .pinned, pinned: [tool]))
+      for state in states.map(Optional.some) + [nil] {
+        data.liveSessions = state.map {
+          [
+            .init(
+              provider: tool.rawValue, model: "", state: $0, tokensPerSecond: 57,
+              sessionTokens: 50, elapsedSeconds: 3, updatedAt: ms, until: ms + 900_000,
+              sessionKey: "mark")
+          ]
+        }
+        bar.summary = data
+        // The mark ends 8 pt before the camera. The bitmap has two pixels per point.
+        let rep = bitmap(bar, model)
+        let camera = notch.center - notch.cutout / 2 - owner.currentFrame.minX
+        let end = Int((camera - 8) * 2)
+        let center = (x: end - 24, y: rep.pixelsHigh / 2)
+        var ring = (min: Int.max, max: Int.min)
+        var reach = 0.0
+        for x in (end - 52)..<(end + 8) {
+          for y in 8..<(rep.pixelsHigh - 8) {
+            guard let pixel = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+              max(pixel.redComponent, pixel.greenComponent, pixel.blueComponent)
+                * pixel.alphaComponent > 0.1
+            else { continue }
+            ring = (min(ring.min, x), max(ring.max, x))
+            let distance = hypot(Double(x - center.x) + 0.5, Double(y - center.y) + 0.5) / 2
+            if distance < 9.5 { reach = max(reach, distance) }
+          }
+        }
+        let label = "\(tool.name) \(state?.rawValue ?? "idle")"
+        precondition(ring == (end - 48, end - 1), "The ring moved: \(label) \(ring)")
+        precondition(
+          reach > 3 && reach <= 6.5, "The mark crowds its ring: \(label) \(reach)")
+      }
+    }
+    print("Verified a constant 24 pt ring and at least 3.5 pt around every mark in every state")
   }
 
   static func residencyTests() throws {
@@ -438,7 +585,7 @@ import SwiftUI
       tokens: Double = 12_345, lease: Double? = nil
     ) -> Session {
       let at = ms + offset
-      let active = at + (state == .thinking ? 18_000 : state == .streaming ? 3_200 : 0)
+      let active = at + (state == .thinking ? 25_000 : state == .streaming ? 3_500 : 0)
       let expiry = active + (lease ?? (state == .thinking || state == .stopped ? 180_000 : 360_000))
       return Session(
         provider: "Codex", model: "gpt-5.4", state: state, tokensPerSecond: 57.2,
@@ -471,7 +618,7 @@ import SwiftUI
     for n in 1...8 {
       let offset = Double(n * 100)
       advance(offset, [sample(.streaming, at: offset, tokens: 12_000 + Double(n))])
-      precondition(owner.nextExpiry == ms + offset + 3_200)
+      precondition(owner.nextExpiry == ms + offset + 3_500)
       assertStill()
     }
     observation.cancel()
@@ -496,7 +643,7 @@ import SwiftUI
     // A new turn supersedes the old lease even one millisecond before expiry.
     advance(360_899, [sample(.thinking, at: 360_899)])
     advance(360_900)
-    precondition(model.sessions.first?.state == .thinking && owner.nextExpiry == ms + 378_899)
+    precondition(model.sessions.first?.state == .thinking && owner.nextExpiry == ms + 385_899)
     assertStill()
     advance(361_000, [sample(.stopped, at: 361_000)])
     precondition(model.sessions.first?.state == .stopped && owner.nextExpiry == ms + 541_000)
@@ -549,6 +696,7 @@ import SwiftUI
     owner.expand()
     model.dismiss(model.sessions[0])
     precondition(model.sessions.count == 2, "Only waiting cards can be dismissed")
+    model.page = .live
     try render("completed-sessions", bar, model, at: now)
     advance(708_000)
     precondition(model.sessions.count == 2 && model.sessions.allSatisfy { $0.state == .waiting })
@@ -636,11 +784,13 @@ import SwiftUI
     var data = fixture(gemini: true)
     data.liveSessions = []
     bar.summary = data
-    precondition(model.pages == [.live, .usage] && model.active == smart.pinned)
-    precondition(owner.nextExpiry == nil && model.hasCompactPanel && model.showingQuota)
+    precondition(model.pages == [.quota, .usage, .live] && model.active == smart.pinned)
+    precondition(owner.nextExpiry == nil && model.hasCompactPanel && model.page == .quota)
     try render("smart-idle", bar, model)
     owner.expand()
     try render("smart-quota", bar, model)
+    model.page = .live
+    try render("smart-empty", bar, model)
     owner.collapse()
     let guest = MeterSummary.LiveSession(
       provider: "Gemini · Antigravity", model: "gemini-3-pro", state: .streaming,
@@ -648,47 +798,83 @@ import SwiftUI
     data.liveSessions = [guest]
     bar.summary = data
     precondition(model.active == [.claude, .gemini] && model.session(for: .gemini) == guest)
-    precondition(bar.islandPreferences == smart && owner.nextExpiry == ms + 3_200)
+    precondition(bar.islandPreferences == smart && owner.nextExpiry == ms + 3_500)
     try render("smart-takeover", bar, model)
     bar.toggleIslandPin()
     precondition(model.active == smart.pinned && model.sessions.isEmpty)
     precondition(owner.liveActivity.sessions == [guest])
     bar.toggleIslandPin()
     precondition(bar.islandPreferences == smart && model.active == [.claude, .gemini])
+    // A running session never takes the place of the gauges. It has its own
+    // tab, and the panel always opens on quota, wherever it was closed.
     owner.expand()
-    precondition(model.showingSessions)
-    model.showQuota(for: .gemini)
-    precondition(model.showingQuota && model.quotaProviders == [.gemini, .claude])
+    precondition(model.page == .quota && model.quotaProviders == [.claude, .gemini])
     precondition(owner.handle(key(8)) && model.chart == .history)
     try render("smart-details", bar, model)
-    model.showSessions()
-    precondition(model.showingSessions && !owner.handle(key(8)))
-    precondition(owner.handle(key(124)) && model.page == .usage)
-    precondition(owner.handle(key(123)) && model.showingSessions)
-    now = clock.addingTimeInterval(3.2)
+    precondition(owner.handle(key(123)) && model.page == .quota)
+    precondition(owner.handle(key(124)) && model.page == .usage && !owner.handle(key(8)))
+    precondition(owner.handle(key(124)) && model.page == .live && !owner.handle(key(8)))
+    precondition(owner.handle(key(124)) && model.page == .live)
+    owner.collapse()
+    owner.expand()
+    precondition(model.page == .quota)
+    model.page = .live
+    now = clock.addingTimeInterval(3.5)
     owner.updateTools(data, now: now)
-    precondition(model.session(for: .gemini)?.state == .completed && model.showingSessions)
+    precondition(model.session(for: .gemini)?.state == .completed && model.page == .live)
     let expandedFrame = owner.currentFrame
     let presentations = owner.presentationCount
-    now = clock.addingTimeInterval(11.2)
+    for page in model.pages {
+      model.page = page
+      precondition(owner.currentFrame == expandedFrame)
+    }
+    now = clock.addingTimeInterval(11.5)
     owner.updateTools(data, now: now)
-    precondition(model.session(for: .gemini)?.state == .waiting && model.showingSessions)
-    precondition(owner.nextExpiry == ms + 363_200)
-    now = clock.addingTimeInterval(363.199)
+    precondition(model.session(for: .gemini)?.state == .waiting && model.page == .live)
+    precondition(owner.nextExpiry == ms + 363_500)
+    now = clock.addingTimeInterval(363.499)
     owner.updateTools(data, now: now)
     precondition(model.active == [.claude, .gemini])
     precondition(owner.currentFrame == expandedFrame && owner.presentationCount == presentations)
-    now = clock.addingTimeInterval(363.2)
+    now = clock.addingTimeInterval(363.5)
     owner.updateTools(data, now: now)
-    precondition(model.active == smart.pinned && model.showingQuota && owner.nextExpiry == nil)
+    precondition(model.active == smart.pinned && owner.nextExpiry == nil)
+    // The last session is gone, but the reader stays on the tab they chose.
+    precondition(model.page == .live && model.running == nil)
     precondition(owner.liveActivity.sessions.isEmpty)
     precondition(model.phase == .expanded && model.sessions.isEmpty)
     model.page = .usage
     try render("smart-usage", bar, model)
     owner.collapse()
     owner.expand()
-    precondition(model.page == .live && model.showingQuota)
+    precondition(model.page == .quota)
     owner.collapse()
+
+    // A tool without an account quota takes a wing, never a set of gauges.
+    now = clock
+    data.liveSessions = [
+      .init(
+        provider: "Qwen Code", model: "qwen3-coder", state: .thinking, tokensPerSecond: nil,
+        sessionTokens: 14, elapsedSeconds: 2, updatedAt: ms)
+    ]
+    bar.summary = data
+    precondition(model.active == [.claude, .qwen] && model.quotaProviders == [.claude, .codex])
+    // The favorite returns to the side the visitor took, and a tool that was
+    // pinned on purpose keeps its column even without a quota.
+    bar.setIslandPreferences(.init(mode: .smart, pinned: [.codex, .claude]))
+    data.liveSessions! += [
+      .init(
+        provider: "Claude Code", model: "", state: .thinking, tokensPerSecond: nil,
+        sessionTokens: 14, elapsedSeconds: 2, updatedAt: ms)
+    ]
+    bar.summary = data
+    precondition(model.active == [.qwen, .claude] && model.quotaProviders == [.codex, .claude])
+    bar.setIslandPreferences(.init(mode: .pinned, pinned: [.opencode, .claude]))
+    precondition(model.quotaProviders == [.opencode, .claude])
+    bar.setIslandPreferences(.init(mode: .live))
+    data.liveSessions!.removeLast()
+    bar.summary = data
+    precondition(model.active == [.qwen] && model.quotaProviders == [.claude, .codex])
 
     now = clock
     bar.setIslandPreferences(.init(slotCount: 1, mode: .smart, pinned: [.codex]))
@@ -706,7 +892,7 @@ import SwiftUI
     owner.updateTools(data, now: now)
     precondition(model.active == [.codex] && model.phase == .idle && owner.nextExpiry == nil)
     precondition(owner.currentFrame == notch.rect(.idle, count: 1))
-    print("Verified smart slot takeover, restoration, old preferences, two pages and quota colors")
+    print("Verified smart slot takeover, restoration, old preferences, three tabs and quota colors")
   }
 
   static func liveTests() throws {
@@ -736,7 +922,7 @@ import SwiftUI
       IslandProvider.top(data, at: clock.addingTimeInterval(62), preferences: .init(mode: .live))
         .count == 2)
     precondition(
-      IslandProvider.top(data, at: clock.addingTimeInterval(363), preferences: .init(mode: .live))
+      IslandProvider.top(data, at: clock.addingTimeInterval(385), preferences: .init(mode: .live))
         .isEmpty)
     precondition(
       IslandProvider.top(data, at: clock.addingTimeInterval(62), preferences: single) == [.gemini])
@@ -757,14 +943,16 @@ import SwiftUI
     owner.preview()
     try render("live-preview", bar, model)
     owner.expand()
-    precondition(model.page == .live)
+    precondition(model.page == .quota)
+    try render("live-quota", bar, model)
+    model.page = .live
     try render("live-sessions", bar, model)
     bar.toggleIslandPin()
     precondition(
       model.preferencesConfig.pinned == [.claude, .gemini]
         && model.preferencesConfig.mode == .pinned)
-    model.showQuota(for: .gemini)
-    precondition(model.showingQuota && model.quotaProviders.contains(.gemini))
+    model.page = .quota
+    precondition(model.quotaProviders == [.claude, .gemini])
     try render("gemini-quota", bar, model)
     var idle = data
     idle.liveSessions = []
@@ -795,15 +983,16 @@ import SwiftUI
     only.liveSessions = [data.liveSessions![0]]
     bar.summary = only
     precondition(owner.handle(event()))
+    model.page = .live
     try render("live-single", bar, model)
-    liveTime = clock.addingTimeInterval(2.7)
+    liveTime = clock.addingTimeInterval(3)
     owner.updateTools(only, now: liveTime)
     precondition(model.phase == .expanded && model.sessions.first?.state == .completed)
-    liveTime = clock.addingTimeInterval(10.7)
+    liveTime = clock.addingTimeInterval(11)
     owner.updateTools(only, now: liveTime)
     precondition(model.phase == .expanded && model.sessions.first?.state == .waiting)
-    precondition(model.sessions.first?.elapsed(at: clock.addingTimeInterval(80)) == 39.2)
-    liveTime = clock.addingTimeInterval(362.7)
+    precondition(model.sessions.first?.elapsed(at: clock.addingTimeInterval(80)) == 39.5)
+    liveTime = clock.addingTimeInterval(363)
     owner.updateTools(only, now: liveTime)
     precondition(model.phase == .expanded && model.active.isEmpty && owner.nextExpiry == nil)
     bar.summary = idle
@@ -819,7 +1008,6 @@ import SwiftUI
     bar.summary = idle
     precondition(
       model.active == [.opencode] && owner.currentFrame == external.rect(.idle, count: 1))
-    precondition(model.pages == [.live, .usage])
     print(
       "Verified slot limits, pin/unpin, settings, simultaneous sessions, state ranking, expiry and Gemini quotas"
     )
@@ -986,6 +1174,8 @@ import SwiftUI
       }
     }
     heartbeatTests()
+    try turnTests()
+    markTests()
     try residencyTests()
     try smartTests()
     try liveTests()
@@ -995,7 +1185,7 @@ import SwiftUI
       let slot = notch.rect(phase)
       precondition(slot.maxY == 1117 && slot.midX == 864 && slot.width > 185 && slot.height >= 32)
       let flat = external.rect(phase)
-      precondition(flat.maxY == 1090 && external.frame.contains(flat))
+      precondition(flat.maxY == 1091 && external.frame.contains(flat))
     }
     let autoHide = IslandPlacement(
       frame: screen, visible: screen, inset: 0, left: nil, right: nil, anchor: nil)
@@ -1070,7 +1260,7 @@ import SwiftUI
     precondition(!owner.hasAttachedContent)
     sample.activeTools = [.init(platform: "Gemini CLI", until: ms + 60000)]
     bar.summary = sample
-    precondition(model.active == [.gemini] && model.pages == [.live, .usage])
+    precondition(model.active == [.gemini])
     owner.preview()
     try render("solo-gemini", bar, model)
     owner.collapse()
@@ -1088,7 +1278,6 @@ import SwiftUI
     sample.activeTools = [.init(platform: "Qwen Code", until: ms + 30000)]
     precondition(IslandProvider.top(sample, at: clock, preferences: .init(mode: .live)) == [.qwen])
     print("Verified zero, one, two, four, duplicate sessions, daily ranking and expiry")
-    model.page = .live
     bar.summary = data
     model.history = IslandHistory()
     for i in 0...7 { model.history.observe(fixture(i), now: clock) }
@@ -1108,10 +1297,9 @@ import SwiftUI
     }
     precondition(owner.handle(key(124)) && model.page == .usage)
     try render("usage-cost", bar, model)
-    precondition(owner.handle(key(124)) && model.page == .usage)
     bar.summary = fixture(missing: true)
     try render("missing-price", bar, model)
-    precondition(owner.handle(key(123)) && model.page == .live)
+    precondition(owner.handle(key(123)) && model.page == .quota)
     bar.summary = fixture(linked: false)
     try render("unlinked", bar, model)
     bar.summary = data

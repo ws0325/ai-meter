@@ -451,10 +451,15 @@ export function Projects({ v }: { v: View }) {
 // Reconstruct the stage from the original deadlines, never from the poll time.
 function sessionAt(sample: LiveSession, now: number): LiveSession {
   const end = sample.activeUntil ?? sample.until
-  if (end > now || sample.state === 'waiting' || sample.state === 'stopped') return sample
+  const quiet = sample.updatedAt + sessionTiming.writes
+  if (end > now)
+    return sample.state === 'streaming' && now >= quiet ? { ...sample, state: 'thinking' } : sample
+  if (sample.state === 'waiting' || sample.state === 'stopped') return sample
   const wasRunning = sample.state !== 'completed'
+  // Only a stream of writes is over once it goes quiet. A turn that was still
+  // open when its longer window ran out is paused, whatever it did last.
   const paused =
-    sample.state === 'thinking' &&
+    (sample.state === 'thinking' || (wasRunning && end > quiet)) &&
     !['Gemini CLI', 'Gemini · Antigravity', 'Kimi Code', 'Qwen Code'].includes(sample.provider)
   return {
     ...sample,

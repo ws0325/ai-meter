@@ -113,15 +113,24 @@ struct MeterSummary: Decodable {
     // Keep these durations aligned with sessionTiming. All dates are absolute
     // milliseconds, so a delayed poll or wake cannot restart the notice.
     static let minimumLease: Double = 45_000
+    private static let writes: Double = 3_500
+    private static let reasoning: Double = 25_000
     private static let notice: Double = 8_000
     private static let processExit: Double = 12_000
+    private var quietAt: Double { updatedAt + Self.writes }
+    // Only a stream of writes is over once it goes quiet. The service gives an
+    // answer that was logged whole a longer window, since its turn is still open.
     private var endsOnSilence: Bool {
-      state == .streaming || tool == .gemini || tool == .qwen || tool == .kimi
+      if tool == .gemini || tool == .qwen || tool == .kimi { return true }
+      return state == .streaming && workEnd <= quietAt
     }
+    // The service knows whether a tool is still running. Older payloads only
+    // carry a display deadline, which must not outlast the state it describes.
     var workEnd: Double {
       guard state.running else { return activeUntil ?? updatedAt }
-      let limit = updatedAt + (endsOnSilence ? 3_200 : 18_000)
-      return min(activeUntil ?? until ?? limit, limit)
+      if let activeUntil { return activeUntil }
+      let limit = state == .streaming ? quietAt : updatedAt + Self.reasoning
+      return min(until ?? limit, limit)
     }
     var exited: Bool {
       guard state == .stopped, let leaseUntil else { return false }
@@ -134,12 +143,20 @@ struct MeterSummary: Decodable {
     }
     // The next visual boundary, not the end of the whole session.
     var deadline: Double {
+      if state == .streaming { return min(quietAt, workEnd, leaseEnd) }
       if state.running { return min(workEnd, leaseEnd) }
       if state == .completed { return min(workEnd + Self.notice, leaseEnd) }
       return leaseEnd
     }
     func islandState(at ms: Double) -> Self {
       let end = workEnd
+      if state == .streaming, ms >= quietAt, ms < end {
+        // The text is out and the turn is still open: the next step has begun.
+        return .init(
+          provider: provider, model: model, state: .thinking, tokensPerSecond: tokensPerSecond,
+          sessionTokens: sessionTokens, elapsedSeconds: elapsedSeconds, updatedAt: updatedAt,
+          until: until, activeUntil: activeUntil, leaseUntil: leaseUntil, sessionKey: sessionKey)
+      }
       guard ms >= end, state.running || state == .completed else { return self }
       let paused = state.running && !endsOnSilence
       let next: SessionState = paused ? .stopped : ms >= end + Self.notice ? .waiting : .completed

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { LocalActivity, localSessionTotals } from '../server/activity'
+import { LocalActivity } from '../server/activity'
 import { normalize } from '../server/parse'
 import { scanSource } from '../server/scan'
 import { openStore } from '../server/store'
@@ -77,9 +77,9 @@ test('Codex 跨扫描计时，批内按事件时序合并，计数去重，降�
     sessionTokens: 140,
     elapsedSeconds: 2,
     updatedAt: now - 6000,
-    activeUntil: now - 2800,
-    leaseUntil: now + 357_200,
-    until: now - 2800,
+    activeUntil: now - 2500,
+    leaseUntil: now + 357_500,
+    until: now - 2500,
   })
   appendFileSync(file, event(now - 3000, 'token_count', 170) + event(now - 1000, 'turn_complete'))
   scan()
@@ -227,13 +227,13 @@ test('无用量的会话变动只能刷新状态，停止、超时、关闭和�
     main.liveSessions((k) => k !== 'codex', now),
     [gemini],
   )
-  const [timeout] = main.liveSessions(enabled, now + 3100)
+  const [timeout] = main.liveSessions(enabled, now + 24_900)
   assert.deepEqual(
     [timeout.state, timeout.updatedAt, timeout.elapsedSeconds, timeout.until],
-    ['completed', now + 3100, 3.2, now + 363_100],
+    ['completed', now + 24_900, 25, now + 384_900],
   )
-  assert.deepEqual(main.liveSessions(enabled, now + 5300), [timeout])
-  assert.equal(main.snapshot(enabled, now + 5300).length, 1)
+  assert.deepEqual(main.liveSessions(enabled, now + 27_100), [timeout])
+  assert.equal(main.snapshot(enabled, now + 27_100).length, 1)
   assert.deepEqual(main.snapshot(enabled, now + 60000), [])
   assert.deepEqual(main.liveSessions(enabled, now + 60000), [{ ...timeout, state: 'waiting' }])
   main.clear('gemini')
@@ -330,7 +330,7 @@ test('Claude 等待首段输出、同请求增量、原样重传及重扫，账�
   assert.deepEqual([second.sessionTokens, second.tokensPerSecond], [110, 13.5])
   appendFileSync(file, row(60, now - 5000) + row(60, now - 4000))
   assert.deepEqual(scan(), [])
-  assert.deepEqual(main.liveSessions(enabled, now - 1801), [second])
+  assert.deepEqual(main.liveSessions(enabled, now - 1501), [second])
   assert.equal(main.liveSessions(enabled, now)[0].state, 'completed')
   appendFileSync(file, row(80, now - 4000))
   const updated = new Date(now - 3000)
@@ -395,7 +395,7 @@ test('Gemini 整份 JSON 更新只在新的用户请求开始时触发计时，�
   const [next] = main.liveSessions(enabled, now)
   assert.deepEqual(
     [next.state, next.elapsedSeconds, next.tokensPerSecond, next.sessionTokens],
-    ['thinking', 0, null, 50],
+    ['thinking', 0, null, 0],
   )
   assert.equal(store.all().length, 1)
   assert.doesNotMatch(
@@ -470,9 +470,9 @@ test('Windows 保留仅用量激活规则，不追踪 Claude 开始、增量或�
   assert.deepEqual(gemini.scan(), [])
 })
 
-test('静置后继续原会话会恢复本机累计，不合并其他会话和设备', (t) => {
+test('会话卡只计本轮新增 Token，不把账本里跨天累计的历史算进来', (t) => {
   const { now, store, scan, main, file } = fixture(t, 'claude')
-  const write = (id: string, sessionId: string, timestamp: number) =>
+  const write = (id: string, sessionId: string | undefined, timestamp: number, input = 40) =>
     appendFileSync(
       file,
       line({
@@ -480,19 +480,23 @@ test('静置后继续原会话会恢复本机累计，不合并其他会话和�
         sessionId,
         timestamp,
         requestId: id,
-        message: { id, model: 'claude-sonnet-4-6', usage: { input_tokens: 40, output_tokens: 10 } },
+        message: { id, model: 'claude-sonnet-4-6', usage: { input_tokens: input, output_tokens: 10 } },
       }),
     )
-  write('a', 'old-session', now - 90000)
-  write('b', 'other-session', now - 90000)
+  write('a', 'old-session', now - 90_000, 983_000_000)
   scan()
   assert.equal(main.liveSessions(enabled, now).length, 0)
-  const first = store.all()[0]
-  store.write({ ...first, id: 'other-id', request: 'other-request', device: 'remote' })
-  write('c', 'old-session', now - 3000)
+  write('b', 'old-session', now - 3000)
   scan()
-  const total = localSessionTotals(store)
-  const [s] = main.liveSessions(enabled, now, total)
-  assert.equal(s.sessionTokens, 100)
-  assert.equal(main.liveSessions(enabled, now, total)[0].sessionTokens, 100)
+  assert.deepEqual(
+    main.liveSessions(enabled, now).map((s) => s.sessionTokens),
+    [50],
+  )
+  // A row without a session shares one platform-wide key. Its history must
+  // stay out as well, however many earlier rows fell back to the same key.
+  const [row] = store.all()
+  store.write({ ...row, id: 'old', source: 'opencode', session: undefined, timestamp: now - 86_400_000 })
+  main.committed({ ...row, id: 'new', source: 'opencode', session: undefined, timestamp: now, total: 70 })
+  const open = main.liveSessions(enabled, now).find((s) => s.provider === 'OpenCode')
+  assert.equal(open?.sessionTokens, 70)
 })

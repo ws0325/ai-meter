@@ -174,7 +174,6 @@ import SwiftUI
     model.active = []
     model.sessions = []
     liveActivity.sessions = []
-    model.clearQuotaFocus()
     model.phase = .idle
     removeMonitors()
     panel.orderOut(nil)
@@ -212,7 +211,6 @@ import SwiftUI
   func preferencesChanged() {
     if model.preferencesConfig != bar.islandPreferences {
       model.preferencesConfig = bar.islandPreferences
-      model.clearQuotaFocus()
     }
     guard bar.islandEnabled, !suspended, !shuttingDown else { return }
     // Keep the controls under the pointer when unpinning the last idle provider.
@@ -316,7 +314,6 @@ import SwiftUI
     }
     // An intentional expansion stays open, but expired cards never keep
     // a seat, a timer, or an outdated session alive.
-    if sessions.isEmpty { model.clearQuotaFocus() }
     if sessions != model.sessions { model.sessions = sessions }
     let list = IslandProvider.top(
       value, at: now, preferences: config, keeping: model.active)
@@ -404,7 +401,7 @@ import SwiftUI
     if !test, let placement = Self.placement(for: bar), model.placement != placement {
       model.placement = placement
     }
-    model.showSessions()
+    model.page = .quota
     transition(.expanded)
     if !test { bar.refreshForIsland() }
   }
@@ -491,7 +488,7 @@ import SwiftUI
         expand()
         return true
       }
-      if event.modifierFlags.contains(.command), model.showingQuota {
+      if event.modifierFlags.contains(.command), model.page == .quota {
         model.cycleChart()
         return true
       }
@@ -518,7 +515,7 @@ import SwiftUI
         model.movePage(1)
         return true
       case 8
-      where model.showingQuota
+      where model.page == .quota
         && event.modifierFlags.intersection([.command, .option, .control]).isEmpty:
         model.cycleChart()
         return true
