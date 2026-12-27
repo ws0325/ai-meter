@@ -14,6 +14,8 @@
 
 <p align="center">macOS 14+ · Apple silicon &amp; Intel · <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6">1.5.6 · 全部安装包与更新说明</a> · <a href="CHANGELOG.md">迭代记录</a></p>
 
+<p align="center"><em>下载的是正式版 1.5.6。下文预览开发中的 1.6.0，包含 One Reset、Gemini 额度和 Windows 实时栏。</em></p>
+
 <picture>
   <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/notch-zh-CN.webp">
   <img src="docs/images/notch-zh-CN.jpg" alt="Mac 上的 Argus 实时刘海。悬停看额度与重置时间，点击展开并切换图表" width="100%">
@@ -31,23 +33,38 @@
 - **重置时间跟着账号走。** Argus 从 Claude Code 和 Codex 官方客户端获取额度和重置时间。
 - **没有刘海也能用。** 点菜单栏图标展开同一个面板，再点一下或按 **Esc** 收起。用 **← →** 切换额度、Token 和 API 等效费用。右键可打开模型明细和设置。
 
-## 每月 20 美元的订阅，究竟跑了多少 Token？
+## One Reset · 重置前，剩下的额度还够做什么？
 
-在「总览」里选 **Claude Code → 本月**，就能看到这个月的请求次数、Token 数，以及同样的用量按 API 单价会花多少钱。
+今晚就跑代码审查，还是留到明天？假如 Codex 预告明早 8 点前重置，而你的账号还剩 40%，可以先把最重要的改动交给它审一遍，明天再接着做重构。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/usage-zh-CN-dark.png">
-  <img src="docs/images/usage-zh-CN.png" alt="总览中两台电脑近 14 天的 210 次请求、Token 总量、API 等效费用和实际支出" width="100%">
-</picture>
+<p align="center"><img src="docs/images/one-reset-zh-CN.png" width="680" alt="One Reset 示例，左侧显示上一次重置，右侧显示下一次预告的截止时间"></p>
 
-把范围切到「全部设备」和「全部平台」，就能像上图这样，看到两台电脑、三款工具近 **14 天** 的总用量。**210 次请求，共 2,918.32 万 Token。**
+右键点 Mac 菜单栏或 Windows 托盘里的 Argus 图标，选择 **One Reset**。按需开启 Codex、Claude 或 Gemini 提醒，三项默认关闭。左边看上一次重置，右边只显示有明确时间的公开预告，没有预告就写「尚未公布」。Claude 需要手动使用的重置券单独显示。
 
-| 金额 | 它告诉你什么 |
+点「账号与额度」核对自己的剩余量和重置时间。公开公告可能只覆盖部分账号。Gemini 的 5 小时和每周额度可通过 Google 官方 [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 查询。
+
+[Data: codex-reset.com](https://codex-reset.com/) · [Claude Resets](https://clauderesets.com/) · [AGY Resets](https://agyresets.com/)
+
+## 这一轮任务用了多少，账上又花了多少？
+
+在 Mac 的 SwiftUI 总览中，把时间切到「最近 14 天」。上方看账号还剩多少额度，下方看哪些天用得最多。「最新活动」会列出每次请求用的模型。
+
+![Mac 原生总览示例，Claude Code 和 Codex 的额度、用量趋势与费用](docs/images/dashboard-1.6-zh-CN.png)
+
+这组示例里，Claude Code 和 Codex 共发出 **958 次请求，用掉 6,378.16 万 Token**。两笔金额回答的是不同的问题。
+
+| 金额 | 含义 |
 | --- | --- |
-| **20.00 美元** 实际支出 | 这段时间记下了一笔订阅付款。 |
-| **52.91 美元** API 等效费用 | 把这批请求的输入、输出、缓存等 Token 分开，按对应模型的 API 单价折算。 |
+| **¥284.80 实际支出** | 这段时间记入账本的付款。 |
+| **¥700.10 API 等效费用** | 将输入、输出、缓存等用量分别按对应模型的 API 单价折算。 |
 
-账本里只有那笔 **20 美元** 的付款。想找出哪个项目最费 Token，可以按项目或模型展开明细，给项目设月度预算，或导出报告。遇到缺少报价的型号，「计价覆盖率」会告诉你哪些用量还没算进来。
+比如你订阅了每月 20 美元的套餐，记一次订阅付款就够了。每次请求的 API 等效费用只用来比较，不会重复入账。想知道是哪次重构拉高了用量，可以按项目或模型展开明细。
+
+### Windows 上，往左下角看一眼
+
+工具开始工作时，实时栏出现在**屏幕左下角、任务栏上方**。悬停看额度和重置时间，点击展开最近 7 天的 Token 或请求次数。同一工具合并显示，最多两个，空闲时自动隐藏。可以在「设置 → 通用」关闭。
+
+<p align="center"><img src="docs/images/live-1.6-zh-CN.png" width="360" alt="Windows 实时用量展开示例，包含两个工具和七天的用量图表"></p>
 
 ## 白天用 Mac，晚上用 Windows，月底看同一份用量
 
@@ -72,7 +89,7 @@
 
 **更新时不必找托盘。** Windows 1.5.4 起，新版本会在主窗口提示。点「下载更新」后可以继续工作，校验完成再点「立即重启」。Mac 可从菜单栏检查更新。
 
-**两台电脑，一份用量。** 把使用 OneDrive 的设备都升级到 1.5.5，历史用量打包保存，平时只同步新增的一小份。测试中，23,085 条记录只用了两个文件。
+**两台电脑，一份用量。** 把使用 OneDrive 的设备都升级到 1.5.5 或更高版本，历史用量打包保存，平时只同步新增的一小份。测试中，23,085 条记录只用了两个文件。
 
 <details>
 <summary><strong>安装包、系统要求与校验</strong></summary>
@@ -97,7 +114,9 @@
 <details>
 <summary><strong>常驻 Mac 要用多少 CPU、内存和电？</strong></summary>
 
-在 Apple M1 Pro、32 GB、macOS 27.2.1 上，分别测了菜单栏静置 6 分钟、写代码时打开主窗口 3 分钟的平均值。
+**1.6.0 开发版菜单栏静置**　平均 CPU **0.0416%**、内存 **59.61 MiB**、CPU 功率 **0.737 mW**。在 M1 Pro 上用 1,000 份模拟日志测了约 2 分钟，主窗口关闭，账号核实、设备同步和重置提醒均关闭。功率只计测试进程的 CPU 消耗。
+
+**Argus AI Usage 1.5.0** · 在 Apple M1 Pro、32 GB、macOS 27.2.1 上，分别测了菜单栏静置 6 分钟、写代码时打开主窗口 3 分钟的平均值。
 
 | 平均值 | 菜单栏静置 | 主窗口打开 |
 | --- | ---: | ---: |

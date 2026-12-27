@@ -1,6 +1,6 @@
 # 数据接入矩阵
 
-账号额度于 2026-12-25 在本机验证，其他接入能力核对时间为 2026-12-24 UTC。下表描述此版本能做的工作。「手动」支持标准化文件和手动账单。「样本验证」采用已核对结构的测试文件，尚无这台设备的真实记录。「接口测试」使用模拟响应和传输测试，没有登录用户的真实平台账户。未确认权限或导出结构时，不宣称平台提供通用历史查询。
+Claude Code 和 Codex 额度于 2026-12-25 在本机验证，Gemini 额度于 2026-12-27 在 Mac 验证，其他接入能力核对时间为 2026-12-24 UTC。下表描述此版本能做的工作。「手动」支持标准化文件和手动账单。「样本验证」采用已核对结构的测试文件，尚无这台设备的真实记录。「接口测试」使用模拟响应和传输测试，没有登录用户的真实平台账户。未确认权限或导出结构时，不宣称平台提供通用历史查询。
 
 ## 个人订阅额度
 
@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | Claude Code | 官方 CLI 登录和内置 /usage | 在 Pro 账号实测 5 小时与每周用量及重置时间。[Cloud 会话](https://code.claude.com/docs/en/claude-code-on-the-web) 计入订阅额度，无法从百分比恢复逐次 Token。 |
 | Codex | 官方 app-server | account/rateLimits/read，只保留服务提供的有效窗口。 |
+| Gemini · Antigravity | Google 官方 [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) | 读取 `agy usage --json` 返回的 5 小时、每周窗口及重置时间。需先登录 Google。未返回的窗口不推算。 |
 
 ## 本地适配器
 
@@ -19,7 +20,7 @@
 | Claude Code | ~/.claude/projects 的 JSONL，含子代理 | 实测。按消息与请求标识去重，跳过 synthetic。合并独立缓存输入，按 cache_creation 拆分 5 分钟与 1 小时写入。未从网页推断订阅计划或额度。 |
 | ZCode | ~/.zcode/cli/db/db.sqlite 和 rollout/model-io-*.jsonl | 实测。先读 model_usage 的完成记录，再补充有 usage 的日志。以会话、模型、trace、输入和输出消除数据库与日志重复；缺 trace 的旧版以时间替代，无法保证跨格式消重。仅保留调用元数据，错误且无 usage 的记录跳过。 |
 | OpenCode | ~/.local/share/opencode/opencode.db | 实测。只读 message、session 的指定字段，读取已完成助手用量，按 time_updated 增量并回看 60 秒。记录 providerID，模型厂商由型号推断。成本字段不当实付。 |
-| Gemini CLI | ~/.gemini/tmp 下的 chats/*.json 或 *.jsonl | 样本验证。支持 messages 数组和逐行 gemini/model 事件，识别 tokens 与常用别名。整份 JSON 被重写时重读该文件，单文件上限 256 MiB。未覆盖纯遥测汇总或无消息明细的旧版。 |
+| Gemini CLI | ~/.gemini/tmp 下的 `chats/*.json`、`chats/*.jsonl` 和下一层子代理日志 | 样本验证。支持 messages 数组和逐行 gemini/model 事件，识别 tokens 与常用别名。整份 JSON 被重写时重读该文件，单文件上限 256 MiB。未覆盖纯遥测汇总或无消息明细的旧版。 |
 | Qwen Code | ~/.qwen/projects 下的 chats/*.jsonl 和 chats/archive/*.jsonl | 样本验证。读取 assistant 的 usageMetadata，缓存包含在 promptTokenCount 中，能核对时将 thoughts 纳入输出。 |
 | Kimi Code / CLI | ~/.kimi/sessions 下的 wire.jsonl | 样本验证。处理 StatusUpdate.token_usage 和 usageScope=turn 的 usage.record，忽略 session 累计行。日志没有模型名时保留未知，不读取账号配置。 |
 
@@ -58,7 +59,7 @@
 | SiliconFlow | 手动或指定上游网关，未接余额历史。 |
 | LiteLLM、New API / One API、其他中转 | 参考 [LiteLLM 消费跟踪](https://docs.litellm.ai/docs/proxy/cost_tracking)和 [New API 日志](https://docs.newapi.pro/en/docs/guide/feature-guide/user/log)，将管理员允许导出的明细映射至模板。自托管实例地址、权限和字段不同，未接任意远端管理接口。 |
 | Cursor | 支持带 Date、Model、Input Tokens (w/ Cache Write)、Cache Read、Output Tokens、Total Tokens 等列的 CSV。Included 不作为实付，Cost 只作来源估算。样本验证，无自动抓取。 |
-| Cline、Copilot、Antigravity | [Cline 任务](https://docs.cline.bot/core-workflows/task-management)、[Copilot 指标](https://docs.github.com/en/copilot/reference/copilot-usage-metrics/metrics-api-fields)、[Antigravity 方案](https://antigravity.google/docs/plans)可见范围和计量单位各异。手动。未扫描这些应用目录。 |
+| Cline、Copilot、Antigravity | [Cline 任务](https://docs.cline.bot/core-workflows/task-management)、[Copilot 指标](https://docs.github.com/en/copilot/reference/copilot-usage-metrics/metrics-api-fields)、[Antigravity 方案](https://antigravity.google/docs/plans)可见范围和计量单位各异。逐次 Token 需手动导入。未扫描这些应用目录。Antigravity 账号额度见上表。 |
 
 OpenAI 费用 CSV 的格式适配要求 start_time_iso 或 start_time、amount_value、amount_currency，可带 project_id、line_item。负金额转为抵扣。仅在列匹配时生效；其他文件请按模板转换。无法直接接受 PDF 发票。
 

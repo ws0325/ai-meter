@@ -1,8 +1,21 @@
 # Mac resource use · Mac 资源占用
 
+## 1.6.0 · Development snapshots at menu bar idle
+
+Apple M1 Pro · 10 logical cores · 32 GB · macOS 27.2.1 · arm64 · build 20
+
+| Elapsed | Processes | Mean CPU | Cores | Mean / peak footprint | CPU energy | Mean CPU power |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 181.84 s | 2 | 0.0419% | 0.000419 | 53.25 / 54.82 MiB | 0.11252 J | 0.619 mW |
+| 121.51 s | 2 | 0.0416% | 0.000416 | 59.61 / 60.24 MiB | 0.08953 J | 0.737 mW |
+
+We ran `bash scripts/mac-idle.sh 180` before One Reset and `bash scripts/mac-idle.sh 120` during its development, using the [menu and island test host](../mac/Tests/Idle.swift) and the 1.6.0 service. The host uses a detached menu button, a temporary profile and 1,000 synthetic logs. Sampling started after the initial scan and worker teardown. The dashboard was closed, no WebKit process appeared, and account checks, device sync and optional reset alerts were off. Other build and test work ran on the Mac. Each sample covers only the two test processes. These runs used different development snapshots and cannot isolate the cost of a particular feature. The 1.6.0 dashboard and Windows power draw remain unmeasured.
+
+## 1.5.0 · Earlier measurements
+
 **Argus AI Usage 1.5.0** · Apple M1 Pro · 10 logical cores · 32 GB · macOS 27.2.1 · arm64
 
-## Menu bar at idle
+### Menu bar at idle
 
 The [idle test](../scripts/mac-idle.sh) uses a temporary profile with 500 synthetic Claude Code logs and 500 synthetic Codex logs. Their last write was a day earlier. There was no dashboard, active tool, open popover, linked account or device sync. The [test host](../mac/Tests/Idle.swift) used the same native menu and island code for both runs. We let the initial import and scan worker finish, then measured 360 intervals per run. The baseline used the service shipped with build 12. The second run used the service in build 13.
 
@@ -13,7 +26,7 @@ The [idle test](../scripts/mac-idle.sh) uses a temporary profile with 500 synthe
 
 In this comparison, mean CPU use fell by 63.8%. The new service skips redundant scans on quiet watched directories. File change notifications still trigger an early check. There was one run per version. Activity, missing file notifications, account refreshes and other hardware can change the result.
 
-## Installed app during coding activity
+### Installed app during coding activity
 
 The installed app used a real local ledger with the menu bar and notch enabled. Each row is one sample. The runs occurred at different times with different workloads. Only the idle comparison above used matched inputs.
 
@@ -49,9 +62,11 @@ The average is printed to the terminal. The CSV contains elapsed time, process c
 
 ## 中文说明
 
-前两次静置测试使用相同的原生菜单栏和刘海测试程序，分别加载构建 12、13 的本地服务。各有 500 份 Claude Code 和 500 份 Codex 模拟日志，均在一天前写入。关闭账号核实和设备同步，无活动工具，主窗口和菜单弹窗均未打开。补扫完成并等待扫描线程退出后，每版采 360 个约一秒的区间。这个固定场景下，平均 CPU 下降约 64%。
+1.6.0 构建 20 采用独立的菜单栏和刘海测试程序，使用 1,000 份模拟日志。主窗口关闭，未接入账号、同步或重置提醒。静置 181.84 秒，两个进程平均占用单个逻辑核心的 0.0419%，内存平均 53.25 MiB，峰值 54.82 MiB，平均 CPU 功率 0.619 mW。One Reset 开发期间按同样条件复测 121.51 秒，平均 CPU 0.0416%，内存平均 59.61 MiB，峰值 60.24 MiB，平均 CPU 功率 0.737 mW。同期电脑还有构建和测试任务。两次采样的代码版本和时长不同，无法单独归因于某个功能，也不能代表主窗口打开或 Windows 上的占用。
 
-第二张表记录了实际使用时的样本。主窗口打开时包含应用、本地服务和三个 WebKit 进程。两版实测期间的日志写入和账号刷新情况不同，不能据此推断哪一版的主窗口更省电。旧版菜单栏采样中有一个 WebKit 辅助进程退出，最后不足一秒的能耗可能未计入。
+1.5.0 的两次静置测试使用相同的原生菜单栏和刘海测试程序，分别加载构建 12、13 的本地服务。各有 500 份 Claude Code 和 500 份 Codex 模拟日志，均在一天前写入。关闭账号核实和设备同步，无活动工具，主窗口和菜单弹窗均未打开。补扫完成并等待扫描线程退出后，每版采 360 个约一秒的区间。这个固定场景下，平均 CPU 下降约 64%。
+
+「Installed app during coding activity」记录了 1.5.0 实际使用时的样本。主窗口打开时包含应用、本地服务和三个 WebKit 进程。两版实测期间的日志写入和账号刷新情况不同，不能据此推断哪一版的主窗口更省电。旧版菜单栏采样中有一个 WebKit 辅助进程退出，最后不足一秒的能耗可能未计入。
 
 CPU 按进程用户态和系统态时间增量除以实际经过时间计算，100% 代表占满一个逻辑核心。内存是各进程物理占用之和的时间加权平均，峰值为采样期间观测到的最大值。CPU 平均功率来自系统记录的进程 CPU 能量增量，未计入显示屏、GPU 硬件、窗口服务器或其他应用的耗电。所列毫瓦数不能代表整机电池消耗。
 

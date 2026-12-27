@@ -4,25 +4,41 @@
 
 [跨平台测试](../.github/workflows/drive-exchange.yml) 使用独立的 Mac 和 Windows 运行环境。Mac 生成一份模拟用量，Windows 读取并返回自己的记录，Mac 再将其合并。中间通过 GitHub Actions 传递测试文件，不使用个人网盘或真实账本。该测试验证两端文件格式、目录选择和重复接收，不验证 Apple 的账户或传输服务。
 
+## 1.6.0 的桌面架构选择
+
+系统交互由各平台自己的桌面程序负责。Mac 使用 SwiftUI 和 AppKit 处理菜单栏、刘海与主窗口。Windows 使用 Go 管理 Win32 窗口、托盘、实时栏和更新，在 WebView2 内呈现 React 界面。两端共用 TypeScript 和 Node.js 实现的账本、定价、去重与同步逻辑。这样，同一组历史记录在两端使用同一套规则计算，调整一边的窗口也不需要重写另一边的交互。
+
+本版保留这一结构。现有同步等待已定位到发布计时，修改调度即可消除。若后续 Windows 实测显示后台成本过高，优先分别测量桌面程序、WebView2 和用量服务。只有在相同日志、相同硬件下确认 CPU 或内存有持续收益，且导入修正、断开、旧版升级和双向同步结果一致时，再考虑将耗时的后台工作迁到 Rust。评估常驻开销时应统计全部进程。
+
 ## 进程和数据流
 
 - [mac/App.swift](../mac/App.swift) 负责 AppKit 窗口、非持久化 WKWebView、原生打开与保存对话框、启动和回收 Node 子进程。应用只接受本次本机服务地址，外部定价链接交给默认浏览器。命令行运行时没有 AppKit 外壳。
 - [mac/Status.swift](../mac/Status.swift) 将 NSStatusItem 的点击交给同一个 MeterIsland。右键菜单提供导航、显示偏好、更新和退出。用量及账号变化由本机服务推送，每分钟补查跨日与过期窗口。无活动时释放面板内容。显示偏好保存在 UserDefaults。
 - Mac 使用 [Sparkle](https://sparkle-project.org/documentation/) 验证绑定应用标识的更新源和 Universal ZIP。Windows 在 [updates.go](../windows/updates.go) 验证签名、版本、架构、长度及 SHA-256，退出时再次锁定并核对文件。[setup.nsi](../windows/setup.nsi) 等待旧进程释放服务，先解包再替换。发布步骤见[更新指南](UPDATES.md)。
-- [server/index.ts](../server/index.ts) 在 Windows 桌面应用内使用管道，在 Mac 和命令行 Web 模式下通过回环地址提供本地 HTTP 服务。打包后只依赖 Node 标准库和内嵌依赖。React 客户端按版本增量拉取新事件，页面不可见时停止定时拉取。目录扫描由 worker thread 串行执行，重复触发合并。Mac 启动扫描完成后空闲 12 秒即释放扫描线程，后续扫描及其他平台的等待时间为 55 秒。服务通过标准输入管道感知父进程退出。WebKit 按需加载，关闭主窗口时释放，编辑中的表单除外。
+- [server/index.ts](../server/index.ts) 在 Windows 桌面应用内使用管道，在 Mac 和命令行 Web 模式下通过回环地址提供本地 HTTP 服务。打包后只依赖 Node 标准库和内嵌依赖。React 客户端按版本增量拉取新事件，页面不可见时停止定时拉取。目录扫描由 worker thread 串行执行，重复触发合并。Mac 启动扫描完成后空闲 12 秒即释放扫描线程，后续扫描及其他平台的等待时间为 55 秒。服务通过标准输入管道感知父进程退出。WebKit 按需加载，关闭主窗口时释放，编辑中的表单和导入预览除外。
 - [server/watch.ts](../server/watch.ts) 监听已启用的目录。对长时间保持打开的活动日志，另按设置的间隔核对文件编号、大小和修改时间。只有发生变化的来源才会触发增量读取。Claude 日志与桌面索引一起检查。索引文件未变时复用内存中的匿名标识和活动时间，每次重新匹配当前日志。手动刷新会跳过该缓存。不支持监听的目录按原间隔重试。默认每 5 分钟重建监听并补查，若设置的扫描间隔更长则按该间隔补查。Mac 对有系统监听且静置满 5 分钟的目录将备用检查间隔延至至少 45 秒，文件事件会提前触发检查。未变更且无待重试任务的受监测来源跳过重复扫描。
 - [server/store.ts](../server/store.ts) 使用 SQLite WAL。events 存放单调修订号、稳定主键、来源、事件时间和结构化 JSON。kv 存放应用配置、费用、汇率、价格、快照与用户命名。cursors 按来源和文件路径摘要保存检查点。数据和游标按文件事务写入，失败可重试。删除或修正用量后在同一事务内更新 epoch，前端重新装载全量数据。
 - [server/scan.ts](../server/scan.ts) 按目录策略发现文件，不跟随扫描树中的符号链接。JSONL 按字节分块读取，用 inode、修改时间、读取位置和末尾摘要识别追加与替换。未完成的尾行延迟，合法末行即使没有换行也可读取。被截断或替换的文件重新解析，稳定主键防重。SQLite 上游使用只读连接、白名单列、更新时间和回看窗口。
 - [server/parse.ts](../server/parse.ts) 是日志归一层。Adapter 是 [shared/types.ts](../shared/types.ts) 中目录注册表的键，统一入口为 normalize(key, record, cursor, device)。输出是可选用量、额度快照和错误标志。模型厂商按可识别型号前缀推断，服务商只取上游记录。原始标识经摘要处理，不依赖目录明文匹配项目。
 - [server/import.ts](../server/import.ts) 处理 schema 校验、文件预览、导入和备份合并。[server/cloud.ts](../server/cloud.ts) 限定各平台地址、查询范围、鉴权头和分页。[server/gateway.ts](../server/gateway.ts) 单独监听用户主动启用的本机地址，转发普通 JSON 或 SSE 并提取末次 usage。
 - [shared/pricing.ts](../shared/pricing.ts) 提供版本选择、分项报价和跨币种换算。原始事件不固化可变化的等效费用，生成报告时导出原始参考金额、命中的价格版本和汇率依据。[server/status.ts](../server/status.ts) 与主窗口共用计价函数，按时间边界、修订号、价格、币种和时区缓存汇总，仅将汇总数据传给菜单栏。
-- [src/core.ts](../src/core.ts) 实现时区日期、汇总、分组和导出。dashboard、analysis、billing、connections 和 manage 分别承担总览、分析与报告、账单、连接和设置。图表以 SVG 绘制，使用实际样本。无记录的时间桶不代表平台保证零用量。图上空白时间在趋势线中按基线连接，悬浮显示缺失。应用不调用外部 AI 进行分析。
+- [src/core.ts](../src/core.ts) 实现时区日期、汇总、分组和导出。dashboard、analysis、billing、connections 和 manage 分别承担总览、分析与报告、账单、连接和设置。共享页面的图表以 SVG 绘制，使用实际样本。无记录的时间桶不代表平台保证零用量。图上空白时间在趋势线中按基线连接，悬浮显示缺失。应用不调用外部 AI 进行分析。
 
 ## Dashboard 导航与布局
+
+1.6.0 的 [Mac 主窗口](../mac/Dashboard.swift) 由 SwiftUI 的分栏导航和原生页面组成。[MacBridge](../src/macBridge.tsx) 按当前路由生成可解码的视图数据，SwiftUI 将点击和选择交回共享的导航与操作处理器。[原生总览](../mac/DashboardOverview.swift) 使用 Swift Charts。[账号与账单](../mac/DashboardAccounts.swift) 将有效的官方额度窗口、本地用量、实际支付与 API 估算分开展示。
+
+「详细工具」、导入预览和编辑表单仍使用同一窗口里的 WKWebView。切换页面或返回原生概览时检查待保存的输入。窗口关闭时如仍有草稿，宿主保留编辑状态，完全退出应用不会把草稿写入账本。
 
 [dashboard.oui](../src/dashboard.oui) 使用 [OpenUI](https://github.com/thesysdev/openui) 描述六个入口、页面归属和总览、模型、项目页的面板排列。[构建插件](../scripts/dashboardLayout.ts) 用官方解析器和本地组件定义校验页面及面板，拒绝未知、缺失、重复或未解析的项目。应用只接收静态布局数据，无需模型、密钥或在线服务。工具链的许可见[第三方声明](THIRD_PARTY.md)。
 
 [导航](../src/navigation.ts) 将固定快捷键和搜索词映射到同一组页面。[侧栏](../src/sidebar.tsx) 仅列出六个分组，标题栏显示同组页面。搜索只使用界面文案。窗口内的返回和前进历史保留最近 40 项，切换页面时检查待保存的同步或扫描设置。
+
+### Windows 实时栏
+
+[实时栏宿主](../windows/live_host_windows.go) 将独立的 WebView2 窗口放在主屏幕工作区左下角、任务栏上方。[定位逻辑](../windows/live_layout.go) 按 DPI 换算尺寸和边距。悬停预览、点击展开，主屏全屏时暂时隐藏。窗口使用内嵌的[本地页面](../windows/live.html)，没有额外的 HTTP 监听器。
+
+[汇总服务](../server/status.ts) 按今日 Token 选出最多两个活跃工具，只传工具级汇总、近七日数据和有效的官方额度。窗口不接收会话 ID、模型明细或账号凭证。[子进程](../windows/live_process_windows.go) 按需创建，无活动时隐藏，持续空闲约 12 秒后释放。关闭实时栏不影响账本扫描。
 
 ## 桌面启动与设备同步
 
@@ -41,9 +57,15 @@
 
 [combined.ts](../server/combined.ts) 对 Claude 使用请求标识摘要，对其他来源使用稳定事件标识摘要。相同请求只保留最近一次手动修正的分项，时间相同时按设备标识稳定归属。修订时间依赖设备时钟，建议开启系统自动校时。缺少稳定标识时无法保证跨来源去重。原始记录归属和重复项分配可能不同。主窗口与菜单栏共用合并视图，采用当前设备的计价配置。备份仍只导出本机账本。
 
-[drivePacks.ts](../server/drivePacks.ts) 为 OneDrive 单独发布每设备的历史包和增量文件。历史包最多 25,000 条，增量文件保存最多 2,000 条新记录及历史包的 SHA-256。接收方校验后在一次数据库事务中应用整组变化，保留乱序交付时的上次有效值。旧分片不主动删除。配置变化时更换同步标识，阻止旧任务写回已断开的连接。
+[drivePacks.ts](../server/drivePacks.ts) 为 OneDrive 发布每台设备的历史包和增量文件。自选目录会检查 OneDrive 环境变量、路径与本机已有的新格式文件，避免切换入口后退回旧分片。历史包最多 25,000 条，增量文件保存最多 2,000 条新记录及历史包的 SHA-256。接收方校验后在一次数据库事务中应用整组变化，保留乱序交付时的上次有效值。旧分片不主动删除。配置变化时更换同步标识，阻止旧任务写回已断开的连接。
 
 [githubSync.ts](../server/githubSync.ts) 调用已登录的 GitHub CLI。验证仓库的可见性、写权限、用户与仓库标识，随后按设备传输分片。用户切换 GitHub 账号后需要重新核实。网盘目录和私有仓库复用同一套分片校验和合并规则。同步默认关闭，停用不会删除远端文件或历史提交。
+
+[自动交换](../server/driveWatch.ts) 在目录模式下合并短时间内的连续写入。定时器执行前再次检查已发布的版本号与修订标记。若手动同步或接收另一台设备的数据时已发布该版本，直接返回，不消耗下一轮的 15 秒发送间隔。[定时测试](../tests/driveWatch.test.ts) 覆盖手动与自动同步重叠的情况。[双端测试](../scripts/device-pair.mjs) 在两个独立服务之间检查去重、修正、双向自动送达与关闭同步。超时会列出写入端、预期和两边的 Token、检查与写入时间和错误标记。
+
+### 同步诊断
+
+[主窗口](../src/main.tsx) 将服务连接、扫描任务、设备交换和单个来源的读取错误分开。任务未完成时仍可查看上次提交的账本。点状态进入设备同步或数据来源，服务断开时重试读取。[目录监听](../server/driveWatch.ts) 结合文件事件与每分钟复查，GitHub 模式约每 45 秒检查一次。本机写入、网盘上传和远端成功读入是三个不同阶段。「同步对账」依据本机实际接收的数据统计。
 
 ## Mac 实时浮层
 
@@ -53,11 +75,29 @@
 
 ## 账号查询与菜单栏
 
-[accounts.ts](../server/accounts.ts) 管理两个独立客户端，合并并发请求。每 30 秒在本地检查是否达到刷新间隔，打开面板也会检查。手动操作可以立即发起查询。断开时废弃在途返回，失败时阻止旧窗口回流。历史导入的额度快照仅供回看，不参与当前账号的核实。
+[accounts.ts](../server/accounts.ts) 管理 Claude Code、Codex 和 Gemini 三个独立客户端，合并并发请求。按已连接账号的下次核实时间调度，自动模式取刷新周期和有效窗口重置时间中较早的一项。「仅手动」不启动账号定时查询。手动操作可以立即发起查询。断开时废弃在途返回，失败时阻止旧窗口回流。历史导入的额度快照仅供回看，不参与当前账号的核实。
 
-[claude.ts](../server/claude.ts) 参考了 [CodexBar 的 CLI 数据来源说明](https://github.com/steipete/CodexBar/blob/main/docs/claude.md) 和 [ClaudeStatusProbe](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBarCore/Providers/Claude/ClaudeStatusProbe.swift) 的隔离目录思路，独立实现非交互查询。先以系统用户身份运行官方认证检查，仅对 Claude 订阅执行内置命令。查询在应用数据下的私有 Quota 目录运行，关闭项目设置、会话持久化、用户钩子、工具和 MCP，限定环境、输出上限和超时。仅解析带日期和 UTC 时钟的额度行。忽略会话费用、插件和建议等其余文字。程序不操作终端信任提示，不访问浏览器 Cookie 或钥匙串。登录由客户端处理。
+[claude.ts](../server/claude.ts) 参考了 [CodexBar 的 CLI 数据来源说明](https://github.com/steipete/CodexBar/blob/main/docs/claude.md) 和 [ClaudeStatusProbe](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBarCore/Providers/Claude/ClaudeStatusProbe.swift) 的隔离目录思路，独立实现非交互查询。先以系统用户身份运行官方认证检查，仅对 Claude 订阅执行内置命令。查询在应用数据下的私有 Quota 目录运行，关闭项目设置、会话持久化、用户钩子、工具和 MCP，限定环境、输出上限和超时。解析额度行中的日期、时间和时区，兼容 Windows 客户端仍返回本地时区的情况。忽略会话费用、插件和建议等其余文字。程序不操作终端信任提示，不访问浏览器 Cookie 或钥匙串。登录由客户端处理。
+
+[gemini.ts](../server/gemini.ts) 查找 Google 的 Antigravity CLI，核对客户端支持的命令，在临时目录调用 `agy usage --json`。只接收 `gemini-5h` 和 `gemini-weekly` 的有效剩余比例和未来重置时间。Google 登录交给官方客户端。旧版 Gemini CLI 的本地日志走独立扫描流程，重复写入同一请求时按标识修正。
 
 macOS 状态栏和 React 共用账号结果。已连接时本机日志和旧版账户窗口不参与该账号的额度展示。本地 Token 的折算仍使用独立的价格引擎。CodexBar 的 MIT 许可项目仅作开发参考，发行包未嵌入其可执行文件。
+
+### One Reset · 三个独立的公开消息源
+
+[Mac 菜单栏面板](../mac/OneReset.swift) 和 [Windows 托盘对话框](../src/oneReset.tsx) 使用同一份[消息结构](../shared/resetFeed.ts)。默认都不查询，按平台单独开启。[调度与缓存](../server/resetFeed.ts) 共用一个计时器，各来源独立保存上一次、预告、已读状态和重试时间。状态留在本机 SQLite，不参与设备同步。
+
+| 来源 | 请求和判断 |
+| --- | --- |
+| [Data: codex-reset.com](https://codex-reset.com/) | 首次用 [REST 时间线](https://codex-reset.com/developers)读取详细记录。后续内置 MCP 只调用 `get_reset_timeline`，缺少时间或确认信息时再用 REST 核对。只采用符合条件的 Tibo 原帖。 |
+| [Claude Resets](https://clauderesets.com/) | [JSON Feed](https://clauderesets.com/feed.json) 中的自动重置和手动重置券分开处理，只有日期的记录不补时分。 |
+| [AGY Resets](https://agyresets.com/) | 从 [Antigravity 状态](https://agyresets.com/api/v1/status) 中读取重置记录和明确预告。忽略概率和历史间隔。 |
+
+[来源适配器](../server/resetSources.ts) 限定站点与链接。请求不携带账号及用量，禁止跳转，超时 10 秒，响应上限 1 MiB。各来源最短检查间隔 15 分钟，支持条件请求与失败退避。单个站点失败时保留已知结果，其他站点可继续刷新。
+
+首次成功读取只建立基线。公开时间不写入个人额度。明确的「最晚于」保留截止语义，无预告时不外推。预告到期不自动视为生效。只有新确认的 Codex 重置、账号已连接且允许自动核实、距上次检查超过一分钟时，才会触发一次额外的 Codex 官方查询。
+
+构建服务后运行 [离线管道测试](../scripts/reset-feed-check.mjs) `node scripts/reset-feed-check.mjs`，使用临时账本和模拟时间线验证各来源开关、基线、提醒、已读与停用。[Windows 界面测试](../scripts/windows-reset-ui.mjs) 覆盖四种语言、明暗主题、预告过期和重试。
 
 ## 动画和常驻开销
 

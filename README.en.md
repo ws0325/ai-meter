@@ -14,6 +14,8 @@
 
 <p align="center">macOS 14+ · Apple silicon &amp; Intel · <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6">1.5.6 · Downloads &amp; release notes</a> · <a href="CHANGELOG.md">Changelog (中文)</a></p>
 
+<p align="center"><em>Downloads are for the stable 1.5.6 release. This preview of 1.6.0 includes One Reset, Gemini limits and the Windows live bar.</em></p>
+
 <picture>
   <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/notch-en.webp">
   <img src="docs/images/notch-en.jpg" alt="Argus on a Mac. Hover for quota and reset times, click to open, then switch charts." width="100%">
@@ -31,23 +33,38 @@ Click the notch and switch from **Used** to **Left**. Now you’re looking at **
 - **Reset times come from your account.** Argus checks the official Claude Code and Codex clients for usage windows and reset times.
 - **No notch?** Click the menu bar icon to open the same panel. Click again or press **Esc** to close it. Use **← →** to switch between quotas, tokens and API value. Right-click for model details and settings.
 
-## How many tokens did that $20 subscription cover?
+## One Reset · Is there time for one more review?
 
-Choose **Claude Code** and **This month** in Overview. You’ll see the requests Argus recorded, the tokens they used and what those same tokens would cost at API rates.
+Suppose Codex announces a reset by 8 a.m. and you have 40% left. You could review the riskiest changes tonight and save tomorrow’s quota for the refactor.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/usage-en-dark.png">
-  <img src="docs/images/usage-en.png" alt="Two computers, 210 requests over 14 days. The dashboard separates tokens, API equivalent and actual spending." width="100%">
-</picture>
+<p align="center"><img src="docs/images/one-reset-en.png" width="680" alt="One Reset showing an earlier reset and the announced deadline for the next one"></p>
 
-Here’s a wider view. Across **two computers and three tools**, the last 14 days added up to **210 requests** and **29.18 million tokens**.
+Right-click Argus in the Mac menu bar or Windows system tray and choose **One Reset**. Turn on alerts for Codex, Claude or Gemini individually. All three start off. **Previous** shows the last reset. **Next** shows a published time or **Not announced**. Claude reset credits that require manual activation appear separately.
+
+An announcement may cover only some accounts. Open **Accounts & limits** to check your remaining quota and reset times. For Gemini, Argus reads five-hour and weekly limits from Google’s [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/).
+
+[Data: codex-reset.com](https://codex-reset.com/) · [Claude Resets](https://clauderesets.com/) · [AGY Resets](https://agyresets.com/)
+
+## What did the work cost?
+
+Open the SwiftUI dashboard on Mac and choose **Last 14 days**. Check the quota for each tool at the top, then follow the trends to see when usage spiked.
+
+![Native Mac dashboard with sample Claude Code and Codex limits, trends and spending](docs/images/dashboard-1.6-en.png)
+
+In this example, Claude Code and Codex handled **958 requests** and used **63.78 million tokens**. The amounts below are in Chinese yuan.
 
 | Amount | What it means |
 | --- | --- |
-| **$20.00** actual spend | One subscription payment entered for this period. |
-| **$52.91** API equivalent | The recorded usage priced at each model’s input, output and cache rates. |
+| **¥284.80** actual spend | Payments recorded for this period. |
+| **¥700.10** API equivalent | The same usage priced at each model’s input, output and cache rates. |
 
-Only the **$20 payment** goes on your bill. Drill down by project or model to find what drove a spike, set a monthly project budget, or export a report. **Pricing coverage** tells you when a missing rate leaves part of the usage unpriced.
+On a $20 monthly plan, record your subscription payment once. The API estimate stays separate. Break down usage by project or model to find the refactor behind a spike.
+
+### A glance above the Windows taskbar
+
+While a tool is active, a small panel appears in the **bottom left, just above the taskbar**. Hover for limits and reset times. Click for seven days of tokens or requests. Sessions are grouped by tool, with up to two tools visible. The panel disappears when idle. Turn it off in **Settings → General**.
+
+<p align="center"><img src="docs/images/live-1.6-en.png" width="360" alt="Expanded Windows live panel with sample limits and a seven-day chart"></p>
 
 ## Start on a Mac. Run the tests on Windows. Count the work once.
 
@@ -72,7 +89,7 @@ Over the full history, this Mac contributed **336 records** and the Windows PC a
 
 **Update from the dashboard.** Starting with Windows 1.5.4, Argus tells you when an update is ready to download. Keep working while it downloads, then choose **Restart now** after verification. On Mac, check for updates in the menu bar.
 
-**OneDrive keeps the daily transfer small.** Update all devices to 1.5.5. Argus groups older records into archives and sends new usage in a small rolling file. In our test, 23,085 records fit in two files.
+**OneDrive keeps the daily transfer small.** Update all devices to 1.5.5 or later. Argus groups older records into archives and sends new usage in a small rolling file. In our test, 23,085 records fit in two files.
 
 <details>
 <summary><strong>Downloads, requirements and checksums</strong></summary>
@@ -97,7 +114,9 @@ The notch follows recent local log activity. A long pause between writes may hid
 <details>
 <summary><strong>What does it take to keep Argus running?</strong></summary>
 
-We measured six minutes of menu bar idle time and three minutes with the dashboard open while coding on an Apple M1 Pro with 32 GB of memory running macOS 27.2.1.
+**1.6.0 development build at idle** averaged **0.0416% CPU**, **59.61 MiB** of memory and **0.737 mW** of CPU power. This two-minute run on an M1 Pro used 1,000 synthetic logs with the dashboard closed and account checks, sync and reset alerts off. Power covers only the CPU use of the test processes.
+
+**Argus AI Usage 1.5.0** · We measured six minutes of menu bar idle time and three minutes with the dashboard open while coding on an Apple M1 Pro with 32 GB of memory running macOS 27.2.1.
 
 | Average | Idle | Dashboard |
 | --- | ---: | ---: |
