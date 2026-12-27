@@ -1,5 +1,5 @@
 import { MacBridge, macDesktop } from './macBridge'
-import { Welcome } from './welcome'
+import { Welcome, nativeGuide } from './welcome'
 import { OneReset } from './oneReset'
 import { windowsDesktop, onOneReset } from './windows'
 import { WindowsUpdate } from './windowsUpdate'
@@ -425,8 +425,7 @@ function App() {
             devices={deviceIds}
             modal={
               !!(
-                guide ||
-                state.welcome ||
+                (!nativeGuide && (guide || state.welcome)) ||
                 returnPending ||
                 nav.pending ||
                 chosen ||
@@ -785,7 +784,7 @@ function App() {
         <Welcome
           v={v}
           close={async (target) => {
-            if (state.welcome && !(await act('dismiss-welcome'))) return
+            if (state.welcome && !(await act('dismiss-welcome'))) return false
             showGuide(false)
             if (target === 'sync') {
               go(7, 'sync')

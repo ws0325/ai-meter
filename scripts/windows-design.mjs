@@ -1,5 +1,6 @@
 // Render Windows through a synthetic WebView2 pipe or capture WKWebView
-// dashboard messages with --mac-snapshots. Both intercept all requests.
+// dashboard messages with --mac-snapshots. Add --guide-only to test the Mac
+// sheet bridge without writing snapshots. All requests are intercepted.
 // No application server, real profile or login.
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -10,8 +11,9 @@ import { tsImport } from 'tsx/esm/api'
 const { builtPrices } = await tsImport('../shared/pricing.ts', import.meta.url)
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version
 const mac = process.argv.includes('--mac-snapshots')
+const guideOnly = mac && process.argv.includes('--guide-only')
 const out = mac ? '.build/mac-design' : '.build/windows-design'
-mkdirSync(out, { recursive: true })
+if (!guideOnly) mkdirSync(out, { recursive: true })
 const now = Date.parse('2026-12-27T16:48:00+08:00')
 const checked = now - 123000
 const device = 'ab103fe7-301'
@@ -147,6 +149,76 @@ const state = {
   budgets: [],
   names: { p0: 'Compass', p1: 'Atlas', p2: 'Studio' },
 }
+async function checkNativeGuide(page, profile, writes) {
+  const send = (event, key, value = '') =>
+    page.evaluate((detail) => window.dispatchEvent(new CustomEvent(detail.event, { detail })), {
+      event,
+      key,
+      value,
+    })
+  const presented = async (route, language, failed = false) => {
+    await page.waitForFunction(
+      ({ route, language, failed }) => {
+        const sheet = window.guideMessages.at(-1)
+        return (
+          sheet?.open === true &&
+          sheet.busy === false &&
+          sheet.language === language &&
+          !!sheet.message === failed &&
+          window.snapshot?.route === route &&
+          window.snapshot.language === language
+        )
+      },
+      { route, language, failed },
+    )
+    assert.equal(await page.locator('dialog.welcome').count(), 0)
+    assert.equal(await page.evaluate(() => window.snapshot.modal), false)
+  }
+  const closedAt = (route) =>
+    page.waitForFunction(
+      (route) => window.guideMessages.at(-1)?.open === false && window.snapshot?.route === route,
+      route,
+    )
+
+  // Replaying the tour from Settings must not write first-run preferences.
+  await send('argus-native', 'goto', 'general')
+  await page.waitForFunction(() => window.snapshot?.route === 'general')
+  await send('argus-native', 'guide')
+  await presented('general', profile.language)
+  const next = { 'zh-Hans': 'en', en: 'ja', ja: 'ko', ko: 'zh-Hans' }[profile.language]
+  await send('argus-guide', 'language', next)
+  await presented('general', next)
+  await send('argus-guide', 'finish', 'overview')
+  await closedAt('general')
+  await send('meter-guide')
+  await presented('general', next)
+  await send('argus-guide', 'finish', 'accounts')
+  await closedAt('accounts')
+  assert.deepEqual(writes, [['language', { language: next }]])
+
+  // The first save fails. Only an explicit retry may dismiss and navigate.
+  profile.welcome = true
+  await page.reload()
+  await presented('0', next)
+  await send('argus-guide', 'finish', 'sync')
+  await presented('0', next, true)
+  assert.equal(profile.welcome, true)
+  const messages = await page.evaluate(() => window.guideMessages)
+  assert.ok(messages.some((m) => m.busy))
+  assert.ok(messages.every((m) => m.open))
+  await send('argus-guide', 'finish', 'sync')
+  await closedAt('sync')
+  assert.equal(profile.welcome, false)
+  await page.reload()
+  await page.waitForFunction((language) => window.snapshot?.language === language, next)
+  assert.deepEqual(await page.evaluate(() => window.guideMessages), [])
+  assert.equal(await page.locator('dialog.welcome').count(), 0)
+  assert.deepEqual(writes.slice(1), [
+    ['dismiss-welcome', {}],
+    ['dismiss-welcome', {}],
+  ])
+}
+
 async function macSnapshots(browser) {
   // Compile the current bridge in memory without touching the Windows build
   // in dist. No server listens on the synthetic WKWebView origin.
@@ -185,7 +257,9 @@ async function macSnapshots(browser) {
   ]
   for (const language of ['zh-Hans', 'en', 'ja', 'ko']) {
     const dir = language === 'zh-Hans' ? out : join(out, language)
-    mkdirSync(dir, { recursive: true })
+    if (!guideOnly) mkdirSync(dir, { recursive: true })
+    const writes = []
+    let failDismiss = true
     const profile = {
       ...state,
       language,
@@ -214,12 +288,19 @@ async function macSnapshots(browser) {
       const url = new URL(request.url())
       const path = url.pathname === '/' ? '/index.html' : url.pathname
       if (url.origin === origin) {
-        if (
-          path === '/api/state' &&
-          request.method() === 'POST' &&
-          request.headers().authorization === 'Bearer ' + token
-        )
-          return route.fulfill({ json: profile })
+        if (request.method() === 'POST' && request.headers().authorization === 'Bearer ' + token) {
+          if (path === '/api/state') return route.fulfill({ json: profile })
+          if (path === '/api/language' || path === '/api/dismiss-welcome') {
+            const body = request.postDataJSON()
+            writes.push([path.slice(5), body])
+            if (path === '/api/language') profile.language = body.language
+            else if (failDismiss) {
+              failDismiss = false
+              return route.fulfill({ status: 500, json: { error: 'Simulated save failure' } })
+            } else profile.welcome = false
+            return route.fulfill({ json: {} })
+          }
+        }
         if (request.method() === 'GET' && assets.has(path)) {
           const type = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' }[
             path.split('.').pop()
@@ -233,12 +314,18 @@ async function macSnapshots(browser) {
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })
       const noop = { postMessage() {} }
+      window.guideMessages = []
       window.webkit = {
         messageHandlers: {
           dashboardReady: noop,
           locateMeter: noop,
           claudeCLI: noop,
           download: noop,
+          nativeGuide: {
+            postMessage(state) {
+              window.guideMessages.push(state)
+            },
+          },
           nativeDashboard: {
             postMessage(text) {
               if (typeof text !== 'string') throw Error('Expected a serialized dashboard message')
@@ -249,7 +336,8 @@ async function macSnapshots(browser) {
       }
     })
     await page.goto(origin + '/#' + token)
-    for (const route of routes) {
+    await page.waitForFunction(() => window.snapshot?.route === '0')
+    for (const route of guideOnly ? [] : routes) {
       if (route !== '0')
         await page.evaluate((value) => {
           window.dispatchEvent(new CustomEvent('argus-native', { detail: { key: 'goto', value } }))
@@ -261,8 +349,10 @@ async function macSnapshots(browser) {
       assert.equal(snapshot.modal, false)
       writeFileSync(join(dir, route + '.json'), JSON.stringify(snapshot, null, 2) + '\n')
     }
+    if (!guideOnly) console.log(language + ': saved ' + routes.length + ' dashboard snapshots to ' + dir)
+    await checkNativeGuide(page, profile, writes)
+    console.log(language + ': verified native guide, language, dismissal, account and sync navigation, retry')
     await page.close()
-    console.log(language + ': saved ' + routes.length + ' dashboard snapshots to ' + dir)
   }
 }
 

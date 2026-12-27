@@ -32,6 +32,32 @@ struct DashboardSnapshot: Decodable {
 }
 
 @MainActor final class DashboardModel: ObservableObject {
+  // The first-run sheet has its own short-lived channel. Opening the tour
+  // preserves the current page, including unsaved edits in the shared editor.
+  struct Guide {
+    let language: String
+    let busy: Bool
+    let message: String
+  }
+  @Published private(set) var guide: Guide?
+  func updateGuide(_ state: [String: Any]) {
+    guard state["open"] as? Bool == true else {
+      guide = nil
+      return
+    }
+    guard let language = state["language"] as? String else { return }
+    guide = Guide(
+      language: language, busy: state["busy"] as? Bool ?? false,
+      message: state["message"] as? String ?? "")
+  }
+
+  func guideAction(_ key: String, _ value: String) {
+    guard let guide, !guide.busy else { return }
+    web.callAsyncJavaScript(
+      "window.dispatchEvent(new CustomEvent('argus-guide',{detail:{key,value}}))",
+      arguments: ["key": key, "value": value], in: nil, in: .page, completionHandler: nil)
+  }
+
   @Published var snapshot: DashboardSnapshot?
   @Published var zoom: CGFloat = 1
   @Published var dirty = false
@@ -116,9 +142,12 @@ private func dashboardSymbol(_ key: String) -> String {
 
 struct NativeDashboard: View {
   @ObservedObject var model: DashboardModel
+  let openOneReset: () -> Void
   @Local private var search = ""
   @Local private var resultIndex = 0
   @Local private var visibility = NavigationSplitViewVisibility.all
+  private enum ToolbarSize { case narrow, compact, full }
+  @Local private var toolbarSize = ToolbarSize.full
   @FocusState private var focused: Bool
   private var current: DashboardSnapshot? { model.snapshot }
 
@@ -149,10 +178,24 @@ struct NativeDashboard: View {
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .onGeometryChange(for: ToolbarSize.self) {
+        $0.size.width < 680 ? .narrow : $0.size.width < 940 ? .compact : .full
+      } action: {
+        toolbarSize = $0
+      }
       .navigationTitle(current?.title ?? "Argus AI Usage")
       .toolbar { if let view = current { controls(view) } }
     }
     .navigationSplitViewStyle(.balanced)
+    .sheet(isPresented: Binding(get: { model.guide != nil }, set: { _ in })) {
+      if let guide = model.guide {
+        DashboardWelcome(
+          language: guide.language, busy: guide.busy, message: guide.message,
+          changeLanguage: { model.guideAction("language", $0) },
+          finish: { model.guideAction("finish", $0) }
+        )
+      }
+    }
     .onChange(of: current?.searchFocus) { _, newValue in
       if (newValue ?? 0) > 0 { showSearch() }
     }
@@ -217,27 +260,47 @@ struct NativeDashboard: View {
         Text("Argus AI Usage").font(.headline).lineLimit(1).minimumScaleFactor(0.82)
         Spacer()
       }.padding(.horizontal, 16).padding(.top, 6)
-      TextField(tr("搜索功能"), text: $search)
-        .textFieldStyle(.roundedBorder)
-        .focused($focused)
-        .onChange(of: search) { _, _ in resultIndex = 0 }
-        .onKeyPress(.downArrow) { moveSelection(1) }
-        .onKeyPress(.upArrow) { moveSelection(-1) }
-        .onSubmit {
-          guard let view = current else { return }
-          let items = matches(view)
-          guard items.indices.contains(resultIndex) else { return }
-          let target = items[resultIndex]
-          search = ""
-          focused = false
-          model.send("goto", target.id)
+      HStack(spacing: 7) {
+        Image(systemName: "magnifyingglass")
+          .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+          .accessibilityHidden(true)
+        TextField(tr("搜索功能"), text: $search)
+          .textFieldStyle(.plain)
+          .focused($focused)
+          .onChange(of: search) { _, _ in resultIndex = 0 }
+          .onKeyPress(.downArrow) { moveSelection(1) }
+          .onKeyPress(.upArrow) { moveSelection(-1) }
+          .onSubmit {
+            guard let view = current else { return }
+            let items = matches(view)
+            guard items.indices.contains(resultIndex) else { return }
+            let target = items[resultIndex]
+            search = ""
+            focused = false
+            model.send("goto", target.id)
+          }
+          .onExitCommand {
+            search = ""
+            focused = false
+          }
+          .accessibilityLabel(tr("搜索页面和设置"))
+        if !search.isEmpty {
+          Button {
+            search = ""
+            focused = true
+          } label: {
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+          }
+          .buttonStyle(.plain).help(tr("清除搜索")).accessibilityLabel(tr("清除搜索"))
         }
-        .onExitCommand {
-          search = ""
-          focused = false
-        }
-        .padding(.horizontal, 13).padding(.vertical, 7)
-        .accessibilityLabel(tr("搜索页面和设置"))
+      }
+      .padding(.horizontal, 10).frame(height: 32)
+      .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
+      .overlay {
+        RoundedRectangle(cornerRadius: 9).strokeBorder(
+          focused ? Color.accentColor : .primary.opacity(0.085), lineWidth: focused ? 2 : 0.5)
+      }
+      .padding(.horizontal, 13).padding(.vertical, 8)
       if let view = current {
         if search.isEmpty {
           List(
@@ -246,12 +309,19 @@ struct NativeDashboard: View {
               set: { if let id = $0, id != view.group { model.send("section", id) } })
           ) {
             ForEach(view.sections) { section in
-              Label(section.label, systemImage: dashboardSymbol(section.id))
-                .symbolRenderingMode(.monochrome)
-                .foregroundStyle(.primary)
-                .font(.system(size: 14, weight: view.group == section.id ? .medium : .regular))
-                .padding(.vertical, 6)
-                .tag(section.id)
+              let active = view.group == section.id
+              Label {
+                Text(section.label).font(.system(size: 14, weight: active ? .bold : .regular))
+                  .foregroundStyle(.primary)
+              } icon: {
+                Image(systemName: dashboardSymbol(section.id))
+                  .symbolRenderingMode(.monochrome)
+                  .symbolVariant(active ? .fill : .none)
+                  .font(.system(size: 16, weight: active ? .semibold : .regular))
+                  .foregroundStyle(active ? Color.accentColor : .primary.opacity(0.73))
+              }
+              .padding(.vertical, 7)
+              .tag(section.id)
             }
           }.listStyle(.sidebar)
         } else {
@@ -280,21 +350,36 @@ struct NativeDashboard: View {
         }
         Spacer(minLength: 0)
         if !view.sync.isEmpty {
+          DashboardDivider().padding(.horizontal, 14)
           Button {
             model.send(view.issue.isEmpty ? "sync" : "issue")
           } label: {
-            Label(
-              view.sync,
-              systemImage: view.issue.isEmpty ? "checkmark.circle" : "exclamationmark.triangle"
-            )
-            .font(.callout).lineLimit(2).foregroundStyle(view.issue.isEmpty ? .secondary : .primary)
+            HStack(spacing: 9) {
+              Circle().fill(statusColor(view)).frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+              Text(view.sync).lineLimit(2).multilineTextAlignment(.leading)
+                .font(.system(size: 12, weight: .medium)).monospacedDigit()
+              Spacer(minLength: 0)
+              Image(
+                systemName: view.issue.isEmpty
+                  ? "arrow.triangle.2.circlepath" : "exclamationmark.triangle"
+              )
+              .foregroundStyle(.secondary)
+            }.contentShape(Rectangle())
           }.buttonStyle(.plain).help(view.issue.isEmpty ? tr("立即同步") : view.issue)
-            .padding(.horizontal, 10).padding(.bottom, 16)
+            .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 16)
         }
       } else {
         Spacer()
       }
     }
+  }
+
+  private func statusColor(_ snapshot: DashboardSnapshot) -> Color {
+    if !snapshot.issue.isEmpty { return .orange }
+    if snapshot.busy { return .blue }
+    if snapshot.sync == tr("手动模式") || snapshot.sync.hasSuffix("—") { return .secondary }
+    return .green
   }
 
   @ViewBuilder private func nativeBody(_ v: DashboardSnapshot) -> some View {
@@ -332,10 +417,11 @@ struct NativeDashboard: View {
       }.id(v.route)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .dashboardCanvas()
     .overlay(alignment: .bottom) {
       if !v.toast.isEmpty {
         Text(v.toast).lineLimit(4).padding(.horizontal, 16).padding(.vertical, 10)
-          .dashboardGlass()
+          .dashboardToast()
           .padding(18).allowsHitTesting(false)
       }
     }
@@ -355,23 +441,51 @@ struct NativeDashboard: View {
       }
       .disabled(!v.forward || v.modal).help(tr("前进")).keyboardShortcut("]", modifiers: .command)
     }
-    if let section = v.sections.first(where: { $0.id == v.group }), section.items.count > 1 {
-      ToolbarItem(placement: .principal) {
-        Picker(
+    ToolbarItem(placement: .principal) {
+      if let section = v.sections.first(where: { $0.id == v.group }), section.items.count > 1 {
+        let pages = Picker(
           section.label, selection: Binding(get: { v.selected }, set: { model.send("goto", $0) })
         ) {
           ForEach(section.items) { item in Text(item.short).tag(item.id) }
-        }.pickerStyle(.segmented).labelsHidden().disabled(v.modal).fixedSize()
+        }.labelsHidden().disabled(v.modal)
+        if toolbarSize == .narrow {
+          pages.pickerStyle(.menu).controlSize(.small).frame(maxWidth: 100)
+        } else if toolbarSize == .compact && section.items.count > 2 {
+          pages.pickerStyle(.menu).frame(maxWidth: 180)
+        } else {
+          pages.pickerStyle(.segmented).fixedSize()
+        }
+      } else {
+        Text(v.title).font(.dashboardTitle).lineLimit(1).minimumScaleFactor(0.8)
+          .frame(maxWidth: toolbarSize == .narrow ? 112 : nil)
       }
+    }
+    ToolbarItem(placement: .primaryAction) {
+      Button(action: openOneReset) {
+        HStack(spacing: 5) {
+          if toolbarSize != .narrow { Image(systemName: "calendar.badge.clock") }
+          Text("One Reset").font(.system(size: 13, weight: .semibold))
+        }.fixedSize()
+      }
+      .buttonStyle(.borderedProminent)
+      .help(tr("公开重置公告")).accessibilityLabel("One Reset")
+      .disabled(v.modal)
     }
     ToolbarItemGroup(placement: .primaryAction) {
       if v.expandable {
         let name = v.advanced ? tr("返回概览") : tr("详细工具")
+        let short = v.advanced ? tr("概览") : tr("工具箱")
         Button {
           model.send(v.advanced ? "summary" : "advanced")
         } label: {
-          Label(name, systemImage: v.advanced ? "rectangle.grid.2x2" : "slider.horizontal.3")
-        }.help(name).disabled(v.modal)
+          HStack(spacing: 5) {
+            if toolbarSize != .narrow {
+              Image(systemName: v.advanced ? "rectangle.grid.2x2" : "wrench.and.screwdriver")
+            }
+            Text(toolbarSize == .narrow ? short : name).font(.system(size: 13, weight: .medium))
+          }.fixedSize()
+        }.help(v.advanced ? name : tr("在详细工具中打开完整表格、编辑和导出功能"))
+          .accessibilityLabel(name).disabled(v.modal)
       }
       Button {
         model.send("sync")
@@ -385,19 +499,5 @@ struct NativeDashboard: View {
         Label(tr("提醒"), systemImage: v.alerts > 0 ? "bell.badge" : "bell")
       }.help(tr("提醒")).disabled(v.modal).accessibilityValue(String(v.alerts))
     }
-  }
-}
-
-extension View {
-  @ViewBuilder fileprivate func dashboardGlass() -> some View {
-    #if compiler(>=6.2)
-      if #available(macOS 26.0, *) {
-        self.glassEffect(.regular, in: .rect(cornerRadius: 16))
-      } else {
-        self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-      }
-    #else
-      self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-    #endif
   }
 }

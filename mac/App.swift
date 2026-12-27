@@ -176,6 +176,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       self, contentWorld: .page, name: "icloudStatus")
     config.userContentController.add(self, name: "dashboardReady")
     config.userContentController.add(self, name: "nativeDashboard")
+    config.userContentController.add(self, name: "nativeGuide")
     config.websiteDataStore = .nonPersistent()
     config.userContentController.add(self, name: "download")
     config.userContentController.add(self, name: "locateMeter")
@@ -189,7 +190,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     let frame = window.frame
     let root = DashboardModel(web: web, zoom: web.pageZoom)
     nativeDashboard = root
-    let controller = NSHostingController(rootView: NativeDashboard(model: root))
+    let controller = NSHostingController(
+      rootView: NativeDashboard(model: root) { [weak self] in self?.bar?.showOneReset() })
     controller.sizingOptions = []
     window.contentViewController = controller
     window.setFrame(frame, display: false)
@@ -501,6 +503,11 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     guard !closing, let web, message.webView === web, message.frameInfo.isMainFrame,
       local(message.frameInfo.request.url)
     else { return }
+    if message.name == "nativeGuide", let state = message.body as? [String: Any] {
+      bar?.applyLanguage(state["language"] as? String)
+      nativeDashboard?.updateGuide(state)
+      return
+    }
     if message.name == "nativeDashboard", let text = message.body as? String {
       let previousCount = smoke ? nativeDashboard?.nativePages.count : nil
       nativeDashboard?.update(text)

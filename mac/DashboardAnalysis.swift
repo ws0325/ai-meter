@@ -33,15 +33,6 @@ struct DashboardAnalysisData: Decodable {
   let parts: [Part]?
 }
 
-extension View {
-  fileprivate func analysisPanel() -> some View {
-    let shape = RoundedRectangle(cornerRadius: 19, style: .continuous)
-    return padding(18).frame(maxWidth: .infinity, alignment: .leading)
-      .background(.regularMaterial, in: shape)
-      .overlay(shape.strokeBorder(Color.primary.opacity(0.075), lineWidth: 0.8))
-  }
-}
-
 struct DashboardAnalysis: View {
   typealias Model = DashboardAnalysisData
   let model: Model
@@ -72,7 +63,7 @@ struct DashboardAnalysis: View {
             composition(parts, wide: wide)
           }
           if model.page == 3 { budgetCard(model.budgets ?? []) }
-          breakdown(wide: wide)
+          breakdown(wide: wide, narrow: size.size.width < 620)
           if model.page == 1 {
             HStack {
               Button(tr("管理数据源")) { action("pane", "sources") }
@@ -83,11 +74,11 @@ struct DashboardAnalysis: View {
         }.padding(.horizontal, 22).padding(.vertical, 18).frame(maxWidth: 1450).frame(
           maxWidth: .infinity)
       }.id(model.page)
-    }.monospacedDigit()
+    }.monospacedDigit().dashboardCanvas()
   }
 
   private func heading(_ text: String) -> some View {
-    Text(text).font(.system(size: 16, weight: .semibold))
+    Text(text).font(.dashboardSection)
   }
 
   private var controls: some View {
@@ -148,11 +139,11 @@ struct DashboardAnalysis: View {
 
   private func observations(_ insights: [String]) -> some View {
     VStack(alignment: .leading, spacing: 10) {
-      Label(tr("本地分析"), systemImage: "lightbulb").font(.system(size: 16, weight: .semibold))
+      Label(tr("本地分析"), systemImage: "lightbulb").font(.dashboardSection)
       ForEach(insights, id: \.self) { insight in
         Text(insight).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
       }
-    }.analysisPanel()
+    }.dashboardCard()
   }
 
   private func summary(wide: Bool) -> some View {
@@ -163,9 +154,11 @@ struct DashboardAnalysis: View {
       ForEach(model.metrics.indices, id: \.self) { index in
         let metric = model.metrics[index]
         VStack(alignment: .leading, spacing: 8) {
-          Text(metric.title).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-          Text(metric.value).font(.system(size: 24, weight: .semibold, design: .rounded))
-            .foregroundStyle(index == 2 ? Color.secondary : Color.primary)
+          HStack(spacing: 6) {
+            Text(metric.title).font(.dashboardTitle).lineLimit(2).minimumScaleFactor(0.85)
+            if index == (live ? 1 : 2) { DashboardBadge(tr("估算")).fixedSize() }
+          }.frame(minHeight: 21)
+          Text(metric.value).font(.dashboardKPI)
             .lineLimit(1).minimumScaleFactor(0.66).help(metric.value)
         }.frame(maxWidth: .infinity, alignment: .leading)
           .padding(.leading, index % (wide ? 4 : 2) == 0 ? 0 : 12)
@@ -173,46 +166,60 @@ struct DashboardAnalysis: View {
             if index % (wide ? 4 : 2) != 0 { Rectangle().fill(.quaternary).frame(width: 1) }
           }
       }
-    }.analysisPanel()
+    }.dashboardCard()
   }
 
   private func history(_ points: [Model.Point]) -> some View {
-    let step = max(1, Int(ceil(Double(points.count) / 6)))
+    let idle = live && points.allSatisfy { $0.value == 0 }
     return VStack(alignment: .leading, spacing: 12) {
       HStack {
         heading(tr(live ? "最近 60 秒" : "用量趋势"))
         Spacer()
-        Text("Token").foregroundStyle(.secondary)
+        if !idle { Text("Token").foregroundStyle(.secondary) }
       }
-      Chart {
-        ForEach(points.indices, id: \.self) { index in
-          let item = points[index]
-          BarMark(x: .value("x", item.label), y: .value("Token", item.value), width: .ratio(0.68))
-            .cornerRadius(4)
-            .foregroundStyle(live ? Color.teal : Color.blue)
-            .accessibilityLabel(item.label)
-        }
+      if idle {
+        HStack(spacing: 14) {
+          DashboardDivider()
+          Text(tr("最近 60 秒未记录到 Token")).foregroundStyle(.secondary)
+            .multilineTextAlignment(.center).layoutPriority(1)
+          DashboardDivider()
+        }.padding(.vertical, 10)
+      } else {
+        historyChart(points)
       }
-      .chartXAxis {
-        AxisMarks { mark in
-          if mark.index % step == 0, let label = mark.as(String.self) {
-            AxisValueLabel { Text(label) }
-          }
-        }
-      }
-      .chartYAxis {
-        AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { mark in
-          AxisGridLine(stroke: StrokeStyle(dash: [3, 4]))
-          if let value = mark.as(Double.self) {
-            AxisValueLabel { Text(MeterSummary.compact(value)) }
-          }
-        }
-      }
-      .frame(height: live ? 105 : 148)
       if live {
         Text(tr("按记录时间排序 · 日志无法确认 Agent 是否持续运行")).font(.callout).foregroundStyle(.secondary)
       }
-    }.analysisPanel()
+    }.dashboardCard()
+  }
+
+  private func historyChart(_ points: [Model.Point]) -> some View {
+    let step = max(1, Int(ceil(Double(points.count) / 6)))
+    return Chart {
+      ForEach(points.indices, id: \.self) { index in
+        let item = points[index]
+        BarMark(x: .value("x", item.label), y: .value("Token", item.value), width: .ratio(0.68))
+          .cornerRadius(4)
+          .foregroundStyle(live ? Color.teal : Color.blue)
+          .accessibilityLabel(item.label)
+      }
+    }
+    .chartXAxis {
+      AxisMarks { mark in
+        if mark.index % step == 0, let label = mark.as(String.self) {
+          AxisValueLabel { Text(label) }
+        }
+      }
+    }
+    .chartYAxis {
+      AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { mark in
+        AxisGridLine(stroke: StrokeStyle(dash: [3, 4]))
+        if let value = mark.as(Double.self) {
+          AxisValueLabel { Text(MeterSummary.compact(value)) }
+        }
+      }
+    }
+    .frame(height: live ? 105 : 148)
   }
 
   private func composition(_ parts: [Model.Part], wide: Bool) -> some View {
@@ -243,7 +250,7 @@ struct DashboardAnalysis: View {
           }
         }
       }
-    }.analysisPanel()
+    }.dashboardCard()
   }
 
   private func budgetCard(_ budgets: [Model.Budget]) -> some View {
@@ -263,55 +270,58 @@ struct DashboardAnalysis: View {
           Text(budget.value)
           Text(budget.label).foregroundStyle(budget.warning ? Color.orange : Color.secondary)
         }
-        progress(budget.fraction, tint: budget.warning ? .orange : .blue)
+        DashboardMeterBar(
+          value: min(1, max(0, budget.fraction)), tint: budget.warning ? .orange : .blue)
         if !budget.missing.isEmpty { Text(budget.missing).foregroundStyle(.secondary) }
       }
-    }.analysisPanel()
+    }.dashboardCard()
   }
 
-  private func progress(_ fraction: Double, tint: Color) -> some View {
-    GeometryReader { geo in
-      Capsule().fill(Color.secondary.opacity(0.14))
-        .overlay(alignment: .leading) {
-          Capsule().fill(tint.gradient).frame(width: geo.size.width * min(1, max(0, fraction)))
-        }
-    }.frame(height: 6)
-  }
-
-  private func breakdown(wide: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 14) {
+  private func breakdown(wide: Bool, narrow: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
       HStack {
         heading(model.title)
         Spacer()
-        Text("\(model.entries.count) / \(model.total)").foregroundStyle(.secondary)
-      }
+        DashboardBadge("\(model.entries.count) / \(model.total)")
+      }.padding(.horizontal, 18).padding(.vertical, 15)
       if model.entries.isEmpty {
         Text(tr("所选时段暂无记录")).foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, minHeight: 105)
       } else {
-        HStack(spacing: 14) {
-          Text(model.column)
-          Spacer()
-          Text("Token").frame(width: 106, alignment: .trailing)
-          if wide && !live {
-            Text(tr(report ? "请求次数" : "计价覆盖率")).frame(width: 105, alignment: .trailing)
-          }
-          Text(tr("API 等效")).frame(width: 112, alignment: .trailing)
-          Text(tr(live ? "时间" : report ? "实际支出" : "请求次数")).frame(
-            width: live ? 126 : 96, alignment: .trailing)
-          Color.clear.frame(width: 9, height: 1)
-        }.font(.callout).foregroundStyle(.secondary)
-        LazyVStack(spacing: 0) {
-          ForEach(model.entries) { row in
-            Divider()
-            entry(row, wide: wide)
-          }
+        if narrow {
+          ScrollView(.horizontal) { usageTable(wide: false).frame(width: 576) }
+        } else {
+          usageTable(wide: wide)
         }
         if model.total > model.entries.count {
+          DashboardDivider()
           Button(tr("查看全部")) { action("advanced", "") }.buttonStyle(.link)
+            .padding(.horizontal, 18).padding(.vertical, 12)
         }
       }
-    }.analysisPanel()
+    }.dashboardCard(padding: 0)
+  }
+
+  private func usageTable(wide: Bool) -> some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 12) {
+        Text(model.column).frame(maxWidth: .infinity, alignment: .leading)
+        Text("Token").frame(width: 106, alignment: .trailing)
+        if wide && !live {
+          Text(tr(report ? "请求次数" : "计价覆盖率")).frame(width: 112, alignment: .trailing)
+        }
+        Text(tr("API 等效")).frame(width: 112, alignment: .trailing)
+        Text(tr(live ? "时间" : report ? "实际支出" : "请求次数")).frame(
+          width: live ? 126 : 96, alignment: .trailing)
+        Color.clear.frame(width: 9, height: 1)
+      }
+      .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+      .padding(.horizontal, 18).padding(.vertical, 9).dashboardTableHeader()
+      ForEach(model.entries) { row in
+        if row.id != model.entries.first?.id { DashboardDivider().padding(.horizontal, 18) }
+        DashboardHoverRow { entry(row, wide: wide) }
+      }
+    }
   }
 
   private func entry(_ row: Model.Entry, wide: Bool) -> some View {
@@ -324,33 +334,33 @@ struct DashboardAnalysis: View {
         action("advanced", "")
       }
     } label: {
-      HStack(spacing: 14) {
+      HStack(spacing: 12) {
         if model.page == 3 {
           Image(systemName: "folder").font(.title3).foregroundStyle(.secondary)
         } else if !report {
           DashboardBrand(name: row.name, size: 23)
         }
         VStack(alignment: .leading, spacing: 4) {
-          Text(row.name).fontWeight(.medium).lineLimit(2).fixedSize(
+          Text(row.name).font(.dashboardTitle).lineLimit(2).fixedSize(
             horizontal: false, vertical: true)
           if !row.subtitle.isEmpty {
             Text(row.subtitle).foregroundStyle(.secondary).font(.callout).lineLimit(2)
           }
-        }.help(row.name + " " + row.subtitle)
-        Spacer(minLength: 0)
+        }.frame(maxWidth: .infinity, alignment: .leading).help(row.name + " " + row.subtitle)
         VStack(alignment: .trailing, spacing: 6) {
           Text(row.tokens).fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .trailing)
           if !live && !report {
-            progress(row.fraction, tint: row.name == "Claude Code" ? .orange : .blue)
+            DashboardMeterBar(
+              value: row.fraction, tint: row.name == "Claude Code" ? .orange : .blue)
           }
         }.frame(width: 106)
         if wide && !live {
-          Text(row.detail).frame(width: 105, alignment: .trailing).foregroundStyle(.secondary)
+          Text(row.detail).frame(width: 112, alignment: .trailing).foregroundStyle(.secondary)
         }
         Text(row.amount).frame(width: 112, alignment: .trailing)
         Text(row.extra).frame(width: live ? 126 : 96, alignment: .trailing)
         Image(systemName: "chevron.right").foregroundStyle(.tertiary).frame(width: 9)
-      }.padding(.vertical, 11).contentShape(Rectangle())
+      }.padding(.horizontal, 18).padding(.vertical, 12).contentShape(Rectangle())
     }.buttonStyle(.plain)
   }
 }

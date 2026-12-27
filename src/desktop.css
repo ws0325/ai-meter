@@ -373,7 +373,9 @@ html[data-platform='windows'] .app > aside .nav.selected .pref-icon svg {
 html[data-platform='mac'] .app {
   display: block;
   --side: 0px;
-  --radius: 14px;
+  --radius: 16px;
+  --pad: min(18px, 4vw);
+  --hover: color-mix(in srgb, var(--accent) 9%, var(--panel));
 }
 html[data-platform='mac'] .app > aside,
 html[data-platform='mac'] .app > main > header,
@@ -389,5 +391,67 @@ html[data-platform='mac'] .app > main {
   scroll-padding-top: 12px;
 }
 html[data-platform='mac'] .app > main .content {
-  padding-top: 14px;
+  padding-top: 18px;
+}
+/* Match DashboardTheme when WebKit takes over for editing and detail sheets. */
+html[data-platform='mac'] {
+  --bg: #f4f5f7;
+  --panel: #fff;
+  --soft: var(--bg);
+  --hairline: rgb(0 0 0 / 7%);
+  --card-shade: 0 1px 3px rgb(0 0 0 / 4.5%);
+}
+html[data-platform='mac'][data-theme='dark'] {
+  --bg: #151618;
+  --panel: #1f2024;
+  --soft: #2c2d31;
+  --hairline: rgb(255 255 255 / 9%);
+  --card-shade: none;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-platform='mac'][data-theme='auto'] {
+    --bg: #151618;
+    --panel: #1f2024;
+    --soft: #2c2d31;
+    --hairline: rgb(255 255 255 / 9%);
+    --card-shade: none;
+  }
+}
+html[data-platform='mac'] :is(.panelhead, .section-tools, .pref-section) > h2 {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: normal;
+}
+html[data-platform='mac'] :is(.khead, h3) {
+  font-size: 14px;
+  font-weight: 600;
+}
+html[data-platform='mac'] main .kpi .kvalue {
+  font-family:
+    ui-rounded,
+    -apple-system,
+    sans-serif;
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--text);
+}
+html[data-platform='mac'] dialog:not(.welcome, .one-reset) {
+  border-radius: 16px;
+  border-color: var(--hairline);
+  box-shadow: 0 14px 46px rgb(0 0 0 / 18%);
+}
+html[data-platform='mac'] dialog:not(.welcome, .one-reset)::backdrop {
+  background: rgb(0 0 0 / 22%);
+}
+html[data-platform='mac'] table :is(th, td) {
+  border-color: var(--hairline);
+}
+html[data-platform='mac'] table th {
+  background: var(--soft);
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+html[data-platform='mac'] tbody tr:hover:not(:focus-within) td {
+  background: var(--hover);
 }

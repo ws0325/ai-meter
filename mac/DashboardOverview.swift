@@ -88,21 +88,12 @@ struct DashboardBrand: View {
 
 private let tangerine = Color(red: 0.89, green: 0.40, blue: 0.22)
 private let ocean = Color(red: 0.18, green: 0.48, blue: 0.94)
-private func seriesColor(_ name: String, _ index: Int) -> Color {
+func dashboardProviderColor(_ name: String, _ index: Int = 0) -> Color {
   if name == "Claude Code" { return tangerine }
   if name == "Codex" { return ocean }
   if name == "Gemini · Antigravity" { return .indigo }
   let palette: [Color] = [.teal, .purple, .pink, .indigo, .mint, .cyan, .yellow]
   return palette[index % palette.count]
-}
-
-extension View {
-  fileprivate func overviewCard() -> some View {
-    let shape = RoundedRectangle(cornerRadius: 19, style: .continuous)
-    return padding(18).frame(maxWidth: .infinity, alignment: .leading)
-      .background(.regularMaterial, in: shape)
-      .overlay(shape.strokeBorder(Color.primary.opacity(0.075), lineWidth: 0.8))
-  }
 }
 
 struct DashboardOverview: View {
@@ -115,7 +106,11 @@ struct DashboardOverview: View {
 
   var body: some View {
     GeometryReader { geo in
-      let wide = geo.size.width >= 790
+      let width = min(1450, geo.size.width)
+      let wide = width >= 760
+      let compact = width < 900
+      let aside = min(342, max(286, width * 0.32))
+      let listWidth = width - 44 - (wide ? aside + 16 : 0)
       let cards =
         wide
         ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
@@ -123,7 +118,7 @@ struct DashboardOverview: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           HStack {
-            heading("账号额度")
+            Text(tr("账号额度")).font(.dashboardSection)
             Spacer()
             Picker(
               tr("额度显示"), selection: Binding(get: { model.quota }, set: { action("quota", $0) })
@@ -133,10 +128,12 @@ struct DashboardOverview: View {
             }.labelsHidden().pickerStyle(.segmented).fixedSize()
           }
           cards {
-            ForEach(model.accounts.prefix(2), id: \.name) { account in accountCard(account) }
+            ForEach(model.accounts.prefix(2), id: \.name) { account in
+              accountCard(account, compact: compact)
+            }
           }
           ForEach(model.accounts.dropFirst(2), id: \.name) { account in
-            accountCard(account)
+            accountCard(account, compact: compact)
           }
           filters.padding(.top, 5)
           if !model.notice.isEmpty {
@@ -146,85 +143,63 @@ struct DashboardOverview: View {
               Button(tr("管理数据源")) { action("pane", "sources") }
             }
           }
-          totals(wide: wide)
+          totals(wide: wide, compact: compact)
           cards {
-            trend
-            share.frame(width: wide ? min(338, geo.size.width * 0.33) : nil)
+            trend(compact: compact)
+            share(compact: compact).frame(width: wide ? aside : nil)
           }
           cards {
-            activity
-            coverage.frame(width: wide ? min(338, geo.size.width * 0.33) : nil)
+            activity(compact: listWidth < 620)
+            coverage.frame(width: wide ? aside : nil)
           }
         }.padding(.horizontal, 22).padding(.vertical, 18).frame(maxWidth: 1450).frame(
           maxWidth: .infinity)
       }
     }
-    .monospacedDigit()
+    .monospacedDigit().dashboardCanvas()
   }
 
   private func heading(_ title: String) -> some View {
-    Text(tr(title)).font(.system(size: 16, weight: .semibold))
+    Text(tr(title)).font(.dashboardTitle)
   }
 
-  private func accountCard(_ account: Model.Account) -> some View {
-    let tint = seriesColor(account.name, 0)
+  private func accountCard(_ account: Model.Account, compact: Bool) -> some View {
+    let tint = dashboardProviderColor(account.name, 0)
     let verified = !account.limits.isEmpty
-    return VStack(alignment: .leading, spacing: 15) {
+    return VStack(alignment: .leading, spacing: compact ? 12 : 15) {
       Button {
         action("pane", "accounts")
       } label: {
         HStack(spacing: 8) {
           DashboardBrand(name: account.name, size: 22)
-          Text(account.name).font(.system(size: 16, weight: .semibold))
+          Text(account.name).font(.dashboardTitle).lineLimit(1).layoutPriority(1)
           if !account.plan.isEmpty {
-            Text(account.plan).font(.callout.weight(.medium)).foregroundStyle(.secondary)
+            DashboardBadge(account.plan)
           }
           Spacer(minLength: 4)
           Image(systemName: verified ? "checkmark.circle.fill" : "person.crop.circle")
             .foregroundStyle(verified ? Color.green : Color.secondary)
-          Text(account.status).font(.callout).foregroundStyle(.secondary)
+          Text(account.status).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            .minimumScaleFactor(0.88)
           Image(systemName: "chevron.right").foregroundStyle(.tertiary)
         }.contentShape(Rectangle())
       }.buttonStyle(.plain).help(tr("账号与额度"))
       if verified {
         let columns = Array(
-          repeating: GridItem(.flexible(), spacing: 8), count: min(account.limits.count, 2))
-        let indicators = LazyVGrid(columns: columns, spacing: 12) {
-          ForEach(account.limits.indices, id: \.self) { i in
-            let limit = account.limits[i]
-            VStack(alignment: .leading, spacing: 6) {
-              HStack {
-                Text(limit.label).lineLimit(1).help(limit.label)
-                Spacer(minLength: 2)
-                Text(limit.text).font(.system(size: 18, weight: .semibold, design: .rounded))
-                  .fixedSize()
-              }
-              GeometryReader { rect in
-                Capsule().fill(Color.secondary.opacity(0.14))
-                  .overlay(alignment: .leading) {
-                    Capsule().fill((limit.warning ? Color.red : tint).gradient)
-                      .frame(width: rect.size.width * min(1, max(0, limit.value / 100)))
-                  }
-              }.frame(height: 7)
-              Text(limit.reset).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                .minimumScaleFactor(0.86)
-            }.padding(.horizontal, 4).help(limit.alternate)
-              .accessibilityElement(children: .combine)
+          repeating: GridItem(.flexible(), spacing: 10), count: min(account.limits.count, 2))
+        LazyVGrid(columns: columns, spacing: 10) {
+          ForEach(account.limits.indices, id: \.self) { index in
+            quotaWindow(account.limits[index], tint: tint)
           }
-        }
-        if account.limits.count > 2 {
-          ScrollView(.vertical) { indicators.padding(.trailing, 8) }.frame(height: 68)
-            .scrollIndicatorsFlash(onAppear: true)
-        } else {
-          indicators.frame(minHeight: 68)
         }
       } else {
         VStack(alignment: .leading, spacing: 8) {
           Text(account.message).foregroundStyle(.secondary).lineLimit(2).help(account.message)
           Button(tr("连接并核实")) { action("pane", "accounts") }.buttonStyle(.link)
-        }.frame(minHeight: 68)
+        }.frame(minHeight: 74, alignment: .leading).dashboardWell()
       }
       if !account.today.isEmpty {
+        DashboardDivider()
         HStack {
           Button {
             action("today", account.name)
@@ -237,7 +212,22 @@ struct DashboardOverview: View {
           Spacer(minLength: 0)
         }.foregroundStyle(.secondary).font(.callout)
       }
-    }.overviewCard()
+    }.dashboardCard(padding: compact ? 15 : 18)
+  }
+
+  private func quotaWindow(_ limit: Model.Account.Limit, tint: Color) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .firstTextBaseline, spacing: 5) {
+        Text(limit.label).font(.body.weight(.medium)).lineLimit(2).help(limit.label)
+        Spacer(minLength: 0)
+        Text(limit.text).font(.system(size: 18, weight: .semibold, design: .rounded))
+          .fixedSize()
+      }
+      DashboardMeterBar(value: limit.value / 100, tint: limit.warning ? .orange : tint)
+        .accessibilityHidden(true)
+      Text(limit.reset).font(.callout).foregroundStyle(.secondary)
+        .lineLimit(1).minimumScaleFactor(0.86).help(limit.reset)
+    }.dashboardWell().help(limit.alternate).accessibilityElement(children: .combine)
   }
 
   private func filter(
@@ -260,14 +250,14 @@ struct DashboardOverview: View {
     VStack(alignment: .leading, spacing: 8) {
       ViewThatFits(in: .horizontal) {
         HStack {
-          heading("用量明细")
+          Text(tr("用量明细")).font(.dashboardSection)
           Spacer()
           scopeFilters
           timeFilters
         }
         VStack {
           HStack {
-            heading("用量明细")
+            Text(tr("用量明细")).font(.dashboardSection)
             Spacer()
             timeFilters
           }
@@ -302,34 +292,42 @@ struct DashboardOverview: View {
     }
   }
 
-  private func totals(wide: Bool) -> some View {
-    let icons = ["square.stack.3d.up.fill", "waveform.path.ecg", "function", "wallet.bifold.fill"]
+  private func totals(wide: Bool, compact: Bool) -> some View {
+    let icons = ["square.stack.3d.up", "waveform.path.ecg", "function", "wallet.bifold"]
+    let count = wide ? 4 : 2
     return LazyVGrid(
-      columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: wide ? 4 : 2),
+      columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: count),
       spacing: 18
     ) {
       ForEach(model.metrics.indices, id: \.self) { i in
         let m = model.metrics[i]
-        VStack(alignment: .leading, spacing: 7) {
-          Label(m.title, systemImage: icons.indices.contains(i) ? icons[i] : "chart.bar")
-            .foregroundStyle(.secondary).lineLimit(1)
-            .minimumScaleFactor(0.85)
-          Text(m.value).font(.system(size: 25, weight: .semibold, design: .rounded)).lineLimit(1)
-            .minimumScaleFactor(0.65)
-            .foregroundStyle(i == 2 ? Color.secondary : Color.primary)
-          if i == 3 {
-            Button(m.caption) { action("page", "4") }.buttonStyle(.link)
-          } else {
-            Text(m.caption).foregroundStyle(.secondary)
-          }
+        VStack(alignment: .leading, spacing: 8) {
+          HStack(spacing: 6) {
+            if i != 2 {
+              Image(systemName: icons.indices.contains(i) ? icons[i] : "chart.bar")
+                .foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            Text(m.title).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.84)
+            if i == 2 { DashboardBadge(tr("估算")).fixedSize() }
+          }.frame(minHeight: 21)
+          Text(m.value).font(.dashboardKPI).foregroundStyle(.primary)
+            .lineLimit(1).minimumScaleFactor(0.7)
+          Group {
+            if i == 3 {
+              Button(m.caption) { action("page", "4") }.buttonStyle(.link)
+            } else {
+              Text(m.caption).foregroundStyle(.secondary)
+            }
+          }.lineLimit(1).allowsTightening(true).minimumScaleFactor(0.87)
+            .frame(height: 16, alignment: .leading).help(m.caption)
         }.font(.callout).frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.leading, i % (wide ? 4 : 2) == 0 ? 0 : 14)
+          .padding(.leading, i % count == 0 ? 0 : 12)
           .overlay(alignment: .leading) {
-            if i % (wide ? 4 : 2) != 0 { Rectangle().fill(.quaternary).frame(width: 1) }
+            if i % count != 0 { Rectangle().fill(.quaternary).frame(width: 1) }
           }
           .help(m.hint)
       }
-    }.overviewCard()
+    }.dashboardCard(padding: compact ? 14 : 18)
   }
 
   private func chartValue(_ value: Double) -> String {
@@ -341,16 +339,24 @@ struct DashboardOverview: View {
     return MeterSummary.compact(value)
   }
 
-  private var trend: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        heading("用量趋势")
-        Spacer()
-        Picker(tr("用量趋势"), selection: $metric) {
-          Text("Token").tag(0)
-          Text(tr("请求")).tag(1)
-          Text(tr("等效费用")).tag(2)
-        }.labelsHidden().pickerStyle(.segmented).fixedSize()
+  private var metricPicker: some View {
+    Picker(tr("用量趋势"), selection: $metric) {
+      Text("Token").tag(0)
+      Text(tr("请求")).tag(1)
+      Text(tr("等效费用")).tag(2)
+    }.labelsHidden()
+  }
+
+  private func trend(compact: Bool) -> some View {
+    VStack(alignment: .leading, spacing: compact ? 10 : 12) {
+      HStack(spacing: 6) {
+        heading("用量趋势").fixedSize()
+        Spacer(minLength: 0)
+        ViewThatFits(in: .horizontal) {
+          metricPicker.pickerStyle(.segmented).fixedSize()
+          metricPicker.pickerStyle(.segmented).controlSize(.small).fixedSize()
+          metricPicker.pickerStyle(.menu).fixedSize()
+        }
       }
       if model.series.isEmpty {
         empty
@@ -363,7 +369,7 @@ struct DashboardOverview: View {
           ForEach(model.series.indices, id: \.self) { i in
             let series = model.series[i]
             HStack(spacing: 4) {
-              Circle().fill(seriesColor(series.name, i)).frame(width: 8, height: 8)
+              Circle().fill(dashboardProviderColor(series.name, i)).frame(width: 8, height: 8)
               Text(series.name)
               if let selected, series.points.indices.contains(selected) {
                 Text(chartValue(series.points[selected][metric])).bold()
@@ -372,7 +378,7 @@ struct DashboardOverview: View {
           }
         }.font(.callout).lineLimit(1).minimumScaleFactor(0.8)
       }
-    }.frame(height: 232).overviewCard()
+    }.frame(height: compact ? 214 : 232).dashboardCard(padding: compact ? 14 : 18)
   }
 
   private var plot: some View {
@@ -380,9 +386,21 @@ struct DashboardOverview: View {
     return Chart {
       ForEach(model.series.indices, id: \.self) { i in
         let series = model.series[i]
-        let color = seriesColor(series.name, i)
+        let color = dashboardProviderColor(series.name, i)
         ForEach(series.points.indices, id: \.self) { index in
           let value = series.points[index][metric]
+          // Keep every fill on the same baseline as its line, even with multiple tools.
+          AreaMark(
+            x: .value("x", index), y: .value("y", value),
+            series: .value("s", i), stacking: .unstacked
+          )
+          .interpolationMethod(.monotone)
+          .foregroundStyle(
+            LinearGradient(
+              colors: [color.opacity(0.16), color.opacity(0.015)],
+              startPoint: .top, endPoint: .bottom)
+          )
+          .accessibilityHidden(true)
           LineMark(x: .value("x", index), y: .value("y", value), series: .value("s", i))
             .foregroundStyle(color).interpolationMethod(.monotone).lineStyle(
               StrokeStyle(lineWidth: 2.5))
@@ -425,7 +443,7 @@ struct DashboardOverview: View {
     }
   }
 
-  private var share: some View {
+  private func share(compact: Bool) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       heading(model.models ? "模型用量占比" : "平台用量占比")
       if model.distribution.isEmpty {
@@ -437,37 +455,46 @@ struct DashboardOverview: View {
             SectorMark(
               angle: .value("Token", part.value), innerRadius: .ratio(0.76), angularInset: 1.1
             )
-            .cornerRadius(4).foregroundStyle(seriesColor(part.name, i))
+            .cornerRadius(4).foregroundStyle(dashboardProviderColor(part.name, i))
             .accessibilityLabel(part.name).accessibilityValue(part.share)
           }
         }.overlay {
-          VStack(spacing: 1) {
-            Text(model.metrics.first?.value ?? "—").font(
-              .system(size: 18, weight: .semibold, design: .rounded))
-            Text("Token").font(.callout).foregroundStyle(.secondary)
+          GeometryReader { bounds in
+            VStack(spacing: 1) {
+              Text(model.metrics.first?.value ?? "—")
+                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                .lineLimit(1).minimumScaleFactor(0.65).allowsTightening(true)
+              Text("Token").font(.callout).foregroundStyle(.secondary)
+            }
+            .frame(width: min(bounds.size.width, bounds.size.height) * 0.66)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
           }
         }.frame(maxWidth: .infinity)
         ScrollView {
-          VStack(spacing: 6) {
+          VStack(spacing: 4) {
             ForEach(model.distribution.indices, id: \.self) { i in
               let part = model.distribution[i]
               Button {
                 if model.models { action("page", "2") } else { action("platform", part.name) }
               } label: {
-                HStack {
-                  Circle().fill(seriesColor(part.name, i)).frame(width: 8, height: 8)
-                  DashboardBrand(name: part.name, size: 15)
-                  Text(part.name).lineLimit(1).truncationMode(.middle)
-                  Spacer()
-                  Text(part.label).foregroundStyle(.secondary).fixedSize()
-                  Text(part.share).fontWeight(.medium).fixedSize()
-                }.contentShape(Rectangle())
+                DashboardHoverRow {
+                  HStack(spacing: 6) {
+                    Circle().fill(dashboardProviderColor(part.name, i)).frame(width: 7, height: 7)
+                    DashboardBrand(name: part.name, size: 15)
+                    Text(part.name).lineLimit(1).truncationMode(.tail)
+                      .minimumScaleFactor(0.9).layoutPriority(1)
+                    Spacer(minLength: 0)
+                    Text(part.label).font(.callout).foregroundStyle(.secondary)
+                      .lineLimit(1).minimumScaleFactor(0.82)
+                    Text(part.share).font(.callout.weight(.semibold)).fixedSize()
+                  }.frame(minHeight: 20).contentShape(Rectangle())
+                }
               }.buttonStyle(.plain).help(part.name)
             }
           }
-        }.frame(height: CGFloat(min(3, model.distribution.count)) * 22)
+        }.frame(height: CGFloat(min(3, model.distribution.count)) * 24)
       }
-    }.frame(height: 232).overviewCard()
+    }.frame(height: compact ? 214 : 232).dashboardCard(padding: compact ? 14 : 18)
   }
 
   private var empty: some View {
@@ -475,39 +502,65 @@ struct DashboardOverview: View {
       maxWidth: .infinity, maxHeight: .infinity)
   }
 
-  private var activity: some View {
-    VStack(alignment: .leading, spacing: 10) {
+  private func activity(compact: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
       HStack {
         heading("最新活动")
         Spacer()
         Button(tr("明细")) { action("page", "5") }.buttonStyle(.link)
-      }
+      }.padding(.bottom, 8)
       if model.recent.isEmpty { empty }
       ForEach(model.recent) { row in
+        if row.id != model.recent.first?.id { DashboardDivider() }
         Button {
           action("detail", row.id)
         } label: {
-          HStack(spacing: 10) {
-            Text(row.time).foregroundStyle(.secondary).fixedSize()
-            DashboardBrand(name: row.name, size: 16)
-            ViewThatFits(in: .horizontal) {
-              HStack(spacing: 8) {
-                Text(row.name).fontWeight(.medium).frame(width: 95, alignment: .leading)
-                Text(row.model).foregroundStyle(.secondary)
-              }.fixedSize()
-              VStack(alignment: .leading, spacing: 2) {
-                Text(row.name).fontWeight(.medium)
-                Text(row.model).font(.callout).foregroundStyle(.secondary).truncationMode(.middle)
-              }
-            }
-            Spacer(minLength: 0)
-            Text(row.tokens + " Token").fixedSize()
-            Text(row.equiv).frame(minWidth: 66, alignment: .trailing).fixedSize()
-            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-          }.contentShape(Rectangle()).lineLimit(1).help(row.model)
-        }.buttonStyle(.plain)
+          DashboardHoverRow {
+            activityRow(row, compact: compact)
+              .padding(.vertical, 9).padding(.horizontal, 4)
+              .contentShape(Rectangle())
+          }
+        }.buttonStyle(.plain).help(row.model)
       }
-    }.frame(minHeight: 184, alignment: .top).overviewCard()
+    }.frame(minHeight: 184, alignment: .top).dashboardCard()
+  }
+
+  private func activityRow(_ row: Model.Activity, compact: Bool) -> some View {
+    let time = Text(row.time).font(.caption).foregroundStyle(.secondary).fixedSize()
+    let name = Text(row.name).font(.body.weight(.medium)).lineLimit(1)
+    let chip = Text(row.model)
+      .font(.system(size: 11, weight: .medium, design: .monospaced))
+      .lineLimit(1).truncationMode(.middle)
+      .padding(.horizontal, 8).padding(.vertical, 3)
+      .background(Color.secondary.opacity(0.10), in: Capsule())
+    let values =
+      compact
+      ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 3))
+      : AnyLayout(HStackLayout(spacing: 12))
+    return HStack(spacing: 9) {
+      if !compact { time.frame(width: 81, alignment: .leading) }
+      DashboardBrand(name: row.name, size: 18)
+      if compact {
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(spacing: 7) {
+            name
+            time
+          }
+          chip
+        }
+      } else {
+        name.frame(width: 95, alignment: .leading)
+        chip
+      }
+      Spacer(minLength: 0)
+      values {
+        Text(row.tokens + " Token").frame(width: compact ? nil : 100, alignment: .trailing)
+        Text(row.equiv).frame(width: compact ? nil : 86, alignment: .trailing)
+      }
+      .font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.82)
+      .layoutPriority(1)
+      Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+    }.accessibilityElement(children: .combine)
   }
 
   private var coverage: some View {
@@ -517,8 +570,8 @@ struct DashboardOverview: View {
         Spacer()
         Button(tr("模型价格")) { action("pane", "prices") }.buttonStyle(.link)
       }
-      Text(model.coverageLabel).font(.system(size: 24, weight: .semibold, design: .rounded))
-      ProgressView(value: model.coverage).tint(.teal)
+      Text(model.coverageLabel).font(.dashboardKPI)
+      DashboardMeterBar(value: model.coverage, tint: model.gaps.isEmpty ? .teal : .orange)
       if !model.gaps.isEmpty {
         Text(model.gaps)
         Button(tr("查看未计价模型")) { showGaps = true }.buttonStyle(.link).popover(isPresented: $showGaps)
@@ -546,6 +599,6 @@ struct DashboardOverview: View {
           .fixedSize(
             horizontal: false, vertical: true)
       }
-    }.frame(minHeight: 184, alignment: .top).overviewCard()
+    }.frame(minHeight: 184, alignment: .top).dashboardCard()
   }
 }

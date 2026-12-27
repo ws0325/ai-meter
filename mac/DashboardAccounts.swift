@@ -31,15 +31,6 @@ struct DashboardAccountsData: Decodable {
   let billing: Billing?
 }
 
-extension View {
-  fileprivate func accountSurface() -> some View {
-    let shape = RoundedRectangle(cornerRadius: 19, style: .continuous)
-    return padding(18).frame(maxWidth: .infinity, alignment: .leading)
-      .background(.regularMaterial, in: shape)
-      .overlay(shape.strokeBorder(Color.primary.opacity(0.075), lineWidth: 0.8))
-  }
-}
-
 struct DashboardAccounts: View {
   typealias Model = DashboardAccountsData
   let model: Model
@@ -52,12 +43,12 @@ struct DashboardAccounts: View {
           if let billing = model.billing {
             ledger(billing, wide: geometry.size.width >= 740)
           } else if let accounts = model.providers {
-            accountList(accounts, wide: geometry.size.width >= 850)
+            accountList(accounts, wide: geometry.size.width >= 760)
           }
         }.padding(.horizontal, 22).padding(.vertical, 18)
           .frame(maxWidth: 1260).frame(maxWidth: .infinity)
       }
-    }.monospacedDigit()
+    }.monospacedDigit().dashboardCanvas()
   }
 
   private func selection(_ key: String, _ current: String) -> Binding<String> {
@@ -88,13 +79,17 @@ struct DashboardAccounts: View {
   @ViewBuilder private func accountList(_ accounts: [Model.Account], wide: Bool) -> some View {
     ViewThatFits(in: .horizontal) {
       HStack {
-        Text(tr("官方额度")).font(.headline)
+        Text(tr("官方额度")).font(.dashboardSection)
         quotaPicker
         Spacer(minLength: 16)
         refreshPicker
       }
       VStack(alignment: .leading, spacing: 10) {
-        quotaPicker
+        HStack {
+          Text(tr("官方额度")).font(.dashboardSection)
+          Spacer()
+          quotaPicker
+        }
         refreshPicker
       }
     }
@@ -109,7 +104,7 @@ struct DashboardAccounts: View {
       } label: {
         HStack(spacing: 10) {
           Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
-          Text(tr("历史会话与额度快照")).font(.headline)
+          Text(tr("历史会话与额度快照")).font(.dashboardTitle)
           Spacer()
           Image(systemName: "chevron.right").foregroundStyle(.tertiary)
         }.contentShape(Rectangle())
@@ -119,7 +114,7 @@ struct DashboardAccounts: View {
           + tr("显示。Claude 额度包含同一订阅下的 Cloud 用量。API 等效费用只按已记录的 Token 计算。断开仅停止查询。")
       )
       .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-    }.accountSurface()
+    }.dashboardCard()
   }
 
   private func account(_ a: Model.Account) -> some View {
@@ -127,10 +122,9 @@ struct DashboardAccounts: View {
     return VStack(alignment: .leading, spacing: 15) {
       HStack(spacing: 9) {
         DashboardBrand(name: a.name, size: 27)
-        Text(a.name).font(.system(size: 17, weight: .semibold))
-        if !a.plan.isEmpty { Text(a.plan).foregroundStyle(.secondary) }
+        Text(a.name).font(.dashboardTitle).lineLimit(1).layoutPriority(1)
+        if !a.plan.isEmpty { DashboardBadge(a.plan) }
         Spacer(minLength: 2)
-        if a.checking { ProgressView().controlSize(.small) }
         if a.linked && !gemini {
           Menu {
             Button(tr("断开")) { action("disconnect", a.id) }
@@ -142,28 +136,31 @@ struct DashboardAccounts: View {
         }
       }
       HStack(alignment: .firstTextBaseline, spacing: 6) {
-        Image(systemName: a.limits.isEmpty ? "person.crop.circle" : "checkmark.circle")
-          .accessibilityHidden(true)
-        Text(a.status)
+        Image(
+          systemName: a.checking
+            ? "arrow.triangle.2.circlepath"
+            : (a.limits.isEmpty ? "person.crop.circle" : "checkmark.circle.fill")
+        )
+        .foregroundStyle(a.checking || a.limits.isEmpty ? Color.secondary : .green)
+        .accessibilityHidden(true)
+        Text(a.status).font(.body.weight(.medium))
         Spacer(minLength: 2)
-        if !a.checked.isEmpty { Text(a.checked).multilineTextAlignment(.trailing) }
-      }.foregroundStyle(.secondary).font(.callout)
+        if !a.checked.isEmpty {
+          Text(a.checked).font(.callout).multilineTextAlignment(.trailing)
+            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+      }
       if !a.message.isEmpty {
         Text(a.message).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          .dashboardWell()
       }
-      if gemini && !a.limits.isEmpty {
-        let columns = Array(
-          repeating: GridItem(.flexible(), spacing: 24), count: min(2, a.limits.count))
-        LazyVGrid(columns: columns, spacing: 18) {
+      if !a.limits.isEmpty {
+        let count = gemini && a.limits.count > 1 ? 2 : 1
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: count)
+        LazyVGrid(columns: columns, spacing: 10) {
           ForEach(a.limits.indices, id: \.self) { index in
-            limit(a.limits[index], brand: .indigo)
+            limit(a.limits[index], brand: dashboardProviderColor(a.name))
           }
-        }
-      } else {
-        let brand = a.id == "claude"
-          ? Color(red: 0.89, green: 0.40, blue: 0.22) : Color(red: 0.18, green: 0.48, blue: 0.94)
-        ForEach(a.limits.indices, id: \.self) { index in
-          limit(a.limits[index], brand: brand)
         }
       }
       HStack {
@@ -183,7 +180,7 @@ struct DashboardAccounts: View {
             .buttonStyle(.borderedProminent)
         }
       }.disabled(a.checking)
-      Divider()
+      DashboardDivider()
       if gemini {
         HStack {
           Label("Antigravity CLI (agy)", systemImage: "terminal").foregroundStyle(.secondary)
@@ -206,25 +203,25 @@ struct DashboardAccounts: View {
           }.font(.callout).contentShape(Rectangle())
         }.buttonStyle(.plain).help(tr("管理数据源"))
       }
-    }.accountSurface()
+    }.dashboardCard()
   }
 
   private func limit(_ limit: Model.Account.Limit, brand: Color) -> some View {
-    VStack(spacing: 6) {
+    VStack(spacing: 8) {
       HStack(alignment: .firstTextBaseline) {
-        Text(limit.label).font(.headline).fixedSize(horizontal: false, vertical: true)
+        Text(limit.label).font(.dashboardTitle).fixedSize(horizontal: false, vertical: true)
         Spacer()
         Text(limit.text).font(.system(size: 16, weight: .semibold, design: .rounded))
           .fixedSize()
       }
-      ProgressView(value: limit.value, total: 100).tint(limit.warning ? .orange : brand)
+      DashboardMeterBar(value: limit.value / 100, tint: limit.warning ? .orange : brand)
         .accessibilityHidden(true)
       HStack {
         Text(limit.alternate)
         Spacer()
         Text(limit.reset).multilineTextAlignment(.trailing)
       }.font(.callout).foregroundStyle(.secondary)
-    }.accessibilityElement(children: .combine)
+    }.dashboardWell().accessibilityElement(children: .combine)
   }
 
   private func billingTools(_ b: Model.Billing) -> some View {
@@ -258,7 +255,10 @@ struct DashboardAccounts: View {
 
   private func amount(_ title: String, _ value: String) -> some View {
     VStack(alignment: .leading, spacing: 4) {
-      Text(tr(title)).foregroundStyle(.secondary).font(.callout)
+      HStack(spacing: 6) {
+        Text(tr(title)).foregroundStyle(.secondary).font(.callout)
+        if title == "本期 API 等效" { DashboardBadge(tr("估算")) }
+      }.frame(minHeight: 20)
       Text(value).font(.system(size: 17, weight: .semibold, design: .rounded))
         .lineLimit(1).minimumScaleFactor(0.68).help(value)
     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -268,13 +268,13 @@ struct DashboardAccounts: View {
     billingTools(b)
     VStack(alignment: .leading, spacing: 14) {
       HStack {
-        Label(tr("实际总支出"), systemImage: "wallet.pass").font(.headline)
+        Label(tr("实际总支出"), systemImage: "wallet.pass").font(.dashboardTitle)
         Spacer()
         Text(b.range).foregroundStyle(.secondary)
       }
-      Text(b.total).font(.system(size: 32, weight: .semibold, design: .rounded))
+      Text(b.total).font(.dashboardKPI)
         .lineLimit(1).minimumScaleFactor(0.7)
-      Divider()
+      DashboardDivider()
       HStack {
         amount("订阅实付", b.subscriptions)
         amount("充值金额", b.topups)
@@ -284,24 +284,29 @@ struct DashboardAccounts: View {
         Label(tr("部分金额缺少汇率，未计入合计。"), systemImage: "exclamationmark.triangle")
           .font(.callout).foregroundStyle(.secondary)
       }
-    }.accountSurface()
+    }.dashboardCard()
     HStack(spacing: 12) {
       Image(systemName: "function").font(.title3)
       VStack(alignment: .leading, spacing: 4) {
-        Text(tr("API 等效费用")).font(.headline)
+        HStack(spacing: 8) {
+          Text(tr("API 等效费用")).font(.dashboardTitle)
+          DashboardBadge(tr("估算"))
+        }
         Text([b.hint, b.coverage].filter { !$0.isEmpty }.joined(separator: " · "))
-          .font(.callout).fixedSize(horizontal: false, vertical: true)
+          .font(.callout).foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
       }
       Spacer()
-      Text(b.estimate).font(.system(size: 18, weight: .medium, design: .rounded))
-    }.foregroundStyle(.secondary).padding(.horizontal, 8)
+      Text(b.estimate).font(.system(size: 18, weight: .semibold, design: .rounded))
+        .fixedSize().foregroundStyle(.primary)
+    }.dashboardWell()
     HStack {
-      Text(tr("订阅价值")).font(.headline)
+      Text(tr("订阅价值")).font(.dashboardSection)
       if !b.plans.isEmpty { Text(b.planCount).foregroundStyle(.secondary) }
     }
     if b.plans.isEmpty {
       Text(tr("暂无订阅记录。在「添加账单」中选择「订阅」，就能对比实付金额和 API 等效费用。"))
-        .foregroundStyle(.secondary).accountSurface()
+        .foregroundStyle(.secondary).dashboardCard()
     } else {
       LazyVGrid(
         columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: wide ? 2 : 1),
@@ -311,7 +316,7 @@ struct DashboardAccounts: View {
       }
     }
     HStack {
-      Text(tr("收支明细")).font(.headline)
+      Text(tr("收支明细")).font(.dashboardSection)
       Text(b.rowCount).foregroundStyle(.secondary)
       Spacer()
       Button(tr("账单明细")) { action("advanced", "") }.buttonStyle(.link)
@@ -321,26 +326,26 @@ struct DashboardAccounts: View {
         Text(tr("当前时段暂无收支记录")).foregroundStyle(.secondary)
       }
       ForEach(b.rows.indices, id: \.self) { index in
-        if index > 0 { Divider() }
+        if index > 0 { DashboardDivider() }
         entry(b.rows[index])
       }
-    }.accountSurface()
+    }.dashboardCard()
   }
 
   private func plan(_ plan: Model.Billing.Plan) -> some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
         DashboardBrand(name: plan.name, size: 21)
-        Text(plan.name).font(.headline)
+        Text(plan.name).font(.dashboardTitle)
         Spacer()
         Text(plan.plan).foregroundStyle(.secondary)
       }
       HStack {
         amount("本期实付", plan.paid)
-        amount("本期 API 等效", plan.estimate).foregroundStyle(.secondary)
+        amount("本期 API 等效", plan.estimate)
       }
       Text(plan.period + " · " + plan.coverage).font(.callout).foregroundStyle(.secondary)
-    }.accountSurface()
+    }.dashboardCard()
   }
 
   private func entry(_ entry: Model.Billing.Entry) -> some View {

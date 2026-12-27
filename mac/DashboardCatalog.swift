@@ -39,15 +39,6 @@ struct DashboardCatalogData: Decodable {
 
 private typealias CatalogState<Value> = SwiftUI.State<Value>
 
-extension View {
-  fileprivate func catalogMaterial() -> some View {
-    let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-    return padding(16).frame(maxWidth: .infinity, alignment: .leading)
-      .background(.regularMaterial, in: shape)
-      .overlay(shape.strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.8))
-  }
-}
-
 struct DashboardCatalog: View {
   typealias Model = DashboardCatalogData
   let model: Model
@@ -63,12 +54,12 @@ struct DashboardCatalog: View {
         if let gateway = model.gateway { gatewayFlow(gateway) }
       }.padding(.horizontal, 22).padding(.vertical, 18)
         .frame(maxWidth: 1160).frame(maxWidth: .infinity)
-    }.monospacedDigit()
+    }.monospacedDigit().dashboardCanvas()
   }
 
   private func heading(_ label: String, _ icon: String, _ manage: String) -> some View {
     HStack {
-      Label(tr(label), systemImage: icon).font(.headline)
+      Label(tr(label), systemImage: icon).font(.dashboardSection)
       Spacer(minLength: 4)
       Button(tr(manage)) { action("advanced", "") }
     }
@@ -86,9 +77,8 @@ struct DashboardCatalog: View {
         }
         .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(tr("清除搜索"))
       }
-      Text(String(count)).foregroundStyle(.secondary).font(.callout)
-    }.padding(.horizontal, 12).padding(.vertical, 8)
-      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+      DashboardBadge(String(count))
+    }.dashboardCard(padding: 10)
   }
 
   private func matches(_ fields: String...) -> Bool {
@@ -107,16 +97,16 @@ struct DashboardCatalog: View {
       ForEach(api.providers, id: \.name) { provider in
         HStack(spacing: 10) {
           DashboardBrand(name: provider.name, size: 24)
-          Text(provider.name).fontWeight(.medium)
+          Text(provider.name).font(.dashboardTitle)
           Spacer(minLength: 8)
           Text(provider.hint).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
         }
       }
-      Divider()
+      DashboardDivider()
       note("查询只使用本次输入的密钥。快照单独用于核对，不会叠加到本地用量。")
-    }.catalogMaterial()
+    }.dashboardCard()
 
-    Text(tr("对账快照")).font(.headline)
+    Text(tr("对账快照")).font(.dashboardSection)
     let rows = api.snapshots.filter { matches($0.name, $0.alias, $0.checked) }
     if !api.snapshots.isEmpty { searchField("搜索服务商或账户", count: rows.count) }
     if rows.isEmpty { note(api.snapshots.isEmpty ? "暂无对账快照" : "没有匹配的记录") }
@@ -124,14 +114,14 @@ struct DashboardCatalog: View {
       HStack(alignment: .top, spacing: 10) {
         DashboardBrand(name: row.name, size: 23)
         VStack(alignment: .leading, spacing: 4) {
-          Text(row.name + " · " + row.alias).font(.headline)
+          Text(row.name + " · " + row.alias).font(.dashboardTitle)
           Text(tr("查询于") + " " + row.checked).foregroundStyle(.secondary).font(.callout)
           Text(row.range).font(.callout).foregroundStyle(.secondary)
         }
         Spacer(minLength: 8)
         Text(row.values.isEmpty ? "—" : row.values.joined(separator: "\n"))
           .fontWeight(.medium).multilineTextAlignment(.trailing)
-      }.catalogMaterial()
+      }.dashboardCard()
     }
   }
 
@@ -141,7 +131,7 @@ struct DashboardCatalog: View {
       VStack(alignment: .leading, spacing: 9) {
         if !book.missing.isEmpty {
           Label(tr("有 {0} 个模型缺少价格", book.missing.count), systemImage: "exclamationmark.triangle")
-            .font(.headline)
+            .font(.dashboardTitle).foregroundStyle(.orange)
           Text(book.missing.joined(separator: " · ")).textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -154,41 +144,58 @@ struct DashboardCatalog: View {
             }
           }
         }
-      }.catalogMaterial()
+      }.dashboardCard()
     }
     note("内置价取自官方标准文本 API。早于首份报价的用量按内置参考价回算。获取更新时只访问 OpenAI、Anthropic、Z.AI 公开文档，不发送本机用量，保留历史版本。")
     let rows = book.items.filter { matches($0.name, $0.source, $0.date, $0.currency) }
     searchField("搜索价格表", count: rows.count)
-    if rows.isEmpty { note("没有匹配的记录") }
-    ForEach(rows) { item in price(item) }
+    LazyVStack(spacing: 0) {
+      HStack(spacing: 10) {
+        Text(tr("模型")).frame(maxWidth: .infinity, alignment: .leading)
+        priceColumn(tr("输入"))
+        priceColumn(tr("输出"))
+      }
+      .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+      .padding(.horizontal, 18).padding(.vertical, 10).dashboardTableHeader()
+      if rows.isEmpty {
+        note("没有匹配的记录").padding(.vertical, 28)
+      }
+      ForEach(rows) { item in
+        DashboardHoverRow {
+          price(item).padding(.horizontal, 18).padding(.vertical, 11)
+        }
+        if item.id != rows.last?.id { DashboardDivider().padding(.horizontal, 18) }
+      }
+    }.dashboardCard(padding: 0)
+  }
+
+  private func priceColumn(_ text: String) -> some View {
+    Text(text).lineLimit(1).minimumScaleFactor(0.8)
+      .frame(width: 90, alignment: .trailing).help(text)
   }
 
   private func price(_ item: Model.Prices.Price) -> some View {
     DisclosureGroup {
       VStack(alignment: .leading, spacing: 8) {
-        Divider()
         LabeledContent(tr("缓存读"), value: item.read)
         LabeledContent(tr("短写 / 长写"), value: item.write)
         if !item.rule.isEmpty { Text(item.rule) }
         LabeledContent(tr("来源")) {
           Text(item.source).textSelection(.enabled).multilineTextAlignment(.trailing)
         }
-      }.padding(.top, 6).font(.callout)
+      }.dashboardWell().padding(.top, 6)
     } label: {
       HStack(spacing: 10) {
         DashboardBrand(name: item.name, size: 22)
         VStack(alignment: .leading, spacing: 3) {
-          Text(item.name).font(.headline).fixedSize(horizontal: false, vertical: true)
+          Text(item.name).font(.dashboardTitle).fixedSize(horizontal: false, vertical: true)
           Text(item.date + " · " + item.currency + (item.reference ? " " + tr("· 参考") : ""))
             .font(.callout).foregroundStyle(.secondary)
-        }
-        Spacer(minLength: 4)
-        VStack(alignment: .trailing, spacing: 3) {
-          Text(tr("输入") + "  " + item.input)
-          Text(tr("输出") + "  " + item.output)
-        }.fixedSize()
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        priceColumn(item.input).accessibilityLabel(tr("输入") + " " + item.input)
+        priceColumn(item.output).accessibilityLabel(tr("输出") + " " + item.output)
       }
-    }.tint(.secondary).catalogMaterial()
+    }.tint(.secondary)
   }
 
   @ViewBuilder private func rateBook(_ book: Model.Rates) -> some View {
@@ -196,7 +203,7 @@ struct DashboardCatalog: View {
     VStack(alignment: .leading, spacing: 10) {
       if let active = book.items.first(where: { $0.date == book.applies }) {
         HStack {
-          Text(book.today).font(.headline)
+          Text(book.today).font(.dashboardTitle)
           Spacer()
           Text(tr("汇率日期") + " · " + active.date).foregroundStyle(.secondary)
         }
@@ -205,20 +212,27 @@ struct DashboardCatalog: View {
         Label(tr("缺少汇率"), systemImage: "exclamationmark.triangle")
       }
       note("按原币和日期换算，1 USD 对应以下金额。缺少当天报价时沿用最近此前报价，首份报价前不换算。最新汇率取自 Frankfurter。手动修改会重新折算对应时段。")
-    }.catalogMaterial()
+    }.dashboardCard()
     let rows = book.items.filter { matches($0.date, $0.source) }
     searchField("搜索日期或来源", count: rows.count)
-    if rows.isEmpty { note("没有匹配的记录") }
-    ForEach(rows) { row in
-      VStack(alignment: .leading, spacing: 9) {
-        HStack(alignment: .firstTextBaseline) {
-          Text(row.date).fontWeight(.medium)
-          Spacer()
-          Text(row.source).foregroundStyle(.secondary).font(.callout)
+    if rows.isEmpty {
+      note("没有匹配的记录")
+    } else {
+      LazyVStack(spacing: 0) {
+        ForEach(rows) { row in
+          DashboardHoverRow {
+            VStack(alignment: .leading, spacing: 8) {
+              HStack(alignment: .firstTextBaseline) {
+                Text(row.date).font(.dashboardTitle)
+                Spacer()
+                Text(row.source).foregroundStyle(.secondary).font(.callout)
+              }
+              ratePair(row)
+            }.padding(.horizontal, 18).padding(.vertical, 12)
+          }
+          if row.id != rows.last?.id { DashboardDivider().padding(.horizontal, 18) }
         }
-        ratePair(row)
-        Divider()
-      }.padding(.horizontal, 8)
+      }.dashboardCard(padding: 0)
     }
   }
 
@@ -246,11 +260,11 @@ struct DashboardCatalog: View {
           tr(gateway.running ? "运行中" : "已关闭"),
           systemImage: gateway.running ? "play.circle" : "stop.circle"
         )
-        .font(.headline)
+        .font(.dashboardTitle)
         Spacer()
         if gateway.running { Text(tr("进行中") + " · " + String(gateway.active)) }
       }
-      Divider()
+      DashboardDivider()
       HStack(spacing: 8) {
         Label(tr("客户端"), systemImage: "desktopcomputer")
         Image(systemName: "arrow.right").foregroundStyle(.secondary)
@@ -265,7 +279,7 @@ struct DashboardCatalog: View {
       }
       Label(tr("开启后，请求正文和 Bearer 密钥将转发至所选服务。本机仅保存用量元数据，退出时停止。"), systemImage: "lock.shield")
         .fixedSize(horizontal: false, vertical: true)
-    }.catalogMaterial()
+    }.dashboardCard()
     note(
       "仅统计主动指向网关且返回 usage 的请求。支持 /chat/completions 和 /responses。流式请求请启用 include_usage。"
     )

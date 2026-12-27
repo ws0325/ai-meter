@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { ArrowRight, Check, Cloud, Monitor, Laptop, ChevronLeft, X, Languages } from 'lucide-react'
 import { languages, languageNames, type Language } from '../shared/locale'
 import type { View } from './core'
@@ -35,6 +35,53 @@ export function LanguagePicker({ v }: { v: View }) {
   )
 }
 type Destination = 'overview' | 'accounts' | 'sync'
+type TourProps = { v: View; close: (target: Destination) => Promise<void | false> }
+
+// Only a Mac host with the SwiftUI sheet installed advertises this channel.
+// Both presentations use the same preference and first-run completion handlers.
+const guide = (window as any).webkit?.messageHandlers?.nativeGuide
+export const nativeGuide = !!guide
+
+function NativeWelcome({ v, close }: TourProps) {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const pending = useRef(false)
+  useLayoutEffect(() => () => guide.postMessage({ open: false }), [])
+  useLayoutEffect(() => {
+    guide.postMessage({
+      open: true,
+      language: v.state.language ?? 'auto',
+      busy,
+      message: failed ? tr('未能保存更改，请重试') : '',
+    })
+  }, [busy, failed, v.state.language])
+  useLayoutEffect(() => {
+    async function receive(event: Event) {
+      const { key, value } = (event as CustomEvent).detail ?? {}
+      if (pending.current) return
+      if (
+        key === 'language'
+          ? !languages.includes(value)
+          : key !== 'finish' || !['overview', 'accounts', 'sync'].includes(value)
+      )
+        return
+      pending.current = true
+      setBusy(true)
+      setFailed(false)
+      try {
+        const result = key === 'language' ? await v.act('language', { language: value }) : await close(value)
+        setFailed(result === false)
+      } finally {
+        pending.current = false
+        setBusy(false)
+      }
+    }
+    window.addEventListener('argus-guide', receive)
+    return () => window.removeEventListener('argus-guide', receive)
+  }, [close, v])
+  return null
+}
+
 function IslandIntro() {
   const [tools, show] = useState(2)
   return (
@@ -58,7 +105,10 @@ function IslandIntro() {
     </div>
   )
 }
-export function Welcome({ v, close }: { v: View; close: (target: Destination) => Promise<void> }) {
+export function Welcome(props: TourProps) {
+  return nativeGuide ? <NativeWelcome {...props} /> : <WebWelcome {...props} />
+}
+function WebWelcome({ v, close }: TourProps) {
   const [page, step] = useState(0)
   const [leaving, exit] = useState(false)
   const ref = useRef<HTMLDialogElement>(null)

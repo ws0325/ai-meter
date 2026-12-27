@@ -25,12 +25,85 @@ struct DashboardSettingsData: Decodable {
 // SwiftUI.State must remain available with the standalone command-line SDK.
 private typealias LocalState<Value> = SwiftUI.State<Value>
 
+// Settings and data management share one column, including the explanatory
+// text below a group. Keep fields alive when scrolling away from a draft.
+struct DashboardPreferencePage<Content: View>: View {
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 24) { content() }
+        .frame(maxWidth: 780, alignment: .leading)
+        .padding(24)
+        .frame(maxWidth: .infinity)
+    }
+    .dashboardCanvas()
+    .symbolRenderingMode(.monochrome)
+  }
+}
+
+private struct DashboardPreferenceRowStyle: LabeledContentStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(spacing: 0) {
+      configuration.label.layoutPriority(1)
+      Spacer(minLength: 16)
+      configuration.content
+    }
+  }
+}
+
+struct DashboardPreferenceGroup<Content: View>: View {
+  let title: String
+  let symbol: String
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Label(title, systemImage: symbol).font(.dashboardSection)
+      VStack(alignment: .leading, spacing: 13) { content() }
+        .labeledContentStyle(DashboardPreferenceRowStyle())
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dashboardCard()
+    }
+  }
+}
+
+struct DashboardPreferenceNote: View {
+  let text: String
+  init(_ text: String) { self.text = text }
+  var body: some View {
+    Text(text).font(.body).foregroundStyle(.secondary).lineSpacing(3)
+      .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+struct DashboardPreferenceLink: View {
+  let title: String
+  let symbol: String
+  var detail: String = ""
+  let perform: () -> Void
+
+  var body: some View {
+    DashboardHoverRow {
+      Button(action: perform) {
+        HStack(spacing: 10) {
+          Label(title, systemImage: symbol).font(.dashboardTitle)
+          Spacer(minLength: 8)
+          if !detail.isEmpty { Text(detail).foregroundStyle(.secondary) }
+          Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+        }.padding(.vertical, 4).contentShape(Rectangle())
+      }.buttonStyle(.plain)
+    }
+  }
+}
+
 struct DashboardSettings: View {
   let model: DashboardSettingsData
   let action: (String, String) -> Void
 
   var body: some View {
-    Form {
+    DashboardPreferencePage {
       if let general = model.general {
         generalSection(general)
       } else if let monitoring = model.monitoring {
@@ -38,13 +111,7 @@ struct DashboardSettings: View {
       } else if let privacy = model.privacy {
         privacySection(privacy)
       }
-    }
-    .formStyle(.grouped)
-    .scrollContentBackground(.hidden)
-    .background(.regularMaterial)
-    .symbolRenderingMode(.monochrome)
-    .tint(.secondary)
-    .id(model.pane)
+    }.id(model.pane)
   }
 
   private func choice(_ key: String, _ current: String) -> Binding<String> {
@@ -53,84 +120,74 @@ struct DashboardSettings: View {
 
   @ViewBuilder
   private func generalSection(_ value: DashboardSettingsData.General) -> some View {
-    Section {
-      Picker(selection: choice("theme", value.theme)) {
+    DashboardPreferenceGroup(title: tr("外观"), symbol: "circle.lefthalf.filled") {
+      Picker(tr("外观"), selection: choice("theme", value.theme)) {
         Text(tr("跟随系统")).tag("auto")
         Text(tr("浅色")).tag("light")
         Text(tr("深色")).tag("dark")
-      } label: {
-        Label(tr("外观"), systemImage: "circle.lefthalf.filled")
-      }.pickerStyle(.segmented)
+      }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
     }
-    Section {
-      Picker(selection: choice("language", value.language)) {
-        ForEach(value.languages) { option in
-          Text(option.id == "auto" ? tr("跟随系统") : option.label).tag(option.id)
-        }
+    DashboardPreferenceGroup(title: tr("语言与地区"), symbol: "globe") {
+      LabeledContent {
+        Picker(tr("界面语言"), selection: choice("language", value.language)) {
+          ForEach(value.languages) { option in
+            Text(option.id == "auto" ? tr("跟随系统") : option.label).tag(option.id)
+          }
+        }.pickerStyle(.menu).labelsHidden().fixedSize()
       } label: {
-        Label(tr("界面语言"), systemImage: "globe")
+        Label(tr("界面语言"), systemImage: "character.bubble").font(.dashboardTitle)
       }
-      Picker(selection: choice("currency", value.currency)) {
-        ForEach(value.currencies, id: \.self) { Text($0).tag($0) }
+      DashboardDivider()
+      LabeledContent {
+        Picker(tr("显示币种"), selection: choice("currency", value.currency)) {
+          ForEach(value.currencies, id: \.self) { Text($0).tag($0) }
+        }.pickerStyle(.menu).labelsHidden().fixedSize()
       } label: {
-        Label(tr("显示币种"), systemImage: "banknote")
+        Label(tr("显示币种"), systemImage: "banknote").font(.dashboardTitle)
       }
+      DashboardDivider()
       LabeledContent {
         ZonePicker(zone: choice("zone", value.zone), options: value.zones)
       } label: {
-        Label(tr("统计时区"), systemImage: "clock")
+        Label(tr("统计时区"), systemImage: "clock").font(.dashboardTitle)
       }
-    } header: {
-      Text(tr("语言与地区"))
-    } footer: {
-      Text(tr("决定每日、每周和每月的起止时间。"))
+      DashboardPreferenceNote(tr("决定每日、每周和每月的起止时间。"))
     }
-    Section {
+    DashboardPreferenceGroup(title: tr("更多设置"), symbol: "slider.horizontal.3") {
       if value.locate {
-        navigation("定位菜单栏图标", icon: "menubar.rectangle", command: "locate", shortcut: "⇧⌘M")
+        DashboardPreferenceLink(title: tr("定位菜单栏图标"), symbol: "menubar.rectangle", detail: "⇧⌘M") {
+          action("locate", "")
+        }
+        DashboardDivider()
       }
-      navigation("使用引导", icon: "questionmark.circle", command: "guide")
-    } header: {
-      Text(tr("更多设置"))
+      DashboardPreferenceLink(title: tr("使用引导"), symbol: "questionmark.circle") {
+        action("guide", "")
+      }
     }
-  }
-
-  private func navigation(_ title: String, icon: String, command: String, shortcut: String? = nil)
-    -> some View
-  {
-    Button {
-      action(command, "")
-    } label: {
-      HStack {
-        Label(tr(title), systemImage: icon)
-        Spacer()
-        if let shortcut { Text(shortcut).foregroundStyle(.secondary) }
-        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(
-          .secondary)
-      }.contentShape(Rectangle())
-    }.buttonStyle(.plain)
   }
 
   @ViewBuilder
   private func privacySection(_ value: DashboardSettingsData.Privacy) -> some View {
-    Section {
+    DashboardPreferenceGroup(title: tr("本地存储"), symbol: "internaldrive") {
+      LabeledContent {
+        Text(value.count).font(.dashboardKPI).textSelection(.enabled)
+      } label: {
+        Text(tr("元数据记录")).font(.dashboardTitle)
+      }
+      DashboardDivider()
       detail("设备标识", value.device)
+      DashboardDivider()
       detail("存储位置", value.path)
-      detail("元数据记录", value.count)
-    } header: {
-      Label(tr("本地存储"), systemImage: "internaldrive")
     }
-    Section {
+    DashboardPreferenceGroup(title: tr("网络与同步"), symbol: "network") {
       status("设备同步", value.sync)
+      DashboardDivider()
       status("本地网关", value.gateway)
+      DashboardDivider()
       status("远程遥测", false)
-    } header: {
-      Label(tr("网络与同步"), systemImage: "network")
-    } footer: {
-      Text(
+      DashboardPreferenceNote(
         tr("用量和匿名标识保存在本机。桌面版默认从 GitHub 检查和下载更新，可在菜单栏或托盘关闭。账号核实、设备同步、价格汇率更新和网关按需联网。手动输入的 API 密钥不保存。")
       )
-      .fixedSize(horizontal: false, vertical: true)
     }
   }
 
@@ -139,12 +196,14 @@ struct DashboardSettings: View {
       Text(value).textSelection(.enabled).multilineTextAlignment(.trailing)
         .fixedSize(horizontal: false, vertical: true)
     } label: {
-      Text(tr(name)).fixedSize()
+      Text(tr(name)).font(.dashboardTitle).fixedSize()
     }
   }
   private func status(_ name: String, _ enabled: Bool) -> some View {
-    LabeledContent(tr(name)) {
-      Label(tr(enabled ? "已启用" : "已关闭"), systemImage: enabled ? "checkmark.circle" : "minus.circle")
+    LabeledContent {
+      DashboardBadge(tr(enabled ? "已启用" : "已关闭"), tint: enabled ? .green : .secondary)
+    } label: {
+      Text(tr(name)).font(.dashboardTitle)
     }
   }
 }
@@ -266,31 +325,34 @@ private struct MonitoringSettings: View {
         }
         return Int(min(Double(bounds.upperBound), max(Double(bounds.lowerBound), number)))
       }, set: { text.wrappedValue = String($0) })
-    return LabeledContent(tr(title)) {
+    return LabeledContent {
       HStack(spacing: 6) {
-        TextField(tr(title), text: text).labelsHidden().frame(width: 74)
-          .multilineTextAlignment(.trailing).monospacedDigit()
-          .onSubmit { save() }
+        TextField(tr(title), text: text).labelsHidden().textFieldStyle(.roundedBorder).frame(
+          width: 74
+        )
+        .multilineTextAlignment(.trailing).monospacedDigit()
+        .onSubmit { save() }
         Stepper(tr(title), value: step, in: bounds).labelsHidden().fixedSize()
       }
+    } label: {
+      Text(tr(title)).font(.dashboardTitle)
     }
   }
 
   var body: some View {
-    Section {
+    DashboardPreferenceGroup(title: tr("本地日志"), symbol: "doc.text.magnifyingglass") {
       field("扫描间隔（秒）", \.interval, bounds: 5...3600)
-    } header: {
-      Label(tr("本地日志"), systemImage: "doc.text.magnifyingglass")
-    } footer: {
-      Text(tr("有新活动时，刘海会响应文件变化。受系统监听的目录静置 5 分钟后，备用检查间隔至少为 45 秒。"))
+      DashboardPreferenceNote(tr("有新活动时，刘海会响应文件变化。受系统监听的目录静置 5 分钟后，备用检查间隔至少为 45 秒。"))
     }
-    Section {
+    DashboardPreferenceGroup(title: tr("提醒"), symbol: "bell") {
       field("额度提醒阈值（%）", \.threshold, bounds: 1...100)
+      DashboardPreferenceNote(tr("达到阈值后，可在窗口右上角的铃铛中查看提醒。"))
+    }
+    VStack(alignment: .leading, spacing: 12) {
       if !current.valid {
         Label(
           tr("扫描间隔需为 5 至 3600 的整数秒，提醒阈值需为 1% 至 100%。"), systemImage: "exclamationmark.triangle"
-        )
-        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        ).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
       }
       HStack {
         Spacer()
@@ -298,10 +360,6 @@ private struct MonitoringSettings: View {
         Button(tr("保存偏好")) { save() }.buttonStyle(.borderedProminent).disabled(
           !dirty || !current.valid)
       }
-    } header: {
-      Label(tr("提醒"), systemImage: "bell")
-    } footer: {
-      Text(tr("达到阈值后，可在窗口右上角的铃铛中查看提醒。"))
     }
     .onChange(of: Draft(model)) { _, saved in
       if draft == saved {

@@ -139,13 +139,17 @@ struct MeterSummary: Decodable {
 @MainActor
 final class MeterBar: NSObject, ObservableObject {
   var languageChanged: (() -> Void)?
+  func applyLanguage(_ language: String?) {
+    if AppLanguage.select(language) {
+      button?.setAccessibilityLabel(tr("Argus AI Usage 用量"))
+      languageChanged?()
+    }
+  }
+
   @Published var summary: MeterSummary? {
     didSet {
       guard let summary else { return }
-      if AppLanguage.select(summary.language) {
-        button?.setAccessibilityLabel(tr("Argus AI Usage 用量"))
-        languageChanged?()
-      }
+      applyLanguage(summary.language)
       island?.receive(summary)
     }
   }
@@ -402,7 +406,7 @@ final class MeterBar: NSObject, ObservableObject {
     entry.toolTip = tr("公开重置公告")
   }
 
-  @objc private func showOneReset() {
+  @objc func showOneReset() {
     guard !test else { return }
     island?.collapse()
     let window = resetWindow ?? OneResetPanel.window(bar: self)

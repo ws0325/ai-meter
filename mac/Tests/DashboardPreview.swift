@@ -10,6 +10,23 @@ import WebKit
   // Capture only the synthetic window in this process. Never ask for broader
   // access, inspect other windows or fall back to a display screenshot.
   private static func render(_ window: NSWindow, to file: URL) async throws {
+    // Starting a new stream immediately after resizing can transiently fail.
+    // Refresh the window filter on retry and never broaden the capture scope.
+    for attempt in 0...2 {
+      do {
+        try await capture(window, to: file)
+        return
+      } catch let error as NSError
+        where attempt < 2
+        && error.domain == "com.apple.ScreenCaptureKit.SCStreamErrorDomain" && error.code == -3811
+      {
+        print("Retrying preview", file.lastPathComponent)
+        try await Task.sleep(for: .milliseconds(600 * (attempt + 1)))
+      }
+    }
+  }
+
+  private static func capture(_ window: NSWindow, to file: URL) async throws {
     guard window.windowNumber > 0 else { throw CocoaError(.fileReadUnknown) }
     let id = CGWindowID(window.windowNumber)
     let content = try await SCShareableContent.currentProcess
@@ -55,7 +72,7 @@ import WebKit
       let config = WKWebViewConfiguration()
       config.websiteDataStore = .nonPersistent()
       let store = DashboardModel(web: WKWebView(frame: .zero, configuration: config), zoom: 1)
-      let root = NSHostingController(rootView: NativeDashboard(model: store))
+      let root = NSHostingController(rootView: NativeDashboard(model: store, openOneReset: {}))
       root.sizingOptions = []
       let frame = NSRect(x: 0, y: 0, width: 1380, height: 992)
       let window = NSWindow(
@@ -83,6 +100,7 @@ import WebKit
         window.contentViewController = nil
       }
       for page in pages {
+        let capture = locale.isEmpty || page == "0" || page == "2"
         let data = try Data(contentsOf: base.appendingPathComponent(page + ".json"))
         do {
           let content = try JSONDecoder().decode(DashboardSnapshot.self, from: data)
@@ -90,25 +108,44 @@ import WebKit
             print("No SwiftUI page", page)
             exit(1)
           }
-          if locale.isEmpty || page == "0" { store.snapshot = content }
+          if capture { store.snapshot = content }
         } catch {
           print(language, page, error)
           exit(1)
         }
         count += 1
-        if !locale.isEmpty && page != "0" { continue }
+        if !capture { continue }
         try await Task.sleep(for: .milliseconds(page == "0" ? 420 : 285))
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
-        try await render(window, to: base.appendingPathComponent(page + ".png"))
-        if page == "0" {
+        if locale.isEmpty || page == "0" {
+          try await render(window, to: base.appendingPathComponent(page + ".png"))
+        }
+        if page == "0" || page == "2" {
           window.setFrame(NSRect(x: 0, y: 0, width: 1024, height: 740), display: true)
           try await Task.sleep(for: .milliseconds(320))
-          try await render(window, to: base.appendingPathComponent("compact.png"))
+          let name = page == "0" ? "compact.png" : "compact-table.png"
+          try await render(window, to: base.appendingPathComponent(name))
+          if page == "2" {
+            window.setFrame(NSRect(x: 0, y: 0, width: 760, height: 560), display: true)
+            try await Task.sleep(for: .milliseconds(300))
+            try await render(window, to: base.appendingPathComponent("minimum.png"))
+          }
           window.setFrame(frame, display: true)
         }
       }
+      // Preview the actual first-run content without presenting a modal window.
+      window.toolbar = nil
+      window.styleMask = .borderless
+      let welcome = DashboardWelcome(
+        language: language, busy: false, message: "", changeLanguage: { _ in }, finish: { _ in })
+      let sheet = NSHostingController(rootView: welcome)
+      window.contentViewController = sheet
+      window.setContentSize(sheet.view.fittingSize)
+      try await Task.sleep(for: .milliseconds(300))
+      try await render(window, to: base.appendingPathComponent("welcome.png"))
     }
-    print("Decoded", count, "SwiftUI dashboards. Saved 21 full-width and 4 compact previews.")
+    print(
+      "Decoded", count, "SwiftUI dashboards. Saved 21 full-width, 12 narrow and 4 guide previews.")
   }
 }
