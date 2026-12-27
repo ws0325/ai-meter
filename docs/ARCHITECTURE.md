@@ -26,13 +26,13 @@
 
 ## Dashboard 导航与布局
 
-1.6.0 的 [Mac 主窗口](../mac/Dashboard.swift) 由 SwiftUI 的分栏导航和原生页面组成。[MacBridge](../src/macBridge.tsx) 按当前路由生成可解码的视图数据，SwiftUI 将点击和选择交回共享的导航与操作处理器。[原生总览](../mac/DashboardOverview.swift) 使用 Swift Charts。[账号与账单](../mac/DashboardAccounts.swift) 将有效的官方额度窗口、本地用量、实际支付与 API 估算分开展示。
+[Mac 主窗口](../mac/Dashboard.swift) 由 SwiftUI 的分栏导航和原生页面组成。[MacBridge](../src/macBridge.tsx) 按当前路由生成可解码的视图数据，SwiftUI 将点击和选择交回共享的导航与操作处理器。[原生总览](../mac/DashboardOverview.swift) 使用 Swift Charts。[账号与账单](../mac/DashboardAccounts.swift) 将有效的官方额度窗口、本地用量、实际支付与 API 估算分开展示。
 
 「详细工具」、导入预览和编辑表单仍使用同一窗口里的 WKWebView。切换页面或返回原生概览时检查待保存的输入。窗口关闭时如仍有草稿，宿主保留编辑状态，完全退出应用不会把草稿写入账本。
 
-[dashboard.oui](../src/dashboard.oui) 使用 [OpenUI](https://github.com/thesysdev/openui) 描述六个入口、页面归属和总览、模型、项目页的面板排列。[构建插件](../scripts/dashboardLayout.ts) 用官方解析器和本地组件定义校验页面及面板，拒绝未知、缺失、重复或未解析的项目。应用只接收静态布局数据，无需模型、密钥或在线服务。工具链的许可见[第三方声明](THIRD_PARTY.md)。
+[dashboard.oui](../src/dashboard.oui) 使用 [OpenUI](https://github.com/thesysdev/openui) 描述七个入口、页面归属和总览、模型、项目页的面板排列。[构建插件](../scripts/dashboardLayout.ts) 用官方解析器和本地组件定义校验页面及面板，拒绝未知、缺失、重复或未解析的项目。应用只接收静态布局数据，无需模型、密钥或在线服务。工具链的许可见[第三方声明](THIRD_PARTY.md)。
 
-[导航](../src/navigation.ts) 将固定快捷键和搜索词映射到同一组页面。[侧栏](../src/sidebar.tsx) 仅列出六个分组，标题栏显示同组页面。搜索只使用界面文案。窗口内的返回和前进历史保留最近 40 项，切换页面时检查待保存的同步或扫描设置。
+[导航](../src/navigation.ts) 将固定快捷键和搜索词映射到同一组页面。[侧栏](../src/sidebar.tsx) 按两个分区列出七个入口，内容区顶部的标签切换同组页面。搜索只使用界面文案。窗口内的返回和前进历史保留最近 40 项，切换页面时检查待保存的同步或扫描设置。
 
 ### Windows 实时栏
 
@@ -69,9 +69,9 @@
 
 ## Mac 实时浮层
 
-[活动检测](../server/activity.ts) 与统计分开。近期本机活动决定哪些工具可以出现，历史补扫、异机导入、归档记录和额度轮询不会单独点亮浮层。按工具归并会话，在活跃工具中按今日用量排名，最多展示两项。最近活动在一分钟后过期，可识别的结束事件会提前收起。未写日志的长时间计算可能暂时不可见。
+[活动检测](../server/activity.ts) 与统计分开。近期本机活动决定哪些工具可以出现，历史补扫、异机导入、归档记录和额度轮询不会单独点亮浮层。按工具归并会话，在活跃工具中按今日用量排名，最多展示两项。一分钟的用量统计窗口独立于会话状态。工作结束时间由 `activeUntil` 决定，驻留结束时间由 `leaseUntil` 决定。正常完成后显示 8 秒提示，随后转为待命，从完成时起共保留 6 分钟。中断后驻留 3 分钟，确认进程退出后最多保留 12 秒。长时间没有日志的任务可能暂时显示为已暂停或已完成。
 
-[控制器](../mac/IslandController.swift) 管理屏幕选择、预览、点击、键盘操作和隐藏。隐藏时释放视图。额度曲线只在内存保留本次运行的采样，详见[模型](../mac/IslandModel.swift)和[图表](../mac/IslandCharts.swift)。[组件测试](../mac/Tests/IslandTests.swift)使用合成数据，独立于应用主进程。
+[控制器](../mac/IslandController.swift) 管理屏幕选择、预览、点击、键盘操作和隐藏。智能混合模式空闲时显示常驻工具，运行中的工具可以临时占用位置。每次展开先显示额度页，再按需切换用量与费用或实时会话。额度曲线只在内存保留本次运行的采样，详见[模型](../mac/IslandModel.swift)和[图表](../mac/IslandCharts.swift)。[组件测试](../mac/Tests/IslandTests.swift)使用合成数据，独立于应用主进程。
 
 ## 账号查询与菜单栏
 

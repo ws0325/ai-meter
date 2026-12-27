@@ -19,6 +19,6 @@
 | 导入与跨设备同步 | 完全相同的记录重放不增量，同一请求计数更正后替换并重算。分开验证本机写入、网盘传输和对端合并。仅有本机文件不能宣告双向同步成功。关闭同步后验证重启不会自动恢复写入。 | `tests/reimport.test.ts`、`tests/deviceSync.test.ts`、`scripts/windows-sync-test.mjs` |
 | Windows 客户端与升级 | 分别检查桌面应用、命令行、账号登录和额度读取。单独缺少命令行不能据此判定桌面端未安装。验证从应用内下载、提示重启、自动退出旧进程并重新打开。区分模拟验证与 Windows 实机验证。 | `scripts/windows-clients.mjs`、`scripts/windows-update-ui.mjs`、`scripts/windows-restart-test.ps1` |
 | 导航与排版 | 调整入口时同步核对侧栏、搜索、快捷键、原生页面和 Web 编辑器。检查中英日韩、最小窗口与紧凑窗口，确认 One Reset、引导页按钮和最后一项均可见可点。 | `bash scripts/mac-design.sh`、`scripts/e2e.mjs`、`scripts/smoke.mjs --fixture` |
-| 本机安装与正式发布 | 同版本号也可能是不同构建。安装时核对构建标识或文件校验值，重启后确认运行路径、主窗口和后台进程。区分本地提交、远端推送、正式发布。获准发布后核对公开下载文件和更新清单。 | [桌面更新流程](docs/UPDATES.md)、`scripts/mac-smoke.sh`、`scripts/windows-smoke.ps1` |
+| 本机安装与正式发布 | 同版本号也可能是不同构建。安装时核对构建标识或文件校验值，重启后确认运行路径、主窗口和后台进程。区分本地提交、远端推送、正式发布。获准发布后核对公开下载文件和更新清单。界面入口有变化时，逐项对照当前导航、四语 README、使用指南和设计约定，确认下载链接指向新的正式版，历史示例标明版本。 | [桌面更新流程](docs/UPDATES.md)、`scripts/mac-smoke.sh`、`scripts/windows-smoke.ps1` |
 
 依赖打包产物的脚本先运行 `npm run build`。完整单元测试使用 `npm test`。平台专用脚本的环境和参数见 [macOS 工作流](.github/workflows/macos.yml) 和 [Windows 工作流](.github/workflows/windows.yml)。
