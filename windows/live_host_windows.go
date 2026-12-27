@@ -46,6 +46,7 @@ var (
 // Only update can run off the dashboard's locked COM thread. The latest
 // reading replaces pending work, so a burst cannot queue stale frames.
 type liveWindow struct {
+	fullscreen               func() bool
 	frame                    liveRect
 	clip                     liveShape
 	motion                   liveMotion
@@ -74,6 +75,7 @@ func newLiveWindow(_ string, onAction func(string)) (*liveWindow, error) {
 		return nil, err
 	}
 	h := &liveWindow{cache: filepath.Join(cache, "Argus AI Usage", "WebView2"), action: onAction, mode: "compact"}
+	h.fullscreen = h.foregroundCoversScreen
 	instance, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW").Call(0)
 	cls := windowClass{proc: windows.NewCallback(h.handle), instance: instance, name: wide("ArgusLiveUsage")}
 	cls.size = uint32(unsafe.Sizeof(cls))
@@ -318,7 +320,7 @@ func (h *liveWindow) place() error {
 	return h.transition(liveShape{box, liveScale(diameter, uint32(dpi))})
 }
 
-func (h *liveWindow) fullscreen() bool {
+func (h *liveWindow) foregroundCoversScreen() bool {
 	fg, _, _ := liveForeground.Call()
 	if fg == 0 || fg == h.hwnd {
 		return false

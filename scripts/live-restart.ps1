@@ -20,10 +20,10 @@ Invoke-WebRequest "$base/latest/download/windows.json" -UseBasicParsing -Timeout
 $feed = Get-Content -Path $feedPath -Raw | ConvertFrom-Json
 $manifest = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($feed.payload)) | ConvertFrom-Json
 if ($manifest.version -ne '1.6.0') { throw "Requires 1.6.0 as latest, found $($manifest.version)" }
-$setup = Join-Path $env:RUNNER_TEMP 'argus-1.5.4.exe'
-Invoke-WebRequest "$base/download/v1.5.4/Argus-AI-Usage-1.5.4-Windows-Universal.exe" -OutFile $setup -UseBasicParsing -TimeoutSec 120
-if ((Get-FileHash $setup).Hash -ne '63eda545de5203e59d060d082fb2c1ba31d9e5a9f949192c302dec78ce57a058') {
-  throw 'Unexpected 1.5.4 installer digest'
+$setup = Join-Path $env:RUNNER_TEMP 'argus-1.5.6.exe'
+Invoke-WebRequest "$base/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-Universal.exe" -OutFile $setup -UseBasicParsing -TimeoutSec 120
+if ((Get-FileHash $setup).Hash -ne 'ff0c4abff8c904cdc20f4806cd8642aea3dbe74cdd5cf8fb922bc391676efb81') {
+  throw 'Unexpected 1.5.6 installer digest'
 }
 $profileRoot = Join-Path $env:RUNNER_TEMP "clean-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $profileRoot | Out-Null
@@ -138,16 +138,16 @@ function Select-Action([string]$label, [int]$seconds, [string]$expectedText) {
 }
 try {
   $install = Start-Process $setup -ArgumentList "/S /D=$app" -Wait -PassThru
-  if ($install.ExitCode -ne 0 -or (Get-ItemProperty $reg).DisplayVersion -ne '1.5.4') { throw '1.5.4 setup failed' }
+  if ($install.ExitCode -ne 0 -or (Get-ItemProperty $reg).DisplayVersion -ne '1.5.6') { throw '1.5.6 setup failed' }
   Confirm-NativeArchitecture
   $before = (Get-FileHash $exe).Hash
   $first = Start-Process $exe -PassThru
-  $old = Wait-Dashboard '1.5.4' 0
+  $old = Wait-Dashboard '1.5.6' 0
   if ($old.Id -ne $first.Id) { throw 'Unexpected initial instance' }
   # Wait for the automatic offer. Never call the installer for the upgrade.
   Select-Action 'Download update' 95 'Version 1.6.0 is available'
   Select-Action 'Restart now' 210 'Version 1.6.0 is downloaded and verified'
-  if (!$old.WaitForExit(40000) -or $old.ExitCode -ne 0) { throw '1.5.4 did not exit cleanly' }
+  if (!$old.WaitForExit(40000) -or $old.ExitCode -ne 0) { throw '1.5.6 did not exit cleanly' }
   $next = Wait-Dashboard '1.6.0' $old.Id
   Confirm-NativeArchitecture
   if ((Get-FileHash $exe).Hash -eq $before) { throw 'Dashboard executable did not change' }
@@ -157,7 +157,7 @@ try {
   if (!$next.WaitForExit(25000) -or $next.ExitCode -ne 0) { throw 'Dashboard quit failed' }
   Start-Sleep -Seconds 2
   if (Get-Argus) { throw 'Argus is still running after Quit' }
-  Write-Host "Verified live 1.5.4 to 1.6.0 upgrade, restart and quit on $env:RUNNER_ARCH"
+  Write-Host "Verified live 1.5.6 to 1.6.0 upgrade, restart and quit on $env:RUNNER_ARCH"
 } catch {
   $reason = $_
   Get-Argus | Format-Table Id,Path,MainWindowTitle

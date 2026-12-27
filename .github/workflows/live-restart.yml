@@ -1,4 +1,4 @@
-name: Live Windows dashboard restart (1.5.4 to 1.6.0)
+name: Live Windows dashboard restart (1.5.6 to 1.6.0)
 on:
   workflow_dispatch:
 
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install published 1.5.4 and use the actual dashboard to update, restart and quit
+      - name: Install published 1.5.6 and use the actual dashboard to update, restart and quit
         # Windows PowerShell loads the desktop .NET Framework UI Automation assemblies.
         shell: powershell
         env:

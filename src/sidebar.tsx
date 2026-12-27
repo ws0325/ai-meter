@@ -443,9 +443,7 @@ export function Sidebar({ nav, v }: { nav: Navigation; v: View }) {
               >
                 <PreferenceIcon pane={items[0]} />
                 <span>{tr(title)}</span>
-                {id === 'overview' && v.state.gateway?.active && (
-                  <i className="active-dot" title={tr('本地网关')} />
-                )}
+                {id === 'overview' && v.state.gateway && <i className="active-dot" title={tr('本地网关')} />}
                 {id === 'general' && <kbd>{shortcut},</kbd>}
               </button>
             )

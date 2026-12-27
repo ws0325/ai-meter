@@ -47,9 +47,11 @@ func TestLiveHostWindowLifecycle(t *testing.T) {
 	}
 	defer h.close()
 	h.cache = cache
-	if h.fullscreen() {
-		t.Skip("fullscreen foreground window")
-	}
+	// Hosted desktops sometimes leave a full-screen console in front.
+	// Simulate both states without touching that window or skipping WebView2.
+	t.Log("Host foreground covers display:", h.fullscreen())
+	fullscreen := true
+	h.fullscreen = func() bool { return fullscreen }
 	if h.view != nil || h.interval != 0 {
 		t.Fatal("idle host created a browser or poller")
 	}
@@ -117,6 +119,14 @@ func TestLiveHostWindowLifecycle(t *testing.T) {
 	}
 	for round := 0; round < 2; round++ {
 		h.update(json.RawMessage(fmt.Sprintf(`{"language":"zh-Hans","zone":"Asia/Shanghai","today":"2026-12-27","display":"used","tools":[{"platform":"Claude Code","until":%d,"tokens":2000,"rows":2,"series":{"tokens":[0,0,0,0,0,0,2000],"rows":[0,0,0,0,0,0,2]},"limits":[]}]}`, time.Now().Add(time.Minute).UnixMilli())))
+		if round == 0 {
+			pump(func() bool { return len(h.data) > 0 })
+			if h.visible || h.view != nil {
+				t.Fatal("live window opened over a full-screen app")
+			}
+			fullscreen = false
+			h.present()
+		}
 		pump(func() bool { return h.visible })
 		if visible, _, _ := ui.NewProc("IsWindowVisible").Call(h.hwnd); visible == 0 || h.interval == 0 {
 			t.Fatal("live window invisible")
@@ -127,22 +137,33 @@ func TestLiveHostWindowLifecycle(t *testing.T) {
 		dpi, _, _ := liveDPI.Call(h.hwnd)
 		var work liveRect
 		liveSystem.Call(0x30, 0, uintptr(unsafe.Pointer(&work)), 0)
+		expectAnchor := func() {
+			t.Helper()
+			pump(func() bool { return h.motion.start.IsZero() })
+			var rect liveRect
+			inset := liveScale(14, uint32(dpi))
+			if ok, _, _ := liveGetRect.Call(h.hwnd, uintptr(unsafe.Pointer(&rect))); ok == 0 || rect.Left != work.Left+inset || rect.Bottom != work.Bottom-inset || rect != h.bounds {
+				t.Fatalf("expected bottom-left above taskbar, got %v within %v at %d DPI", rect, work, dpi)
+			}
+		}
 		h.command("close")
 		if h.bounds != liveBounds(work, 264, 56, uint32(dpi)) {
 			t.Fatal(h.bounds)
 		}
 		expectPage("compact")
+		expectAnchor()
 		h.command("hover")
 		if h.bounds != liveBounds(work, 320, 152, uint32(dpi)) {
 			t.Fatal(h.bounds)
 		}
 		expectPage("preview")
+		expectAnchor()
 		h.command("toggle")
 		if h.bounds != liveBounds(work, 360, 344, uint32(dpi)) {
 			t.Fatal(h.bounds)
 		}
 		expectPage("expanded")
-		pump(func() bool { return h.motion.start.IsZero() })
+		expectAnchor()
 		if h.clip.box != h.bounds || h.frame != h.bounds || h.mode != "expanded" {
 			t.Fatal("expansion did not settle", h.clip, h.frame, h.bounds)
 		}
@@ -165,6 +186,7 @@ func TestLiveHostWindowLifecycle(t *testing.T) {
 			t.Fatal("collapsed geometry", h.mode, h.frame, h.clip)
 		}
 		expectPage("compact")
+		expectAnchor()
 		h.update(nil)
 		pump(func() bool { return !h.visible })
 		if visible, _, _ := ui.NewProc("IsWindowVisible").Call(h.hwnd); visible != 0 || h.view != nil || h.interval != 0 {

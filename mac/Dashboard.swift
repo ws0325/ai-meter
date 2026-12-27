@@ -117,6 +117,7 @@ private func dashboardSymbol(_ key: String) -> String {
 struct NativeDashboard: View {
   @ObservedObject var model: DashboardModel
   @Local private var search = ""
+  @Local private var resultIndex = 0
   @Local private var visibility = NavigationSplitViewVisibility.all
   @FocusState private var focused: Bool
   private var current: DashboardSnapshot? { model.snapshot }
@@ -179,19 +180,34 @@ struct NativeDashboard: View {
     DispatchQueue.main.async { focused = true }
   }
   private func matches(_ view: DashboardSnapshot) -> [DashboardSnapshot.Destination] {
-    var results = view.sections.flatMap { section in
-      section.items.filter { item in
-        ([section.label, item.label, item.short] + item.terms).contains {
-          $0.localizedCaseInsensitiveContains(search)
-        }
+    let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !query.isEmpty else { return [] }
+    var direct: [DashboardSnapshot.Destination] = []
+    var aliases: [DashboardSnapshot.Destination] = []
+    var related: [DashboardSnapshot.Destination] = []
+    func add(_ item: DashboardSnapshot.Destination, heading: String) {
+      if item.label.localizedCaseInsensitiveContains(query)
+        || item.short.localizedCaseInsensitiveContains(query)
+      {
+        direct.append(item)
+      } else if item.terms.contains(where: { $0.localizedCaseInsensitiveContains(query) }) {
+        aliases.append(item)
+      } else if heading.localizedCaseInsensitiveContains(query) {
+        related.append(item)
       }
     }
-    if let item = view.gateway,
-      ([item.label] + item.terms).contains(where: { $0.localizedCaseInsensitiveContains(search) })
-    {
-      results.append(item)
+    for section in view.sections {
+      for item in section.items { add(item, heading: section.label) }
     }
-    return results
+    if let gateway = view.gateway { add(gateway, heading: "") }
+    return direct + aliases + related
+  }
+  private func moveSelection(_ change: Int) -> KeyPress.Result {
+    guard let view = current else { return .ignored }
+    let count = matches(view).count
+    if count == 0 { return .ignored }
+    resultIndex = (resultIndex + count + change) % count
+    return .handled
   }
   @ViewBuilder private var navigation: some View {
     VStack(spacing: 5) {
@@ -204,12 +220,17 @@ struct NativeDashboard: View {
       TextField(tr("搜索功能"), text: $search)
         .textFieldStyle(.roundedBorder)
         .focused($focused)
+        .onChange(of: search) { _, _ in resultIndex = 0 }
+        .onKeyPress(.downArrow) { moveSelection(1) }
+        .onKeyPress(.upArrow) { moveSelection(-1) }
         .onSubmit {
-          if let view = current, let first = matches(view).first {
-            search = ""
-            focused = false
-            model.send("goto", first.id)
-          }
+          guard let view = current else { return }
+          let items = matches(view)
+          guard items.indices.contains(resultIndex) else { return }
+          let target = items[resultIndex]
+          search = ""
+          focused = false
+          model.send("goto", target.id)
         }
         .onExitCommand {
           search = ""
@@ -238,15 +259,23 @@ struct NativeDashboard: View {
           if results.isEmpty {
             ContentUnavailableView.search(text: search)
           } else {
-            List(results) { item in
-              Button {
-                search = ""
-                model.send("goto", item.id)
-              } label: {
-                Label(item.label, systemImage: dashboardSymbol(item.id))
-                  .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-              }.buttonStyle(.plain).padding(.vertical, 5)
-            }.listStyle(.sidebar)
+            ScrollViewReader { proxy in
+              List(results) { item in
+                Button {
+                  search = ""
+                  model.send("goto", item.id)
+                } label: {
+                  Label(item.label, systemImage: dashboardSymbol(item.id))
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).padding(.vertical, 5)
+                  .id(item.id).listRowBackground(
+                    RoundedRectangle(cornerRadius: 7).fill(
+                      item.id == results[min(resultIndex, results.count - 1)].id
+                        ? Color.primary.opacity(0.1) : Color.clear))
+              }.listStyle(.sidebar).onChange(of: resultIndex) { _, index in
+                if results.indices.contains(index) { proxy.scrollTo(results[index].id) }
+              }
+            }
           }
         }
         Spacer(minLength: 0)

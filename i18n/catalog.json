@@ -25,7 +25,7 @@
   "Claude 命令行不支持额度查询，请更新官方客户端": ["This version of Claude cannot check limits. Update the official client.", "Claude が使用枠の確認に対応していません。公式クライアントを更新してください。", "Claude에서 한도를 조회할 수 없습니다. 공식 앱을 업데이트하세요."],
   "Claude 要求确认用量查询目录，请在官方客户端检查后重试": ["Claude needs confirmation of the usage folder. Check the official client and try again.", "Claude の使用量フォルダを公式アプリで確認してから再試行してください。", "Claude가 사용량 폴더 확인을 요청했습니다. 공식 클라이언트에서 확인한 후 다시 시도하세요."],
   "任务栏实时用量": ["Live usage above the taskbar", "タスクバーのライブ使用量", "작업 표시줄 실시간 사용량"],
-  "有工具活动时在右下角显示，悬停预览，点击展开。": ["Appears at the bottom right while tools are active. Hover to preview or click to expand.", "ツールの使用中に右下に表示します。ポインタを重ねてプレビューし、クリックで展開できます。", "도구 사용 중 오른쪽 아래에 표시됩니다. 포인터를 올려 미리 보거나 클릭하여 펼치세요."],
+  "有工具活动时在屏幕左下角、任务栏上方显示，悬停预览，点击展开。": ["Appears above the taskbar at the bottom left while tools are active. Hover to preview or click to expand.", "ツールの使用中は画面左下のタスクバーの上に表示されます。ポインタを重ねてプレビューし、クリックで展開できます。", "도구 사용 중 화면 왼쪽 아래 작업 표시줄 위에 표시됩니다. 포인터를 올려 미리 보거나 클릭하여 펼치세요."],
   "设备同步待检查": ["Device sync issue", "デバイスの同期を確認", "기기 동기화 확인"],
   "本机日志待检查": ["Local log issue", "ローカルログを確認", "로컬 로그 확인"],
   "扫描未完成": ["Scan incomplete", "スキャン未完了", "스캔 미완료"],

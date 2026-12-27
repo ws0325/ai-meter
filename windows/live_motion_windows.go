@@ -74,10 +74,10 @@ func (h *liveWindow) setClip(shape liveShape) {
 func (h *liveWindow) transition(next liveShape) error {
 	h.stopMotion()
 	prev := h.clip
-	animate := h.visible && prev.box.Right == next.box.Right && prev.box.Bottom == next.box.Bottom && prev != next && clientAnimations()
+	animate := h.visible && prev.box.Left == next.box.Left && prev.box.Bottom == next.box.Bottom && prev != next && clientAnimations()
 	h.bounds = next.box
 	if animate {
-		shrink := next.box.Top > prev.box.Top
+		shrink := next.box.Top > prev.box.Top || next.box.Right < prev.box.Right
 		if !shrink {
 			if err := h.setFrame(next.box); err != nil {
 				return err

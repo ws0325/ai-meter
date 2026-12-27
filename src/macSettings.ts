@@ -49,7 +49,7 @@ export function macSettings(v: View, pane: string) {
         path: state.storagePath || '—',
         count: full(v.all.length),
         sync: !!state.deviceSync?.enabled,
-        gateway: !!state.gateway?.active,
+        gateway: !!state.gateway,
       },
     }
   }

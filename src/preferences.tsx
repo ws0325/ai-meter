@@ -75,7 +75,7 @@ export function General({ v }: Props) {
             <span className="pref-meta">{tr('检查更新…')}</span>
             <ChevronRight size={17} />
           </button>
-          <Row label={tr('任务栏实时用量')} hint={tr('有工具活动时在右下角显示，悬停预览，点击展开。')}>
+          <Row label={tr('任务栏实时用量')} hint={tr('有工具活动时在屏幕左下角、任务栏上方显示，悬停预览，点击展开。')}>
             <input
               type="checkbox"
               role="switch"
@@ -272,7 +272,7 @@ export function Privacy({ v }: Props) {
     [tr('存储位置'), v.state.storagePath || '—'],
     [tr('元数据记录'), full(v.all.length)],
     [tr('设备同步'), tr(v.state.deviceSync?.enabled ? '已启用' : '已关闭')],
-    [tr('本地网关'), tr(v.state.gateway?.active ? '已启用' : '已关闭')],
+    [tr('本地网关'), tr(v.state.gateway ? '已启用' : '已关闭')],
     [tr('远程遥测'), tr('关闭')],
   ]
   return (

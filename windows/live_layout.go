@@ -13,8 +13,8 @@ func liveScale(value int32, dpi uint32) int32 {
 
 func liveBounds(work liveRect, width, height int32, dpi uint32) liveRect {
 	margin := liveScale(14, dpi)
-	right, bottom := work.Right-margin, work.Bottom-margin
-	return liveRect{max(work.Left+margin, right-liveScale(width, dpi)), max(work.Top+margin, bottom-liveScale(height, dpi)), right, bottom}
+	left, bottom := work.Left+margin, work.Bottom-margin
+	return liveRect{left, max(work.Top+margin, bottom-liveScale(height, dpi)), min(work.Right-margin, left+liveScale(width, dpi)), bottom}
 }
 
 func (r liveRect) coversPrimary(width, height int32) bool {
@@ -29,7 +29,7 @@ type liveShape struct {
 	diameter int32
 }
 
-// Cubic ease-out over a fixed interval. Interpolate only the top and left
+// Cubic ease-out over a fixed interval. Interpolate only the top and right
 // edges so the distance to the taskbar cannot drift or oscillate by a pixel.
 func liveBetween(a, b liveShape, ms int64) liveShape {
 	if ms <= 0 {
@@ -42,5 +42,5 @@ func liveBetween(a, b liveShape, ms int64) liveShape {
 	mix := func(from, to int32) int32 {
 		return to + int32(int64(from-to)*rem*rem*rem/(320*320*320))
 	}
-	return liveShape{liveRect{mix(a.box.Left, b.box.Left), mix(a.box.Top, b.box.Top), b.box.Right, b.box.Bottom}, mix(a.diameter, b.diameter)}
+	return liveShape{liveRect{b.box.Left, mix(a.box.Top, b.box.Top), mix(a.box.Right, b.box.Right), b.box.Bottom}, mix(a.diameter, b.diameter)}
 }

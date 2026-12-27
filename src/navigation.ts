@@ -236,7 +236,8 @@ const fold = (value: string) =>
 export type Result = Route & { detail: string }
 export function navigationTerms(id: Destination) {
   const terms = typeof id === 'number' ? aliases[id] : panes[id].terms
-  return terms.flatMap((x) => [x, tr(x)])
+  const extra = id === 'general' ? ['定位菜单栏图标', '顶栏', '状态栏', 'menu bar'] : []
+  return [...new Set([...terms, ...extra].flatMap((x) => [x, tr(x)]))]
 }
 export function searchNavigation(query: string, mac: boolean): Result[] {
   const needle = fold(query)
