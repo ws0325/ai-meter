@@ -1,3 +1,4 @@
+import { ResetSetting } from './resetFeed'
 import { useState, type ReactNode } from 'react'
 import { ChevronRight, CircleHelp, PanelTop, Check, ArrowDownToLine } from 'lucide-react'
 import { currencies } from '../shared/types'
@@ -74,6 +75,22 @@ export function General({ v }: Props) {
             <span className="pref-meta">{tr('检查更新…')}</span>
             <ChevronRight size={17} />
           </button>
+          <Row label={tr('任务栏实时用量')} hint={tr('有工具活动时在右下角显示，悬停预览，点击展开。')}>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={v.state.windowsLive !== false}
+              disabled={busy}
+              onChange={async (e) => {
+                wait(true)
+                try {
+                  await v.act('windows-live', { enabled: e.currentTarget.checked })
+                } finally {
+                  wait(false)
+                }
+              }}
+            />
+          </Row>
         </Group>
       )}
       <Group label={tr('外观')}>
@@ -174,73 +191,78 @@ export function Monitoring({ v }: Props) {
   const [busy, wait] = useState(false)
   const dirty = draft.interval !== String(p.interval) || draft.threshold !== String(p.threshold)
   return (
-    <form
-      className="pref-stack"
-      data-managed-draft="true"
-      data-draft={dirty || busy ? '1' : undefined}
-      onSubmit={async (e) => {
-        e.preventDefault()
-        wait(true)
-        try {
-          await v.act(
-            'prefs',
-            { ...p, threshold: +draft.threshold, interval: +draft.interval },
-            tr('偏好已更新'),
-          )
-        } finally {
-          wait(false)
-        }
-      }}
-    >
-      <Group
-        label={tr('本地日志')}
-        note={
-          v.state.os === 'Mac'
-            ? tr('有新活动时，刘海会响应文件变化。受系统监听的目录静置 5 分钟后，备用检查间隔至少为 45 秒。')
-            : tr('仅检查你授权的目录。')
-        }
+    <div className="pref-stack">
+      <form
+        className="pref-stack"
+        data-managed-draft="true"
+        data-draft={dirty || busy ? '1' : undefined}
+        onSubmit={async (e) => {
+          e.preventDefault()
+          wait(true)
+          try {
+            await v.act(
+              'prefs',
+              { ...p, threshold: +draft.threshold, interval: +draft.interval },
+              tr('偏好已更新'),
+            )
+          } finally {
+            wait(false)
+          }
+        }}
       >
-        <Row label={tr('扫描间隔（秒）')} hint={tr('允许 5 到 3600 秒。')}>
-          <input
-            aria-label={tr('扫描间隔（秒）')}
-            name="interval"
-            required
-            type="number"
-            min="5"
-            max="3600"
-            value={draft.interval}
-            onChange={(e) => edit({ ...draft, interval: e.target.value })}
-          />
-        </Row>
-      </Group>
-      <Group label={tr('提醒')} note={tr('达到阈值后，可在窗口右上角的铃铛中查看提醒。')}>
-        <Row label={tr('额度提醒阈值（%）')}>
-          <input
-            aria-label={tr('额度提醒阈值（%）')}
-            name="threshold"
-            required
-            type="number"
-            min="1"
-            max="100"
-            value={draft.threshold}
-            onChange={(e) => edit({ ...draft, threshold: e.target.value })}
-          />
-        </Row>
-      </Group>
-      <div className="pref-save">
-        <button
-          type="button"
-          className="btn"
-          disabled={!dirty || busy}
-          onClick={() => edit({ interval: String(p.interval), threshold: String(p.threshold) })}
+        <Group
+          label={tr('本地日志')}
+          note={
+            v.state.os === 'Mac'
+              ? tr(
+                  '有新活动时，刘海会响应文件变化。受系统监听的目录静置 5 分钟后，备用检查间隔至少为 45 秒。',
+                )
+              : tr('仅检查你授权的目录。')
+          }
         >
-          {tr('还原')}
-        </button>
-        <button type="submit" className="primary" disabled={!dirty || busy}>
-          {tr('保存偏好')}
-        </button>
-      </div>
-    </form>
+          <Row label={tr('扫描间隔（秒）')} hint={tr('允许 5 到 3600 秒。')}>
+            <input
+              aria-label={tr('扫描间隔（秒）')}
+              name="interval"
+              required
+              type="number"
+              min="5"
+              max="3600"
+              value={draft.interval}
+              onChange={(e) => edit({ ...draft, interval: e.target.value })}
+            />
+          </Row>
+        </Group>
+        <Group label={tr('提醒')} note={tr('达到阈值后，可在窗口右上角的铃铛中查看提醒。')}>
+          <Row label={tr('额度提醒阈值（%）')}>
+            <input
+              aria-label={tr('额度提醒阈值（%）')}
+              name="threshold"
+              required
+              type="number"
+              min="1"
+              max="100"
+              value={draft.threshold}
+              onChange={(e) => edit({ ...draft, threshold: e.target.value })}
+            />
+          </Row>
+        </Group>
+        <div className="pref-save">
+          <button
+            type="button"
+            className="btn"
+            disabled={!dirty || busy}
+            onClick={() => edit({ interval: String(p.interval), threshold: String(p.threshold) })}
+          >
+            {tr('还原')}
+          </button>
+          <button type="submit" className="primary" disabled={!dirty || busy}>
+            {tr('保存偏好')}
+          </button>
+        </div>
+      </form>
+      <ResetSetting v={v} />
+    </div>
   )
 }
 

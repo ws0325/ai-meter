@@ -1,7 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
-import { checkClaude, readClaude } from './claude'
-import { cliEnv, cliTool } from './desktop'
+import { checkClaude, readClaude, claudeErrors } from './claude'
+import { cliEnv, cliCandidates } from './desktop'
 import { homedir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { hash, stamp, anon } from './parse'
@@ -32,8 +32,15 @@ export function codexLimits(data: any, now = Date.now()): WindowInfo[] {
     sets && typeof sets === 'object' && Object.keys(sets).length ? Object.values(sets) : [data?.rateLimits]
   for (const b of buckets as any[]) {
     if (!b) continue
-    const name = typeof b.limitName === 'string' && b.limitName.trim() ? b.limitName.slice(0, 60) : 'Codex'
-    const plan = typeof b.planType === 'string' && /^[\w-]{1,32}$/.test(b.planType) ? b.planType : undefined
+    const name =
+      typeof b.limitName === 'string' && /^(?:codex|gpt)[a-z0-9 ._()-]{0,54}$/i.test(b.limitName.trim())
+        ? b.limitName.trim()
+        : 'Codex'
+    const plan =
+      typeof b.planType === 'string' &&
+      /^(?:free|go|plus|pro(?:_?lite)?|team|business|enterprise|edu|education|unknown)$/i.test(b.planType)
+        ? b.planType
+        : undefined
     for (const role of ['primary', 'secondary']) {
       const n = measurement(b[role], b[role]?.windowDurationMins, now)
       if (n)
@@ -80,17 +87,35 @@ function codexFailure(error: { code?: number; message?: unknown }) {
 }
 
 type CodexTool = { file: string; args: string[] }
-export async function readCodex(bin = cliTool('codex'), timeout = 20000): Promise<WindowInfo[]> {
-  if (!bin)
-    throw Error(process.platform === 'win32' ? 'Codex 额度核实需要可用的官方命令行' : '未安装 Codex 命令行')
+export async function readCodex(
+  input: CodexTool | Iterable<CodexTool> = cliCandidates('codex'),
+  timeout = 20000,
+): Promise<WindowInfo[]> {
   const until = Date.now() + timeout
-  // Default stdio works on releases predating --stdio. Some bundled clients
-  // need the explicit switch. Retry only pre-handshake exits, never a 401.
-  const result = await queryCodex(bin, false, until)
-  if (result) return result
-  const fallback = await queryCodex(bin, true, until)
-  if (!fallback) throw Error(codexError.launch)
-  return fallback
+  let failure: Error | undefined
+  for (const bin of 'file' in input ? [input] : input) {
+    if (Date.now() >= until) throw Error(codexError.timeout)
+    try {
+      const result = await queryCodex(bin, false, until)
+      if (result) return result
+      const fallback = await queryCodex(bin, true, until)
+      if (fallback) return fallback
+      failure = Error(codexError.launch)
+    } catch (error) {
+      // Only retry an unusable installation. Never query another login on
+      // auth, network, rate-limit or other account-level failures.
+      if (
+        !(error instanceof Error) ||
+        (error.message !== codexError.launch && error.message !== codexError.version)
+      )
+        throw error
+      failure = error
+    }
+  }
+  throw (
+    failure ??
+    Error(process.platform === 'win32' ? 'Codex 额度核实需要可用的官方命令行' : '未安装 Codex 命令行')
+  )
 }
 function queryCodex(bin: CodexTool, explicit: boolean, until: number): Promise<WindowInfo[] | undefined> {
   return new Promise((resolve, reject) => {
@@ -109,18 +134,25 @@ function queryCodex(bin: CodexTool, explicit: boolean, until: number): Promise<W
     })
     let ended = false,
       stage = 1
+    // A broken bundled CLI may open its pipes but never initialize.
+    // Reserve time for the other installation without extending the deadline.
     let timer = setTimeout(
-      () => finish(undefined, stage === 3 ? codexError.login : codexError.timeout),
-      Math.max(1, until - Date.now()),
+      () => finish(undefined, Date.now() < until - 500 ? codexError.launch : codexError.timeout),
+      Math.max(1, Math.min(7000, until - Date.now())),
     )
     const lines = createInterface({ input: p.stdout })
+    let output = 0
+    p.stdout.on('data', (chunk: Buffer) => {
+      output += chunk.length
+      if (output > 1024 * 1024) finish(undefined, codexError.service)
+    })
     function finish(result?: WindowInfo[], message?: string) {
       if (ended) return
       ended = true
       clearTimeout(timer)
       lines.close()
       p.stdin.end()
-      if (p.exitCode === null) p.kill()
+      if (p.exitCode === null) p.kill('SIGKILL')
       if (message) reject(Error(message))
       else resolve(result)
     }
@@ -139,7 +171,7 @@ function queryCodex(bin: CodexTool, explicit: boolean, until: number): Promise<W
       if (ended) return
       let d
       try {
-        d = JSON.parse(line)
+        d = JSON.parse(line.replace(/^\uFEFF/, ''))
       } catch {
         return
       }
@@ -166,6 +198,8 @@ function queryCodex(bin: CodexTool, explicit: boolean, until: number): Promise<W
         return
       }
       if (stage === 1) {
+        clearTimeout(timer)
+        timer = setTimeout(() => finish(undefined, codexError.timeout), Math.max(1, until - Date.now()))
         stage = 2
         send({ method: 'initialized' })
         send({ id: 2, method: 'account/rateLimits/read' })
@@ -175,7 +209,7 @@ function queryCodex(bin: CodexTool, explicit: boolean, until: number): Promise<W
       method: 'initialize',
       id: 1,
       params: {
-        clientInfo: { name: 'argus_ai_usage', title: 'Argus AI Usage', version: '1.5.6' },
+        clientInfo: { name: 'argus_ai_usage', title: 'Argus AI Usage', version: '1.6.0' },
         capabilities: {},
       },
     })
@@ -241,10 +275,11 @@ export function accountManager(store: Store, reader?: Reader) {
     active.delete(provider)
     set(provider)
   }
-  async function read(provider: QuotaProvider) {
+  async function read(provider: QuotaProvider, current: () => boolean) {
     if (reader) return reader(provider)
     if (provider === 'codex') return readCodex()
     const auth = await checkClaude(store.sources().find((s) => s.key === 'claude')!.dir)
+    if (!current()) return []
     store.set('claudeAuth', auth)
     return readClaude(auth, store.dir)
   }
@@ -252,7 +287,7 @@ export function accountManager(store: Store, reader?: Reader) {
     const current = active.get(provider)
     // A refresh started before login may still belong to the previous account.
     // Supersede it, without letting late results overwrite the new reading.
-    const signingIn = provider === 'codex' && afterLogin
+    const signingIn = afterLogin
     if (current && !signingIn) return current
     const old = links()[provider]
     let task!: Promise<AccountReading>
@@ -265,13 +300,18 @@ export function accountManager(store: Store, reader?: Reader) {
         for (let attempt = 0; ; attempt++) {
           const retry = signingIn && attempt < 2 && Date.now() - started < 8000
           try {
-            windows = await read(provider)
+            windows = await read(provider, () => active.get(provider) === task)
             if (windows.length || !retry) break
           } catch (e) {
             if (
               !retry ||
               !(e instanceof Error) ||
-              ![codexError.login, codexError.key, codexError.service].some((m) => m === e.message)
+              ![
+                codexError.login,
+                codexError.key,
+                codexError.service,
+                '请用 Claude 订阅账号登录官方客户端',
+              ].some((m) => m === e.message)
             )
               throw e
           }
@@ -286,7 +326,13 @@ export function accountManager(store: Store, reader?: Reader) {
           : '当前账号未返回有效额度'
       } catch (e) {
         message =
-          e instanceof Error && /^(Claude|Codex|请用|未安装|无法确认|Argus AI Usage)/.test(e.message)
+          e instanceof Error &&
+          [
+            ...Object.values(codexError),
+            'Codex 额度核实需要可用的官方命令行',
+            '未安装 Codex 命令行',
+            ...claudeErrors,
+          ].includes(e.message)
             ? e.message
             : '无法核实账号额度，请检查登录及网络'
       }

@@ -214,3 +214,20 @@ test('Windows 用量目录与命令行遵从同一个本地配置根目录，忽
     path.join(env.HOME, '.codex', 'sessions'),
   )
 })
+
+test('失效的内置工具不会遮蔽独立安装，也不会把其他 Electron 安装当命令行', async () => {
+  const { windowsCandidates } = await import('../server/windowsTools.js')
+  const cache = path.join(local, 'Claude-Data', 'claude_pzs8sxrjxfjjc', 'claude-code')
+  const old = path.join(cache, '2.1.302', 'eeb6f6cfb867', 'claude.exe')
+  const older = path.join(cache, '2.1.263', 'claude.exe')
+  const active = path.join(home, '.local', 'bin', 'claude.exe')
+  const files = simulate(old, older, active)
+  assert.deepEqual(
+    [...windowsCandidates('claude', home, {}, files)].map((x) => x.file),
+    [old, active, older],
+  )
+  const folder = 'D:\\custom Claude'
+  const electron = path.join(folder, 'Claude.exe')
+  const asar = path.join(folder, 'resources', 'app.asar')
+  assert.deepEqual([...windowsCandidates('claude', home, { PATH: folder }, simulate(electron, asar))], [])
+})

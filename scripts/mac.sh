@@ -21,7 +21,7 @@ for arch in arm64 x86_64; do
   node scripts/runtimes.mjs "$target" "$stage/$arch"
   swiftc -parse-as-library -swift-version 5 -target "$arch-apple-macos14.0" -O \
     -F "$stage/sparkle" -framework Sparkle -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
-    -framework WebKit -framework AppKit mac/App.swift mac/DriveStatus.swift mac/Status.swift mac/Localization.swift mac/Island*.swift -o "$stage/$arch/Argus AI Usage"
+    -framework WebKit -framework AppKit mac/App.swift mac/Dashboard*.swift mac/DriveStatus.swift mac/Status.swift mac/Localization.swift mac/Island*.swift -o "$stage/$arch/Argus AI Usage"
   echo "Compiled $arch"
 done
 cmp "$stage/arm64/LICENSE" "$stage/x86_64/LICENSE"
@@ -39,14 +39,7 @@ cp mac/CommandLabels.zsh mac/Claude*.command mac/CodexLogin.command mac/GitHubLo
 cp mac/CodexIsland-MIT.txt "$resources/"
 cp i18n/catalog.json "$resources/"
 cp -R dist "$resources/"
-for icon in claude codex kimi qwen gemini opencode; do
-  svg="$icon-color"
-  if [[ "$icon" == opencode ]]; then svg="$icon"; fi
-  sed -e 's/="1em"/="96"/g' -e 's/ style="flex:none;line-height:1"//' "node_modules/@lobehub/icons-static-svg/icons/$svg.svg" > "$stage/$icon.svg"
-  # CoreSVG misreads compact SVG arc flags used by several provider marks.
-  sed -i '' -E 's/ 0 ([01])([01])/ 0 \1 \2 /g' "$stage/$icon.svg"
-  sips -s format png -z 96 96 "$stage/$icon.svg" --out "$resources/$icon.png" >/dev/null
-done
+node scripts/mac-icons.mjs "$resources"
 sips -s format png -z 1024 1024 public/mark.svg --out "$stage/icon.png" >/dev/null
 for w in 16 32 128 256 512; do
   sips -z "$w" "$w" "$stage/icon.png" --out "$stage/AppIcon.iconset/icon_${w}x${w}.png" >/dev/null

@@ -423,8 +423,15 @@ Section
   ${If} $AutoUpdate == "yes"
     SetOutPath "$TEMP"
     !insertmacro RetryRename "$INSTDIR" "$Previous"
-    IfErrors 0 +2
-    Abort
+    ${If} ${Errors}
+      ; A busy install folder must not leak a full second copy on each retry.
+      ; This is the private, just-extracted staging directory, never $INSTDIR.
+      !insertmacro CheckTree "$Staged"
+      Delete "$Staged\dist\assets\${ARGUS_JS}"
+      Delete "$Staged\dist\assets\${ARGUS_CSS}"
+      !insertmacro RemoveProgram "$Staged"
+      Abort
+    ${EndIf}
     !insertmacro RetryRename "$Staged" "$INSTDIR"
     ${If} ${Errors}
       !insertmacro RetryRename "$Previous" "$INSTDIR"
@@ -479,6 +486,8 @@ Function .onInstFailed
 FunctionEnd
 
 Section "Uninstall"
+  ; The application may have opened during the confirmation page.
+  !insertmacro RequireStopped
   SetShellVarContext current
   ReadRegStr $0 HKCU "${KEY}" "UninstallString"
   ReadRegStr $1 HKCU "${KEY}" "InstallLocation"

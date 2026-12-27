@@ -36,18 +36,30 @@ jobs:
       - run: npm run build
       - name: Render the actual dashboard over private IPC
         shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           $ErrorActionPreference = 'Stop'
+          node scripts/windows-live-service.mjs
+          if ($LASTEXITCODE) { throw 'Live activity verification failed' }
           node scripts/windows-clients.mjs
           if ($LASTEXITCODE) { throw 'Desktop client verification failed' }
           Copy-Item (Get-Command node.exe).Source ./node.exe
           Copy-Item i18n/catalog.json,windows/app.ico .
           Push-Location windows
+          go test -v -timeout 90s -run '^TestLiveHostWindowLifecycle$' -count=1
+          if ($LASTEXITCODE) { throw 'Live window failed' }
           go build -o ../desktop.exe .
           if ($LASTEXITCODE) { throw 'Desktop build failed' }
           Pop-Location
-          ./desktop.exe --smoke-test --dashboard
-          if ($LASTEXITCODE) { throw 'Native WebView2 failed' }
+          # Bound the initial WebView2 COM loop, before the app's own smoke
+          # timer starts. Keep both standard streams attached to the job log.
+          $desktop = Start-Process ./desktop.exe -ArgumentList '--smoke-test --dashboard' -NoNewWindow -PassThru
+          if (!$desktop.WaitForExit(60000)) {
+            $desktop.Kill($true)
+            throw 'Native WebView2 dashboard timed out after 60 seconds'
+          }
+          if ($desktop.ExitCode -ne 0) { throw "Native WebView2 failed ($($desktop.ExitCode))" }
   build:
     runs-on: windows-latest
     timeout-minutes: 25
@@ -65,7 +77,9 @@ jobs:
       - run: npm ci
       - name: Test native labels
         working-directory: windows
-        run: go test ./...
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: go test -v -timeout 3m ./...
       - name: Check first launch and cross-device accounting
         run: npx tsx --test tests/desktop.test.ts tests/windowsTools.test.ts tests/windowsLogs.test.ts tests/codexAccount.test.ts tests/deviceSync.test.ts tests/reimport.test.ts tests/budgets.test.ts tests/locale.test.ts tests/accountSync.test.ts tests/activity.test.ts tests/status.test.ts
       - name: Build native and Universal installers

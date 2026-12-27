@@ -1,0 +1,924 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';base-uri 'none';form-action 'none'"
+    />
+    <title>Argus AI Usage</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: dark;
+        background: #15181e;
+        --dim: #b0b9c5;
+        --line: #ffffff1b;
+        --mint: #77e4be;
+      }
+      body {
+        margin: 0;
+        background: #15181e;
+        color: #f7f9fb;
+        overflow: hidden;
+        font:
+          13px/1.3 'Segoe UI Variable Text',
+          'Segoe UI',
+          'Microsoft YaHei UI',
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        user-select: none;
+      }
+      button {
+        color: inherit;
+        font: inherit;
+        background: none;
+        cursor: pointer;
+        padding: 0;
+        border: 0;
+        border-radius: 8px;
+      }
+      button:focus-visible,
+      [tabindex]:focus-visible {
+        outline: 2px solid var(--mint);
+        outline-offset: -2px;
+      }
+      button:hover {
+        background: #ffffff0d;
+      }
+      main {
+        height: 100vh;
+        width: 100vw;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      button,
+      .row,
+      .id,
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .row {
+        justify-content: space-between;
+      }
+      svg {
+        display: block;
+        flex: none;
+        width: 17px;
+        height: 17px;
+      }
+      .id svg {
+        height: 22px;
+        width: 22px;
+      }
+      strong {
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 1.35;
+      }
+      small,
+      .icon {
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 100%;
+        background: var(--mint);
+      }
+      .fill {
+        width: 100%;
+        height: 100%;
+        padding: 0 17px;
+        justify-content: space-between;
+        border-radius: 0;
+      }
+      .fill:hover {
+        background: transparent;
+      }
+      .fill:focus-visible {
+        border-radius: 18px;
+        outline-offset: -4px;
+      }
+      .fill .id {
+        gap: 10px;
+      }
+      .fill.dual {
+        display: grid;
+        grid-template-columns: 7px minmax(0, 1fr) 1px minmax(0, 1fr);
+        padding-inline: 15px;
+      }
+      .dual .id {
+        gap: 6px;
+        justify-content: center;
+      }
+      .dual .id b {
+        font-size: 15px;
+      }
+      .dual .id svg {
+        width: 20px;
+        height: 20px;
+      }
+      .fill b {
+        white-space: nowrap;
+        letter-spacing: -0.4px;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .fill .split {
+        border-right: 1px solid var(--line);
+        height: 23px;
+      }
+      .mini {
+        display: flex;
+        gap: 3px;
+        align-items: end;
+        height: 22px;
+      }
+      .mini i {
+        width: 4px;
+        border-radius: 3px;
+        background: var(--tool);
+        opacity: 0.65;
+      }
+      .mini i:last-child {
+        opacity: 1;
+      }
+      .preview {
+        padding: 13px 17px;
+        flex-direction: column;
+        align-items: stretch;
+        text-align: left;
+        gap: 6px;
+      }
+      .preview .id svg {
+        width: 25px;
+        height: 25px;
+      }
+      .preview > div:first-child {
+        font-weight: 500;
+        color: #c5cdd9;
+        font-size: 12px;
+      }
+      .preview .reading {
+        gap: 12px;
+        flex: 1;
+      }
+      .preview .reading + .reading {
+        border-top: 1px solid var(--line);
+        padding-top: 6px;
+      }
+      .preview .single {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-content: center;
+        gap: 13px 8px;
+      }
+      .preview .single .track {
+        grid-column: 1 / -1;
+      }
+      .reading strong,
+      .reading .number,
+      #legend {
+        white-space: nowrap;
+      }
+      .reading .mini {
+        justify-content: end;
+        margin-top: 4px;
+      }
+      .reading .number {
+        font-weight: 600;
+        font-size: 15px;
+        letter-spacing: -0.2px;
+      }
+      .reading .number small {
+        font-weight: 400;
+      }
+      .reading small {
+        display: block;
+        margin-top: 2px;
+      }
+      main[data-mode='expanded'] {
+        padding: 13px 17px 11px;
+        gap: 9px;
+      }
+      .actions {
+        gap: 3px;
+      }
+      .icon {
+        width: 29px;
+        height: 29px;
+        justify-content: center;
+      }
+      .icon:hover {
+        color: white;
+      }
+      .icon:disabled {
+        opacity: 0.5;
+      }
+      .tabs {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+      }
+      .tabs button {
+        padding: 6px 8px;
+        color: var(--dim);
+        font-size: 12px;
+        gap: 6px;
+        white-space: nowrap;
+      }
+      .tabs button svg {
+        width: 17px;
+        height: 17px;
+      }
+      .tabs button[aria-pressed='true'] {
+        background: #ffffff12;
+        color: white;
+      }
+      .head .tabs button {
+        font-size: 13px;
+        font-weight: 550;
+      }
+      .readout {
+        gap: 12px;
+        justify-content: start;
+        margin-top: 2px;
+      }
+      .big {
+        font-size: 27px;
+        line-height: 1.05;
+        letter-spacing: -0.85px;
+        font-weight: 600;
+      }
+      .readout small {
+        align-self: end;
+        margin-bottom: 2px;
+      }
+      .limitbox {
+        display: grid;
+        gap: 8px;
+        margin-block: 1px;
+      }
+      .limit {
+        display: grid;
+        gap: 5px;
+      }
+      .limit small {
+        line-height: 16px;
+        font-size: 12px;
+      }
+      .limit .row {
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .track {
+        display: block;
+        background: var(--line);
+        height: 4px;
+        border-radius: 3px;
+        overflow: hidden;
+      }
+      .track i {
+        display: block;
+        height: 100%;
+        background: var(--tool);
+        border-radius: 3px;
+      }
+      .chart {
+        min-height: 0;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        padding-top: 5px;
+        border-top: 1px solid var(--line);
+      }
+      .bars {
+        display: flex;
+        flex: 1;
+        align-items: stretch;
+        justify-content: space-between;
+        gap: 6px;
+        min-height: 0;
+        padding-top: 6px;
+      }
+      .day {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        text-align: center;
+        gap: 4px;
+        justify-content: end;
+        outline-offset: 1px;
+      }
+      .day span {
+        flex: 1;
+        display: flex;
+        align-items: end;
+        justify-content: center;
+      }
+      .day i {
+        width: 54%;
+        display: block;
+        background: var(--tool);
+        opacity: 0.45;
+        border-radius: 4px 4px 2px 2px;
+      }
+      .day:last-child i,
+      .day:hover i,
+      .day:focus-visible i {
+        opacity: 1;
+      }
+      .day:last-child small {
+        color: #fff;
+      }
+      .foot {
+        border-top: 1px solid var(--line);
+        padding-top: 7px;
+        color: #c5cfdb;
+      }
+      .foot button {
+        padding: 3px;
+        font-size: 12px;
+      }
+      .foot .id {
+        color: var(--mint);
+        font-size: 12px;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .enter > *,
+        .switch-chart .bars {
+          animation: in 0.32s cubic-bezier(0.23, 0.89, 0.35, 1) both;
+        }
+        @keyframes in {
+          from {
+            opacity: 0.45;
+            transform: translateY(5px);
+          }
+          to {
+            opacity: 1;
+            transform: none;
+          }
+        }
+        .day i,
+        .track i {
+          transition:
+            height 0.32s,
+            width 0.32s;
+        }
+        .icon:disabled svg {
+          animation: spin 1.2s linear infinite;
+        }
+        @keyframes spin {
+          to {
+            transform: rotate(360deg);
+          }
+        }
+      }
+      @media (forced-colors: active) {
+        .track i,
+        .day i,
+        .dot,
+        .mini i {
+          background: Highlight;
+          forced-color-adjust: none;
+        }
+        button[aria-pressed='true'] {
+          outline: 1px solid Highlight;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main></main>
+    <!-- Provider logos from @lobehub/icons-static-svg. MIT notice in bundled THIRD_PARTY.md. -->
+    <template id="symbols">
+      <svg
+        id="claude"
+        aria-hidden="true"
+        height="1em"
+        style="flex: none; line-height: 1"
+        viewBox="0 0 24 24"
+        width="1em"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <title>Claude</title>
+        <path
+          d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"
+          fill="#D97757"
+          fill-rule="nonzero"
+        ></path>
+      </svg>
+      <svg
+        id="codex"
+        aria-hidden="true"
+        height="1em"
+        style="flex: none; line-height: 1"
+        viewBox="0 0 24 24"
+        width="1em"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <title>Codex</title>
+        <path
+          d="M19.503 0H4.496A4.496 4.496 0 000 4.496v15.007A4.496 4.496 0 004.496 24h15.007A4.496 4.496 0 0024 19.503V4.496A4.496 4.496 0 0019.503 0z"
+          fill="#fff"
+        ></path>
+        <path
+          d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.09.09 0 00.043 0 4.55 4.55 0 013.046.275l.047.022.116.057a4.581 4.581 0 012.188 2.399c.209.51.313 1.041.315 1.595a4.24 4.24 0 01-.134 1.223.123.123 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.123.123 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.107.107 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.441 4.441 0 01-1.945-.466 4.544 4.544 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.81 5.81 0 01-.37-.961 4.582 4.582 0 01-.014-2.298.124.124 0 00.006-.056.085.085 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.896 3.896 0 01-.251-1.192 5.189 5.189 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33.215-.089.43-.164.646-.227a.098.098 0 00.065-.066 4.51 4.51 0 01.829-1.615 4.535 4.535 0 011.837-1.388zm3.482 10.565a.637.637 0 000 1.272h3.636a.637.637 0 100-1.272h-3.636zM8.462 9.23a.637.637 0 00-1.106.631l1.272 2.224-1.266 2.136a.636.636 0 101.095.649l1.454-2.455a.636.636 0 00.005-.64L8.462 9.23z"
+          fill="url(#lobe-icons-codex-_R_0_)"
+        ></path>
+        <defs>
+          <linearGradient
+            gradientUnits="userSpaceOnUse"
+            id="lobe-icons-codex-_R_0_"
+            x1="12"
+            x2="12"
+            y1="3"
+            y2="21"
+          >
+            <stop stop-color="#B1A7FF"></stop>
+            <stop offset=".5" stop-color="#7A9DFF"></stop>
+            <stop offset="1" stop-color="#3941FF"></stop>
+          </linearGradient>
+        </defs>
+      </svg>
+      <svg
+        id="gemini"
+        aria-hidden="true"
+        height="1em"
+        style="flex: none; line-height: 1"
+        viewBox="0 0 24 24"
+        width="1em"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <title>Gemini</title>
+        <path
+          d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"
+          fill="#3186FF"
+        ></path>
+        <path
+          d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"
+          fill="url(#lobe-icons-gemini-0-_R_0_)"
+        ></path>
+        <path
+          d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"
+          fill="url(#lobe-icons-gemini-1-_R_0_)"
+        ></path>
+        <path
+          d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"
+          fill="url(#lobe-icons-gemini-2-_R_0_)"
+        ></path>
+        <defs>
+          <linearGradient
+            gradientUnits="userSpaceOnUse"
+            id="lobe-icons-gemini-0-_R_0_"
+            x1="7"
+            x2="11"
+            y1="15.5"
+            y2="12"
+          >
+            <stop stop-color="#08B962"></stop>
+            <stop offset="1" stop-color="#08B962" stop-opacity="0"></stop>
+          </linearGradient>
+          <linearGradient
+            gradientUnits="userSpaceOnUse"
+            id="lobe-icons-gemini-1-_R_0_"
+            x1="8"
+            x2="11.5"
+            y1="5.5"
+            y2="11"
+          >
+            <stop stop-color="#F94543"></stop>
+            <stop offset="1" stop-color="#F94543" stop-opacity="0"></stop>
+          </linearGradient>
+          <linearGradient
+            gradientUnits="userSpaceOnUse"
+            id="lobe-icons-gemini-2-_R_0_"
+            x1="3.5"
+            x2="17.5"
+            y1="13.5"
+            y2="12"
+          >
+            <stop stop-color="#FABC12"></stop>
+            <stop offset=".46" stop-color="#FABC12" stop-opacity="0"></stop>
+          </linearGradient>
+        </defs>
+      </svg>
+      <svg
+        id="kimi"
+        aria-hidden="true"
+        height="1em"
+        style="flex: none; line-height: 1"
+        viewBox="0 0 24 24"
+        width="1em"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <title>Kimi</title>
+        <path
+          d="M21.846 0a1.923 1.923 0 110 3.846H20.15a.226.226 0 01-.227-.226V1.923C19.923.861 20.784 0 21.846 0z"
+          fill="#1783FF"
+        ></path>
+        <path
+          d="M11.065 11.199l7.257-7.2c.137-.136.06-.41-.116-.41H14.3a.164.164 0 00-.117.051l-7.82 7.756c-.122.12-.302.013-.302-.179V3.82c0-.127-.083-.23-.185-.23H3.186c-.103 0-.186.103-.186.23V19.77c0 .128.083.23.186.23h2.69c.103 0 .186-.102.186-.23v-3.25c0-.069.025-.135.069-.178l2.424-2.406a.158.158 0 01.205-.023l6.484 4.772a7.677 7.677 0 003.453 1.283c.108.012.2-.095.2-.23v-3.06c0-.117-.07-.212-.164-.227a5.028 5.028 0 01-2.027-.807l-5.613-4.064c-.117-.078-.132-.279-.028-.381z"
+          fill="currentColor"
+        ></path>
+      </svg>
+      <svg
+        id="qwen"
+        aria-hidden="true"
+        height="1em"
+        style="flex: none; line-height: 1"
+        viewBox="0 0 24 24"
+        width="1em"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <title>Qwen</title>
+        <path
+          d="M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z"
+          fill="#082dff"
+        ></path>
+      </svg>
+      <svg
+        id="zhipu"
+        aria-hidden="true"
+        height="1em"
+        style="flex: none; line-height: 1"
+        viewBox="0 0 24 24"
+        width="1em"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <title>Zhipu</title>
+        <path
+          d="M11.991 23.503a.24.24 0 00-.244.248.24.24 0 00.244.249.24.24 0 00.245-.249.24.24 0 00-.22-.247l-.025-.001zM9.671 5.365a1.697 1.697 0 011.099 2.132l-.071.172-.016.04-.018.054c-.07.16-.104.32-.104.498-.035.71.47 1.279 1.186 1.314h.366c1.309.053 2.338 1.173 2.286 2.523-.052 1.332-1.152 2.38-2.478 2.327h-.174c-.715.018-1.274.64-1.239 1.368 0 .124.018.23.053.337.209.373.54.658.96.8.75.23 1.517-.125 1.9-.782l.018-.035c.402-.64 1.17-.96 1.92-.711.854.284 1.378 1.226 1.099 2.167a1.661 1.661 0 01-2.077 1.102 1.711 1.711 0 01-.907-.711l-.017-.035c-.2-.323-.463-.58-.851-.711l-.056-.018a1.646 1.646 0 00-1.954.746 1.66 1.66 0 01-1.065.764 1.677 1.677 0 01-1.989-1.279c-.209-.906.332-1.83 1.257-2.043a1.51 1.51 0 01.296-.035h.018c.68-.071 1.151-.622 1.116-1.333a1.307 1.307 0 00-.227-.693 2.515 2.515 0 01-.366-1.403 2.39 2.39 0 01.366-1.208c.14-.195.21-.444.227-.693.018-.71-.506-1.261-1.186-1.332l-.07-.018a1.43 1.43 0 01-.299-.07l-.05-.019a1.7 1.7 0 01-1.047-2.114 1.68 1.68 0 012.094-1.101zm-5.575 10.11c.26-.264.639-.367.994-.27.355.096.633.379.728.74.095.362-.007.748-.267 1.013-.402.41-1.053.41-1.455 0a1.062 1.062 0 010-1.482zm14.845-.294c.359-.09.738.024.992.297.254.274.344.665.237 1.025-.107.36-.396.634-.756.718-.551.128-1.1-.22-1.23-.781a1.05 1.05 0 01.757-1.26zm-.064-4.39c.314.32.49.753.49 1.206 0 .452-.176.886-.49 1.206-.315.32-.74.5-1.185.5-.444 0-.87-.18-1.184-.5a1.727 1.727 0 010-2.412 1.654 1.654 0 012.369 0zm-11.243.163c.364.484.447 1.128.218 1.691a1.665 1.665 0 01-2.188.923c-.855-.36-1.26-1.358-.907-2.228a1.68 1.68 0 011.33-1.038c.593-.08 1.183.169 1.547.652zm11.545-4.221c.368 0 .708.2.892.524.184.324.184.724 0 1.048a1.026 1.026 0 01-.892.524c-.568 0-1.03-.47-1.03-1.048 0-.579.462-1.048 1.03-1.048zm-14.358 0c.368 0 .707.2.891.524.184.324.184.724 0 1.048a1.026 1.026 0 01-.891.524c-.569 0-1.03-.47-1.03-1.048 0-.579.461-1.048 1.03-1.048zm10.031-1.475c.925 0 1.675.764 1.675 1.706s-.75 1.705-1.675 1.705-1.674-.763-1.674-1.705c0-.942.75-1.706 1.674-1.706zm-2.626-.684c.362-.082.653-.356.761-.718a1.062 1.062 0 00-.238-1.028 1.017 1.017 0 00-.996-.294c-.547.14-.881.7-.752 1.257.13.558.675.907 1.225.783zm0 16.876c.359-.087.644-.36.75-.72a1.062 1.062 0 00-.237-1.019 1.018 1.018 0 00-.985-.301 1.037 1.037 0 00-.762.717c-.108.361-.017.754.239 1.028.245.263.606.377.953.305l.043-.01zM17.19 3.5a.631.631 0 00.628-.64c0-.355-.279-.64-.628-.64a.631.631 0 00-.628.64c0 .355.28.64.628.64zm-10.38 0a.631.631 0 00.628-.64c0-.355-.28-.64-.628-.64a.631.631 0 00-.628.64c0 .355.279.64.628.64zm-5.182 7.852a.631.631 0 00-.628.64c0 .354.28.639.628.639a.63.63 0 00.627-.606l.001-.034a.62.62 0 00-.628-.64zm5.182 9.13a.631.631 0 00-.628.64c0 .355.279.64.628.64a.631.631 0 00.628-.64c0-.355-.28-.64-.628-.64zm10.38.018a.631.631 0 00-.628.64c0 .355.28.64.628.64a.631.631 0 00.628-.64c0-.355-.279-.64-.628-.64zm5.182-9.148a.631.631 0 00-.628.64c0 .354.279.639.628.639a.631.631 0 00.628-.64c0-.355-.28-.64-.628-.64zm-.384-4.992a.24.24 0 00.244-.249.24.24 0 00-.244-.249.24.24 0 00-.244.249c0 .142.122.249.244.249zM11.991.497a.24.24 0 00.245-.248A.24.24 0 0011.99 0a.24.24 0 00-.244.249c0 .133.108.236.223.247l.021.001zM2.011 6.36a.24.24 0 00.245-.249.24.24 0 00-.244-.249.24.24 0 00-.244.249.24.24 0 00.244.249zm0 11.263a.24.24 0 00-.243.248.24.24 0 00.244.249.24.24 0 00.244-.249.252.252 0 00-.244-.248zm19.995-.018a.24.24 0 00-.245.248.24.24 0 00.245.25.24.24 0 00.244-.25.252.252 0 00-.244-.248z"
+          fill="#3859FF"
+          fill-rule="nonzero"
+        ></path>
+      </svg>
+      <svg
+        id="opencode"
+        aria-hidden="true"
+        fill="currentColor"
+        fill-rule="evenodd"
+        height="1em"
+        style="flex: none; line-height: 1"
+        viewBox="0 0 24 24"
+        width="1em"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <title>opencode</title>
+        <path d="M16 6H8v12h8V6zm4 16H4V2h16v20z"></path>
+      </svg>
+    </template>
+    <script>
+      'use strict'
+      const bridge = window.chrome?.webview,
+        main = document.querySelector('main')
+      const texts = {
+        en: [
+          'Today',
+          'Requests',
+          'Used',
+          'Left',
+          'Resets',
+          'Week',
+          'h',
+          'Live',
+          'Open dashboard',
+          'Refresh',
+          'Collapse',
+          'Last 7 days',
+          'Account limits unavailable',
+          'Expand',
+          'Tokens',
+        ],
+        'zh-Hans': [
+          '今天',
+          '请求次数',
+          '已用',
+          '剩余',
+          '重置',
+          '每周',
+          ' 小时',
+          '实时用量',
+          '打开主窗口',
+          '刷新',
+          '收起',
+          '最近 7 天',
+          '暂无已核实的额度',
+          '展开',
+          'Token',
+        ],
+        ja: [
+          '今日',
+          'リクエスト',
+          '使用',
+          '残り',
+          'リセット',
+          '週間',
+          '時間',
+          'ライブ',
+          'メイン画面',
+          '更新',
+          '閉じる',
+          '過去7日間',
+          '確認済みの上限なし',
+          '展開',
+          'トークン',
+        ],
+        ko: [
+          '오늘',
+          '요청',
+          '사용',
+          '남음',
+          '초기화',
+          '주간',
+          '시간',
+          '실시간 사용량',
+          '대시보드',
+          '새로고침',
+          '접기',
+          '최근 7일',
+          '확인된 한도가 없습니다',
+          '펼치기',
+          '토큰',
+        ],
+      }
+      const brands = {
+        'Claude Code': ['claude', '#ff946f'],
+        Codex: ['codex', '#82b6ff'],
+        'Gemini CLI': ['gemini', '#bba3ff'],
+        'Kimi Code': ['kimi', '#f4f4f4'],
+        'Qwen Code': ['qwen', '#baa4ff'],
+        ZCode: ['zhipu', '#79afff'],
+        OpenCode: ['opencode', '#d3dae5'],
+      }
+      const paths = {
+        refresh: 'M20 4v6h-6M4 20v-6h6M5 9a8 8 0 0 1 14-2l1 3M4 14l1 3a8 8 0 0 0 14-2',
+        close: 'm6 9 6 6 6-6',
+        open: 'M6 18 18 6M7 6h11v11',
+        up: 'm6 15 6-6 6 6',
+      }
+      const icon = (k) =>
+        '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+        paths[k] +
+        '"/></svg>'
+      const logo = (t) =>
+        document.querySelector('#symbols').content.getElementById(brands[t.platform][0]).outerHTML
+      let mode,
+        data,
+        metric = 'tokens',
+        chosen = '',
+        previous = '',
+        locale,
+        words,
+        number,
+        clock
+      const control = (action, content, label, attrs = '') =>
+        '<button data-do="' + action + '" aria-label="' + label + '" ' + attrs + '>' + content + '</button>'
+      const tint = (t) => 'style="--tool:' + brands[t.platform][1] + '"'
+      const filled = (list, i) => Math.min(100, Math.max(0, (list[i] / Math.max(1, ...list)) * 100))
+      const mini = (t) =>
+        '<span class="mini" ' +
+        tint(t) +
+        '>' +
+        t.series.tokens
+          .map((x, i) => '<i style="height:' + Math.max(7, filled(t.series.tokens, i)) + '%"></i>')
+          .join('') +
+        '</span>'
+      const val = (w) => Math.round((data.display === 'remaining' ? 100 - w.percent : w.percent) * 10) / 10
+      const label = (w) =>
+        w.minutes === 10080 ? words[5] : w.minutes % 60 === 0 ? w.minutes / 60 + words[6] : w.minutes + ' min'
+      const time = (w) => clock.format(new Date(w.reset))
+      const bar = (w) =>
+        '<span class="track"><i style="width:' + Math.min(100, Math.max(0, val(w))) + '%"></i></span>'
+      function render(enter = false, chartChange = false) {
+        const ts = data.tools,
+          t = ts.find((i) => i.platform === chosen) || ts[0],
+          solo = ts.length === 1
+        chosen = t.platform
+        const word = words[data.display === 'remaining' ? 3 : 2]
+        const unit = metric === 'tokens' ? words[14] : words[1]
+        const current = document.activeElement?.dataset.do
+        const compact = (x) => number.format(x)
+        const dot = '<span class="dot"></span>'
+        main.dataset.mode = mode
+        main.style.setProperty('--tool', brands[t.platform][1])
+        main.className = enter ? 'enter' : chartChange ? 'switch-chart' : ''
+        let html = ''
+        if (mode === 'compact') {
+          html = control(
+            'toggle',
+            dot +
+              ts
+                .map(
+                  (x) =>
+                    '<span class="id" ' +
+                    tint(x) +
+                    '>' +
+                    logo(x) +
+                    '<b>' +
+                    compact(x.tokens) +
+                    '</b>' +
+                    (solo ? '<small>' + words[14] + '</small>' : '') +
+                    '</span>',
+                )
+                .join('<span class="split"></span>') +
+              (solo ? mini(t) : ''),
+            words[13] + ' · ' + ts.map((x) => x.platform + ' ' + x.tokens).join(', '),
+            solo ? 'class="fill"' : 'class="fill dual"',
+          )
+        } else if (mode === 'preview') {
+          html = control(
+            'toggle',
+            '<div class="row"><span class="id">' +
+              dot +
+              words[7] +
+              '</span><span class="id">' +
+              words[0] +
+              ' · ' +
+              words[14] +
+              icon('up') +
+              '</span></div>' +
+              ts
+                .map((x) => {
+                  const w = x.limits[0]
+                  return (
+                    '<div class="reading ' +
+                    (solo ? 'single' : 'row') +
+                    '" ' +
+                    tint(x) +
+                    '><div class="id">' +
+                    logo(x) +
+                    '<div><strong>' +
+                    x.platform +
+                    '</strong>' +
+                    (w ? '<small>' + label(w) + ' · ' + word + ' ' + val(w) + '%</small>' : '') +
+                    '</div></div><div class="number" style="text-align:right">' +
+                    compact(x.tokens) +
+                    (w ? '<small>' + time(w) + ' ' + words[4] + '</small>' : mini(x)) +
+                    '</div>' +
+                    (solo && w ? bar(w) : '') +
+                    '</div>'
+                  )
+                })
+                .join(''),
+            words[13],
+            'class="fill preview"',
+          )
+        } else {
+          const label = words[11]
+          const list = t.series[metric]
+          const tab = (id, body, title, on) => control(id, body, title, 'aria-pressed="' + on + '"')
+          const actions =
+            control('refresh', icon('refresh'), words[9], 'class="icon" ' + (data.busy ? 'disabled' : '')) +
+            control('close', icon('close'), words[10], 'class="icon"')
+          html =
+            '<div class="row head"><div class="tabs">' +
+            ts
+              .map((x, i) => {
+                const text = '<span class="id" ' + tint(x) + '>' + logo(x) + x.platform + '</span>'
+                return solo ? text : tab('pick' + i, text, x.platform, x === t)
+              })
+              .join('') +
+            '</div><div class="actions">' +
+            actions +
+            '</div></div>'
+          html +=
+            '<div class="row readout"><span class="big" title="' +
+            t[metric] +
+            '">' +
+            compact(t[metric]) +
+            '</span><small>' +
+            words[0] +
+            ' · ' +
+            unit +
+            '</small></div>'
+          html +=
+            '<div class="limitbox">' +
+            (t.limits
+              .map(
+                (w) =>
+                  '<div class="limit"><div class="row"><span>' +
+                  windowLabel(w) +
+                  ' · ' +
+                  word +
+                  ' <b>' +
+                  val(w) +
+                  '%</b></span><small>' +
+                  time(w) +
+                  ' ' +
+                  words[4] +
+                  '</small></div>' +
+                  bar(w) +
+                  '</div>',
+              )
+              .join('') || '<small>' + words[12] + '</small>') +
+            '</div>'
+          html +=
+            '<div class="chart"><div class="row"><small id="legend">' +
+            label +
+            '</small><div class="tabs">' +
+            tab('tokens', words[14], words[14], metric === 'tokens') +
+            tab('rows', words[1], words[1], metric === 'rows') +
+            '</div></div><div class="bars">' +
+            list
+              .map((n, i) => {
+                const d = new Date(Date.parse(data.today) + (i - 6) * 86400000),
+                  day = d.getUTCMonth() + 1 + '/' + d.getUTCDate()
+                const exact = n.toLocaleString(locale)
+                const hint = day + ' · ' + (exact.length > 13 ? compact(n) : exact)
+                return (
+                  '<div class="day" tabindex="0" data-hint="' +
+                  hint +
+                  '" aria-label="' +
+                  day +
+                  ' · ' +
+                  exact +
+                  ' ' +
+                  unit +
+                  '"><span><i style="height:' +
+                  filled(list, i) +
+                  '%"></i></span><small>' +
+                  day +
+                  '</small></div>'
+                )
+              })
+              .join('') +
+            '</div></div>'
+          html +=
+            '<div class="row foot"><span class="id">' +
+            dot +
+            words[7] +
+            '</span>' +
+            control('open', words[8] + icon('open'), words[8]) +
+            '</div>'
+        }
+        main.innerHTML = html
+        if (current) main.querySelector('[data-do="' + current + '"]')?.focus({ preventScroll: true })
+      }
+      const windowLabel = label
+      main.onclick = (e) => {
+        const key = e.target.closest('button')?.dataset.do
+        if (!key) return
+        if (key.startsWith('pick')) chosen = data.tools[Number(key.at(-1))].platform
+        else if (['rows', 'tokens'].includes(key)) metric = key
+        else {
+          bridge?.postMessage(key)
+          return
+        }
+        render(false, true)
+      }
+      for (const ev of ['pointerover', 'focusin', 'pointerout', 'focusout'])
+        main.addEventListener(ev, (e) => {
+          const item = e.target.closest('.day')
+          if (item && !item.contains(e.relatedTarget))
+            document.querySelector('#legend').textContent = ev.endsWith('out') ? words[11] : item.dataset.hint
+        })
+      window.addEventListener(
+        'keydown',
+        (e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            if (!e.repeat) bridge?.postMessage('close')
+          }
+        },
+        true,
+      )
+      bridge?.addEventListener('message', (e) => {
+        try {
+          if (typeof e.data !== 'string' || previous === e.data) return
+          const next = JSON.parse(e.data)
+          if (!['compact', 'preview', 'expanded'].includes(next.mode) || !next.data?.tools?.length) return
+          if (next.data.tools.some((t) => !Object.hasOwn(brands, t.platform))) return
+          const change = mode !== next.mode
+          data = next.data
+          mode = next.mode
+          if (locale !== data.language || !number) {
+            locale = Object.hasOwn(texts, data.language) ? data.language : 'en'
+            words = texts[locale]
+            document.documentElement.lang = locale
+            number = new Intl.NumberFormat(locale, { notation: 'compact', maximumSignificantDigits: 4 })
+          }
+          clock = new Intl.DateTimeFormat(locale, {
+            timeZone: data.zone,
+            month: 'numeric',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            hourCycle: 'h23',
+          })
+          render(change)
+          previous = e.data
+        } catch {}
+      })
+    </script>
+  </body>
+</html>

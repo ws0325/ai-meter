@@ -50,7 +50,13 @@ export function claudeRoots(home = homedir(), env = process.env) {
 
 // Desktop GUI applications and the command-line helpers they may ship are
 // separate. Never run the desktop executable with CLI switches.
-export function windowsTool(provider: Provider, home = homedir(), env = process.env, fs: FileSystem = disk) {
+export function windowsTool(
+  provider: Provider,
+  home = homedir(),
+  env = process.env,
+  fs: FileSystem = disk,
+  preferStandalone = false,
+) {
   const local = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
   const roaming = env.APPDATA || path.join(home, 'AppData', 'Roaming')
   const programs = [
@@ -107,13 +113,19 @@ export function windowsTool(provider: Provider, home = homedir(), env = process.
   const blocked = new Set(gui.map((p) => path.join(p, exe).toLowerCase()))
   const allowed = (f: string) =>
     !blocked.has(f.toLowerCase()) &&
+    !/\\app-\d+(?:\.\d+){1,4}\\(?:codex|claude)\.exe$/i.test(f) &&
     !f.toLowerCase().startsWith(winApps.toLowerCase() + '\\') &&
     !/\\WindowsApps\\(?:OpenAI\.Codex|Claude|AnthropicPBC\.Claude)_[^\\]+\\(?:app\\)?(?:codex|claude)\.exe$/i.test(
       f,
     )
   if (!claude && drivePath(env.CODEX_CLI_PATH) && path.basename(env.CODEX_CLI_PATH).toLowerCase() === exe) {
     const explicit = path.normalize(env.CODEX_CLI_PATH)
-    if (allowed(explicit) && fs.file(explicit)) return { desktop, tool: helper(explicit), source: 'cli' }
+    if (
+      allowed(explicit) &&
+      fs.file(explicit) &&
+      !fs.file(path.join(path.dirname(explicit), 'resources', 'app.asar'))
+    )
+      return { desktop, tool: helper(explicit), source: 'cli' }
   }
   // Current desktop versions use content-addressed binary directories. Probe
   // only the documented shapes, never recurse through user data or run a GUI.
@@ -144,7 +156,7 @@ export function windowsTool(provider: Provider, home = homedir(), env = process.
   bundled ??= gui
     .flatMap((p) => [path.join(p, 'resources', exe), path.join(p, 'resources', 'bin', exe)])
     .find(fs.file)
-  if (bundled) return { desktop: true, tool: helper(bundled), source: 'bundled' }
+  if (bundled && !preferStandalone) return { desktop: true, tool: helper(bundled), source: 'bundled' }
   if (!claude) {
     const daemon = path.join(packages, 'app-server-daemon')
     const releases = path.join(daemon, 'releases')
@@ -155,7 +167,8 @@ export function windowsTool(provider: Provider, home = homedir(), env = process.
       ),
     ]
     const runtime = dirs.map((p) => path.join(p, 'bin', exe)).find(fs.file)
-    if (runtime) return { desktop, tool: helper(runtime), source: 'bundled' }
+    if (runtime && !preferStandalone) return { desktop, tool: helper(runtime), source: 'bundled' }
+    bundled ??= runtime
   }
 
   const standalones = [...new Set(cliDirs.map((p) => path.join(p, exe)))]
@@ -174,7 +187,9 @@ export function windowsTool(provider: Provider, home = homedir(), env = process.
           standalones.push(path.join(root, p, 'codex-' + arch + '-pc-windows-msvc.exe'))
     }
   }
-  const file = standalones.find((f) => allowed(f) && fs.file(f))
+  const file = standalones.find(
+    (f) => allowed(f) && fs.file(f) && !fs.file(path.join(path.dirname(f), 'resources', 'app.asar')),
+  )
   if (file) return { desktop, tool: helper(file), source: 'cli' }
 
   // New Claude npm releases install a native executable. Retain the JS
@@ -196,5 +211,34 @@ export function windowsTool(provider: Provider, home = homedir(), env = process.
     if (fs.file(js)) return { desktop, tool: { file: process.execPath, args: [js] }, source: 'npm' }
   }
 
+  if (bundled) return { desktop: true, tool: helper(bundled), source: 'bundled' }
   return { desktop, tool: undefined, source: 'none' }
+}
+
+export type CliTool = { file: string; args: string[] }
+// Only look for fallbacks after the selected installation cannot run. Prefer
+// a separate installation over iterating an entire cache of obsolete builds.
+export function* windowsCandidates(
+  provider: Provider,
+  home = homedir(),
+  env = process.env,
+  fs: FileSystem = disk,
+): Generator<CliTool> {
+  const failed = new Set<string>()
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const result = windowsTool(
+      provider,
+      home,
+      env,
+      {
+        ...fs,
+        file: (f) => !failed.has(f.toLowerCase()) && fs.file(f),
+      },
+      attempt === 1,
+    )
+    const current = result.tool
+    if (!current) return
+    failed.add((current.args[0] ?? current.file).toLowerCase())
+    yield current
+  }
 }

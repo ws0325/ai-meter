@@ -28,14 +28,31 @@ const bundle = await build({
       import { createRoot } from 'react-dom/client'
       import { WindowsUpdate } from './src/windowsUpdate'
       import { WindowsQuit } from './src/sidebar'
-      import { AccountSlot } from './src/accounts'
+      import { AccountSlot, AccountSettings } from './src/accounts'
       import { windowsRequest } from './src/windows'
+      import { applyLanguage } from './src/i18n'
       import { General } from './src/preferences'
       const v = {state:{prefs:{theme:'light',zone:'UTC'}, language:'zh-Hans',os:'Windows'}}
       const root = createRoot(document.querySelector('main'))
-      window.openClient = provider => root.render(<AccountSlot key={provider} provider={provider} v={{
-        ...v, act: windowsRequest, state: {...v.state,device:'this',events:[{source:'claude', device:'this'},{source:'claude', device:'elsewhere'}],sources:[{key:'claude',enabled:true,exists:true}]}
-      }} />)
+      const now = Date.now()
+      const view = state => ({
+        ...v, now, act: windowsRequest, go: (...where)=>window.openedPage=where,
+        ctx:{when:ms=>new Date(ms).toISOString().replace('T',' ')},
+        state: {...v.state, prefs:{...v.state.prefs,threshold:85},quotaDisplay:'used',device:'this',
+          events:[{source:'claude',device:'this',total:135},{source:'claude',device:'elsewhere',total:200}],
+          sources:[{key:'claude',enabled:true,exists:true}],windows:[],...state}
+      })
+      window.openClient = (provider, state) => root.render(<AccountSlot key={provider} provider={provider} v={view(state)} />)
+      window.openAccounts = (language='zh-Hans')=>{
+        applyLanguage(language)
+        root.render(<AccountSettings v={view({
+          claudeAuth:{state:'signedIn',method:'claude.ai',plan:'max'},
+          accounts:{
+            claude:{linked:true,verified:false,windows:[],message:'Claude 无法连接额度服务，请检查网络或代理后重试'},
+            codex:{linked:true,verified:true,checked:now,windows:[{id:'one',name:'Codex',plan:'plus',platform:'Codex',origin:'账号',percent:27,minutes:300,at:now,reset:now+7200000}]}
+          }
+        })}/>)
+      }
       root.render(<><WindowsUpdate /><General v={v}/><WindowsQuit notify={console.error}/></>)
     `,
   },
@@ -124,25 +141,77 @@ try {
     ['update-toggle', { automatic: false }],
     ['update-install', { version: next }],
   ])
+  for (const file of ['style', 'preferences', 'dashboard', 'windows-accounts']) {
+    await page.addStyleTag({ content: readFileSync('src/' + file + '.css', 'utf8') })
+  }
   await page.evaluate(() => {
+    document.documentElement.dataset.platform = 'windows'
+    document.querySelector('main').className = 'app in-settings'
+    document.querySelector('main').style.cssText =
+      'display:block; padding:16px; width:100%; min-width:0; height:auto;'
     window.historyOps = []
     window.openClient('claude')
   })
-  await check('统计本机 Token 无需安装命令行。')
-  await check('本机用量已接入 · 1 条记录')
+  await check('已检测到桌面应用 · 暂未找到额度查询工具')
+  await check('135 Token · 1 条记录')
+  await page.getByTitle('管理数据源').click()
+  assert.deepEqual(await page.evaluate(() => window.openedPage), [7, 'sources'])
   assert.equal(await page.getByRole('link', { name: '安装官方命令行' }).count(), 0)
   await click('重新检测')
-  await check('已检测到桌面应用 · 已找到桌面版内置工具')
+  await check('已找到桌面版内置工具')
+  await page.evaluate(() =>
+    window.openClient('claude', { events: [], claudeAuth: { state: 'signedIn', method: 'claude.ai' } }),
+  )
+  await check('已找到目录，暂无用量记录')
+  await check('已登录 · 等待核实')
+  assert.equal(await page.getByText('本机用量已接入', { exact: false }).count(), 0)
+  await click('核实账号')
   await page.evaluate(() => window.openClient('codex'))
   await click('登录 Codex')
   await check('我已完成登录')
   await page.evaluate(() => window.dispatchEvent(new Event('meter-active')))
-  await page.waitForFunction(() => window.historyOps.some(([op]) => op === 'account-check'))
+  await page.waitForFunction(() =>
+    window.historyOps.some(([op, p]) => op === 'account-check' && p.provider === 'codex'),
+  )
   assert.deepEqual(await page.evaluate(() => window.historyOps.filter(([op]) => op !== 'windows-tools')), [
     ['windows-rescan', { provider: 'claude' }],
+    ['account-check', { provider: 'claude', disconnect: false }],
     ['windows-login', { provider: 'codex' }],
     ['account-check', { provider: 'codex', disconnect: false, afterLogin: true }],
   ])
+  await page.evaluate(() => window.openAccounts())
+  await check('额度已核实')
+  await check('已登录 · 等待核实')
+  await check('Claude 无法连接额度服务，请检查网络或代理后重试')
+  assert.equal(await page.getByRole('meter').count(), 1)
+  assert.equal(await page.getByRole('meter').getAttribute('aria-valuenow'), '27')
+  for (const [width, theme, language] of [
+    [1120, 'light', 'zh-Hans'],
+    [890, 'dark', 'en'],
+    [660, 'light', 'ja'],
+    [370, 'dark', 'ko'],
+  ]) {
+    await page.setViewportSize({ width, height: 850 })
+    await page.evaluate(
+      ([theme, language]) => {
+        document.documentElement.dataset.theme = theme
+        window.openAccounts(language)
+      },
+      [theme, language],
+    )
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    assert.equal(await page.locator('.win-account').count(), 2)
+    assert.equal(
+      await page
+        .locator('.win-account')
+        .evaluateAll((cards) => cards.some((c) => c.scrollWidth > c.clientWidth + 1)),
+      false,
+      'Overflow in ' + language,
+    )
+  }
+  await page.evaluate(() => window.openClient('claude', { os: 'Mac' }))
+  await page.locator('.quota-account').waitFor()
+  assert.equal(await page.locator('.win-account').count(), 0)
   console.log('Windows desktop-only UI ✓ local usage, recheck, hidden optional CLI install, sign-in handoff')
   assert.deepEqual(errors, [])
   console.log(

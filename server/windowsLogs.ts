@@ -15,14 +15,17 @@ const canonical = (p: string) =>
   normalize(p)
     .replace(/[/\\]+$/, '')
     .toLowerCase()
-const directory = (p: string) => {
+// Keep missing paths distinct from access errors. Dormant, optional
+// installation paths can be ordinary files or junctions. Never follow them.
+export function logRootState(p: string) {
   try {
-    return lstatSync(p, { throwIfNoEntry: false })?.isDirectory() === true
-  } catch {
-    return false
+    const info = lstatSync(p, { throwIfNoEntry: false })
+    return !info ? 'missing' : info.isDirectory() ? 'directory' : 'invalid'
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    return code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'unreadable'
   }
 }
-
 export function windowsLogSource(src: Source, configured: boolean, home = homedir(), env = process.env) {
   if (configured && !src.enabled) return src
   const key = src.key
@@ -57,7 +60,7 @@ export function windowsLogSource(src: Source, configured: boolean, home = homedi
   // Explicit custom folders remain exclusive. Older automatic connections
   // persisted their original default directory, even when a new one appeared.
   if (configured && !unique.some((p) => canonical(p) === canonical(src.dir))) return src
-  const found = unique.find(directory)
+  const found = unique.find((p) => logRootState(p) === 'directory')
   if (found) src.dir = found
   src.exists = !!found
   locations.set(src, unique)

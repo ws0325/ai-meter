@@ -1,10 +1,9 @@
 import { syncState } from './deviceSync'
 import { visibleWindows } from './accounts'
-import type { AccountLinks } from '../shared/types'
 import type { Store } from './store'
 import { defaults } from './store'
 import { builtPrices, builtFX, pricing } from '../shared/pricing'
-import type { Usage, WindowInfo } from '../shared/types'
+import type { AccountLinks, Usage, WindowInfo } from '../shared/types'
 type Value = { platform: string; tokens: number; amount?: number; rows: number; priced: number }
 type ModelSlice = Value & { model?: string }
 type Rollup = {
@@ -24,6 +23,25 @@ function add(v: Value, u: Usage, amount: number | undefined) {
   }
 }
 const blank = (platform: string): Value => ({ platform, tokens: 0, rows: 0, priced: 0 })
+// A restored window may carry origin "账号" even on a disconnected device.
+// Only the current verified client can supply a live reading. The compact
+// surface has no model labels, so prefer the account-wide bucket per period.
+function liveLimits(links: AccountLinks, platform: string, now: number) {
+  const account = platform === 'Codex' ? links.codex : platform === 'Claude Code' ? links.claude : undefined
+  if (!account?.linked || !account.verified) return []
+  const periods = new Map<number, WindowInfo>()
+  for (const w of account.windows) {
+    if (w.origin !== '账号' || w.platform !== platform || w.reset <= now) continue
+    const prev = periods.get(w.minutes)
+    const primary = w.name.toLowerCase() === platform.toLowerCase()
+    if (!prev || (primary && prev.name.toLowerCase() !== platform.toLowerCase())) periods.set(w.minutes, w)
+  }
+  return [...periods.values()]
+    .sort((a, b) => a.minutes - b.minutes)
+    .slice(0, 2)
+    .map(({ minutes, percent, reset }) => ({ minutes, percent, reset }))
+}
+
 // Only aggregate new rows while in the menu bar. Invalidate when the pricing inputs or calendar change.
 export function statusProvider(store: Store) {
   let formatter: Intl.DateTimeFormat | undefined
@@ -32,7 +50,8 @@ export function statusProvider(store: Store) {
   let fingerprint = '',
     rev = 0,
     periods: Rollup[] = []
-  return (now = Date.now()) => {
+  const history = new Map<string, { tokens: number[]; rows: number[] }>()
+  return (now = Date.now(), active?: { platform: string; until: number }[]) => {
     store.db.exec('BEGIN')
     try {
       const prefs = store.get('prefs', defaults)
@@ -56,10 +75,17 @@ export function statusProvider(store: Store) {
       const windows = store.get<WindowInfo[]>('windows', [])
       const priceData = store.rawValue('prices')
       const fxData = store.rawValue('fx')
-      const stamp = JSON.stringify([store.viewEpoch(), prefs.zone, prefs.currency, today])
+      const stamp = JSON.stringify([
+        store.viewEpoch(),
+        prefs.zone,
+        prefs.currency,
+        today,
+        active !== undefined,
+      ])
       const reset =
         fingerprint !== stamp || version < rev || priceData !== previousPrices || fxData !== previousFx
       if (reset) {
+        history.clear()
         rev = 0
         periods = [today, week, month].map((from, i) => ({
           name: ['今日', '本周', '本月'][i],
@@ -78,10 +104,23 @@ export function statusProvider(store: Store) {
           fxData ? JSON.parse(fxData) : builtFX,
           prefs.currency,
         )
-        const cutoff = Math.min(Date.parse(month), Date.parse(week)) - 864e5
+        const firstDay = Date.parse(today) - 6 * 864e5
+        const cutoff = Math.min(Date.parse(month), Date.parse(week), active ? firstDay : Infinity) - 864e5
         for (const u of store.visible(rev, cutoff)) {
           const day = u.recordedDay || fmt.format(u.timestamp)
           if (day > today) continue
+          if (active) {
+            const index = (Date.parse(day) - firstDay) / 864e5
+            if (Number.isInteger(index) && index >= 0 && index <= 6) {
+              let series = history.get(u.platform)
+              if (!series) {
+                series = { tokens: Array(7).fill(0), rows: Array(7).fill(0) }
+                history.set(u.platform, series)
+              }
+              series.tokens[index] += u.total
+              series.rows[index]++
+            }
+          }
           const amount = cost.quote(u)?.value
           const key = JSON.stringify([u.platform, u.model])
           for (const p of periods)
@@ -96,7 +135,32 @@ export function statusProvider(store: Store) {
         rev = version
       }
       const links = store.get<AccountLinks>('accounts', {})
+      const current = visibleWindows(windows, links).filter((w) => w.reset > now)
+      // The tray receives only the two visible tools. Never send session IDs,
+      // model names or account details to the secondary window.
+      const tools = active
+        ?.filter((x) => x.until > now)
+        .map(({ platform, until }) => ({
+          platform,
+          until,
+          tokens: periods[0].groups.get(platform)?.tokens ?? 0,
+          rows: periods[0].groups.get(platform)?.rows ?? 0,
+        }))
+        .sort((a, b) => b.tokens - a.tokens || b.until - a.until || a.platform.localeCompare(b.platform))
+        .slice(0, 2)
+        .map((tool) => {
+          const points = history.get(tool.platform)
+          return {
+            ...tool,
+            series: {
+              tokens: points?.tokens.slice() ?? Array(7).fill(0),
+              rows: points?.rows.slice() ?? Array(7).fill(0),
+            },
+            limits: liveLimits(links, tool.platform, now),
+          }
+        })
       return {
+        live: tools?.length ? { tools, today, zone: prefs.zone, display: store.quotaDisplay() } : undefined,
         deviceCount: syncState(store).peers.length + 1,
         quotaDisplay: store.quotaDisplay(),
         accounts: (['claude', 'codex'] as const).map((p) => {
@@ -128,18 +192,16 @@ export function statusProvider(store: Store) {
           groups: [...p.groups.values()].sort(bySpend),
           models: [...p.models.values()].sort(bySpend),
         })),
-        windows: visibleWindows(windows, links)
-          .filter((w) => w.reset > now)
-          .map(({ platform, percent, reset, minutes, at, origin, name, plan }) => ({
-            name,
-            plan,
-            platform,
-            percent,
-            reset,
-            minutes,
-            at,
-            origin,
-          })),
+        windows: current.map(({ platform, percent, reset, minutes, at, origin, name, plan }) => ({
+          name,
+          plan,
+          platform,
+          percent,
+          reset,
+          minutes,
+          at,
+          origin,
+        })),
       }
     } finally {
       store.db.exec('COMMIT')

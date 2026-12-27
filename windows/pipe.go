@@ -22,12 +22,13 @@ type wireReply struct {
 // The tray and the embedded window share one private, multiplexed stdio
 // channel. Give each request its own host ID even after a window reload.
 type desktopService struct {
-	input   io.Writer
-	stopped <-chan struct{}
-	writes  sync.Mutex
-	mu      sync.Mutex
-	seq     int64
-	wait    map[int64]chan wireReply
+	input    io.Writer
+	stopped  <-chan struct{}
+	writer   sync.Once
+	outbound chan pipeWrite
+	mu       sync.Mutex
+	seq      int64
+	wait     map[int64]chan wireReply
 }
 
 func (s *desktopService) receive(line []byte) {
@@ -44,7 +45,42 @@ func (s *desktopService) receive(line []byte) {
 	}
 }
 
+type pipeWrite struct {
+	line   []byte
+	failed chan error
+}
+
+// Anonymous pipes have synchronous writes on Windows. Only this writer may
+// block on a full pipe. The tray and dashboard keep independent deadlines.
+func (s *desktopService) writeLoop() {
+	for {
+		select {
+		case <-s.stopped:
+			return
+		case request := <-s.outbound:
+			if _, err := s.input.Write(request.line); err != nil {
+				request.failed <- err
+			}
+		}
+	}
+}
+
+var requestTimeout = errors.New("desktop request timed out")
+
 func (s *desktopService) call(req wireRequest) (wireReply, error) {
+	return s.callWithin(req, 110*time.Second)
+}
+
+func (s *desktopService) callWithin(req wireRequest, limit time.Duration) (wireReply, error) {
+	select {
+	case <-s.stopped:
+		return wireReply{}, io.EOF
+	default:
+	}
+	s.writer.Do(func() {
+		s.outbound = make(chan pipeWrite)
+		go s.writeLoop()
+	})
 	clientID := req.ID
 	s.mu.Lock()
 	s.seq++
@@ -57,22 +93,26 @@ func (s *desktopService) call(req wireRequest) (wireReply, error) {
 	if err != nil {
 		return wireReply{}, err
 	}
-	s.writes.Lock()
-	_, err = s.input.Write(append(line, '\n'))
-	s.writes.Unlock()
-	if err != nil {
-		return wireReply{}, err
-	}
-	timer := time.NewTimer(110 * time.Second)
+	timer := time.NewTimer(limit)
 	defer timer.Stop()
+	write := pipeWrite{line: append(line, '\n'), failed: make(chan error, 1)}
 	select {
+	case s.outbound <- write:
+	case <-s.stopped:
+		return wireReply{}, io.EOF
+	case <-timer.C:
+		return wireReply{}, requestTimeout
+	}
+	select {
+	case err := <-write.failed:
+		return wireReply{}, err
 	case reply := <-ch:
 		reply.ID = clientID
 		return reply, nil
 	case <-s.stopped:
 		return wireReply{}, io.EOF
 	case <-timer.C:
-		return wireReply{}, errors.New("desktop request timed out")
+		return wireReply{}, requestTimeout
 	}
 }
 func post(service *desktopService, op string, dst any) error {

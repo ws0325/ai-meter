@@ -23,8 +23,17 @@ function readRoot(src: Source): Reading {
     if (!root?.isDirectory()) return { stamp: 'missing', latest: 0 }
     let latest = 0
     const parts = [root.dev + ',' + root.ino]
-    for (const path of files(src.key, src.dir)) {
-      const info = lstatSync(path)
+    let inaccessible = 0
+    for (const path of files(src.key, src.dir, () => {
+      inaccessible++
+    })) {
+      let info
+      try {
+        info = lstatSync(path)
+      } catch {
+        inaccessible++
+        continue
+      }
       latest = Math.max(latest, info.mtimeMs)
       parts.push(signature(info))
       if (/\.(db|sqlite)$/.test(path)) {
@@ -32,6 +41,7 @@ function readRoot(src: Source): Reading {
         if (wal?.isFile()) parts.push('wal:' + signature(wal))
       }
     }
+    if (inaccessible) parts.push('unreadable:' + inaccessible)
     return { stamp: parts.join(';'), latest }
   } catch {
     return { stamp: 'unreadable', latest: 0 }
@@ -64,6 +74,9 @@ export function watchSources(
   const watchers = new Map<Adapter, FSWatcher>()
   const stamps = new Map<Adapter, Reading>()
   const dirty = new Set<Adapter>()
+  // File sharing violations can clear without touching mtime, size or inode.
+  // Retry those sources at the next poll, backing off on persistent errors.
+  const retries = new Map<Adapter, { due: number; delay: number }>()
   const interval = seconds * 1000
   const sweepEvery = Math.max(quietAfter, interval)
   const discovered = new Set(active.filter(discoversLogs).map((s) => s.key))
@@ -177,7 +190,23 @@ export function watchSources(
         if (!tracked(key) && watchers.has(key)) dirty.add(key)
       }
       const changed = tracked(key) ? probe(src, now) : dirty.has(key)
-      if (changed || (sweep && (needsRetry(key) || !tracked(key) || stamps.get(key)?.stamp === 'unreadable')))
+      let retry = false
+      if (!mac) {
+        if (changed || !needsRetry(key)) retries.delete(key)
+        else {
+          const last = retries.get(key)
+          if (!last || now >= last.due || sweep) {
+            retry = true
+            const delay = Math.min(sweepEvery, Math.max(interval, last?.delay ?? interval) * 2)
+            retries.set(key, { due: now + delay, delay })
+          }
+        }
+      }
+      if (
+        changed ||
+        retry ||
+        (sweep && (needsRetry(key) || !tracked(key) || stamps.get(key)?.stamp.includes('unreadable')))
+      )
         ready.add(key)
       dirty.delete(key)
       due.delete(key)

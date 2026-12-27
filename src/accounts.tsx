@@ -1,7 +1,20 @@
 import { quotaView, tr, systemText } from './i18n'
 import { useEffect, useState, useMemo } from 'react'
-import { RefreshCw, Unplug, ArrowUpRight, LogIn, Plus, ChevronRight, CircleCheck, Clock3 } from 'lucide-react'
-import { type QuotaProvider, type WindowInfo, type QuotaDisplay } from '../shared/types'
+import {
+  RefreshCw,
+  Unplug,
+  ArrowUpRight,
+  LogIn,
+  Plus,
+  ChevronRight,
+  CircleCheck,
+  Clock3,
+  HardDrive,
+  CircleAlert,
+  ScanSearch,
+  UserRoundCheck,
+} from 'lucide-react'
+import { readIssue, type QuotaProvider, type WindowInfo, type QuotaDisplay } from '../shared/types'
 import { api, type View, compact, full, countdown, summarize } from './core'
 import { Logo, windowLabel, Limits, Panel, Modal, form, Field } from './ui'
 import { suggestions } from './billing'
@@ -76,7 +89,11 @@ function QuotaDial({ w, v }: { w: WindowInfo; v: View }) {
     ? tr('今天') + ' ' + v.ctx.clock(w.reset).slice(0, 5)
     : reset.slice(5, 16).replace('-', '/')
   return (
-    <span className="dial-row" title={tr('{0} 重置', reset) + ' · ' + value.alternate}>
+    <span
+      className="dial-row"
+      style={{ '--level': value.value + '%' } as React.CSSProperties}
+      title={tr('{0} 重置', reset) + ' · ' + value.alternate}
+    >
       <span
         className={'usage-dial' + (w.percent >= v.state.prefs.threshold ? ' warning' : '')}
         role="meter"
@@ -183,7 +200,329 @@ export function AccountOverview({
   )
 }
 
-export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider }) {
+type AccountProps = { v: View; provider: QuotaProvider }
+type ClientInfo = { desktop: boolean; source: string }
+
+export function AccountSlot(props: AccountProps) {
+  return props.v.state.os === 'Windows' ? <WindowsAccount {...props} /> : <StandardAccount {...props} />
+}
+
+// Both cards share the in-flight probe. Reopening the page or explicitly
+// rescanning always asks the desktop service for fresh installation data.
+let detecting: Promise<Record<QuotaProvider, ClientInfo>> | undefined
+function detectClients() {
+  return (detecting ??= api<Record<QuotaProvider, ClientInfo>>('windows-tools').finally(() => {
+    detecting = undefined
+  }))
+}
+
+function WindowsAccount({ v, provider }: AccountProps) {
+  const { state } = v
+  const claude = provider === 'claude'
+  const name = products[provider]
+  const account = state.accounts?.[provider]
+  const auth = claude ? state.claudeAuth : undefined
+  const active = activeWindows(v, provider)
+  const valid = active.length > 0
+  const older = account?.windows.filter((w) => !active.includes(w)) ?? []
+  const expired = account?.message === 'Claude 登录已失效，请重新登录'
+  const signed = valid || (!expired && auth?.state === 'signedIn' && auth.method === 'claude.ai')
+  const plan = planName(active[0]?.plan ?? (signed ? auth?.plan : undefined))
+  const [tool, setTool] = useState<ClientInfo>()
+  const [probe, recheck] = useState(0)
+  const [failed, setFailed] = useState(false)
+  const [action, setAction] = useState<'rescan' | 'login' | 'check' | 'disconnect'>()
+  const [pending, setPending] = useState(false)
+  const checking = action === 'check' || state.checking?.includes(provider)
+  const busy = !!action || !!checking
+  const missing = tool?.source === 'none'
+  const loading = !tool && !failed
+  const ready = !loading && !failed && !missing
+  const logs = state.sources.filter((s) =>
+    claude ? s.key === 'claude' : s.key === 'codex' || s.key === 'archive',
+  )
+  const enabled = logs.some((s) => s.enabled && s.exists)
+  const logError = logs.some(readIssue)
+  const local = useMemo(() => {
+    let count = 0,
+      tokens = 0
+    for (const row of state.events) {
+      if (row.device !== state.device || !row.total) continue
+      if (
+        claude
+          ? row.source !== 'claude' && row.source !== 'claudeDesktop'
+          : row.source !== 'codex' && row.source !== 'archive'
+      )
+        continue
+      count++
+      tokens += row.total
+    }
+    return { count, tokens }
+  }, [state.events, state.device, claude])
+  const logStatus = logError
+    ? tr('部分日志读取失败')
+    : enabled
+      ? local.count
+        ? ''
+        : tr('已找到目录，暂无用量记录')
+      : logs.some((s) => s.exists)
+        ? tr('已发现用量目录，尚未启用')
+        : tr('暂未发现本机用量日志')
+
+  useEffect(() => {
+    let mounted = true
+    setFailed(false)
+    void detectClients()
+      .then((data) => {
+        if (mounted) setTool(data[provider])
+      })
+      .catch(() => {
+        if (mounted) setFailed(true)
+      })
+    return () => {
+      mounted = false
+    }
+  }, [provider, probe])
+  async function run(next: NonNullable<typeof action>) {
+    if (busy) return
+    setAction(next)
+    try {
+      if (next === 'rescan') {
+        await v.act('windows-rescan', { provider })
+        recheck((n) => n + 1)
+      } else if (next === 'login') {
+        if (await v.act('windows-login', { provider })) setPending(true)
+        else recheck((n) => n + 1)
+      } else {
+        setPending(false)
+        await v.act('account-check', {
+          provider,
+          disconnect: next === 'disconnect',
+          ...(pending && next === 'check' ? { afterLogin: true } : {}),
+        })
+      }
+    } finally {
+      setAction(undefined)
+    }
+  }
+  useEffect(() => {
+    if (!pending || busy) return
+    const done = () => void run('check')
+    window.addEventListener('meter-active', done, { once: true })
+    return () => window.removeEventListener('meter-active', done)
+  }, [pending, busy])
+  const status = pending
+    ? tr('等待登录')
+    : checking
+      ? tr('核实中…')
+      : valid
+        ? tr('额度已核实')
+        : signed
+          ? tr('已登录 · 等待核实')
+          : expired || auth?.state === 'signedOut'
+            ? tr('未登录')
+            : account?.linked
+              ? tr('等待核实')
+              : tr('未连接')
+  const description = pending
+    ? tr('请在终端和官方页面完成登录，返回后自动核实。')
+    : failed
+      ? tr('检测失败，请重试')
+      : loading
+        ? tr('检查中…')
+        : missing
+          ? [tool?.desktop ? tr('已检测到桌面应用') : '', tr('暂未找到额度查询工具')]
+              .filter(Boolean)
+              .join(' · ')
+          : checking
+            ? tr('正在核实账号额度…')
+            : account?.linked && !valid
+              ? account.verified
+                ? tr('上次额度已到重置时间，请重新核实。')
+                : systemText(account.message)
+              : tool?.source === 'bundled'
+                ? tr('已找到桌面版内置工具')
+                : tr('已检测到官方命令行')
+  const quotaURL = claude ? 'https://claude.ai/settings/usage' : 'https://chatgpt.com/codex/settings/usage'
+  const warning = !pending && !checking && (failed || !!(account?.linked && !valid && !account.verified))
+  return (
+    <article
+      className="win-account"
+      aria-label={name}
+      data-provider={provider}
+      data-draft={pending ? '1' : undefined}
+    >
+      <div className="wa-content">
+        <div className="wa-title">
+          <div className="wa-identity">
+            <Logo name={name} size={26} />
+            <strong>{name}</strong>
+            {plan && <span className="plan-name">{plan}</span>}
+          </div>
+          <span
+            role="status"
+            className="wa-state"
+            data-tone={
+              pending || checking
+                ? 'pending'
+                : valid
+                  ? 'verified'
+                  : warning
+                    ? 'warning'
+                    : signed
+                      ? 'pending'
+                      : 'idle'
+            }
+          >
+            {valid && !checking && !pending ? <CircleCheck /> : warning ? <CircleAlert /> : <Clock3 />}
+            {status}
+          </span>
+        </div>
+        {active.map((w) => {
+          const q = quotaView(w.percent, state.quotaDisplay)
+          return (
+            <div className="wa-meter" key={w.id}>
+              <div>
+                <strong>{limitName(w)}</strong>
+                <span title={q.alternate}>
+                  {q.label} <b>{q.value}%</b>
+                </span>
+              </div>
+              <UsageBar v={v} w={w} />
+              <div>
+                <span>{tr('{0} 重置', v.ctx.when(w.reset).slice(5, 16).replace('-', '/'))}</span>
+                <span>{tr('{0}后重置', countdown(w.reset - v.now))}</span>
+              </div>
+            </div>
+          )
+        })}
+        {(!valid || pending || failed || missing) && (
+          <p className="wa-note" role="status" data-attention={warning}>
+            {description}
+          </p>
+        )}
+        {valid && !pending && account && (
+          <small className="wa-last">
+            {tr('官方客户端 ·')} {tr('{0} 核实', v.ctx.when(account.checked).slice(5, 16))}
+          </small>
+        )}
+        {older.length > 0 && (
+          <details>
+            <summary>{tr('上次快照 · 仅供参考')}</summary>
+            {older.map((w) => (
+              <div key={w.id}>
+                {v.ctx.when(w.at).slice(5, 16)} · {limitName(w)}{' '}
+                {quotaView(w.percent, state.quotaDisplay).text}
+              </div>
+            ))}
+          </details>
+        )}
+        <div className="wa-actions">
+          {ready && (
+            <button
+              type="button"
+              className={valid && !pending ? 'btn' : 'primary'}
+              disabled={busy}
+              onClick={() => void run('check')}
+            >
+              {valid ? <RefreshCw /> : <UserRoundCheck />}
+              {checking
+                ? tr('核实中…')
+                : pending
+                  ? tr('我已完成登录')
+                  : valid
+                    ? tr('刷新额度')
+                    : tr('核实账号')}
+            </button>
+          )}
+          {pending ? (
+            <button className="btn" onClick={() => setPending(false)}>
+              {tr('取消')}
+            </button>
+          ) : (
+            ready && (
+              <button type="button" className="btn" disabled={busy} onClick={() => void run('login')}>
+                <LogIn />
+                {signed ? tr('重新登录') : tr('登录 ') + name}
+              </button>
+            )
+          )}
+          {!ready && !loading && (
+            <button type="button" disabled={busy} className="primary" onClick={() => void run('rescan')}>
+              <ScanSearch />
+              {action === 'rescan' ? tr('检查中…') : tr('重新检测')}
+            </button>
+          )}
+          {!valid && !pending && (
+            <a className="link wa-site" href={quotaURL} target="_blank" rel="noreferrer">
+              {tr('官方额度')} <ArrowUpRight />
+            </a>
+          )}
+          {account?.linked && !pending && (
+            <button
+              type="button"
+              className="link wa-stop"
+              disabled={busy}
+              title={tr('停止刷新，保留官方客户端登录')}
+              onClick={() => void run('disconnect')}
+            >
+              <Unplug />
+              {tr('断开')}
+            </button>
+          )}
+        </div>
+        {missing && (
+          <details>
+            <summary>{tr('其他额度查询方式')}</summary>
+            <a
+              className="link"
+              href={
+                claude ? 'https://code.claude.com/docs/en/setup' : 'https://developers.openai.com/codex/cli/'
+              }
+              target="_blank"
+              rel="noreferrer"
+            >
+              {tr('安装官方命令行')} <ArrowUpRight />
+            </a>
+          </details>
+        )}
+      </div>
+      <div className="wa-local">
+        <button
+          type="button"
+          className="wa-source"
+          title={tr('管理数据源')}
+          onClick={() => v.go(7, 'sources')}
+        >
+          <HardDrive />
+          <span>
+            <strong>{tr('本机用量')}</strong>
+            {local.count > 0 && (
+              <span title={full(local.tokens) + ' Token'}>
+                {compact(local.tokens)} Token · {tr('{0} 条记录', full(local.count))}
+              </span>
+            )}
+            {logStatus && <span data-attention={logError}>{logStatus}</span>}
+          </span>
+          <ChevronRight />
+        </button>
+        {ready && (
+          <button
+            type="button"
+            className="link"
+            disabled={busy || pending}
+            onClick={() => void run('rescan')}
+          >
+            <ScanSearch />
+            {action === 'rescan' ? tr('检查中…') : tr('重新检测')}
+          </button>
+        )}
+      </div>
+    </article>
+  )
+}
+
+function StandardAccount({ v, provider }: { v: View; provider: QuotaProvider }) {
   const [busy, wait] = useState(false)
   const [loginPending, pending] = useState(false)
   const a = v.state.accounts?.[provider],
@@ -193,62 +532,17 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
   const valid = active.length > 0
   const older = a?.windows.filter((w) => !active.includes(w)) ?? []
   const checking = busy || v.state.checking?.includes(provider)
-  const windows = v.state.os === 'Windows'
-  const native = !!handlers()?.claudeCLI || windows
-  const [tool, setTool] = useState<{ desktop: boolean; source: string }>()
-  const [probe, recheck] = useState(0)
-  const [probing, scan] = useState(false)
-  const [probeFailed, showFailure] = useState(false)
-  const localRecords = useMemo(() => {
-    if (!windows) return 0
-    return v.state.events.filter(
-      (r) =>
-        r.device === v.state.device &&
-        (claude
-          ? r.source === 'claude' || r.source === 'claudeDesktop'
-          : r.source === 'codex' || r.source === 'archive'),
-    ).length
-  }, [windows, v.state.events, v.state.device, claude])
-  const logs = windows
-    ? v.state.sources.filter((s) => (claude ? s.key === 'claude' : s.key === 'codex' || s.key === 'archive'))
-    : []
-  const foundLogs = logs.some((s) => s.exists)
-  const enabledLogs = logs.some((s) => s.exists && s.enabled)
-  async function rescan() {
-    scan(true)
-    try {
-      await v.act('windows-rescan', { provider })
-    } finally {
-      recheck((n) => n + 1)
-      scan(false)
-    }
-  }
-  useEffect(() => {
-    if (!windows) return
-    let current = true
-    showFailure(false)
-    void api<Record<QuotaProvider, { desktop: boolean; source: string }>>('windows-tools')
-      .then((data) => {
-        if (current) setTool(data[provider])
-      })
-      .catch(() => {
-        if (current) showFailure(true)
-      })
-    return () => {
-      current = false
-    }
-  }, [windows, provider, probe])
-  const missing = windows ? tool?.source === 'none' : claude && v.state.claudeAuth?.state === 'missing'
+  const native = !!handlers()?.claudeCLI
+  const missing = claude && v.state.claudeAuth?.state === 'missing'
   const signed =
     valid || (claude && v.state.claudeAuth?.state === 'signedIn' && v.state.claudeAuth.method === 'claude.ai')
-  async function check(disconnect = false, afterLogin = false) {
+  async function check(disconnect = false) {
     wait(true)
     pending(false)
     try {
       await v.act('account-check', {
         provider,
         disconnect,
-        ...(windows && (loginPending || afterLogin) && !disconnect ? { afterLogin: true } : {}),
       })
     } finally {
       wait(false)
@@ -257,7 +551,7 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
   useEffect(() => {
     if (!loginPending) return
     const done = () => {
-      void check(false, true)
+      void check()
     }
     window.addEventListener('meter-active', done, { once: true })
     return () => window.removeEventListener('meter-active', done)
@@ -283,7 +577,7 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
             : tr('使用 Codex 当前登录的账号，读取可用的额度窗口。')}
         </p>
       )}
-      {a?.linked && !valid && !checking && !(windows && missing) && (
+      {a?.linked && !valid && !checking && (
         <p role="status" className="danger">
           {a.verified ? tr('上次额度已到重置时间，请重新核实。') : systemText(a.message)}
         </p>
@@ -328,96 +622,18 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
           ))}
         </details>
       )}
-      {windows && (
-        <div className="windows-detection">
-          <small role="status">
-            {tool?.desktop ? tr('已检测到桌面应用') + ' · ' : ''}
-            {probeFailed
-              ? tr('检测失败，请重试')
-              : !tool
-                ? tr('检查中…')
-                : missing
-                  ? tr('暂未找到额度查询工具')
-                  : tool.source === 'bundled'
-                    ? tr('已找到桌面版内置工具')
-                    : tr('已检测到官方命令行')}
-          </small>
-          <small>
-            {enabledLogs
-              ? tr('本机用量已接入')
-              : foundLogs
-                ? tr('已发现用量目录，尚未启用')
-                : tr('暂未发现本机用量日志')}
-            {localRecords > 0 && ' · ' + tr('{0} 条记录', full(localRecords))}
-          </small>
-          {missing && (
-            <p>
-              {enabledLogs || foundLogs || localRecords
-                ? tr('统计本机 Token 无需安装命令行。')
-                : tr('统计本机 Token 无需安装命令行。请在桌面应用完成一次本地会话，再重新检测。')}
-            </p>
-          )}
-          <div>
-            <button type="button" className="link" disabled={checking || probing} onClick={rescan}>
-              {probing ? tr('检查中…') : tr('重新检测')}
-            </button>
-            <button type="button" className="link" onClick={() => v.go(7, 'sources')}>
-              {tr('管理数据源')}
-            </button>
-            {!valid && (
-              <a
-                className="link"
-                target="_blank"
-                rel="noreferrer"
-                href={
-                  claude ? 'https://claude.ai/settings/usage' : 'https://chatgpt.com/codex/settings/usage'
-                }
-              >
-                {tr('官方额度')} <ArrowUpRight size={13} />
-              </a>
-            )}
-          </div>
-        </div>
-      )}
       {loginPending && <p role="status">{tr('请在终端和官方页面完成登录，返回后自动核实。')}</p>}
       <div className="tools">
         {missing ? (
-          windows ? (
-            <details>
-              <summary>{tr('其他额度查询方式')}</summary>
-              <a
-                href={
-                  claude
-                    ? 'https://code.claude.com/docs/en/setup'
-                    : 'https://developers.openai.com/codex/cli/'
-                }
-                target="_blank"
-                className="link"
-                rel="noreferrer"
-              >
-                {tr('安装官方命令行')} <ArrowUpRight size={14} />
-              </a>
-            </details>
-          ) : (
-            <a href="https://code.claude.com/docs/en/setup" target="_blank" className="btn" rel="noreferrer">
-              {tr('安装 Claude Code')} <ArrowUpRight />
-            </a>
-          )
+          <a href="https://code.claude.com/docs/en/setup" target="_blank" className="btn" rel="noreferrer">
+            {tr('安装 Claude Code')} <ArrowUpRight />
+          </a>
         ) : (
           native && (
             <button
               className={signed ? 'btn' : 'primary'}
-              disabled={checking || (windows && (!tool || loginPending || probing))}
+              disabled={checking}
               onClick={() => {
-                if (windows) {
-                  wait(true)
-                  void v.act('windows-login', { provider }).then((ok) => {
-                    wait(false)
-                    if (ok) pending(true)
-                    else recheck((n) => n + 1)
-                  })
-                  return
-                }
                 pending(true)
                 handlers().claudeCLI.postMessage(claude ? 'login' : 'codex-login')
               }}
@@ -427,27 +643,16 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
             </button>
           )
         )}
-        {(!windows || (!missing && tool)) && (
+        {
           <button
             className={(valid || native ? 'btn' : 'primary') + (checking ? ' spin' : '')}
             onClick={() => check()}
-            disabled={checking || probing}
+            disabled={checking}
           >
             <RefreshCw />
-            {checking
-              ? tr('核实中…')
-              : windows && loginPending
-                ? tr('我已完成登录')
-                : a?.linked
-                  ? tr('刷新额度')
-                  : tr('连接并核实')}
+            {checking ? tr('核实中…') : a?.linked ? tr('刷新额度') : tr('连接并核实')}
           </button>
-        )}
-        {windows && loginPending && (
-          <button className="link" onClick={() => pending(false)}>
-            {tr('取消')}
-          </button>
-        )}
+        }
         {a?.linked && (
           <button
             className="link disconnect"

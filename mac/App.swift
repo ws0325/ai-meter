@@ -1,5 +1,6 @@
 import AppKit
 import Sparkle
+import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
@@ -12,6 +13,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   private var island: MeterIsland?
   private var window: NSWindow!
   private var web: WKWebView!
+  private var nativeDashboard: DashboardModel?
   private var ready = false
   private var dashboard = DashboardLifecycle()
   private var pendingTarget = ""
@@ -134,9 +136,14 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     window = NSWindow(
       contentRect: NSRect(
         x: 0, y: 0, width: min(1440, bounds.width * 0.93), height: min(980, bounds.height * 0.91)),
-      styleMask: [.closable, .miniaturizable, .titled, .resizable], backing: .buffered, defer: false
+      styleMask: [.closable, .miniaturizable, .titled, .resizable, .fullSizeContentView],
+      backing: .buffered, defer: false
     )
     window.title = "Argus AI Usage"
+    window.toolbarStyle = .unified
+    window.titleVisibility = .hidden
+    window.titlebarAppearsTransparent = true
+    window.titlebarSeparatorStyle = .none
     window.isReleasedWhenClosed = false
     window.delegate = self
     window.minSize = NSSize(width: 760, height: 560)
@@ -154,6 +161,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     let next = min(200, max(80, percent))
     UserDefaults.standard.set(next, forKey: "dashboardZoom")
     web?.pageZoom = CGFloat(next) / 100
+    nativeDashboard?.zoom = CGFloat(next) / 100
   }
   @objc private func larger() { setZoom(zoomPercent + 10) }
   @objc private func smaller() { setZoom(zoomPercent - 10) }
@@ -162,8 +170,10 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     guard web == nil, service != nil, let url = address else { return }
     ready = false
     let config = WKWebViewConfiguration()
-    config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "icloudStatus")
+    config.userContentController.addScriptMessageHandler(
+      self, contentWorld: .page, name: "icloudStatus")
     config.userContentController.add(self, name: "dashboardReady")
+    config.userContentController.add(self, name: "nativeDashboard")
     config.websiteDataStore = .nonPersistent()
     config.userContentController.add(self, name: "download")
     config.userContentController.add(self, name: "locateMeter")
@@ -174,7 +184,13 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     web.pageZoom = CGFloat(zoomPercent) / 100
     web.uiDelegate = self
     web.navigationDelegate = self
-    window.contentView = web
+    let frame = window.frame
+    let root = DashboardModel(web: web, zoom: web.pageZoom)
+    nativeDashboard = root
+    let controller = NSHostingController(rootView: NativeDashboard(model: root))
+    controller.sizingOptions = []
+    window.contentViewController = controller
+    window.setFrame(frame, display: false)
     web.load(URLRequest(url: url))
   }
   private func deliverTarget() {
@@ -198,7 +214,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   private func flushDashboardChanges() {
     guard !closing, let web,
       dashboard.takeRefresh(
-        ready: ready, visible: window.isVisible && !window.isMiniaturized
+        ready: ready,
+        visible: window.isVisible && !window.isMiniaturized
           && window.occlusionState.contains(.visible))
     else { return }
     web.evaluateJavaScript("window.dispatchEvent(new Event('meter-data'))")
@@ -238,7 +255,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       page.uiDelegate = nil
       page.configuration.userContentController.removeAllScriptMessageHandlers()
       page.stopLoading()
-      self.window.contentView = nil
+      self.window.contentViewController = nil
+      self.nativeDashboard = nil
       self.web = nil
       self.ready = false
       self.pendingTarget = ""
@@ -461,7 +479,10 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       let web, message.webView === web, local(message.frameInfo.request.url),
       let fields = message.body as? [String: String],
       let device = fields["device"], let name = fields["name"]
-    else { replyHandler(nil, "Unavailable"); return }
+    else {
+      replyHandler(nil, "Unavailable")
+      return
+    }
     let home = FileManager.default.homeDirectoryForCurrentUser
     Task {
       let status = await Task.detached(priority: .utility) {
@@ -474,7 +495,19 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
   ) {
     guard !closing, let web, message.webView === web, message.frameInfo.isMainFrame,
-      local(message.frameInfo.request.url) else { return }
+      local(message.frameInfo.request.url)
+    else { return }
+    if message.name == "nativeDashboard", let text = message.body as? String {
+      nativeDashboard?.update(text)
+      let appearance: NSAppearance?
+      switch nativeDashboard?.snapshot?.theme {
+      case "dark": appearance = NSAppearance(named: .darkAqua)
+      case "light": appearance = NSAppearance(named: .aqua)
+      default: appearance = nil
+      }
+      if window.appearance?.name != appearance?.name { window.appearance = appearance }
+      return
+    }
     if message.name == "dashboardReady" {
       ready = true
       deliverTarget()
@@ -562,6 +595,14 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
           claudeBridge: !!window.webkit.messageHandlers.claudeCLI && !!window.webkit.messageHandlers.claudeDesktop,
           locator: !!window.webkit.messageHandlers.locateMeter
         }
+        const send = (key,value = '') => window.dispatchEvent(new CustomEvent('argus-native',{detail:{key,value}}))
+        send('advanced')
+        for (let i=0; i<40 && !one('.kpi'); i++) await new Promise(r=>setTimeout(r,15))
+        result.cards = all('.kpi').length
+        result.chart = !!one('.plot svg')
+        send('summary')
+        for (let i=0; i<40 && one('.kpi'); i++) await new Promise(r=>setTimeout(r,15))
+        if (one('.kpi')) throw Error('Native summary did not take over')
         const current = () => one('main').dataset.settings || one('main').dataset.page
         // Exercise the actual React routes in WebKit without changing preferences or authorizing a source.
         const activate = async (button, check) => {
@@ -589,7 +630,12 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
           print(
             self.verifiedDownload && self.bar?.rendered == true
-              ? (out as? String ?? "FAILED: WebKit") : "FAILED: native integration")
+              && self.nativeDashboard?.nativeMetrics == 4
+              && self.nativeDashboard?.nativePages.count == 17
+              ? (out as? String ?? "FAILED: WebKit")
+              : "FAILED: native integration "
+                + (self.nativeDashboard?.nativePages.sorted().joined(separator: ",")
+                  ?? "no dashboard"))
           NSApp.terminate(nil)
         }
       }

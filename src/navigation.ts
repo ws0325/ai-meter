@@ -51,6 +51,7 @@ export const panes = {
       '显示币种',
       '统计时区',
       '使用引导',
+      '任务栏实时用量',
       '语言',
       'theme',
       'currency',
@@ -60,7 +61,17 @@ export const panes = {
   },
   monitoring: {
     title: '扫描与提醒',
-    terms: ['扫描间隔（秒）', '额度提醒阈值（%）', '后台', '通知', 'alerts', 'threshold'],
+    terms: [
+      'Tibo',
+      'Codex 临时重置提醒',
+      'reset',
+      '扫描间隔（秒）',
+      '额度提醒阈值（%）',
+      '后台',
+      '通知',
+      'alerts',
+      'threshold',
+    ],
   },
   accounts: {
     title: '账号与额度',
@@ -223,6 +234,10 @@ const fold = (value: string) =>
     .toLowerCase()
     .replace(/[\s·&/・、-]+/g, '')
 export type Result = Route & { detail: string }
+export function navigationTerms(id: Destination) {
+  const terms = typeof id === 'number' ? aliases[id] : panes[id].terms
+  return terms.flatMap((x) => [x, tr(x)])
+}
 export function searchNavigation(query: string, mac: boolean): Result[] {
   const needle = fold(query)
   if (!needle) return []

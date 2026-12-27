@@ -588,3 +588,30 @@ test('Windows 企业版 OneDrive 独立根目录和个人账号优先顺序', ()
     'E:\\Personal',
   )
 })
+
+test('Windows 本机 OneDrive 增量未就绪时仍能接收其他设备，恢复后补发本机用量', (t) => {
+  const { a, b, shared, link, add, sync } = pair(t)
+  link(a)
+  link(b)
+  for (const s of [a, b]) s.set('deviceSync', { ...syncState(s), service: 'onedrive' })
+  add(a, 'one', 1)
+  add(b, 'two', 2)
+  sync()
+  const live = join(shared, b.device + '.live.aim2.gz')
+  const original = readFileSync(live)
+  // An unavailable local placeholder must not be overwritten or stop reads.
+  writeFileSync(live, '')
+  add(a, 'mac', 3)
+  add(b, 'windows', 4)
+  exchange(a, false, 'Mac')
+  exchange(b, false, 'Windows')
+  assert.ok(syncState(b).error)
+  assert.equal(statSync(live).size, 0)
+  assert.equal(b.data(0, true).events.length, 4)
+  writeFileSync(live, original)
+  sync()
+  for (const s of [a, b]) {
+    assert.equal(syncState(s).error, undefined)
+    assert.equal(s.data(0, true).events.length, 4)
+  }
+})

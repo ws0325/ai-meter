@@ -12,24 +12,34 @@ import { join, relative, basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { type Adapter, type Source, type Usage, type WindowInfo } from '../shared/types'
 import type { LocalActivity } from './activity'
-import { discoversLogs, logRoots } from './windowsLogs'
+import { discoversLogs, logRoots, logRootState } from './windowsLogs'
 import { scanOrca } from './orca'
 import { type Store } from './store'
 import { hash, normalize, anon, stamp, type Cursor } from './parse'
 type Checkpoint = {
   offset: number
   mtime: number
+  ctime?: number
+  loggedSession?: string | null
   inode: number
   state: Cursor
   signature: string
   skipped: number
   until?: number
 }
-export function files(key: Adapter, dir: string) {
+export function files(key: Adapter, dir: string, unavailable?: (error: unknown) => void) {
   const found: string[] = []
   const walk = (p: string, depth: number) => {
     if (depth > (key === 'claudeDesktop' ? 2 : 14)) return
-    for (const f of readdirSync(p, { withFileTypes: true })) {
+    let entries
+    try {
+      entries = readdirSync(p, { withFileTypes: true })
+    } catch (error) {
+      if (!unavailable) throw error
+      unavailable(error)
+      return
+    }
+    for (const f of entries) {
       if (f.name.startsWith('.') || f.isSymbolicLink()) continue
       const path = join(p, f.name)
       if (f.isDirectory()) {
@@ -47,7 +57,7 @@ export function files(key: Adapter, dir: string) {
               ? /\/chats\/(archive\/)?[^/]+\.jsonl$/.test(portable)
               : key === 'kimi'
                 ? f.name === 'wire.jsonl'
-                : f.name.endsWith('.jsonl')
+                : /\.jsonl$/i.test(f.name)
       if (match) found.push(path)
     }
   }
@@ -159,9 +169,9 @@ function desktopIndex(store: Store, list: string[], sessions?: Set<string>, forc
   const prior = force ? undefined : indexCache.get(store)
   const next = new Map<string, IndexMeta>()
   const desktopIds = new Set<string>()
-  let matches = 0,
-    indexSize = 0,
-    latest = 0,
+  const indexed = new Set<string>(),
+    matched = new Set<string>()
+  let latest = 0,
     errors = 0
   for (const path of list) {
     try {
@@ -171,9 +181,11 @@ function desktopIndex(store: Store, list: string[], sessions?: Set<string>, forc
       const entry = prior?.get(key) ?? readIndex(path)
       next.set(key, entry)
       if (!entry.ids.length) continue
-      indexSize++
+      // The same Desktop index may remain in both the old and migrated roots.
+      const registration = hash(basename(path).toLowerCase())
+      indexed.add(registration)
       for (const id of entry.ids) desktopIds.add(id)
-      if (entry.ids.some((id) => sessions?.has(id))) matches++
+      if (entry.ids.some((id) => sessions?.has(id))) matched.add(registration)
       latest = Math.max(latest, entry.latest)
     } catch {
       errors++
@@ -182,8 +194,8 @@ function desktopIndex(store: Store, list: string[], sessions?: Set<string>, forc
   indexCache.set(store, next)
   return {
     desktopIds: Array.from(desktopIds),
-    matches: sessions ? matches : undefined,
-    indexSize,
+    matches: sessions ? matched.size : undefined,
+    indexSize: indexed.size,
     latest: latest || undefined,
     errors,
   }
@@ -205,23 +217,36 @@ export function scanSource(
     save = store.db.prepare('INSERT OR REPLACE INTO cursors VALUES(?,?)')
   const report = (status: string, details: Partial<Source> = {}) =>
     store.set('sync:' + key, { status, checked: Date.now(), files: count, skipped, added, ...details })
-  const roots = logRoots(src).filter((p) => existsSync(p))
-  if (!roots.length) {
-    report('未找到目录')
-    return { added, bytes }
+  const automatic = discoversLogs(src)
+  function unavailable(error: unknown) {
+    // A rename during enumeration is routine (Codex sessions → archive).
+    // Other failures remain visible and will be retried without a new write.
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') errors++
   }
   try {
-    if (!lstatSync(dir).isDirectory()) throw Error()
-    if (key === 'orcaClaude') return scanOrca(store, src, force)
-    const list = roots.flatMap((p) => {
-      try {
-        if (!lstatSync(p).isDirectory()) throw Error()
-        return files(key, p)
-      } catch {
-        errors++
-        return []
+    const list: string[] = []
+    let available = false
+    for (const root of logRoots(src)) {
+      const state = logRootState(root)
+      if (state !== 'directory') {
+        if (state === 'missing' || (automatic && state === 'invalid')) continue
+        // A protected optional Store cache is not an error on another,
+        // accessible installation. A selected root must still report it.
+        if (!automatic || root === dir) errors++
+        continue
       }
-    })
+      available = true
+      if (key === 'orcaClaude') return scanOrca(store, src, force)
+      try {
+        for (const file of files(key, root, unavailable)) list.push(file)
+      } catch (error) {
+        unavailable(error)
+      }
+    }
+    if (!available) {
+      report(errors ? '无法读取目录' : '未找到目录')
+      return { added, bytes }
+    }
     count = list.length
     if (key === 'claudeDesktop') {
       const { errors: invalid, ...info } = desktopIndex(store, list, sessions, force)
@@ -229,7 +254,6 @@ export function scanSource(
       report(skipped ? '部分索引无法读取' : count ? '已检查' : '暂无会话', info)
       return { added, bytes }
     }
-    if (key === 'claude' && sessions) for (const file of list) sessions.add(hash(basename(file, '.jsonl')))
     for (const file of list)
       try {
         const stat = lstatSync(file)
@@ -241,20 +265,37 @@ export function scanSource(
         const prev: Checkpoint | undefined = raw ? JSON.parse(String(raw.value)) : undefined
         const mtime = stat.mtimeMs + (db && existsSync(file + '-wal') ? lstatSync(file + '-wal').mtimeMs : 0)
         const same = prev && prev.inode === stat.ino
-        if (same && mtime === prev.mtime && stat.size === prev.offset) {
+        // Restoring a file can preserve both length and mtime. Match the
+        // watcher metadata so its change signal survives the cursor check.
+        if (
+          same &&
+          mtime === prev.mtime &&
+          stat.size === prev.offset &&
+          (prev.ctime === undefined || stat.ctimeMs === prev.ctime)
+        ) {
           skipped += prev.skipped
+          if (key === 'claude' && prev.loggedSession !== null) {
+            const session = prev.loggedSession ?? prev.state.session
+            if (session) sessions?.add(session)
+          }
           continue
         }
         const parts = relative(dir, file).split(/[\\/]/)
         const cp: Checkpoint = {
           offset: 0,
           mtime,
+          ctime: discoversLogs(src) ? stat.ctimeMs : undefined,
+          loggedSession: key === 'claude' ? null : undefined,
           inode: stat.ino,
           signature: '',
           skipped: 0,
           state: {
             session: anon(
-              key === 'kimi' ? parts[1] : key === 'claude' ? basename(file, '.jsonl') : basename(file),
+              key === 'kimi'
+                ? parts[1]
+                : key === 'claude'
+                  ? basename(file).replace(/\.jsonl$/i, '')
+                  : basename(file),
             ),
             project: ['gemini', 'qwen', 'kimi'].includes(key) ? anon(parts[0]) : undefined,
           },
@@ -273,7 +314,10 @@ export function scanSource(
             return
           }
           const { row, windows, invalid } = normalize(key, d, cp.state, store.device)
-          if (row) rows.push(row)
+          if (row) {
+            rows.push(row)
+            if (key === 'claude' && row.session) cp.loggedSession = row.session
+          }
           if (invalid) cp.skipped++
           if (windows)
             for (const w of windows) {
@@ -301,6 +345,7 @@ export function scanSource(
             if (same && stat.size > prev.offset && prev.signature === signature(fd, prev.offset)) {
               cp.offset = prev.offset
               cp.state = prev.state
+              cp.loggedSession = prev.loggedSession
               cp.skipped = prev.skipped
             }
             let position = cp.offset,
@@ -315,7 +360,12 @@ export function scanSource(
                 !partial &&
                 (((key === 'codex' || key === 'archive') &&
                   !/token_count|session_meta|turn_context/.test(prefix) &&
-                  !(line.length > 240 && line.includes('"token_count"'))) ||
+                  !(
+                    line.length > 240 &&
+                    (line.includes('"token_count"') ||
+                      line.includes('"session_meta"') ||
+                      line.includes('"turn_context"'))
+                  )) ||
                   (key === 'claude' && !line.includes('"usage"')))
               )
                 return true
@@ -364,8 +414,9 @@ export function scanSource(
           for (const w of limits.values()) store.saveWindow(w)
           save.run(cid, JSON.stringify(cp))
         })
-      } catch {
-        errors++
+        if (cp.loggedSession) sessions?.add(cp.loggedSession)
+      } catch (error) {
+        unavailable(error)
       }
     report(
       errors ? '部分读取失败 · ' + errors : count ? '已检查' : '暂无日志',
@@ -391,7 +442,7 @@ export function scanAll(store: Store, verifyClaude = false, keys?: Set<Adapter>,
       // A concurrent explicit opt-out always wins, even between worker reads.
       const row = store.db
         .prepare('INSERT OR IGNORE INTO kv(k,v) VALUES(?,?)')
-        .run('src:' + src.key, JSON.stringify({ enabled: true, dir: src.dir }))
+        .run('src:' + src.key, JSON.stringify({ enabled: true }))
       return !!row.changes
     })
   const sessions = sources.some((s) => s.key === 'claude') ? new Set<string>() : undefined

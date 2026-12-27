@@ -1,11 +1,13 @@
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { openStore, defaults } from '../server/store'
 import { statusProvider } from '../server/status'
-import { type Usage, quotaView } from '../shared/types'
+import { type Usage, type WindowInfo, quotaView } from '../shared/types'
+import { LocalActivity } from '../server/activity'
+import { mergeBackup } from '../server/import'
 test('菜单栏无需 Web 页面，按时区和周一边界增量更新，跨月清零并重算价格', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'meter-status-')),
     s = openStore(dir)
@@ -169,4 +171,166 @@ test('菜单栏分平台模型明细与日周月汇总一致，保留同名跨�
       )
   }
   assert.deepEqual(status(now).periods, p)
+})
+
+const liveAt = Date.parse('2027-02-01T00:10:00+08:00')
+const active = (platform: string, until = liveAt + 60000) => ({ platform, until })
+
+function liveStore(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'argus-live-status-'))
+  const store = openStore(dir)
+  t.after(() => {
+    store.db.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const prefs = { ...defaults, zone: 'Asia/Shanghai' }
+  store.set('prefs', prefs)
+  function add(id: string, platform: string, total: number, timestamp = liveAt, extra: Partial<Usage> = {}) {
+    store.write({
+      id,
+      platform,
+      client: platform,
+      device: 'private-device',
+      timestamp,
+      total,
+      source: platform === 'Codex' ? 'codex' : 'claude',
+      confidence: '记录',
+      session: 'private-session-' + id,
+      model: 'private-model',
+      account: 'private-account',
+      project: 'private-project',
+      ...extra,
+    })
+  }
+  return { store, prefs, add, status: statusProvider(store) }
+}
+
+test('桌面实时栏只按今日 Token 选活跃工具前二，合并多个会话并忽略结束及超时工具', (t) => {
+  const { add, status } = liveStore(t)
+  const activity = new LocalActivity(liveAt - 60000)
+  for (const key of ['codex', 'claude', 'gemini', 'kimi', 'qwen'] as const) {
+    activity.record(
+      { key, session: 'private-session-' + key, at: liveAt - 2000, ended: key === 'qwen' },
+      liveAt,
+    )
+  }
+  activity.record({ key: 'codex', session: 'private-session-other', at: liveAt - 1000, ended: false }, liveAt)
+  const snapshot = activity.snapshot(() => true, liveAt)
+  assert.equal(snapshot.length, 4)
+  add('a', 'Claude Code', 60)
+  add('b', 'Codex', 35)
+  add('c', 'Codex', 40)
+  add('d', 'Kimi Code', 41)
+  add('e', 'Gemini CLI', 4)
+  add('f', 'Qwen Code', 100000)
+  add('g', 'ZCode', 200000)
+  add('h', 'Gemini CLI', 300000, liveAt - 86400000)
+  assert.equal(status(liveAt).live, undefined)
+  assert.equal(status(liveAt, []).live, undefined)
+  const live = status(liveAt, [...snapshot, active('ZCode', liveAt)]).live
+  assert.ok(live)
+  assert.deepEqual(
+    live.tools.map(({ platform, tokens, rows, until }) => [platform, tokens, rows, until]),
+    [
+      ['Codex', 75, 2, liveAt + 59000],
+      ['Claude Code', 60, 1, liveAt + 58000],
+    ],
+  )
+  assert.deepEqual(
+    status(liveAt + 58000, snapshot).live?.tools.map((x) => x.platform),
+    ['Codex'],
+  )
+  assert.equal(status(liveAt + 59000, snapshot).live, undefined)
+  assert.doesNotMatch(JSON.stringify(live), /private-|model|session|account|device|project/)
+})
+
+test('桌面实时栏七日按统计时区跨周跨月，空闲、追加、修订和切换时区均刷新且不重复', (t) => {
+  const { store, add, status } = liveStore(t)
+  const tools = [active('Claude Code')]
+  const day = 86400000
+  const midnight = liveAt - 10 * 60000
+  add('before', 'Claude Code', 500, midnight - 6 * day - 1)
+  add('start', 'Claude Code', 3, midnight - 6 * day)
+  add('past', 'Claude Code', 4, midnight - day - 3600000, { source: 'orcaClaude', recordedDay: '2027-01-31' })
+  add('today', 'Claude Code', 8, midnight)
+  const menu = status(liveAt)
+  assert.equal(menu.periods[0].tokens, 8)
+  assert.equal(status(liveAt, []).live, undefined)
+  const read = () => status(liveAt, tools).live!.tools[0]
+  const first = read()
+  assert.deepEqual(first.series, { tokens: [3, 0, 0, 0, 0, 4, 8], rows: [1, 0, 0, 0, 0, 1, 1] })
+  add('today-2', 'Claude Code', 7)
+  add('today-2', 'Claude Code', 7)
+  assert.deepEqual(read().series, { tokens: [3, 0, 0, 0, 0, 4, 15], rows: [1, 0, 0, 0, 0, 1, 2] })
+  assert.equal(first.series.tokens[6], 8)
+  const rev = store.version()
+  add('past', 'Claude Code', 9, midnight)
+  assert.equal(store.version(), rev)
+  assert.deepEqual(read().series, { tokens: [3, 0, 0, 0, 0, 0, 24], rows: [1, 0, 0, 0, 0, 0, 3] })
+  assert.equal(status(liveAt).live, undefined)
+  assert.equal(read().tokens, 24)
+  store.set('prefs', { ...defaults, zone: 'UTC' })
+  const utc = status(liveAt, tools).live!
+  assert.equal(utc.today, '2027-01-31')
+  assert.equal(utc.zone, 'UTC')
+  assert.deepEqual(utc.tools[0].series.tokens, [503, 0, 0, 0, 0, 0, 24])
+  assert.equal(status(liveAt + day, [active('Claude Code', liveAt + day + 1)]).live!.tools[0].tokens, 0)
+})
+
+test('桌面实时栏仅使用当前已核实账号的未过期额度，备份、手动窗口、模型和账号字段不透传', (t) => {
+  const { store, prefs, status } = liveStore(t)
+  const tools = [active('Codex')]
+  const window: WindowInfo = {
+    id: 'private-limit',
+    platform: 'Codex',
+    name: 'Codex',
+    minutes: 300,
+    percent: 37,
+    reset: liveAt + 15000,
+    origin: '账号',
+    at: liveAt - 1000,
+    plan: 'private-plan',
+    account: 'private-account',
+  }
+  mergeBackup(store, {
+    format: 'argus-ai-usage-v1',
+    prefs,
+    windows: [window],
+    events: [],
+    expenses: [],
+    prices: [],
+    fx: [],
+    cloud: [],
+    names: {},
+  })
+  store.saveWindow({ ...window, id: 'manual', origin: '手动' })
+  store.saveWindow({ ...window, id: 'log', origin: '日志' })
+  store.set('quotaDisplay', 'remaining')
+  const read = (now = liveAt) => status(now, tools).live!
+  assert.deepEqual(read().tools[0].limits, [])
+  const weekly = { ...window, id: 'weekly', minutes: 10080, percent: 51, reset: liveAt + 20000 }
+  const bucket = { ...window, id: 'bucket', name: 'private-model', percent: 91 }
+  const codex = {
+    linked: true,
+    verified: true,
+    checked: liveAt,
+    message: 'private-message',
+    windows: [bucket, weekly, window],
+  }
+  store.set('accounts', { codex: { ...codex, verified: false } })
+  assert.deepEqual(read().tools[0].limits, [])
+  store.set('accounts', { codex: { ...codex, linked: false } })
+  assert.deepEqual(read().tools[0].limits, [])
+  store.set('accounts', { codex })
+  const data = read()
+  assert.equal(data.display, 'remaining')
+  assert.deepEqual(data.tools[0].limits, [
+    { minutes: 300, percent: 37, reset: window.reset },
+    { minutes: 10080, percent: 51, reset: weekly.reset },
+  ])
+  assert.deepEqual(read(window.reset).tools[0].limits, [{ minutes: 10080, percent: 51, reset: weekly.reset }])
+  assert.deepEqual(read(weekly.reset).tools[0].limits, [])
+  assert.doesNotMatch(JSON.stringify(data), /private-|model|session|account|plan/)
+  // The main menu still receives all verified windows including named buckets.
+  assert.equal(status(liveAt).windows.filter((w) => w.origin === '账号').length, 3)
 })

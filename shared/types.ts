@@ -212,6 +212,8 @@ export type State = Data & {
   accounts?: AccountLinks
   previousClaude?: WindowInfo[]
   quotaMinutes?: number
+  resetFeed?: import('./resetFeed').ResetFeedState
+  windowsLive?: boolean
   quotaDisplay: QuotaDisplay
   checking?: QuotaProvider[]
   full: boolean

@@ -35,6 +35,7 @@ var (
 	showWindow        = ui.NewProc("ShowWindow")
 	foregroundWindow  = ui.NewProc("SetForegroundWindow")
 	exitLoop          = ui.NewProc("PostQuitMessage")
+	resetPostURL      = regexp.MustCompile(`^https://x\.com/thsottiaux/status/[1-9][0-9]{0,19}$`)
 	allowedAsset      = regexp.MustCompile(`^assets/[a-zA-Z0-9_-]+\.(js|css|svg|woff2)$`)
 )
 
@@ -48,15 +49,17 @@ type windowClass struct {
 }
 
 type desktopWindow struct {
-	hwnd, icon                                           uintptr
-	root                                                 string
-	view                                                 *edge.Chromium
-	service                                              *desktopService
-	mu                                                   sync.Mutex
-	replies                                              []string
-	updates                                              chan wireRequest
-	ready, visible, quitOnClose, smoke, verified, failed bool
-	smokeData                                            string
+	surface                                                         uint32
+	followsSystem                                                   bool
+	hwnd, icon                                                      uintptr
+	root                                                            string
+	view                                                            *edge.Chromium
+	service                                                         *desktopService
+	mu                                                              sync.Mutex
+	replies                                                         []string
+	updates                                                         chan wireRequest
+	ready, visible, minimized, quitOnClose, smoke, verified, failed bool
+	smokeData                                                       string
 }
 
 func newDesktopWindow(root string, service *desktopService, smoke bool) (*desktopWindow, error) {
@@ -83,12 +86,18 @@ func newDesktopWindow(root string, service *desktopService, smoke bool) (*deskto
 	metric := ui.NewProc("GetSystemMetrics")
 	sw, _, _ := metric.Call(0)
 	sh, _, _ := metric.Call(1)
-	w, h := min(sw*9/10, 1500), min(sh*86/100, 1000)
+	var dpi uintptr
+	if fn := ui.NewProc("GetDpiForSystem"); fn.Find() == nil {
+		dpi, _, _ = fn.Call()
+	}
+	w, h := min(sw*9/10, uintptr(liveScale(1500, uint32(dpi)))), min(sh*86/100, uintptr(liveScale(1000, uint32(dpi))))
 	hwnd, _, err := ui.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(cls.name)), uintptr(unsafe.Pointer(wide("Argus AI Usage"))), 0x02cf0000, (sw-w)/2, (sh-h)/2, w, h, 0, 0, instance, 0)
 	if hwnd == 0 {
 		return nil, fmt.Errorf("create dashboard: %w", err)
 	}
 	d.hwnd = hwnd
+	d.followsSystem = true
+	d.frame(windowsDark())
 	e := edge.NewChromium()
 	d.view = e
 	cache, err := os.UserCacheDir()
@@ -143,6 +152,8 @@ func newDesktopWindow(root string, service *desktopService, smoke bool) (*deskto
 	if !e.Embed(hwnd) || d.failed || e.GetController() == nil {
 		return nil, missingRuntime
 	}
+	configureController(e, d.surface, true)
+	e.Init(dashboardAppearance)
 	settings, err := e.GetSettings()
 	if err != nil {
 		return nil, err
@@ -168,6 +179,7 @@ func newDesktopWindow(root string, service *desktopService, smoke bool) (*deskto
 
 func (d *desktopWindow) notify(msg uintptr) { postMessage.Call(d.hwnd, msg, 0, 0) }
 func (d *desktopWindow) close() {
+	d.ready = false
 	d.view.ShuttingDown()
 	ui.NewProc("DestroyWindow").Call(d.hwnd)
 	if d.icon != 0 {
@@ -227,9 +239,24 @@ func (d *desktopWindow) enqueue(data string) {
 }
 func (d *desktopWindow) handle(hwnd, msg, wp, lp uintptr) uintptr {
 	switch msg {
+	case 0x14: // WM_ERASEBKGND
+		if d.surface != 0 {
+			return paintSurface(hwnd, wp, d.surface)
+		}
+		return 0
+	case 0x001a, 0x031a, 0x031e: // system preferences, theme, DWM restart
+		if d.hwnd != 0 {
+			if d.followsSystem {
+				d.frame(windowsDark())
+			} else {
+				d.frame(d.surface == frameDark)
+			}
+		}
+		ret, _, _ := defaultWindowProc.Call(hwnd, msg, wp, lp)
+		return ret
 	case wmOpen:
 		if d.ready {
-			d.visible = true
+			d.visible, d.minimized = true, false
 			_ = d.view.Show()
 			if minimized, _, _ := ui.NewProc("IsIconic").Call(hwnd); minimized != 0 {
 				showWindow.Call(hwnd, 9)
@@ -254,11 +281,17 @@ func (d *desktopWindow) handle(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 	case 5: // WM_SIZE
 		if d.ready {
-			if wp == 1 {
+			wasMinimized := d.minimized
+			d.minimized = wp == 1
+			if d.minimized {
 				_ = d.view.Hide()
 			} else if d.visible {
 				_ = d.view.Show()
 				d.view.Resize()
+				if wasMinimized {
+					// Coalesce all changes missed while minimized into one read.
+					d.send("changed")
+				}
 			}
 		}
 	case 3: // WM_MOVE
@@ -266,7 +299,7 @@ func (d *desktopWindow) handle(hwnd, msg, wp, lp uintptr) uintptr {
 			_ = d.view.NotifyParentWindowPositionChanged()
 		}
 	case 6: // WM_ACTIVATE after interactive account sign-in
-		if d.ready && d.visible && wp&0xffff != 0 {
+		if d.ready && d.visible && !d.minimized && wp&0xffff != 0 {
 			d.send("active")
 		}
 		ret, _, _ := defaultWindowProc.Call(hwnd, msg, wp, lp)
@@ -280,11 +313,11 @@ func (d *desktopWindow) handle(hwnd, msg, wp, lp uintptr) uintptr {
 		ui.NewProc("SetWindowPos").Call(hwnd, 0, uintptr(r[0]), uintptr(r[1]), uintptr(r[2]-r[0]), uintptr(r[3]-r[1]), 0x14)
 	case 0x24: // WM_GETMINMAXINFO
 		info := *(**[10]int32)(unsafe.Pointer(&lp))
-		info[6], info[7] = 760, 560
+		info[6], info[7] = minimumFrame(hwnd)
 	case wmPicker:
 		d.pickFolder(int64(wp))
 	case wmData:
-		if d.visible {
+		if d.visible && !d.minimized {
 			d.send("changed")
 		}
 	case wmReplies:
@@ -356,6 +389,12 @@ func (d *desktopWindow) message(text string, _ *edge.ICoreWebView2, args *edge.I
 		}
 		return
 	}
+	switch text {
+	case "appearance:auto", "appearance:light", "appearance:dark":
+		d.followsSystem = text == "appearance:auto"
+		d.frame(text == "appearance:dark" || (d.followsSystem && windowsDark()))
+		return
+	}
 	if d.smoke {
 		fmt.Fprintln(os.Stderr, "renderer", text[:min(185, len(text))])
 		if strings.HasPrefix(text, "test:") {
@@ -411,17 +450,11 @@ func (d *desktopWindow) message(text string, _ *edge.ICoreWebView2, args *edge.I
 			if json.Unmarshal(req.Payload, &link) != nil {
 				return
 			}
-			target, e := url.Parse(link.URL)
-			if e != nil || target.Scheme != "https" || target.User != nil {
+			if !trustedDashboardLink(link.URL) {
 				return
 			}
-			switch target.Host {
-			case "chatgpt.com", "claude.ai", "code.claude.com", "github.com", "cli.github.com", "developers.openai.com", "learn.microsoft.com":
-				if !d.smoke {
-					err = windows.ShellExecute(0, wide("open"), wide(link.URL), nil, nil, 1)
-				}
-			default:
-				return
+			if !d.smoke {
+				err = windows.ShellExecute(0, wide("open"), wide(link.URL), nil, nil, 1)
 			}
 			reply = wireReply{ID: req.ID, Result: json.RawMessage("true")}
 		case "icloud-status":
@@ -437,4 +470,18 @@ func (d *desktopWindow) message(text string, _ *edge.ICoreWebView2, args *edge.I
 		}
 		d.respond(reply)
 	}()
+}
+
+func trustedDashboardLink(raw string) bool {
+	target, err := url.Parse(raw)
+	if err != nil || target.Scheme != "https" || target.User != nil {
+		return false
+	}
+	switch target.Host {
+	case "chatgpt.com", "claude.ai", "code.claude.com", "github.com", "cli.github.com", "developers.openai.com", "learn.microsoft.com":
+		return true
+	case "codex-reset.com", "x.com":
+		return raw == "https://codex-reset.com/" || resetPostURL.MatchString(raw)
+	}
+	return false
 }

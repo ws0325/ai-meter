@@ -19,7 +19,7 @@ $feedPath = Join-Path $env:RUNNER_TEMP 'argus-production-windows.json'
 Invoke-WebRequest "$base/latest/download/windows.json" -UseBasicParsing -TimeoutSec 40 -OutFile $feedPath
 $feed = Get-Content -Path $feedPath -Raw | ConvertFrom-Json
 $manifest = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($feed.payload)) | ConvertFrom-Json
-if ($manifest.version -ne '1.5.6') { throw "Requires 1.5.6 as latest, found $($manifest.version)" }
+if ($manifest.version -ne '1.6.0') { throw "Requires 1.6.0 as latest, found $($manifest.version)" }
 $setup = Join-Path $env:RUNNER_TEMP 'argus-1.5.4.exe'
 Invoke-WebRequest "$base/download/v1.5.4/Argus-AI-Usage-1.5.4-Windows-Universal.exe" -OutFile $setup -UseBasicParsing -TimeoutSec 120
 if ((Get-FileHash $setup).Hash -ne '63eda545de5203e59d060d082fb2c1ba31d9e5a9f949192c302dec78ce57a058') {
@@ -145,19 +145,19 @@ try {
   $old = Wait-Dashboard '1.5.4' 0
   if ($old.Id -ne $first.Id) { throw 'Unexpected initial instance' }
   # Wait for the automatic offer. Never call the installer for the upgrade.
-  Select-Action 'Download update' 95 'Version 1.5.6 is available'
-  Select-Action 'Restart now' 210 'Version 1.5.6 is downloaded and verified'
+  Select-Action 'Download update' 95 'Version 1.6.0 is available'
+  Select-Action 'Restart now' 210 'Version 1.6.0 is downloaded and verified'
   if (!$old.WaitForExit(40000) -or $old.ExitCode -ne 0) { throw '1.5.4 did not exit cleanly' }
-  $next = Wait-Dashboard '1.5.6' $old.Id
+  $next = Wait-Dashboard '1.6.0' $old.Id
   Confirm-NativeArchitecture
   if ((Get-FileHash $exe).Hash -eq $before) { throw 'Dashboard executable did not change' }
   Start-Sleep -Seconds 3
-  if (@(Get-Argus).Count -ne 1 -or $next.HasExited) { throw 'Expected a single stable 1.5.6 process' }
+  if (@(Get-Argus).Count -ne 1 -or $next.HasExited) { throw 'Expected a single stable 1.6.0 process' }
   Select-Action 'Quit Argus AI Usage' 50 ''
   if (!$next.WaitForExit(25000) -or $next.ExitCode -ne 0) { throw 'Dashboard quit failed' }
   Start-Sleep -Seconds 2
   if (Get-Argus) { throw 'Argus is still running after Quit' }
-  Write-Host "Verified live 1.5.4 to 1.5.6 upgrade, restart and quit on $env:RUNNER_ARCH"
+  Write-Host "Verified live 1.5.4 to 1.6.0 upgrade, restart and quit on $env:RUNNER_ARCH"
 } catch {
   $reason = $_
   Get-Argus | Format-Table Id,Path,MainWindowTitle

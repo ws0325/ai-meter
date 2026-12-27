@@ -23,7 +23,18 @@ func validNpmEntry(script, entry string) bool {
 }
 
 func validLoginExecutable(provider, file string) bool {
-	if strings.EqualFold(filepath.Dir(file), filepath.Join(os.Getenv("LOCALAPPDATA"), "Microsoft", "WindowsApps")) {
+	if !filepath.IsAbs(file) || strings.HasPrefix(filepath.Clean(file), `\\`) {
+		return false
+	}
+	clean := strings.ToLower(filepath.Clean(file))
+	aliases := strings.ToLower(filepath.Join(os.Getenv("LOCALAPPDATA"), "Microsoft", "WindowsApps"))
+	if provider != "gh" && strings.HasPrefix(clean, aliases+`\`) {
+		return false
+	}
+	// A packaged app and its helper can have the same filename. Only a
+	// resources directory is a known CLI location inside an MSIX package.
+	if strings.Contains(clean, `\windowsapps\`) && provider != "gh" &&
+		!strings.Contains(clean, `\resources\`) {
 		return false
 	}
 	name := strings.ToLower(filepath.Base(file))

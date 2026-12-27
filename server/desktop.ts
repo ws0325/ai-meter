@@ -1,5 +1,7 @@
+import { execFile } from 'node:child_process'
+import { discoversLogs } from './windowsLogs'
 import { existsSync, lstatSync } from 'node:fs'
-import { claudeRoots, drivePath, windowsTool } from './windowsTools'
+import { claudeRoots, drivePath, windowsTool, windowsCandidates, type CliTool } from './windowsTools'
 import { homedir } from 'node:os'
 import { delimiter, join, win32 } from 'node:path'
 import { adapters, type Adapter } from '../shared/types'
@@ -42,7 +44,7 @@ export function firstScan(s: Store, candidates = () => s.sources()) {
       if (src.key === 'orcaClaude' || !src.exists) continue
       try {
         if (!lstatSync(src.dir).isDirectory()) continue
-        s.set('src:' + src.key, { enabled: true, dir: src.dir })
+        s.set('src:' + src.key, discoversLogs(src) ? { enabled: true } : { enabled: true, dir: src.dir })
         count++
       } catch {
         /* Unavailable directories can be connected later. */
@@ -60,7 +62,9 @@ const dirs = win
   ? [
       join(home, '.local', 'bin'),
       join(home, '.cargo', 'bin'),
-      join(process.env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'Programs', 'Claude'),
+      ...[process.env.ProgramW6432, process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
+        .filter(drivePath)
+        .map((root) => join(root, 'Git', 'cmd')),
       ...(process.env.PATH || '').split(delimiter).filter((p) => /^[A-Za-z]:[\\/]/.test(p)),
     ]
   : [
@@ -95,7 +99,7 @@ if (win)
   ])
     if (process.env[k]) cliEnv[k] = process.env[k]
 if (win)
-  for (const k of ['HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR']) {
+  for (const k of ['HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_GIT_BASH_PATH']) {
     const value = process.env[k]
     if (drivePath(value)) cliEnv[k] = value
   }
@@ -112,4 +116,47 @@ export function cliTool(name: 'codex' | 'claude') {
   }
   const binary = dirs.map((dir) => join(dir, name)).find((f) => existsSync(f))
   if (binary) return { file: binary, args: [] as string[] }
+}
+
+export function* cliCandidates(name: 'codex' | 'claude'): Generator<CliTool> {
+  if (win) yield* windowsCandidates(name)
+  else {
+    const current = cliTool(name)
+    if (current) yield current
+  }
+}
+// Interactive login only. Normal dashboard discovery remains filesystem-only.
+// Never run auth or pass project settings to a candidate just to identify it.
+export async function loginTool(
+  name: 'codex' | 'claude',
+  tools: Iterable<CliTool> = cliCandidates(name),
+  timeout = 8000,
+) {
+  const deadline = Date.now() + timeout
+  for (const tool of tools) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) break
+    const ok = await new Promise<boolean>((resolve) => {
+      const child = execFile(
+        tool.file,
+        [...tool.args, '--version'],
+        {
+          cwd: home,
+          env: { ...cliEnv, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1' },
+          windowsHide: true,
+          timeout: Math.min(3000, remaining),
+          killSignal: 'SIGKILL',
+          maxBuffer: 16384,
+          encoding: 'utf8',
+        },
+        (error, out) => {
+          const version =
+            name === 'codex' ? /\bcodex(?:-cli)?\s+v?\d+\.\d+\.\d+/i : /\d+\.\d+\.\d+[^\r\n]*Claude Code/i
+          resolve(!error && version.test(out))
+        },
+      )
+      child.stdin?.end()
+    })
+    if (ok) return tool
+  }
 }

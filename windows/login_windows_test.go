@@ -24,3 +24,20 @@ func TestLoginRecognizesFixedNpmAndWinGetPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginBlocksGUIAndAliasPaths(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", `D:\App Data`)
+	for _, path := range []string{
+		`D:\App Data\Microsoft\WindowsApps\OpenAI.Codex_abc\codex.exe`,
+		`C:\Program Files\WindowsApps\OpenAI.Codex_abc\app\Codex.exe`,
+		`\\remote\tools\codex.exe`,
+		`codex.exe`,
+	} {
+		if validLoginExecutable("codex", path) {
+			t.Fatal("expected CLI-only local executable")
+		}
+	}
+	if !validLoginExecutable("codex", `C:\Program Files\WindowsApps\OpenAI.Codex_abc\app\resources\codex.exe`) {
+		t.Fatal("packaged CLI should be accepted")
+	}
+}

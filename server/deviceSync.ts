@@ -329,11 +329,18 @@ export function exchange(s: Store, force = false, os: string = systemName) {
     config.exchangeFolder = dir
     config.syncName = syncName
     const files = readdirSync(dir)
-    const saved = useDrivePacks(s, config, dir, files)
-      ? publishPacks(s, dir, files, os, run, force)
-      : publish(s, dir, files, os, run)
-    config.localFiles = saved.parts.length
-    config.savedAt = saved.seq
+    const packed = useDrivePacks(s, config, dir, files)
+    try {
+      const saved = packed ? publishPacks(s, dir, files, os, run, force) : publish(s, dir, files, os, run)
+      config.localFiles = saved.parts.length
+      config.savedAt = saved.seq
+    } catch (error) {
+      // A blocked local OneDrive upload must not strand valid peer updates.
+      // Keep the publication error visible and retry it on the next pass.
+      run.check()
+      if (packed && !(error instanceof PackConflict)) receive(s, dir, files, config, force, run)
+      throw error
+    }
     receive(s, dir, files, config, force, run)
     if (!config.error) config.checked = Date.now()
   } catch (error) {

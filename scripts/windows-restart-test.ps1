@@ -28,6 +28,9 @@ public static class RestartProbe {
   static extern IntPtr FindWindowEx(IntPtr parent, IntPtr prev, string cls, string title);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern uint GetWindowLongW(IntPtr hwnd, int index);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd, int command);
   [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
   public static IntPtr Find(uint pid, string cls, bool visible) {
     IntPtr h = IntPtr.Zero;
@@ -70,6 +73,28 @@ do {
   if ([DateTime]::UtcNow -gt $deadline) { throw 'Updater did not reopen the dashboard' }
   Start-Sleep -Milliseconds 250
 } while ($true)
+# Removing the accent border must not lose the native caption buttons,
+# system menu, maximize behavior or the resizable frame.
+$style = [RestartProbe]::GetWindowLongW($window, -16)
+if (($style -band 0x00CF0000) -ne 0x00CF0000) { throw 'Native dashboard controls missing' }
+# A second launch must restore the minimized dashboard without starting
+# a second service or leaving the existing WebView hidden.
+$null = [RestartProbe]::ShowWindowAsync($window, 6)
+$deadline = [DateTime]::UtcNow.AddSeconds(10)
+while (![RestartProbe]::IsIconic($window)) {
+  if ([DateTime]::UtcNow -gt $deadline) { throw 'Dashboard did not minimize' }
+  Start-Sleep -Milliseconds 100
+}
+$second = Start-Process $exe -PassThru
+if (!$second.WaitForExit(10000) -or $second.ExitCode -ne 0) { throw 'Duplicate launch not forwarded' }
+$deadline = [DateTime]::UtcNow.AddSeconds(10)
+while ([RestartProbe]::IsIconic($window)) {
+  if ([DateTime]::UtcNow -gt $deadline) { throw 'Dashboard did not restore' }
+  Start-Sleep -Milliseconds 100
+}
+if ([RestartProbe]::Find($process.Id, 'ArgusUsageDashboard', $true) -ne $window) {
+  throw 'Original dashboard did not become visible'
+}
 # Retain a handle so ExitCode remains available if the app exits immediately.
 $null = $process.Handle
 if (![RestartProbe]::Quit($process.Id, $window)) { throw 'Unable to request shutdown' }

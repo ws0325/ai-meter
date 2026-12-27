@@ -1,3 +1,4 @@
+import { createResetFeed } from './resetFeed'
 import { languages, type Language } from '../shared/locale'
 import { Worker, isMainThread, parentPort } from 'node:worker_threads'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -32,7 +33,7 @@ import {
   presets,
 } from './deviceSync'
 import { githubAccess, githubCLI, verifyGithub } from './githubSync'
-import { cliTool, firstScan, systemName } from './desktop'
+import { loginTool, firstScan, systemName } from './desktop'
 import { checkClaude } from './claude'
 import { windowsTool } from './windowsTools'
 type ScanResult = ReturnType<typeof scanAll> | null
@@ -73,7 +74,14 @@ if (!isMainThread) {
     gateway: Awaited<ReturnType<typeof launch>> | undefined
   const status = statusProvider(store)
   const macDesktop = process.platform === 'darwin' && process.env.AIMETER_DESKTOP === '1'
-  let activity = macDesktop && process.env.AIMETER_ISLAND === '1' ? new LocalActivity(Date.now()) : undefined
+  const windowsDesktop =
+    process.platform === 'win32' &&
+    process.env.ARGUS_DESKTOP_PIPE === '1' &&
+    process.env.AIMETER_DESKTOP === '1'
+  let activity =
+    (macDesktop && process.env.AIMETER_ISLAND === '1') || (windowsDesktop && store.get('windowsLive', true))
+      ? new LocalActivity(Date.now())
+      : undefined
   const enabled = (key: Adapter) => store.get('src:' + key, { enabled: false }).enabled
   const fresh = process.env.AIMETER_DESKTOP === '1' && firstScan(store)
   migrateAccounts(store)
@@ -105,6 +113,39 @@ if (!isMainThread) {
     )
   }
   pollAccounts()
+  const feed = createResetFeed(store)
+  let feedTimer: NodeJS.Timeout | undefined
+  function scheduleFeed(retry = 0) {
+    clearTimeout(feedTimer)
+    const snapshot = feed.state()
+    if (!snapshot.enabled) return
+    const delay = Math.min(86400_000, Math.max(1000, retry, (snapshot.nextCheckAt || 0) - Date.now()))
+    feedTimer = setTimeout(async () => {
+      try {
+        const fresh = await feed.refresh()
+        if (fresh.enabled && host && process.env.AIMETER_PARENT) process.stdout.write('changed\n')
+        // A public post can prompt a fresh official check. It never sets the
+        // account's usage or timer and cannot opt a manual account into polling.
+        if (
+          fresh.unread &&
+          fresh.latest?.confirmed &&
+          fresh.latest.id !== snapshot.latest?.id &&
+          accounts.interval() > 0
+        ) {
+          const a = accounts.links().codex
+          if (a?.linked && Date.now() - a.checked > 60_000) {
+            await accounts.check('codex')
+            scheduleAccounts()
+            changed()
+          }
+        }
+        scheduleFeed()
+      } catch {
+        scheduleFeed(15 * 60_000)
+      }
+    }, delay).unref()
+  }
+  scheduleFeed()
   const language = () => store.get<Language>('language', 'auto')
   const preferences = () => store.get('prefs', defaults)
   type Resolve = (result: ScanResult) => void
@@ -244,17 +285,39 @@ if (!isMainThread) {
     const prev = store.data(store.version())[k as 'prices']
     store.set(k, [x, ...prev.filter((p) => p.id !== x.id)])
   }
+  let liveTimer: NodeJS.Timeout | undefined
   async function action(op: string, b: any) {
     switch (op) {
-      case 'status':
+      case 'status': {
+        const activeTools = activity?.snapshot(enabled)
+        const data = status(Date.now(), windowsDesktop ? activeTools : undefined)
+        if (windowsDesktop) {
+          clearTimeout(liveTimer)
+          if (data.live) {
+            const expires = Math.min(
+              ...data.live.tools.flatMap((t) => [t.until, ...t.limits.map((w) => w.reset)]),
+            )
+            // No polling or device exchange when the last running tool expires.
+            liveTimer = setTimeout(
+              () => process.stdout.write('changed\n'),
+              Math.max(1, expires - Date.now()),
+            ).unref()
+          }
+        }
         return {
-          ...status(),
+          ...data,
+          live: data.live && {
+            ...data.live,
+            language: language() === 'auto' ? process.env.AIMETER_LOCALE : language(),
+            busy: busy || accounts.busy().length > 0,
+          },
           language: language(),
-          activeTools: activity?.snapshot(enabled),
+          activeTools,
           busy,
           failed,
           checking: accounts.busy().length > 0,
         }
+      }
       case 'state': {
         // A failed scanner must never lock users out of settings. The last
         // committed ledger is still readable, and status() exposes the failure.
@@ -269,6 +332,8 @@ if (!isMainThread) {
             ...data,
             windows: visibleWindows(data.windows, links),
             accounts: links,
+            resetFeed: feed.state(),
+            windowsLive: windowsDesktop && !!activity,
             quotaMinutes: accounts.interval(),
             quotaDisplay: store.quotaDisplay(),
             checking: accounts.busy(),
@@ -349,6 +414,28 @@ if (!isMainThread) {
       }
       case 'sync':
         return manualScan()
+      case 'reset-feed': {
+        feed.setEnabled(z.boolean().parse(b.enabled))
+        scheduleFeed()
+        return { ok: true }
+      }
+      case 'reset-read': {
+        feed.markRead(
+          z
+            .string()
+            .regex(/^[1-9]\d{0,19}$/)
+            .parse(b.id),
+        )
+        return { ok: true }
+      }
+      case 'windows-live': {
+        if (!windowsDesktop) throw Error('Windows only')
+        const on = z.boolean().parse(b.enabled)
+        store.set('windowsLive', on)
+        activity = on ? (activity ?? new LocalActivity(Date.now())) : undefined
+        schedule()
+        return { ok: true }
+      }
       case 'island': {
         if (!macDesktop) throw Error('macOS only')
         activity = z.boolean().parse(b.enabled) ? (activity ?? new LocalActivity(Date.now())) : undefined
@@ -412,7 +499,7 @@ if (!isMainThread) {
           return { message: '请在浏览器完成 GitHub 登录，然后核实私人仓库' }
         }
         const provider = z.enum(['claude', 'codex']).parse(b.provider)
-        const tool = cliTool(provider)
+        const tool = await loginTool(provider)
         if (!tool)
           throw Error(
             provider === 'codex'

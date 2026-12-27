@@ -16,6 +16,7 @@ import (
  "encoding/json"
  "fmt"
  "os"
+ "strings"
  "path/filepath"
  "time"
 )
@@ -23,18 +24,29 @@ import (
 func main() {
  args := os.Args[1:]
  if len(args) == 0 { os.Exit(2) }
+ if os.Getenv("HOME")!=filepath.Join(os.Getenv("USERPROFILE"),"CLI home") { os.Exit(8) }
+ if os.Getenv("ANTHROPIC_API_KEY")!="" || os.Getenv("OPENAI_API_KEY")!="" { os.Exit(9) }
+ if strings.Contains(os.Args[0],"2.1.11") { os.Exit(10) }
  switch filepath.Base(os.Args[0]) {
  case "claude.exe":
-  if os.Getenv("CLAUDE_CONFIG_DIR") == "" { os.Exit(3) }
+  if os.Getenv("CLAUDE_CONFIG_DIR") != filepath.Join(os.Getenv("USERPROFILE"),"Claude custom") { os.Exit(3) }
+  if args[0]=="--version" { fmt.Println("2.1.10 (Claude Code)"); return }
   if args[0]=="auth" && len(args)==3 && args[1]=="status" && args[2]=="--json" {
-   fmt.Println("{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"subscriptionType\":\"pro\"}")
+   fmt.Println("\ufeff\x1b[33mCLI notice\x1b[0m\r\n{\"loggedIn\":true,\"email\":\"private@example.test\",\"authMethod\":\"claude.ai\",\"subscriptionType\":\"pro\"}")
    return
   }
   if args[0]=="--safe-mode" && args[len(args)-1]=="/usage" {
-   fmt.Println("Current session: 42% used - resets", time.Now().UTC().Add(2*time.Hour).Format("Jan 2, 2006 at 3:04 PM (UTC)"))
+   cwd,_ := os.Getwd()
+   if filepath.Base(cwd)!="Quota" { os.Exit(11) }
+   if _,err:=os.Stat(filepath.Join(os.Getenv("USERPROFILE"),"trust-prompt"));err==nil {
+    fmt.Fprintln(os.Stderr,"Do you trust the files in this folder? private@example.test")
+    os.Exit(1)
+   }
+   fmt.Fprintln(os.Stderr,"\x1b[32mCurrent session\x1b[0m\r\n  42% used\r\n  Resets", time.Now().UTC().Add(10*time.Hour).Format("Jan 2, 2006 at 3:04 PM (GMT+08:00)"))
    return
   }
  case "codex.exe":
+  if args[0]=="--version" { fmt.Println("codex-cli 0.180.0"); return }
   if args[0]!="app-server" || os.Getenv("CODEX_HOME")=="" { os.Exit(3) }
   input := bufio.NewScanner(os.Stdin)
   output := json.NewEncoder(os.Stdout)
@@ -67,7 +79,9 @@ async function exercise(root) {
   const local = join(root, 'AppData', 'Local')
   const env = {
     USERPROFILE: root,
-    HOME: root,
+    HOME: join(root, 'CLI home'),
+    ANTHROPIC_API_KEY: 'mock-should-not-forward',
+    OPENAI_API_KEY: 'mock-should-not-forward',
     PATH: root,
     APPDATA: join(root, 'AppData', 'Roaming'),
     LOCALAPPDATA: local,
@@ -83,6 +97,7 @@ async function exercise(root) {
     ARGUS_DESKTOP_PIPE: '1',
     AI_METER_HOME: join(root, 'ledger'),
   }
+  mkdirSync(env.HOME)
   // Fail closed if the host ignores the redirected home directory.
   assert.equal(
     execFileSync(process.execPath, ['-p', 'require("node:os").homedir()'], {
@@ -106,18 +121,27 @@ async function exercise(root) {
   for (const name of names) write(join(local, 'Programs', name, name + '.exe'), 'not a CLI')
   const child = spawn(process.execPath, [server], { cwd: root, env, stdio: ['pipe', 'pipe', 'inherit'] })
   const closed = once(child, 'close')
-  const timeout = setTimeout(() => child.kill(), 60000)
+  let stage = 'service startup'
+  let timedOut = false
+  let completed = false
+  const timeout = setTimeout(() => {
+    timedOut = true
+    child.kill()
+  }, 60000)
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
   async function next() {
     const { value, done } = await lines.next()
-    assert.ok(!done, 'Desktop pipe closed before reply')
+    assert.ok(!done, `Desktop pipe ${timedOut ? 'timed out after 60s' : 'closed'} during ${stage}`)
     return value
   }
+  const logins = []
   let id = 0
   async function request(op, payload = {}) {
+    stage = `#${id + 1} ${op}${payload.provider ? ' ' + payload.provider : ''}`
     child.stdin.write(JSON.stringify({ id: ++id, op, payload }) + '\n')
     for (;;) {
       const line = await next()
+      if (line.startsWith('login ')) logins.push(JSON.parse(line.slice(6)))
       if (!line.startsWith('{')) continue
       const reply = JSON.parse(line)
       assert.equal(reply.id, id)
@@ -179,9 +203,26 @@ async function exercise(root) {
       mkdirSync(dirname(path), { recursive: true })
       copyFileSync(helper, path)
     }
+    const obsolete = join(
+      local,
+      'Claude-Data',
+      'claude_pzs8sxrjxfjjc',
+      'claude-code',
+      '2.1.11',
+      '111122223333',
+      'claude.exe',
+    )
+    mkdirSync(dirname(obsolete), { recursive: true })
+    copyFileSync(helper, obsolete)
     const bundled = await request('windows-tools')
     for (const provider of ['codex', 'claude']) {
       assert.deepEqual(bundled[provider], { desktop: true, source: 'bundled' })
+      await request('windows-login', { provider })
+      const login = logins.shift()
+      assert.equal(login?.provider, provider)
+      assert.deepEqual(login.args, [])
+      assert.ok(login.file.startsWith(root))
+      assert.ok(!login.file.includes('2.1.11'))
       await request('account-check', { provider, afterLogin: true })
       await request('windows-rescan', { provider })
     }
@@ -195,17 +236,27 @@ async function exercise(root) {
       assert.ok(accounts[provider].windows[0].reset > Date.now())
     }
     assert.equal(events.length, 2)
-    console.log(
-      'Windows desktop IPC verified: no-CLI log discovery, bundled client discovery, quota windows and duplicate-free rescans',
-    )
+    write(join(root, 'trust-prompt'), 'simulated')
+    await request('account-check', { provider: 'claude' })
+    const pending = await request('state')
+    assert.equal(pending.claudeAuth?.state, 'signedIn')
+    assert.equal(pending.accounts.claude.verified, false)
+    assert.match(pending.accounts.claude.message, /确认用量查询目录/)
+    assert.doesNotMatch(JSON.stringify(pending), /private@example|mock-should-not-forward/)
+    completed = true
   } finally {
+    clearTimeout(timeout)
     child.stdin.end()
     const force = setTimeout(() => child.kill(), 3000)
-    const [code] = await closed
+    const [code, signal] = await closed
     clearTimeout(force)
-    clearTimeout(timeout)
-    assert.equal(code, 0)
+    const exit = `Desktop service after ${stage}: code=${code}, signal=${signal}`
+    if (completed) assert.equal(code, 0, exit)
+    else console.error(exit)
   }
+  console.log(
+    'Windows desktop IPC verified: no-CLI log discovery, bundled client discovery, quota windows and duplicate-free rescans',
+  )
 }
 if (process.platform === 'win32') {
   const root = mkdtempSync(join(tmpdir(), 'Argus clients 测试 '))

@@ -12,6 +12,7 @@ import {
   renameSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { embedWindowsIcon } from './windows-icon.mjs'
 import { digest, runtime } from './runtimes.mjs'
 
 const win = process.platform === 'win32'
@@ -75,6 +76,8 @@ function payload(arch) {
     join(dir, 'Argus AI Usage.exe'),
     '.',
   )
+  const desktop = join(dir, 'Argus AI Usage.exe')
+  writeFileSync(desktop, embedWindowsIcon(readFileSync(desktop), readFileSync(join(common, 'app.ico'))))
   for (const exe of ['Argus AI Usage.exe', 'node.exe']) checkMachine(join(dir, exe), arch)
   let notices = readFileSync('docs/THIRD_PARTY.md', 'utf8')
     .replace(/macOS 应用内含 Node\.js [\d.]+，/, 'Windows ' + arch + ' 应用内含 Node.js ' + node + '，')

@@ -1,8 +1,9 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { firstScan } from '../server/desktop'
 import { openStore } from '../server/store'
 import { scanAll } from '../server/scan'
 import { watchSources } from '../server/watch'
@@ -48,7 +49,7 @@ function profile(t: TestContext) {
       const cfg = s.get<Partial<Source>>('src:' + key, {})
       return windowsLogSource(
         { key, dir: join(home, 'missing'), enabled: false, exists: false, status: '', ...cfg },
-        cfg.enabled !== undefined,
+        cfg.enabled === false || !!cfg.dir,
         home,
         env,
       )
@@ -138,4 +139,138 @@ test('Windows accepts a UTF-8 BOM, CRLF and late token_count in a Codex payload'
   writeFileSync(join(folder, 'example.jsonl'), '\uFEFF' + JSON.stringify(claude('example')) + '\r\n')
   scanAll(s)
   assert.equal(s.all().length, 2)
+})
+
+test('Automatic discovery follows a changed CODEX_HOME after restart without counting older logs twice', (t) => {
+  const { s, env } = profile(t)
+  file(join(env.CODEX_HOME, 'sessions', 'a.jsonl'), codex)
+  s.set('setup-v1', false)
+  assert.equal(firstScan(s), true)
+  assert.deepEqual(s.get('src:codex', {}), { enabled: true })
+  scanAll(s)
+  env.CODEX_HOME = join(env.CODEX_HOME, 'new profile')
+  file(join(env.CODEX_HOME, 'sessions', 'a.jsonl'), codex)
+  file(join(env.CODEX_HOME, 'sessions', 'b.jsonl'), codex)
+  scanAll(s)
+  assert.equal(s.all().length, 2)
+})
+test('Codex session identity survives long metadata, archive renames and case variations', (t) => {
+  const { s, env } = profile(t)
+  const padding = 'x'.repeat(280)
+  const lines =
+    [
+      { padding, type: 'session_meta', payload: { id: 'one-session' } },
+      { padding, type: 'turn_context', payload: { model: 'gpt-example' } },
+      codex,
+    ]
+      .map((x) => JSON.stringify(x))
+      .join('\r\n') + '\r\n'
+  for (const [folder, name] of [
+    ['sessions', 'a.jsonl'],
+    ['archived_sessions', 'b.jsonl'],
+  ]) {
+    const path = join(env.CODEX_HOME, folder, name)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, lines)
+  }
+  file(join(env.CLAUDE_CONFIG_DIR, 'projects', 'session.JSONL'), claude('other'))
+  scanAll(s)
+  assert.equal(s.all().filter((x) => x.platform === 'Codex').length, 1)
+  assert.equal(s.all().find((x) => x.platform === 'Codex')?.model, 'gpt-example')
+  assert.equal(s.all().filter((x) => x.platform === 'Claude Code').length, 1)
+})
+test('A Windows writer replacing equal-length JSONL and restoring mtime triggers a new read', async (t) => {
+  const { s, env } = profile(t)
+  const path = join(env.CODEX_HOME, 'sessions', 'a.jsonl')
+  file(path, { ...codex, timestamp: '2026-01-02T00:00:00Z' })
+  utimesSync(path, 1000, 1000)
+  scanAll(s)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  file(path, codex)
+  utimesSync(path, 1000, 1000)
+  scanAll(s)
+  assert.equal(s.all().length, 2)
+})
+test('Claude Desktop matches actual usage in a nested subagent transcript and ignores duplicate migrated indexes', (t) => {
+  const { s, env, home } = profile(t)
+  const index = 'claude-code-sessions/org/account/local_123.json'
+  for (const root of [
+    join(env.LOCALAPPDATA, 'Claude-Data', 'claude_pzs8sxrjxfjjc'),
+    join(home, 'AppData', 'Roaming', 'Claude'),
+  ]) {
+    file(join(root, index), { cliSessionId: 'session-1', lastActivityAt: timestamp })
+  }
+  const root = join(home, '.claude', 'projects', 'encoded-folder')
+  file(join(root, 'session-1.jsonl'), { type: 'user', timestamp })
+  scanAll(s)
+  const info = () => s.get<Partial<Source>>('sync:claudeDesktop', {})
+  assert.equal(info().matches, 0)
+  assert.equal(info().indexSize, 1)
+  assert.equal(s.all().length, 0)
+  file(join(root, 'session-1', 'subagents', 'agent-a.jsonl'), { ...claude('r'), sessionId: 'session-1' })
+  for (let i = 0; i < 2; i++) {
+    scanAll(s)
+    assert.equal(info().matches, 1)
+    assert.equal(s.all().length, 1)
+  }
+})
+
+test('Windows optional log guesses may be missing or occupied by non-directory files without an error', (t) => {
+  const { s, env, home } = profile(t)
+  s.set('src:codex', { enabled: true })
+  const status = () => s.get<Partial<Source>>('sync:codex', {}).status
+  scanAll(s)
+  assert.equal(status(), '未找到目录')
+  const invalid = join(home, '.codex', 'sessions')
+  file(invalid, { notALog: true })
+  file(join(env.CODEX_HOME, 'sessions', 'a.jsonl'), codex)
+  scanAll(s)
+  assert.equal(s.all().length, 1)
+  assert.equal(status(), '已检查')
+  s.set('src:codex', { enabled: true, dir: join(home, 'custom-file') })
+  file(join(home, 'custom-file'), { notALog: true })
+  scanAll(s)
+  assert.equal(status(), '无法读取目录')
+})
+test('Windows losing the first log root during a scan does not mask its other valid roots', (t) => {
+  const { s, env, home } = profile(t)
+  s.set('src:codex', { enabled: true })
+  const first = join(env.CODEX_HOME, 'sessions')
+  file(join(first, 'original.jsonl'), codex)
+  file(join(home, '.codex', 'sessions', 'alternate.jsonl'), codex)
+  const selected = s.sources()
+  assert.equal(selected[0].dir, first)
+  rmSync(first, { recursive: true })
+  scanAll({ ...s, sources: () => selected })
+  assert.equal(s.all().length, 1)
+  assert.equal(s.get<Partial<Source>>('sync:codex', {}).status, '已检查')
+})
+test('Windows retries a released log lock even when file metadata did not change, then returns to idle', (t) => {
+  const { s, env } = profile(t)
+  file(join(env.CODEX_HOME, 'sessions', 'locked.jsonl'), codex)
+  s.set('src:codex', { enabled: true })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  let locked = true
+  const calls: string[][] = []
+  const stop = watchSources(
+    s.sources(),
+    15,
+    (keys) => {
+      calls.push([...(keys ?? [])])
+    },
+    false,
+    false,
+    (key) => key === 'codex' && locked,
+  )
+  t.after(stop)
+  const tick = () => t.mock.timers.tick(15000)
+  tick()
+  assert.deepEqual(calls, [['codex']])
+  tick()
+  assert.equal(calls.length, 1)
+  tick()
+  assert.equal(calls.length, 2)
+  locked = false
+  for (let i = 0; i < 10; i++) tick()
+  assert.equal(calls.length, 2)
 })

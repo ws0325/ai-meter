@@ -117,7 +117,7 @@ export function openStore(dir = root) {
         ...get<Partial<Source>>('sync:' + key, {}),
       }
       return process.platform === 'win32' && process.env.AIMETER_DESKTOP === '1'
-        ? windowsLogSource(source, cfg.enabled !== undefined)
+        ? windowsLogSource(source, cfg.enabled === false || !!cfg.dir)
         : source
     })
   }

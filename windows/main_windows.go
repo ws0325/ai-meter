@@ -25,6 +25,7 @@ func alert(message string) {
 }
 
 type summary struct {
+	Live                             json.RawMessage
 	Currency, QuotaDisplay, Language string
 	DeviceCount                      int
 	Periods                          []struct {
@@ -74,7 +75,7 @@ func login(line, root string) {
 	entry := `@openai\codex\bin\codex.js`
 	switch tool.Provider {
 	case "claude":
-		command = "auth login --claudeai"
+		command = "auth login"
 		entry = `@anthropic-ai\claude-code\cli.js`
 	case "codex":
 	case "gh":
@@ -159,7 +160,7 @@ func run(smoke bool) error {
 	if !smoke {
 		// Forward only to the private service. Never serialize configuration
 		// paths or proxy settings into the dashboard state or diagnostic logs.
-		for _, key := range []string{"HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "CODEX_CLI_PATH", "NPM_CONFIG_PREFIX", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"} {
+		for _, key := range []string{"HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH", "CODEX_CLI_PATH", "NPM_CONFIG_PREFIX", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"} {
 			if value := os.Getenv(key); value != "" {
 				cmd.Env = append(cmd.Env, key+"="+value)
 			}
@@ -203,8 +204,10 @@ func run(smoke bool) error {
 		return err
 	}
 	defer func() {
-		in.Close()
+		// Close can block behind a full synchronous pipe on Windows. Arm the
+		// watchdog before Close so a hung service cannot trap the installer.
 		timer := time.AfterFunc(4*time.Second, func() { cmd.Process.Kill() })
+		in.Close()
 		cmd.Wait()
 		timer.Stop()
 	}()
@@ -227,7 +230,8 @@ func run(smoke bool) error {
 				continue
 			}
 			if !smoke && strings.HasPrefix(lines.Text(), "login ") {
-				login(strings.TrimPrefix(lines.Text(), "login "), root)
+				// ShellExecute may wait for a system dialog. Keep draining IPC.
+				go login(strings.TrimPrefix(lines.Text(), "login "), root)
 			}
 			if lines.Text() == "changed" {
 				if d := dashboard.Load(); d != nil {
@@ -259,10 +263,20 @@ func run(smoke bool) error {
 	}
 	if !smoke {
 		systray.SetOnTapped(open)
+		// Never close the single-instance event under a live Windows wait.
+		var exiting atomic.Bool
+		waitDone := make(chan struct{})
+		defer func() {
+			exiting.Store(true)
+			if windows.SetEvent(event) == nil {
+				<-waitDone
+			}
+		}()
 		go func() {
+			defer close(waitDone)
 			for {
 				result, e := windows.WaitForSingleObject(event, windows.INFINITE)
-				if e != nil || result != windows.WAIT_OBJECT_0 {
+				if e != nil || result != windows.WAIT_OBJECT_0 || exiting.Load() {
 					return
 				}
 				open()
@@ -280,15 +294,38 @@ func run(smoke bool) error {
 	systray.Register(nil, func() {
 		// Explorer or WM_CLOSE can initiate shutdown before the menu loop.
 		// The resulting pipe EOF is deliberate, not a service crash.
+		// The UI thread must return to the message pump before pipe shutdown.
 		trayClosing.Store(true)
-		in.Close()
 	})
+	liveRefresh := make(chan struct{}, 1)
+	var live *liveHost
+	if !smoke {
+		// The corner display is optional. A failed overlay must not take down
+		// the main app or make the tray inaccessible.
+		if h, e := newLiveHost(root, func(action string) {
+			switch action {
+			case "open":
+				open()
+			case "refresh":
+				select {
+				case liveRefresh <- struct{}{}:
+				default:
+				}
+			}
+		}); e == nil {
+			live = h
+			defer h.close()
+		}
+	}
 	if err := systray.SetIconFromFilePath(icon); err != nil {
 		if smoke {
 			return controlWindow(icon, service, open, stopped, changes, true)
 		}
 		d := dashboard.Load()
 		d.quitOnClose = true
+		if live != nil {
+			go service.followLive(changes, liveRefresh, live.update)
+		}
 		open()
 		defer releases.stop()
 		return releases.runWindow(d, pumpTray, func() { d.notify(0x10) })
@@ -331,7 +368,16 @@ func run(smoke bool) error {
 		location := make(chan *upgrade, 1)
 		updates := make(chan *summary, 1)
 		syncing := make(chan error, 1)
-		busy, pending := false, false
+		busy, pending, refreshing := false, false, false
+		startRefresh := func() {
+			if refreshing {
+				return
+			}
+			refreshing = true
+			refresh.Disable()
+			refresh.SetTitle(tr("正在同步…"))
+			go func() { syncing <- post(service, "sync", nil) }()
+		}
 		update := func() {
 			if busy {
 				pending = true
@@ -427,10 +473,11 @@ func run(smoke bool) error {
 				check.SetTitle(releases.title())
 				check.Enable()
 			case <-refresh.ClickedCh:
-				refresh.Disable()
-				refresh.SetTitle(tr("正在同步…"))
-				go func() { syncing <- post(service, "sync", nil) }()
+				startRefresh()
+			case <-liveRefresh:
+				startRefresh()
 			case err := <-syncing:
+				refreshing = false
 				refresh.Enable()
 				if err != nil {
 					refresh.SetTitle(tr("同步失败，点击重试"))
@@ -447,6 +494,13 @@ func run(smoke bool) error {
 				if pending {
 					pending = false
 					update()
+				}
+				if live != nil {
+					if s == nil {
+						live.update(nil)
+					} else {
+						live.update(s.Live)
+					}
 				}
 				if s == nil {
 					today.SetTitle(tr("暂时无法读取用量"))
@@ -488,6 +542,10 @@ func run(smoke bool) error {
 	return nil
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--live-window" {
+		runLiveWindow()
+		return
+	}
 	smoke := len(os.Args) > 1 && os.Args[1] == "--smoke-test"
 	if err := run(smoke); err != nil {
 		if smoke {

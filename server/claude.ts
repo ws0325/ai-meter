@@ -6,8 +6,26 @@ import { stripVTControlCharacters } from 'node:util'
 import { hash } from './parse'
 import type { ClaudeAuth, WindowInfo } from '../shared/types'
 
-import { cliEnv, cliTool } from './desktop'
-const home = cliEnv.HOME!
+import { cliEnv, cliTool, cliCandidates } from './desktop'
+import type { CliTool } from './windowsTools'
+const home = userInfo().homedir
+// Only these fixed diagnostics may be stored or sent to the dashboard.
+export const claudeErrors = [
+  'Claude 额度核实需要可用的官方命令行',
+  '未安装 Claude Code 客户端',
+  '无法确认 Claude Code 登录状态',
+  '请用 Claude 订阅账号登录官方客户端',
+  'Argus AI Usage 用量查询目录不可用',
+  'Claude 查询过于频繁，请稍后再试',
+  'Claude 查询超时，请稍后再试',
+  'Claude 查询失败，请检查网络及客户端版本',
+  'Claude 未返回有效额度和重置时间，请检查官方用量页',
+  'Claude 要求确认用量查询目录，请在官方客户端检查后重试',
+  'Claude 登录已失效，请重新登录',
+  'Claude 无法连接额度服务，请检查网络或代理后重试',
+  'Claude 命令行不支持额度查询，请更新官方客户端',
+]
+const verifiedTools = new WeakMap<ClaudeAuth, CliTool>()
 const cli = () => cliTool('claude')
 // macOS Claude Code looks up its own login by USER. Apps launched by Finder may lack that variable.
 const env = {
@@ -23,7 +41,8 @@ const env = {
 export function decodeAuth(stdout: string, dir: string): ClaudeAuth {
   const checked = Date.now()
   try {
-    const obj = JSON.parse(stdout)
+    const clean = stripVTControlCharacters(stdout).trim()
+    const obj = JSON.parse(clean.slice(clean.indexOf('{'), clean.lastIndexOf('}') + 1))
     if (typeof obj?.loggedIn === 'boolean')
       return {
         checked,
@@ -40,24 +59,87 @@ export function decodeAuth(stdout: string, dir: string): ClaudeAuth {
   } catch {}
   return { state: 'unknown', checked }
 }
-export async function checkClaude(dir: string): Promise<ClaudeAuth> {
-  const path = cli()
-  if (!path) return { state: 'missing', checked: Date.now() }
-  return new Promise((done) => {
-    execFile(
-      path.file,
-      [...path.args, 'auth', 'status', '--json'],
-      { cwd: home, env, windowsHide: true, timeout: 12000, maxBuffer: 65536, encoding: 'utf8' },
-      (_err, out) => done(decodeAuth(out, dir)),
-    ) // signed-out status may exit with code 1
-  })
+export async function checkClaude(
+  dir: string,
+  tools: Iterable<CliTool> = cliCandidates('claude'),
+  timeout = 12000,
+): Promise<ClaudeAuth> {
+  const deadline = Date.now() + timeout
+  let found = false
+  for (const path of tools) {
+    found = true
+    for (const json of [true, false]) {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) break
+      const { auth, unsupported } = await new Promise<{ auth: ClaudeAuth; unsupported: boolean }>((done) => {
+        const child = execFile(
+          path.file,
+          [...path.args, 'auth', 'status', ...(json ? ['--json'] : [])],
+          {
+            cwd: home,
+            env,
+            windowsHide: true,
+            timeout: Math.min(remaining, 6000),
+            killSignal: 'SIGKILL',
+            maxBuffer: 65536,
+            encoding: 'utf8',
+          },
+          (error, out, err) => {
+            const auth = decodeAuth(error && error.code !== 1 ? '' : out, dir)
+            done({
+              auth,
+              unsupported:
+                /unknown (?:option|argument)|unrecognized (?:option|argument)|unexpected argument/i.test(err),
+            })
+          },
+        )
+        child.stdin?.end()
+      })
+      if (auth.state !== 'unknown') {
+        verifiedTools.set(auth, path)
+        return auth
+      }
+      if (!unsupported) break
+    }
+  }
+  return { state: found ? 'unknown' : 'missing', checked: Date.now() }
 }
 
-// Request a UTC rendering and parse only explicit calendar dates. Never extend an expired
-// report by the window length. A missing year may cross Dec/Jan, never a full year.
+// Match only explicitly dated wall clocks. IANA names can be returned on
+// Windows even with TZ=UTC. Reject ambiguous or impossible DST transitions.
+function inZone(wall: number, zone: string) {
+  if (/^(?:UTC|Etc\/UTC|GMT)$/i.test(zone)) return wall
+  const offset = /^(?:UTC|GMT)([+-])(\d{1,2})(?::?(\d\d))?$/i.exec(zone)
+  if (offset && +offset[2] <= 14 && +(offset[3] ?? 0) < 60)
+    return wall - (offset[1] === '+' ? 1 : -1) * (+offset[2] * 60 + +(offset[3] ?? 0)) * 60000
+  if (!/^[a-z_]+(?:\/[a-z0-9_+\-]+){1,2}$/i.test(zone)) return
+  try {
+    const fmt = new Intl.DateTimeFormat('en-GB', {
+      timeZone: zone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+    })
+    const render = (ms: number) => {
+      const d = Object.fromEntries(fmt.formatToParts(ms).map((x) => [x.type, Number(x.value)]))
+      return Date.UTC(d.year, d.month - 1, d.day, d.hour, d.minute)
+    }
+    const candidates = new Set<number>()
+    for (const t of [wall - 86400000, wall, wall + 86400000]) {
+      const utc = wall - (render(t) - t)
+      if (render(utc) === wall) candidates.add(utc)
+    }
+    if (candidates.size === 1) return [...candidates][0]
+  } catch {
+    /* Unknown time zone. */
+  }
+}
 function reportedReset(value: string, now: number) {
   const m =
-    /^([a-z]{3}) (\d{1,2})(?:,? (\d{4}))? at (\d{1,2})(?::(\d{2}))?\s*(am|pm) \((?:UTC|Etc\/UTC|GMT)\)$/i.exec(
+    /^([a-z]{3}) (\d{1,2})(?:,? (\d{4}))?(?: at |, | )(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*\(([^()]{1,64})\)$/i.exec(
       value,
     )
   if (!m) return
@@ -65,21 +147,32 @@ function reportedReset(value: string, now: number) {
   const day = +m[2],
     hour = +m[4],
     minute = Number(m[5] || 0)
-  if (month < 0 || day < 1 || day > 31 || hour < 1 || hour > 12 || minute > 59) return
+  if (month < 0 || day < 1 || day > 31 || minute > 59 || (m[6] ? hour < 1 || hour > 12 : !m[5] || hour > 23))
+    return
+  const h = m[6] ? (hour % 12) + (m[6].toLowerCase() === 'pm' ? 12 : 0) : hour
   const year = new Date(now).getUTCFullYear()
-  for (const y of m[3] ? [+m[3]] : [year, year + 1]) {
-    const reset = Date.UTC(y, month, day, (hour % 12) + (m[6].toLowerCase() === 'pm' ? 12 : 0), minute)
-    if (new Date(reset).getUTCMonth() === month && reset > now && reset - now < 9 * 86400000) return reset
+  for (const y of m[3] ? [+m[3]] : [year, year + 1, year - 1]) {
+    const wall = Date.UTC(y, month, day, h, minute)
+    if (new Date(wall).getUTCMonth() !== month || Math.abs(wall - now) > 10 * 86400000) continue
+    const reset = inZone(wall, m[7])
+    if (reset && reset > now && reset - now < 9 * 86400000) return reset
   }
 }
 
 export function claudeLimits(stdout: string, at = Date.now(), plan?: string): WindowInfo[] {
   const records = new Map<string, WindowInfo>()
-  const lines = stripVTControlCharacters(stdout).split(/\r?\n/)
+  const lines = stripVTControlCharacters(stdout)
+    .replace(/\r\n?/g, '\n')
+    .replace(
+      /^(\s*Current (?:session|week(?: \([^\n)]{1,32}\))?)):?[ \t]*\n[ \t█▓▒░▏▎▍▌▋▊▉]+(?=\d)/gim,
+      '$1: ',
+    )
+    .replace(/(% (?:used|left|remaining))[ \t]*\n[ \t]*(?=resets )/gi, '$1 · ')
+    .split('\n')
   for (const raw of lines) {
     const line = raw.trim().replace(/\s+/g, ' ')
     const m =
-      /^Current (session|week(?: \((all models|sonnet(?: only)?|opus(?: only)?|fable(?: only)?)\))?): (\d+(?:\.\d+)?)% (used|left|remaining) [·•-] resets (.+)$/i.exec(
+      /^Current (session|week(?: \((all models|sonnet(?: only)?|opus(?: only)?|fable(?: only)?)\))?): (\d+(?:\.\d+)?)% (used|left|remaining) (?:[·•—–-] )?resets (.+)$/i.exec(
         line,
       )
     if (!m || +m[3] > 100) continue
@@ -108,7 +201,7 @@ export function claudeLimits(stdout: string, at = Date.now(), plan?: string): Wi
 // The official CLI owns the session. No provider credentials or project settings enter the helper.
 // This is the CLI's built-in local command, with closed stdin and no interactive fallback.
 export async function readClaude(auth: ClaudeAuth, root: string): Promise<WindowInfo[]> {
-  const path = cli()
+  const path = verifiedTools.get(auth) ?? cli()
   if (!path || auth.state === 'missing')
     throw Error(
       process.platform === 'win32' ? 'Claude 额度核实需要可用的官方命令行' : '未安装 Claude Code 客户端',
@@ -156,13 +249,32 @@ export async function readClaude(auth: ClaudeAuth, root: string): Promise<Window
         encoding: 'utf8',
       },
       (error, out, err) => {
-        if (/(?:too many requests|rate limit error|status code 429)/i.test(out + '\n' + err))
+        const text = stripVTControlCharacters(out + '\n' + err)
+        if (
+          /do you trust (?:the files|this (?:folder|directory))|trust (?:this|the) (?:folder|directory|workspace)|workspace trust (?:required|prompt)|quick safety check|yes,? i trust/i.test(
+            text,
+          )
+        )
+          return fail(Error('Claude 要求确认用量查询目录，请在官方客户端检查后重试'))
+        if (/(?:too many requests|rate limit error|status code 429|\b429\b)/i.test(text))
           return fail(Error('Claude 查询过于频繁，请稍后再试'))
+        if (/\b401\b|not logged in|please run \/login|unauthorized|authentication required/i.test(text))
+          return fail(Error('Claude 登录已失效，请重新登录'))
+        if (
+          /unknown (?:option|argument|command)|unrecognized (?:option|argument)|unexpected argument/i.test(
+            text,
+          )
+        )
+          return fail(Error('Claude 命令行不支持额度查询，请更新官方客户端'))
+        if (
+          /ECONN|ETIMEDOUT|ENOTFOUND|TLS|certificate|proxy error|unable to connect|network error/i.test(text)
+        )
+          return fail(Error('Claude 无法连接额度服务，请检查网络或代理后重试'))
         if (error)
           return fail(
             Error(error.killed ? 'Claude 查询超时，请稍后再试' : 'Claude 查询失败，请检查网络及客户端版本'),
           )
-        const windows = claudeLimits(out, Date.now(), auth.plan)
+        const windows = claudeLimits(out + '\n' + err, Date.now(), auth.plan)
         if (!windows.length) return fail(Error('Claude 未返回有效额度和重置时间，请检查官方用量页'))
         done(windows)
       },

@@ -1,0 +1,242 @@
+/* The Windows account settings and the smaller Claude details dialog share
+   these rows. Container sizing lets either surface collapse independently. */
+html[data-platform='windows'] {
+  .account-panel {
+    container: account-settings / inline-size;
+    gap: 16px;
+  }
+  .account-panel .quota-controls,
+  .account-panel .claude-tools,
+  .account-panel > .panel {
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    box-shadow: none;
+  }
+  .account-panel .quota-controls {
+    padding: 12px 18px;
+    column-gap: 20px;
+    row-gap: 10px;
+    color: var(--text);
+  }
+  .account-panel .quota-controls :is(label, .quota-switch) {
+    gap: 12px;
+    color: var(--text);
+    font-size: 14px;
+  }
+  .account-panel .quota-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .account-panel > p {
+    font-size: 13px;
+    line-height: 1.6;
+    margin-top: -6px;
+    color: var(--secondary);
+  }
+  .win-account {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: var(--panel);
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+    container: account / inline-size;
+    --accent: var(--signal);
+  }
+  .win-account :is(button, a, summary):focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+  .wa-content {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 20px;
+    min-width: 0;
+  }
+  .win-account :is(.wa-title, .wa-identity, .wa-state, .wa-actions, .wa-local, .wa-meter > div:not(.meter)) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .win-account :is(.wa-title, .wa-local, .wa-meter > div:not(.meter)) {
+    justify-content: space-between;
+  }
+  .wa-identity strong {
+    font-weight: 620;
+    font-size: 17px;
+    color: var(--text);
+    letter-spacing: -0.018em;
+  }
+  .wa-identity .plan-name {
+    line-height: 22px;
+    font-size: 12px;
+    color: var(--secondary);
+    background: var(--soft);
+  }
+  .win-account .wa-state {
+    color: var(--secondary);
+    gap: 5px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .wa-state[data-tone='pending'] {
+    color: var(--blue);
+  }
+  .wa-state[data-tone='verified'] {
+    color: var(--green);
+  }
+  .wa-state[data-tone='warning'],
+  .win-account [data-attention='true'] {
+    color: var(--amber);
+  }
+  .win-account :is(.wa-state, button, a) svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    stroke-width: 1.75;
+  }
+  .win-account .wa-note {
+    color: var(--secondary);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  .win-account .wa-note[data-attention='true'] {
+    color: var(--text);
+    border-inline-start: 3px solid var(--amber);
+    padding-inline-start: 11px;
+  }
+  .win-account .wa-meter {
+    display: grid;
+    gap: 7px;
+    min-width: 0;
+  }
+  .wa-meter strong {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .wa-meter b {
+    margin-inline-start: 3px;
+    color: var(--text);
+    font-size: 20px;
+    letter-spacing: -0.02em;
+    font-weight: 600;
+  }
+  .wa-meter .meter {
+    background: var(--hairline);
+    border-radius: 5px;
+    height: 5px;
+  }
+  .wa-meter span,
+  .win-account .wa-last,
+  .win-account details {
+    color: var(--secondary);
+    font-size: 13px;
+  }
+  .wa-content details {
+    margin-top: -4px;
+  }
+  .wa-content summary {
+    cursor: pointer;
+    width: fit-content;
+  }
+  .wa-content details > * + * {
+    margin-top: 6px;
+  }
+  .wa-content .wa-actions {
+    margin-top: auto;
+    gap: 8px;
+  }
+  .win-account .wa-actions :is(.primary, .btn) {
+    min-height: 34px;
+    border-radius: 7px;
+    padding: 6px 12px;
+    gap: 7px;
+    font-size: 13.5px;
+    font-weight: 500;
+    white-space: normal;
+  }
+  .win-account .link {
+    min-height: 30px;
+    gap: 5px;
+    font-size: 13px;
+    white-space: normal;
+  }
+  .win-account .wa-site {
+    padding-inline: 4px;
+  }
+  .wa-actions .wa-stop {
+    margin-inline-start: auto;
+    color: var(--secondary);
+  }
+  .wa-actions .wa-stop:enabled:hover {
+    color: var(--red);
+  }
+  .wa-local {
+    padding: 12px 20px 12px 14px;
+    border-top: 1px solid var(--hairline);
+    border-radius: 0 0 10px 10px;
+    background: color-mix(in srgb, var(--panel) 52%, var(--bg));
+  }
+  .win-account .wa-source {
+    display: flex;
+    gap: 9px;
+    flex: 1;
+    justify-content: flex-start;
+    text-align: start;
+    align-items: center;
+    min-width: 145px;
+    min-height: 44px;
+    padding: 5px 6px;
+    border-radius: 6px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--secondary);
+    white-space: normal;
+  }
+  .wa-source > span {
+    display: grid;
+    gap: 2px;
+  }
+  .wa-source strong {
+    font-weight: 560;
+    color: var(--text);
+  }
+  .wa-source > svg:first-child {
+    width: 19px;
+    height: 19px;
+  }
+  .wa-source > svg:last-child {
+    color: var(--dim);
+  }
+  .wa-source:hover {
+    background: var(--control);
+  }
+  .wa-source:hover > svg:last-child {
+    color: var(--blue);
+  }
+}
+@container account-settings (max-width: 780px) {
+  html[data-platform='windows'] .account-panel .quota-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container account (max-width: 376px) {
+  html[data-platform='windows'] .win-account {
+    .wa-content {
+      padding: 16px;
+      gap: 12px;
+    }
+    .wa-local {
+      padding: 10px 14px 10px 10px;
+    }
+    .wa-actions :is(.primary, .btn) {
+      padding-inline: 9px;
+    }
+  }
+}

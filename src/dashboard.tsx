@@ -35,6 +35,11 @@ export const palette = [
   'var(--series-5)',
   'var(--series-6)',
 ]
+function seriesColor(name: string, index: number) {
+  if (name === 'Claude Code') return 'var(--claude, var(--series-1))'
+  if (name === 'Codex') return 'var(--codex, var(--series-2))'
+  return palette[index % palette.length]
+}
 export function points(
   values: number[],
   width: number,
@@ -142,7 +147,7 @@ function Trend({ v }: { v: View }) {
         (r) => (isCost ? r.equiv : isRequests ? r.requests : r.total),
       ),
     )
-    return { name, values: vals, color: palette[i] }
+    return { name, values: vals, color: seriesColor(name, i) }
   })
   const max = Math.max(isCost ? 0.000001 : 1, ...series.flatMap((s) => s.values.map((x) => x ?? 0)))
   const factor = 10 ** Math.floor(Math.log10(max / 4)),
@@ -338,7 +343,7 @@ function Donut({ v }: { v: View }) {
                     cy="65"
                     r="53"
                     fill="none"
-                    stroke={palette[i % palette.length]}
+                    stroke={seriesColor(g.name, i)}
                     strokeWidth={i === active ? 18 : 15}
                     transform="rotate(-90 65 65)"
                     pathLength={100}
@@ -365,7 +370,7 @@ function Donut({ v }: { v: View }) {
                 onFocus={() => set(i)}
                 onBlur={() => set(undefined)}
               >
-                <i style={{ background: palette[i % palette.length] }} />
+                <i style={{ background: seriesColor(g.name, i) }} />
                 <Logo name={g.name} size={18} />
                 <span title={g.name}>{g.name}</span>
                 <span title={full(g.total)}>{compact(g.total)}</span>

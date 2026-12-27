@@ -1,0 +1,331 @@
+import SwiftUI
+
+struct DashboardAccountsData: Decodable {
+  struct Account: Decodable, Identifiable {
+    struct Limit: Decodable {
+      let label, text, alternate, reset: String
+      let value: Double
+      let warning: Bool
+    }
+    let id, name, plan, status, checked, message, local: String
+    let linked, checking, signed, missing: Bool
+    let limits: [Limit]
+  }
+  struct Billing: Decodable {
+    struct Plan: Decodable {
+      let name, plan, period, paid, estimate, coverage: String
+    }
+    struct Entry: Decodable {
+      let name, day, kind, original, paid: String
+      let included: Bool
+    }
+    let period, range, currency, total, subscriptions, topups, estimate, hint, coverage: String
+    let periods: [String]
+    let missing: Bool
+    let plans: [Plan]
+    let rows: [Entry]
+    let planCount, rowCount: String
+  }
+  let providers: [Account]?
+  let quota, interval, zone: String?
+  let billing: Billing?
+}
+
+extension View {
+  fileprivate func accountSurface() -> some View {
+    let shape = RoundedRectangle(cornerRadius: 19, style: .continuous)
+    return padding(18).frame(maxWidth: .infinity, alignment: .leading)
+      .background(.regularMaterial, in: shape)
+      .overlay(shape.strokeBorder(Color.primary.opacity(0.075), lineWidth: 0.8))
+  }
+}
+
+struct DashboardAccounts: View {
+  typealias Model = DashboardAccountsData
+  let model: Model
+  let action: (String, String) -> Void
+
+  var body: some View {
+    GeometryReader { geometry in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          if let billing = model.billing {
+            ledger(billing, wide: geometry.size.width >= 740)
+          } else if let accounts = model.providers {
+            accountList(accounts, wide: geometry.size.width >= 850)
+          }
+        }.padding(.horizontal, 22).padding(.vertical, 18)
+          .frame(maxWidth: 1260).frame(maxWidth: .infinity)
+      }
+    }.monospacedDigit()
+  }
+
+  private func selection(_ key: String, _ current: String) -> Binding<String> {
+    Binding(get: { current }, set: { action(key, $0) })
+  }
+
+  private func columns(_ wide: Bool) -> AnyLayout {
+    wide
+      ? AnyLayout(HStackLayout(alignment: .top, spacing: 16)) : AnyLayout(VStackLayout(spacing: 14))
+  }
+
+  private var quotaPicker: some View {
+    Picker(tr("额度显示"), selection: selection("quota", model.quota ?? "used")) {
+      Text(tr("已用")).tag("used")
+      Text(tr("剩余")).tag("remaining")
+    }.labelsHidden().pickerStyle(.segmented).fixedSize()
+  }
+
+  private var refreshPicker: some View {
+    Picker(tr("后台刷新"), selection: selection("quota-interval", model.interval ?? "5")) {
+      ForEach([5, 15, 30, 0], id: \.self) { minutes in
+        Text(minutes == 0 ? tr("仅手动") : tr("每 ") + String(minutes) + tr(" 分钟"))
+          .tag(String(minutes))
+      }
+    }.fixedSize()
+  }
+
+  @ViewBuilder private func accountList(_ accounts: [Model.Account], wide: Bool) -> some View {
+    ViewThatFits(in: .horizontal) {
+      HStack {
+        Text(tr("官方额度")).font(.headline)
+        quotaPicker
+        Spacer(minLength: 16)
+        refreshPicker
+      }
+      VStack(alignment: .leading, spacing: 10) {
+        quotaPicker
+        refreshPicker
+      }
+    }
+    let layout = columns(wide)
+    layout {
+      ForEach(accounts) { provider in account(provider) }
+    }
+    VStack(alignment: .leading, spacing: 12) {
+      Button {
+        action("advanced", "")
+      } label: {
+        HStack(spacing: 10) {
+          Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+          Text(tr("历史会话与额度快照")).font(.headline)
+          Spacer()
+          Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+        }.contentShape(Rectangle())
+      }.buttonStyle(.plain)
+      Text(
+        tr("时间按") + " " + (model.zone ?? "") + " "
+          + tr("显示。Claude 额度包含同一订阅下的 Cloud 用量。API 等效费用只按已记录的 Token 计算。断开仅停止查询。")
+      )
+      .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }.accountSurface()
+  }
+
+  private func account(_ a: Model.Account) -> some View {
+    VStack(alignment: .leading, spacing: 15) {
+      HStack(spacing: 9) {
+        DashboardBrand(name: a.name, size: 27)
+        Text(a.name).font(.system(size: 17, weight: .semibold))
+        if !a.plan.isEmpty { Text(a.plan).foregroundStyle(.secondary) }
+        Spacer(minLength: 2)
+        if a.checking { ProgressView().controlSize(.small) }
+        if a.linked {
+          Menu {
+            Button(tr("断开")) { action("disconnect", a.id) }
+          } label: {
+            Image(systemName: "ellipsis.circle")
+          }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .disabled(a.checking).help(tr("停止刷新，保留官方客户端登录"))
+            .accessibilityLabel(tr("管理账号"))
+        }
+      }
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        Image(systemName: a.limits.isEmpty ? "person.crop.circle" : "checkmark.circle")
+          .accessibilityHidden(true)
+        Text(a.status)
+        Spacer(minLength: 2)
+        if !a.checked.isEmpty { Text(a.checked).multilineTextAlignment(.trailing) }
+      }.foregroundStyle(.secondary).font(.callout)
+      if !a.message.isEmpty {
+        Text(a.message).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+      ForEach(a.limits.indices, id: \.self) { index in
+        limit(a.limits[index], claude: a.id == "claude")
+      }
+      HStack {
+        if a.missing {
+          Button(tr("管理账号")) { action("advanced", "") }
+        } else {
+          Button(a.signed ? tr("重新登录") : tr("登录 ") + a.name) { action("login", a.id) }
+          Spacer(minLength: 4)
+          Button(a.linked ? tr("刷新额度") : tr("连接并核实")) { action("account", a.id) }
+            .buttonStyle(.borderedProminent)
+        }
+      }.disabled(a.checking)
+      Divider()
+      Button {
+        action("pane", "sources")
+      } label: {
+        HStack(spacing: 8) {
+          Label(tr("本机用量"), systemImage: "internaldrive")
+          Spacer(minLength: 4)
+          Text(a.local).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
+          Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+        }.font(.callout).contentShape(Rectangle())
+      }.buttonStyle(.plain).help(tr("管理数据源"))
+    }.accountSurface()
+  }
+
+  private func limit(_ limit: Model.Account.Limit, claude: Bool) -> some View {
+    let brand =
+      claude ? Color(red: 0.89, green: 0.40, blue: 0.22) : Color(red: 0.18, green: 0.48, blue: 0.94)
+    return VStack(spacing: 6) {
+      HStack(alignment: .firstTextBaseline) {
+        Text(limit.label).font(.headline)
+        Spacer()
+        Text(limit.text).font(.system(size: 16, weight: .semibold, design: .rounded))
+      }
+      ProgressView(value: limit.value, total: 100).tint(limit.warning ? .orange : brand)
+        .accessibilityHidden(true)
+      HStack {
+        Text(limit.alternate)
+        Spacer()
+        Text(limit.reset).multilineTextAlignment(.trailing)
+      }.font(.callout).foregroundStyle(.secondary)
+    }.accessibilityElement(children: .combine)
+  }
+
+  private func billingTools(_ b: Model.Billing) -> some View {
+    HStack {
+      Menu {
+        ForEach(b.periods, id: \.self) { period in
+          Button {
+            action("period", period)
+          } label: {
+            if period == b.period {
+              Label(tr(period), systemImage: "checkmark")
+            } else {
+              Text(tr(period))
+            }
+          }
+        }
+      } label: {
+        Label(tr(b.period), systemImage: "calendar")
+      }.fixedSize()
+      Picker(tr("显示币种"), selection: selection("currency", b.currency)) {
+        ForEach(["USD", "CNY", "MYR"], id: \.self) { Text($0).tag($0) }
+      }.labelsHidden().fixedSize()
+      Spacer(minLength: 2)
+      Button {
+        action("advanced", "")
+      } label: {
+        Label(tr("管理账单"), systemImage: "list.bullet.rectangle")
+      }
+    }
+  }
+
+  private func amount(_ title: String, _ value: String) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(tr(title)).foregroundStyle(.secondary).font(.callout)
+      Text(value).font(.system(size: 17, weight: .semibold, design: .rounded))
+        .lineLimit(1).minimumScaleFactor(0.68).help(value)
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  @ViewBuilder private func ledger(_ b: Model.Billing, wide: Bool) -> some View {
+    billingTools(b)
+    VStack(alignment: .leading, spacing: 14) {
+      HStack {
+        Label(tr("实际总支出"), systemImage: "wallet.pass").font(.headline)
+        Spacer()
+        Text(b.range).foregroundStyle(.secondary)
+      }
+      Text(b.total).font(.system(size: 32, weight: .semibold, design: .rounded))
+        .lineLimit(1).minimumScaleFactor(0.7)
+      Divider()
+      HStack {
+        amount("订阅实付", b.subscriptions)
+        amount("充值金额", b.topups)
+        Text(tr("不计入消费")).font(.callout).foregroundStyle(.secondary)
+      }
+      if b.missing {
+        Label(tr("部分金额缺少汇率，未计入合计。"), systemImage: "exclamationmark.triangle")
+          .font(.callout).foregroundStyle(.secondary)
+      }
+    }.accountSurface()
+    HStack(spacing: 12) {
+      Image(systemName: "function").font(.title3)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(tr("API 等效费用")).font(.headline)
+        Text([b.hint, b.coverage].filter { !$0.isEmpty }.joined(separator: " · "))
+          .font(.callout).fixedSize(horizontal: false, vertical: true)
+      }
+      Spacer()
+      Text(b.estimate).font(.system(size: 18, weight: .medium, design: .rounded))
+    }.foregroundStyle(.secondary).padding(.horizontal, 8)
+    HStack {
+      Text(tr("订阅价值")).font(.headline)
+      if !b.plans.isEmpty { Text(b.planCount).foregroundStyle(.secondary) }
+    }
+    if b.plans.isEmpty {
+      Text(tr("暂无订阅记录。在「添加账单」中选择「订阅」，就能对比实付金额和 API 等效费用。"))
+        .foregroundStyle(.secondary).accountSurface()
+    } else {
+      LazyVGrid(
+        columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: wide ? 2 : 1),
+        spacing: 14
+      ) {
+        ForEach(b.plans.indices, id: \.self) { i in plan(b.plans[i]) }
+      }
+    }
+    HStack {
+      Text(tr("收支明细")).font(.headline)
+      Text(b.rowCount).foregroundStyle(.secondary)
+      Spacer()
+      Button(tr("账单明细")) { action("advanced", "") }.buttonStyle(.link)
+    }
+    VStack(alignment: .leading, spacing: 12) {
+      if b.rows.isEmpty {
+        Text(tr("当前时段暂无收支记录")).foregroundStyle(.secondary)
+      }
+      ForEach(b.rows.indices, id: \.self) { index in
+        if index > 0 { Divider() }
+        entry(b.rows[index])
+      }
+    }.accountSurface()
+  }
+
+  private func plan(_ plan: Model.Billing.Plan) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        DashboardBrand(name: plan.name, size: 21)
+        Text(plan.name).font(.headline)
+        Spacer()
+        Text(plan.plan).foregroundStyle(.secondary)
+      }
+      HStack {
+        amount("本期实付", plan.paid)
+        amount("本期 API 等效", plan.estimate).foregroundStyle(.secondary)
+      }
+      Text(plan.period + " · " + plan.coverage).font(.callout).foregroundStyle(.secondary)
+    }.accountSurface()
+  }
+
+  private func entry(_ entry: Model.Billing.Entry) -> some View {
+    HStack(spacing: 10) {
+      DashboardBrand(name: entry.name, size: 21)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(entry.name).font(.body.weight(.medium))
+        Text(entry.day + " · " + entry.kind).font(.callout).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 4)
+      if !entry.included { Text(tr("不计入消费")).font(.callout).foregroundStyle(.secondary) }
+      VStack(alignment: .trailing, spacing: 2) {
+        Text(entry.paid).fontWeight(.medium)
+        if !entry.original.isEmpty {
+          Text(entry.original).font(.callout).foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+}
