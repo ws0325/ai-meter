@@ -3,23 +3,51 @@
 <h1 align="center"><img src="public/mark.svg" width="40" height="40" alt="" align="absmiddle"> Argus AI Usage</h1>
 
 <p align="center">
-  <strong>Mac のノッチに、Claude Code と Codex の残りの使用枠を。</strong><br>
-  ポインタを重ねると、次のリセットまでの時間がわかります。Mac と Windows の使用量も、ひとつの画面に。
+  <strong>リセットまで、あとどれくらい使える？</strong><br>
+  Mac のノッチの両側に Claude Code と Codex の残量を表示。Windows に移っても、2 台分のトークン数と API 換算額をまとめて確認できます。
 </p>
 
 <p align="center">
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-Universal.dmg"><img src="docs/images/get-mac-ja.svg" width="151" height="42" alt="Mac 版をダウンロード（ユニバーサル DMG）"></a>&nbsp;
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-Universal.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows 版をダウンロード（ユニバーサル EXE）"></a>
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-macOS-arm64.dmg"><img src="docs/images/get-mac-ja.svg" width="151" height="42" alt="Mac 版 · Apple Silicon DMG"></a>&nbsp;
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-Windows-x64.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows 版 · x64 EXE"></a>
 </p>
 
-<p align="center">macOS 14+ · Apple silicon &amp; Intel · <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6">1.5.6 · ダウンロードと変更点</a> · <a href="CHANGELOG.md">変更履歴（中国語）</a></p>
+<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.6.0">v1.6.0 · リリースノート</a></p>
 
-<p align="center"><em>ダウンロードできる安定版は 1.5.6 です。ここでは開発中の 1.6.0 で追加する One Reset、Gemini の使用枠、Windows のライブバーも紹介します。</em></p>
+<p align="center"><a href="#one-reset"><strong>1.6 の新機能 · One Reset</strong></a> &nbsp; · &nbsp; <a href="#windows">Windows ライブバー</a> &nbsp; · &nbsp; <a href="#インストールと更新">インストールと更新</a></p>
 
 <picture>
   <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/notch-ja.webp">
   <img src="docs/images/notch-ja.jpg" alt="Mac のノッチにポインタを重ねて使用枠とリセット時刻を確認し、クリックしてグラフを切り替える様子" width="100%">
 </picture>
+
+**1.5.6 から更新するには**　Mac ではメニューバーの Argus を右クリックして「アップデートを確認…」を選びます。Windows x64 版はメイン画面から、旧 Universal 版や x86 版は[初回のみ手動で更新](#インストールと更新)してください。
+
+## One Reset
+
+**コードレビューを今夜頼むか、明日の朝まで待つか。**
+
+Codex の使用枠がまだ 40% 残っています。One Reset を開くと「明朝 **8 時まで**にリセット」と予告が出ています。自分のアカウントも対象なら、大事な変更だけ今夜レビューに回して、明日の枠をリファクタリングに使えます。
+
+<p align="center"><img src="docs/images/one-reset-ja.png" width="650" alt="Codex の前回のリセットと次回の予告期限"></p>
+
+**Mac のメニューバー**か **Windows の通知領域**で Argus を右クリックし、**One Reset** を選びます。Codex、Claude、Gemini の通知は初期設定ではすべてオフです。必要なものだけオンにすれば、パネルから元の投稿を開けます。MCP の設定や API キーは不要です。
+
+左は「前回」、右は「次回」です。「8 時まで」という予告なら期限として表示し、時刻が公表されていなければ「未発表」と表示します。「アカウントと使用枠」で自分の残量が回復したか確認できます。
+
+<details>
+<summary><strong>Claude と Gemini の表示例を見る</strong></summary>
+
+<p align="center">
+  <img src="docs/images/one-reset-claude-ja.png" width="48%" alt="Claude のリセットクレジットの状態">
+  <img src="docs/images/one-reset-gemini-ja.png" width="48%" alt="次回のリセットが未発表の Gemini">
+</p>
+
+手動で使う Claude のリセットクレジットは別に表示します。Gemini では Antigravity の公開情報を確認できます。各サイトを個別に確認し、アカウント情報や使用履歴は送信しません。通知設定はこの端末だけに保存されます。
+
+</details>
+
+[Data: codex-reset.com](https://codex-reset.com/) · [Claude Resets](https://clauderesets.com/) · [AGY Resets](https://agyresets.com/)
 
 ## 次のリファクタリングは、どちらに任せる？
 
@@ -33,17 +61,11 @@ Codex は 5 時間の枠をすでに **86%** 使っていて、リセットま�
 - **リセット時刻はアカウントに合わせて。** Claude Code と Codex の公式クライアントから、使用率と次のリセット時刻を取得します。
 - **ノッチのない Mac でも。** メニューバーのアイコンをクリックすると同じパネルが開きます。**← →** で使用枠、トークン、API 換算額を切り替え、もう一度クリックするか **Esc** で閉じます。モデルの詳細や設定は右クリックで開けます。
 
-## One Reset · リセット前に、もう一度レビューを
+## Windows
 
-コードレビューは今夜、それとも明日？ たとえば Codex が明朝 8 時までのリセットを予告し、使用枠がまだ 40% 残っていたら、大事な変更だけ今夜レビューに回して、明日の枠をリファクタリングに使えます。
+ツールが動き始めると、**画面左下のタスクバーの上** にパネルが現れます。ポインタを重ねると使用枠とリセット時刻、クリックすると過去 7 日間のトークン数やリクエスト数を確認できます。同じツールのセッションをまとめて最大 2 種類まで表示し、作業が止まると自動で隠れます。「設定 → 一般」でオフにできます。
 
-<p align="center"><img src="docs/images/one-reset-ja.png" width="680" alt="One Reset の表示例。左は前回のリセット、右は予告された次回の期限"></p>
-
-Mac のメニューバーか Windows の通知領域で Argus を右クリックし、**One Reset** を選びます。Codex、Claude、Gemini の通知は個別に有効にできます。初期設定はすべてオフです。左は「前回」、右は「次回」。次の時刻が公表されていなければ「未発表」と表示します。手動で使う Claude のリセットクレジットは別に表示します。
-
-対象のアカウントは告知によって異なります。「アカウントと使用枠」で自分の残量とリセット時刻を確認できます。Gemini の 5 時間枠と週間枠は Google 公式の [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) から取得します。
-
-[Data: codex-reset.com](https://codex-reset.com/) · [Claude Resets](https://clauderesets.com/) · [AGY Resets](https://agyresets.com/)
+<p align="center"><img src="docs/images/live-1.6-ja.png" width="360" alt="Windows のライブパネル。使用枠と過去 7 日間のグラフの表示例"></p>
 
 ## これだけ使って、実際にいくら払った？
 
@@ -60,12 +82,6 @@ Mac の SwiftUI ダッシュボードで「過去 14 日間」を選ぶと、画
 
 月額 20 ドルのプランなら、支払いを月に 1 回記録するだけ。API 換算額が請求額に加算されることはありません。使用量が急に増えたら、プロジェクトやモデル別に内訳を確認できます。
 
-### Windows ではタスクバーのすぐ上に
-
-ツールが動き始めると、**画面左下のタスクバーの上** にパネルが現れます。ポインタを重ねると使用枠とリセット時刻、クリックすると過去 7 日間のトークン数やリクエスト数を確認できます。同じツールのセッションをまとめて最大 2 種類まで表示し、作業が止まると自動で隠れます。「設定 → 一般」でオフにできます。
-
-<p align="center"><img src="docs/images/live-1.6-ja.png" width="360" alt="Windows のライブパネル。使用枠と過去 7 日間のグラフの表示例"></p>
-
 ## Mac で書いて、Windows でテスト。使用量はまとめて確認。
 
 「データ管理 → デバイス同期」で両方のパソコンに同じ **OneDrive、iCloud Drive、Google Drive** の非公開フォルダを指定します。[GitHub CLI](https://cli.github.com/) を使う場合は、別々のアカウントでも、初期化済みの専用プライベートリポジトリに双方の読み書き権限があれば同期できます。サーバーを用意する必要はありません。
@@ -79,6 +95,8 @@ Mac の SwiftUI ダッシュボードで「過去 14 日間」を選ぶと、画
 
 **毎月、過去の分も含めて書き出される場合は？** 同じリクエスト ID で内容も一致する記録はスキップします。トークン数に訂正があれば、確認後に元の記録を更新し、リクエスト当日の単価で API 換算額を再計算します。支払いの記録はそのままです。
 
+**OneDrive での転送を軽く。** すべての端末を 1.5.5 以降に更新してください。過去の履歴をまとめ、普段は追加分だけを同期します。テストでは 23,085 件の記録を 2 ファイルに収めました。
+
 ## インストールした日から、昨日の作業を振り返る
 
 1. **インストールして開く。** Mac では DMG を開き、Argus を「アプリケーション」にドラッグします。Windows では EXE を起動し、ドライブとフォルダーを選びます。専用ウィンドウを閉じた後は、タスクトレイのアイコンから再び開けます。
@@ -87,20 +105,22 @@ Mac の SwiftUI ダッシュボードで「過去 14 日間」を選ぶと、画
 
 **デスクトップ版だけでも集計できます。** Windows では Codex と Claude Code のローカル使用ログを検出します。アカウント画面で再検出すると、ログの記録状況とアカウントの使用枠を個別に確認できます。トークンの集計に CLI の追加インストールは不要です。
 
-**ダッシュボードから更新。** Windows 版 1.5.4 以降では、新しいバージョンが見つかるとメイン画面に通知が表示されます。作業を続けながらダウンロードし、検証後に「今すぐ再起動」を選べます。Mac ではメニューバーから更新を確認できます。
+**Gemini を使う場合**　Google 公式の [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) にログインし、「アカウントと使用枠 → Gemini · Antigravity」で 5 時間枠と週間枠を確認できます。旧 Gemini CLI のトークン履歴は別に集計します。
 
-**OneDrive での転送を軽く。** すべての端末を 1.5.5 以降に更新してください。過去の履歴をまとめ、普段は追加分だけを同期します。テストでは 23,085 件の記録を 2 ファイルに収めました。
+## インストールと更新
 
-<details>
-<summary><strong>ダウンロード、動作環境、チェックサム</strong></summary>
+| ダウンロード | 1.5.6 からの更新 |
+| --- | --- |
+| [Mac 版 · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-macOS-arm64.dmg) | macOS 14 以降。Universal 版からもメニューバーで更新できます。 |
+| [Windows 版 · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-Windows-x64.exe) | Intel または AMD の x64 搭載機。メイン画面で「アップデートをダウンロード」、完了後に「今すぐ再起動」を選びます。 |
 
-- **macOS 14 以降** · [DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-Universal.dmg) · [Universal ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-Universal.zip) · [Apple silicon ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-arm64.zip) · [Intel ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-x64.zip)
-- **Windows** · [Universal EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-Universal.exe) · [x64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-x64.exe) · [ARM64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-arm64.exe) · [x86](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-x86.exe)
-- [1.5.6 リリースノート](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) · [SHA-256 チェックサム](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/SHA256SUMS-1.5.6.txt)
+**Windows の Universal 版か x86 版をお使いですか？** 旧版は元のファイル名で更新を探します。x64 の PC では Argus を終了し、初回のみ [x64 版](https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-Windows-x64.exe)を同じフォルダに上書きインストールしてください。帳簿や設定はそのままに、次回からアプリ内で更新できます。
 
-迷ったら Mac は DMG、Windows は Universal EXE を選んでください。Mac 版はアドホック署名済みで、Apple の公証は受けていません。Windows 版は未署名です。開く前にチェックサムの照合をおすすめします。
+Intel Mac、Windows ARM64、32 ビット Windows の最終対応版は [1.5.6](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) です。
 
-</details>
+アプリ内更新では署名を確認します。Mac 版はアドホック署名済みで、Apple の公証は受けていません。Windows インストーラーに Authenticode 署名はありません。手動ダウンロード時の照合には以下の SHA-256 をご利用ください。
+
+[SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/SHA256SUMS-1.6.0.txt) · [リリースノート](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.6.0) · [変更履歴（中国語）](CHANGELOG.md)
 
 <details>
 <summary><strong>同期するデータとクラウドセッションの扱い</strong></summary>

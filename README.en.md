@@ -3,23 +3,51 @@
 <h1 align="center"><img src="public/mark.svg" width="40" height="40" alt="" align="absmiddle"> Argus AI Usage</h1>
 
 <p align="center">
-  <strong>Claude Code and Codex, one on each side of your Mac’s notch.</strong><br>
-  Glance up for limits and reset times. See what you used across your Mac and Windows PC in one place.
+  <strong>See what’s left before your limits reset.</strong><br>
+  Watch Claude Code and Codex on either side of your Mac’s notch. Pick up on Windows and see combined token counts and API value across both machines.
 </p>
 
 <p align="center">
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-Universal.dmg"><img src="docs/images/get-mac-en.svg" width="151" height="42" alt="Download the universal Mac DMG"></a>&nbsp;
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-Universal.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Download the universal Windows installer"></a>
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-macOS-arm64.dmg"><img src="docs/images/get-mac-en.svg" width="151" height="42" alt="Mac · Apple Silicon DMG"></a>&nbsp;
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-Windows-x64.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows · x64 EXE"></a>
 </p>
 
-<p align="center">macOS 14+ · Apple silicon &amp; Intel · <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6">1.5.6 · Downloads &amp; release notes</a> · <a href="CHANGELOG.md">Changelog (中文)</a></p>
+<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.6.0">v1.6.0 · Release notes</a></p>
 
-<p align="center"><em>Downloads are for the stable 1.5.6 release. This preview of 1.6.0 includes One Reset, Gemini limits and the Windows live bar.</em></p>
+<p align="center"><a href="#one-reset"><strong>New in 1.6 · One Reset alerts</strong></a> &nbsp; · &nbsp; <a href="#windows">Windows live bar</a> &nbsp; · &nbsp; <a href="#install-and-update">Install and update</a></p>
 
 <picture>
   <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/notch-en.webp">
   <img src="docs/images/notch-en.jpg" alt="Argus on a Mac. Hover for quota and reset times, click to open, then switch charts." width="100%">
 </picture>
+
+**Upgrading from 1.5.6?** On Mac, right-click Argus in the menu bar and choose **Check for Updates…** On Windows x64, update in the dashboard. If you installed Universal or x86, [switch to x64 once](#install-and-update).
+
+## One Reset
+
+**Run that review tonight or leave it for tomorrow?**
+
+You have 40% of your Codex quota left. One Reset shows that a reset is due **by 8 a.m.** If the announcement applies to your account, you can review the riskiest changes tonight and save tomorrow’s quota for the refactor.
+
+<p align="center"><img src="docs/images/one-reset-en.png" width="650" alt="Codex example with a previous reset and the announced deadline for the next one"></p>
+
+Right-click Argus in the **Mac menu bar** or **Windows system tray** and choose **One Reset**. Alerts for Codex, Claude and Gemini are off by default. Enable the ones you want and open the original posts right from the panel. No MCP setup or API key required.
+
+**Previous** shows the last reset. **Next** shows an announced time, a deadline such as “by 8 a.m.” or **Not announced**. Open **Accounts & limits** to see whether your own quota has refreshed.
+
+<details>
+<summary><strong>See the Claude and Gemini panels</strong></summary>
+
+<p align="center">
+  <img src="docs/images/one-reset-claude-en.png" width="48%" alt="Claude example with a separate reset credit status">
+  <img src="docs/images/one-reset-gemini-en.png" width="48%" alt="Gemini example with no announced reset time">
+</p>
+
+Claude credits that need manual activation appear separately. Gemini tracks public Antigravity notices. Argus checks each source independently, keeps alert settings on this device and sends no account details or usage records to these sites.
+
+</details>
+
+[Data: codex-reset.com](https://codex-reset.com/) · [Claude Resets](https://clauderesets.com/) · [AGY Resets](https://agyresets.com/)
 
 ## Which agent gets the next refactor?
 
@@ -33,21 +61,15 @@ Click the notch and switch from **Used** to **Left**. Now you’re looking at **
 - **Reset times come from your account.** Argus checks the official Claude Code and Codex clients for usage windows and reset times.
 - **No notch?** Click the menu bar icon to open the same panel. Click again or press **Esc** to close it. Use **← →** to switch between quotas, tokens and API value. Right-click for model details and settings.
 
-## One Reset · Is there time for one more review?
+## Windows
 
-Suppose Codex announces a reset by 8 a.m. and you have 40% left. You could review the riskiest changes tonight and save tomorrow’s quota for the refactor.
+While a tool is active, a small panel appears in the **bottom left, just above the taskbar**. Hover for limits and reset times. Click for seven days of tokens or requests. Sessions are grouped by tool, with up to two tools visible. The panel disappears when idle. Turn it off in **Settings → General**.
 
-<p align="center"><img src="docs/images/one-reset-en.png" width="680" alt="One Reset showing an earlier reset and the announced deadline for the next one"></p>
-
-Right-click Argus in the Mac menu bar or Windows system tray and choose **One Reset**. Turn on alerts for Codex, Claude or Gemini individually. All three start off. **Previous** shows the last reset. **Next** shows a published time or **Not announced**. Claude reset credits that require manual activation appear separately.
-
-An announcement may cover only some accounts. Open **Accounts & limits** to check your remaining quota and reset times. For Gemini, Argus reads five-hour and weekly limits from Google’s [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/).
-
-[Data: codex-reset.com](https://codex-reset.com/) · [Claude Resets](https://clauderesets.com/) · [AGY Resets](https://agyresets.com/)
+<p align="center"><img src="docs/images/live-1.6-en.png" width="360" alt="Expanded Windows live panel with sample limits and a seven-day chart"></p>
 
 ## What did the work cost?
 
-Open the SwiftUI dashboard on Mac and choose **Last 14 days**. Check the quota for each tool at the top, then follow the trends to see when usage spiked.
+Open the dashboard on Mac and choose **Last 14 days**. Check the quota for each tool at the top, then follow the trends to see when usage spiked.
 
 ![Native Mac dashboard with sample Claude Code and Codex limits, trends and spending](docs/images/dashboard-1.6-en.png)
 
@@ -59,12 +81,6 @@ In this example, Claude Code and Codex handled **958 requests** and used **63.78
 | **¥700.10** API equivalent | The same usage priced at each model’s input, output and cache rates. |
 
 On a $20 monthly plan, record your subscription payment once. The API estimate stays separate. Break down usage by project or model to find the refactor behind a spike.
-
-### A glance above the Windows taskbar
-
-While a tool is active, a small panel appears in the **bottom left, just above the taskbar**. Hover for limits and reset times. Click for seven days of tokens or requests. Sessions are grouped by tool, with up to two tools visible. The panel disappears when idle. Turn it off in **Settings → General**.
-
-<p align="center"><img src="docs/images/live-1.6-en.png" width="360" alt="Expanded Windows live panel with sample limits and a seven-day chart"></p>
 
 ## Start on a Mac. Run the tests on Windows. Count the work once.
 
@@ -79,6 +95,8 @@ Over the full history, this Mac contributed **336 records** and the Windows PC a
 
 **Importing your entire history every month?** Argus skips identical records. If you confirm a correction for the same stable request ID, Argus replaces the token counts and recalculates the API equivalent using rates for the original request date. Your payments stay as you entered them.
 
+**OneDrive keeps the daily transfer small.** Update all devices to 1.5.5 or later. Argus groups older records into archives and sends new usage in a small rolling file. In our test, 23,085 records fit in two files.
+
 ## Yesterday’s usage is there on day one
 
 1. **Open your dashboard.** On Mac, drag Argus from the DMG to Applications. On Windows, run the EXE and choose a drive and folder. The dashboard opens in its own window. Click the tray icon to bring it back.
@@ -87,20 +105,22 @@ Over the full history, this Mac contributed **336 records** and the Windows PC a
 
 **Using the desktop apps?** Argus for Windows finds local Codex and Claude Code usage logs. In Accounts & Limits, scan again to see local tracking and account verification separately. Counting tokens requires no separate CLI installation.
 
-**Update from the dashboard.** Starting with Windows 1.5.4, Argus tells you when an update is ready to download. Keep working while it downloads, then choose **Restart now** after verification. On Mac, check for updates in the menu bar.
+**Using Gemini?** Sign in to Google’s [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) and open **Accounts & limits → Gemini · Antigravity** for your five-hour and weekly limits. Token history from the older Gemini CLI is counted separately.
 
-**OneDrive keeps the daily transfer small.** Update all devices to 1.5.5 or later. Argus groups older records into archives and sends new usage in a small rolling file. In our test, 23,085 records fit in two files.
+## Install and update
 
-<details>
-<summary><strong>Downloads, requirements and checksums</strong></summary>
+| Download | Update from 1.5.6 |
+| --- | --- |
+| [Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-macOS-arm64.dmg) | macOS 14 or later. You can update the Universal build directly from the menu bar. |
+| [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-Windows-x64.exe) | Intel or AMD x64. Choose **Download update**, then **Restart now** in the dashboard. |
 
-- **macOS 14 or later** · [DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-Universal.dmg) · [Universal ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-Universal.zip) · [Apple silicon ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-arm64.zip) · [Intel ZIP](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-macOS-x64.zip)
-- **Windows** · [Universal EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-Universal.exe) · [x64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-x64.exe) · [ARM64](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-arm64.exe) · [x86](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-x86.exe)
-- [1.5.6 release notes](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) · [SHA-256 checksums](https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.6/SHA256SUMS-1.5.6.txt)
+**Installed Universal or x86 on a Windows x64 PC?** The old updater looks for its original installer name. Quit Argus and run the [x64 installer](https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-Windows-x64.exe) once in the same folder. Keep your ledger and settings. Future updates will appear in the app.
 
-Unsure which build to use? Pick the Mac DMG or Windows Universal EXE. The Mac app is ad hoc signed and hasn’t been notarized by Apple. The Windows installers are unsigned. Check the digest before opening your download.
+For Intel Macs, Windows ARM64 or 32-bit Windows, [1.5.6](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) is the last supported release.
 
-</details>
+In-app updates verify signed metadata. The Mac app is ad hoc signed and has not been notarized by Apple. The Windows installer has no Authenticode signature. Use the SHA-256 checksums below to verify manual downloads.
+
+[SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/SHA256SUMS-1.6.0.txt) · [Release notes](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.6.0) · [Changelog (中文)](CHANGELOG.md)
 
 <details>
 <summary><strong>What syncs? What about cloud sessions?</strong></summary>
