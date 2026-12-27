@@ -7,7 +7,7 @@ $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AIMeter'
 $app = Join-Path $env:RUNNER_TEMP 'Restart check\Argus AI Usage'
 $exe = Join-Path $app 'Argus AI Usage.exe'
 $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-$installer = (Resolve-Path "release/Argus-AI-Usage-$version-Windows-Universal.exe").Path
+$installer = (Resolve-Path "release/Argus-AI-Usage-$version-Windows-x64.exe").Path
 if ((Test-Path $reg) -or (Test-Path $app) -or (Get-Process -Name 'Argus AI Usage' -ErrorAction SilentlyContinue)) {
   throw 'Expected a clean runner'
 }

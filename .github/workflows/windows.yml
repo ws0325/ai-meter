@@ -15,11 +15,7 @@ permissions:
 
 jobs:
   dashboard:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, windows-11-arm]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 9
     steps:
       - uses: actions/checkout@v6
@@ -84,7 +80,7 @@ jobs:
         run: npx tsx --test tests/desktop.test.ts tests/windowsTools.test.ts tests/windowsLogs.test.ts tests/codexAccount.test.ts tests/deviceSync.test.ts tests/reimport.test.ts tests/budgets.test.ts tests/locale.test.ts tests/accountSync.test.ts tests/activity.test.ts tests/status.test.ts
       - name: Check One Reset, Gemini usage and sync scheduling
         run: npx tsx --test tests/oneReset.test.ts tests/resetFeed.test.ts tests/geminiLogs.test.ts tests/geminiQuota.test.ts tests/driveWatch.test.ts
-      - name: Build native and Universal installers
+      - name: Build Windows x64 installer
         shell: pwsh
         run: |
           $env:MAKENSIS = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
@@ -97,18 +93,14 @@ jobs:
         run: node scripts/reset-feed-check.mjs
       - uses: actions/upload-artifact@v7
         with:
-          name: windows-installers
-          path: release/*-Windows-*.exe
+          name: windows-x64-installer
+          path: release/*-Windows-x64.exe
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
   install:
     needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, windows-11-arm]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
@@ -116,7 +108,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: windows-installers
+          name: windows-x64-installer
           path: release
       - name: Verify architecture, tray, history scan, sync, update guard and uninstall
         shell: pwsh
@@ -126,3 +118,8 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: ./scripts/windows-restart-test.ps1
+  legacy-upgrade:
+    needs: build
+    uses: ./.github/workflows/verify-update.yml
+    with:
+      useArtifact: true

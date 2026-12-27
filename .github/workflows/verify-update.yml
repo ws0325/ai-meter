@@ -1,5 +1,10 @@
-name: Verify live Windows update
+name: Verify Windows x64 migration
 on:
+  workflow_call:
+    inputs:
+      useArtifact:
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
@@ -8,53 +13,38 @@ permissions:
 jobs:
   upgrade:
     if: github.repository == 'ws0325/argus-ai-usage'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
-          ref: fde5c9e27168f39eb71dbc495fe175c53108cb46
-          path: previous
-          persist-credentials: false
+          node-version: 24.24.0
+      - name: Use the current Windows x64 build
+        if: inputs.useArtifact
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-x64-installer
+          path: release
       - uses: actions/setup-go@v6
+        if: ${{ !inputs.useArtifact }}
         with:
           go-version: '1.25.x'
-          cache-dependency-path: previous/windows/go.sum
-      - name: Install 1.5.1, use its production updater, and open the updated dashboard
+          cache-dependency-path: windows/go.sum
+      - name: Build x64 for a standalone migration check
+        if: ${{ !inputs.useArtifact }}
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $app = Join-Path $env:LOCALAPPDATA 'Programs\Argus AI Usage'
-          if (Test-Path $app) { throw "A clean runner is required" }
-          $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AIMeter'
-          if (Test-Path $reg) { throw "Existing installation" }
-          $base = 'https://github.com/ws0325/argus-ai-usage/releases/download/v1.5.1'
-          $setup = Join-Path $env:RUNNER_TEMP 'previous.exe'
-          Invoke-WebRequest "$base/Argus-AI-Usage-1.5.1-Windows-Universal.exe" -OutFile $setup
-          if ((Get-FileHash $setup).Hash -ne '9d7140f8840eb1c50b17e4f9fdf938522e1427b70067deeae283e9ece189f00a') { throw "Old installer mismatch" }
-          $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
-          if ($install.ExitCode -ne 0 -or (Get-ItemProperty $reg).DisplayVersion -ne '1.5.1') { throw "Initial setup failed" }
-          $env:ARGUS_TEST_INSTALL = $app
-          $env:ARGUS_TEST_VERSION = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          Copy-Item scripts/previous-updater_test.go previous/windows/live_test.go
-          Push-Location previous/windows
-          go test -run '^TestProductionUpgrade$' -count=1 -v .
-          if ($LASTEXITCODE) { throw "Production updater failed" }
-          Pop-Location
-          $end = (Get-Date).AddSeconds(120)
-          while ((Get-ItemProperty $reg).DisplayVersion -ne $env:ARGUS_TEST_VERSION) {
-            if ((Get-Date) -gt $end) { throw "Update failed to install" }
-            Start-Sleep 1
-          }
-          Start-Sleep 2
-          $log = Join-Path $env:RUNNER_TEMP 'dashboard.log'
-          $window = Start-Process "$app\Argus AI Usage.exe" -ArgumentList '--smoke-test --dashboard' -PassThru -Wait -RedirectStandardOutput $log
-          if ($window.ExitCode -ne 0 -or (Get-Content $log -Raw).Trim() -ne 'Argus AI Usage smoke: dashboard') { throw "No dashboard after updating" }
-          Write-Host "1.5.1 → $env:ARGUS_TEST_VERSION succeeded, including WebView2 and private IPC"
+          npm ci
+          if ($LASTEXITCODE) { throw 'Dependency installation failed' }
+          $env:MAKENSIS = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $env:MAKENSIS)) { choco install nsis -y --no-progress }
+          $env:ARGUS_QUICK_PACK = '1'
+          npm run windows
+      - name: Upgrade 1.5.6 Universal in place and verify the ledger, settings and dashboard
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/windows-legacy-upgrade.ps1

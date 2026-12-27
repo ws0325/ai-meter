@@ -1,13 +1,9 @@
 #!/bin/bash
-# Verify the distributed ZIPs and read-only DMG with clean throwaway profiles.
+# Verify the mounted Apple silicon DMG using an isolated profile.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 arch="${1:-$(uname -m)}"
-case "$arch" in
-  arm64) variant=arm64 ;;
-  x86_64) variant=x64 ;;
-  *) echo 'Unsupported architecture'; exit 1 ;;
-esac
+[[ "$arch" == arm64 ]] || { echo 'Apple silicon is required'; exit 1; }
 version="$(plutil -extract CFBundleShortVersionString raw mac/Info.plist)"
 prefix="release/Argus-AI-Usage-$version-macOS"
 stage="$(mktemp -d)"
@@ -27,26 +23,16 @@ verify() {
   codesign --verify --all-architectures --deep --strict "$app"
   [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$version" ]]
   for exe in "$main" "$runtime"; do
-    if [[ "$2" == Universal ]]; then
-      lipo "$exe" -verify_arch arm64
-      lipo "$exe" -verify_arch x86_64
-    else
-      [[ "$(lipo "$exe" -archs)" == "$arch" ]]
-    fi
+    [[ "$(lipo -archs "$exe")" == arm64 ]]
   done
-  [[ "$(arch "-$arch" "$runtime" -p "require('node:sqlite').DatabaseSync && process.arch")" == "$variant" ]]
+  [[ "$(arch "-$arch" "$runtime" -p "require('node:sqlite').DatabaseSync && process.arch")" == arm64 ]]
   arch "-$arch" "$runtime" scripts/smoke.mjs "$main" --fixture "--arch=$arch"
   arch "-$arch" "$runtime" scripts/device-pair.mjs "$app/Contents/Resources/dist/server.mjs"
 }
-for name in "$variant" Universal; do
-  echo "Checking $name ZIP on $arch"
-  ditto -x -k --norsrc "$prefix-$name.zip" "$stage/$name"
-  verify "$stage/$name" "$name"
-done
-echo "Checking Universal DMG on $arch"
-hdiutil verify -quiet "$prefix-Universal.dmg"
+echo "Checking Apple silicon DMG"
+hdiutil verify -quiet "$prefix-arm64.dmg"
 mkdir "$stage/disk"
-hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$stage/disk" "$prefix-Universal.dmg"
+hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$stage/disk" "$prefix-arm64.dmg"
 mounted=1
 [[ "$(readlink "$stage/disk/Applications")" == /Applications ]]
-verify "$stage/disk" Universal
+verify "$stage/disk"

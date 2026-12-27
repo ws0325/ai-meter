@@ -15,20 +15,12 @@ bash scripts/sparkle.sh "$stage/sparkle"
 version="$(plutil -extract CFBundleShortVersionString raw mac/Info.plist)"
 [[ "$version" == "$(node -p 'require("./package.json").version')" ]] || { echo 'Version mismatch'; exit 1; }
 prefix="Argus-AI-Usage-$version-macOS"
-for arch in arm64 x86_64; do
-  target=darwin-arm64
-  if [[ "$arch" == x86_64 ]]; then target=darwin-x64; fi
-  node scripts/runtimes.mjs "$target" "$stage/$arch"
-  swiftc -parse-as-library -swift-version 5 -target "$arch-apple-macos14.0" -O \
-    -F "$stage/sparkle" -framework Sparkle -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
-    -framework WebKit -framework AppKit mac/App.swift mac/Dashboard*.swift mac/DriveStatus.swift mac/Status.swift mac/OneReset.swift mac/Localization.swift mac/Island*.swift -o "$stage/$arch/Argus AI Usage"
-  echo "Compiled $arch"
-done
-cmp "$stage/arm64/LICENSE" "$stage/x86_64/LICENSE"
-mkdir -p "$stage/Universal/bin"
-for binary in 'Argus AI Usage' bin/node; do
-  lipo -create "$stage/arm64/$binary" "$stage/x86_64/$binary" -output "$stage/Universal/$binary"
-done
+arch=arm64
+node scripts/runtimes.mjs darwin-arm64 "$stage/$arch"
+swiftc -parse-as-library -swift-version 5 -target "$arch-apple-macos14.0" -O \
+  -F "$stage/sparkle" -framework Sparkle -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
+  -framework WebKit -framework AppKit mac/App.swift mac/Dashboard*.swift mac/DriveStatus.swift mac/Status.swift mac/OneReset.swift mac/Localization.swift mac/Island*.swift -o "$stage/$arch/Argus AI Usage"
+echo "Compiled $arch"
 
 resources="$stage/Resources"
 mkdir -p "$resources" "$stage/AppIcon.iconset"
@@ -47,45 +39,29 @@ for w in 16 32 128 256 512; do
 done
 iconutil -c icns "$stage/AppIcon.iconset" -o "$resources/AppIcon.icns"
 
-# Assemble and verify all archives outside synced folders to avoid extra Finder metadata.
-for variant in arm64 x64 Universal; do
-  case "$variant" in
-    arm64)    arch=arm64; expected=(arm64) ;;
-    x64)      arch=x86_64; expected=(x86_64) ;;
-    Universal) arch=Universal; expected=(arm64 x86_64) ;;
-  esac
-  app="$stage/$arch/Argus AI Usage.app"
-  mkdir -p "$app/Contents/MacOS"
-  mkdir -p "$app/Contents/Frameworks"
-  ditto --norsrc "$stage/sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
-  cp mac/Info.plist "$app/Contents/"
-  ditto --norsrc "$resources" "$app/Contents/Resources"
-  cp "$stage/$arch/Argus AI Usage" "$stage/$arch/bin/node" "$app/Contents/MacOS/"
-  codesign --force --sign - "$app/Contents/MacOS/node"
-  codesign --force --sign - "$app"
-  codesign --verify --all-architectures --deep --strict "$app"
-  archive="$prefix-$variant.zip"
-  ditto -c -k --norsrc --keepParent "$app" "$stage/$archive"
-  check="$stage/check-$variant"
-  ditto -x -k --norsrc "$stage/$archive" "$check"
-  codesign --verify --all-architectures --deep --strict "$check/Argus AI Usage.app"
-  for binary in 'Argus AI Usage' node; do
-    for slice in "${expected[@]}"; do
-      lipo "$check/Argus AI Usage.app/Contents/MacOS/$binary" -verify_arch "$slice"
-    done
-  done
-  echo "Verified $archive"
+# Keep Finder metadata out of the signed Apple silicon app.
+app="$stage/$arch/Argus AI Usage.app"
+mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/Frameworks"
+ditto --norsrc "$stage/sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
+cp mac/Info.plist "$app/Contents/"
+ditto --norsrc "$resources" "$app/Contents/Resources"
+cp "$stage/$arch/Argus AI Usage" "$stage/$arch/bin/node" "$app/Contents/MacOS/"
+codesign --force --sign - "$app/Contents/MacOS/node"
+codesign --force --sign - "$app"
+codesign --verify --all-architectures --deep --strict "$app"
+for binary in 'Argus AI Usage' node; do
+  [[ "$(lipo -archs "$app/Contents/MacOS/$binary")" == arm64 ]]
 done
 
-app="$stage/Universal/Argus AI Usage.app"
 mkdir "$stage/disk"
 ditto --norsrc "$app" "$stage/disk/Argus AI Usage.app"
 ln -s /Applications "$stage/disk/Applications"
-dmg="$prefix-Universal.dmg"
+dmg="$prefix-arm64.dmg"
 hdiutil create -quiet -volname 'Argus AI Usage' -srcfolder "$stage/disk" -fs HFS+ -format UDZO "$stage/$dmg"
 hdiutil verify -quiet "$stage/$dmg"
 echo "Verified $dmg"
-mv "$stage/$prefix-"*.zip "$stage/$dmg" release/
+mv "$stage/$dmg" release/
 if [[ "${ARGUS_ARCHIVES_ONLY:-0}" == 1 ]]; then exit 0; fi
 incoming="$(mktemp -d .build/staged.XXXXXXXX)"
 ditto --norsrc "$app" "$incoming/Argus AI Usage.app"

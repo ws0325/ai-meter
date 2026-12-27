@@ -1,4 +1,4 @@
-// Official nodejs.org releases. 22.x is used only for legacy 32-bit Windows.
+// Official nodejs.org releases. Apple silicon and Windows x64 only.
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
@@ -7,10 +7,7 @@ import { pathToFileURL } from 'node:url'
 
 const archives = {
   'darwin-arm64': ['24.24.0', 'a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14'],
-  'darwin-x64': ['24.24.0', '584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272'],
   'win-x64': ['24.24.0', '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc'],
-  'win-arm64': ['24.24.0', 'e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f'],
-  'win-x86': ['22.24.0', '84d57b85e8e4feb8331359194863713979278f5d27e1c50a2cd9a83aacfb532d'],
 }
 export function digest(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex')

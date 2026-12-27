@@ -10,13 +10,26 @@
 - 「总览」将 API 等效费用、Token、请求次数和实际支出分列。「计价覆盖率」列出缺少报价、型号、可靠分项或汇率的记录。
 - 「用量分析 → 项目与预算 → 设置预算」按本机项目标识设置每月 API 等效费用上限。每个自然月重新统计，使用本机时区和预算币种。达到设置里的百分比阈值时在应用内铃铛提醒。未计价记录和订阅费不计入预算，预算不会阻止实际调用。
 
+## 选择安装包
+
+从 1.6.0 起，在 [GitHub Releases](https://github.com/ws0325/argus-ai-usage/releases/latest) 的 Assets 里选一个适合这台电脑的安装包即可。下面以 1.6.0 为例。
+
+| 电脑 | 如何确认 | 下载文件 |
+| --- | --- | --- |
+| Mac | 在「关于本机」确认搭载 Apple 芯片，系统为 macOS 14 或更高版本。 | `Argus-AI-Usage-1.6.0-macOS-arm64.dmg` |
+| Windows | 在系统设置中搜索「系统类型」，确认是 64 位操作系统、基于 x64 的处理器。 | `Argus-AI-Usage-1.6.0-Windows-x64.exe` |
+
+Intel Mac、32 位 Windows 和 Windows ARM64 的旧安装包仍可在 [1.5.6 历史发行版](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) 找到。安装时无需另下 `appcast.xml`、`windows.json` 或 `SHA256SUMS-1.6.0.txt`。
+
 ## 获取桌面更新
 
-从 1.5.0 或更早版本升级时，先退出旧版，手动安装一次 [1.5.1 或更高版本](https://github.com/ws0325/argus-ai-usage/releases/latest)。在 Windows 上请从托盘退出，关闭浏览器标签页不会退出应用。Mac 上可按 ⌘Q 或从菜单栏退出。
+**Windows x64 电脑上装的是旧通用版（Universal）或 x86 版？** 从托盘选择「退出 Argus AI Usage」，再手动运行一次[新版 Windows x64 专用安装包](https://github.com/ws0325/argus-ai-usage/releases/latest)，按向导完成安装。原账本保留。此后可直接在应用内更新。
 
-- 此后默认约每 6 小时从 GitHub Releases 检查正式版。更新请求不含账本、凭证或对话。电脑离线时保留现有版本，之后再试。
+**从 1.5.0 或更早版本升级** 时，先退出旧版，按[电脑类型](#选择安装包)手动安装一次新版。在 Windows 上请从托盘退出，关闭浏览器标签页不会退出应用。Mac 上可按 ⌘Q 或从菜单栏退出。
+
+- 应用默认约每 6 小时从 GitHub Releases 检查正式版。更新请求不含账本、凭证或对话。电脑离线时保留现有版本，之后再试。
 - Windows 1.5.4 起会在主窗口提示新版。选择「下载更新」，校验完成后点「立即重启」，应用会自动安装并重新打开。选择「稍后」可在正常退出时安装。原安装目录、架构和账本都会保留。
-- Windows 可从「设置 → 通用 → 软件更新」检查，也可以使用顶部的下载按钮。Mac 从菜单栏检查并安装签名的 Universal 更新。
+- Windows 可从「设置 → 通用 → 软件更新」检查，也可以使用顶部的下载按钮。Mac 从菜单栏检查更新，Sparkle 会下载并验证签名的 arm64 DMG。
 
 ## 如何找到功能
 
@@ -80,9 +93,9 @@ Mac 上有活动时，屏幕顶部显示最近有本地活动的工具。同一�
 
 ## 在 Windows 使用
 
-**从 Windows 1.5.1 至 1.5.3 升级** 时，请最后一次使用旧版托盘菜单检查更新。等下载完成后选择「退出 Argus AI Usage」，安装完成后从开始菜单重新打开。也可以先退出再运行最新版通用 EXE。后续更新可直接在应用中完成。
+**从 Windows 1.5.1 至 1.5.3 的 x64 专用版升级** 时，可用旧版托盘菜单检查更新。等下载完成后选择「退出 Argus AI Usage」，安装完成后从开始菜单重新打开。旧通用版和 x86 版请按[手动换装步骤](#获取桌面更新)操作。
 
-**首次安装** 运行通用 EXE 或对应架构的安装包。在向导中选择安装盘和独立的空文件夹，例如 `D:\Apps\Argus AI Usage`。完成页可直接启动。之后想换盘，可从托盘选择「更改安装位置…」，确认后重新选择程序目录。账本仍在用户数据目录。安装时如缺少 [WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)，向导会联网安装运行环境。
+**首次安装** 运行 Windows x64 安装包。在向导中选择安装盘和独立的空文件夹，例如 `D:\Apps\Argus AI Usage`。完成页可直接启动。之后想换盘，可从托盘选择「更改安装位置…」，确认后重新选择程序目录。账本仍在用户数据目录。安装时如缺少 [WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)，向导会联网安装运行环境。
 
 **日常使用** 单击托盘图标或从开始菜单打开桌面窗口。关闭窗口后托盘继续记录用量。右键可查看额度、立即同步或退出。若托盘不可用，关闭独立窗口会退出应用。卸载前从托盘退出，卸载保留账本。
 
@@ -104,11 +117,11 @@ Mac 上有活动时，屏幕顶部显示最近有本地活动的工具。同一�
 - **Claude 桌面版 Code** 可直接统计已保存在本机的用量记录。如果没有可用的内置查询工具，仍可以分开查看本机用量和官方额度页面。
 - 在「数据管理 → 设备同步」选择 iCloud Drive，确认显示的路径。检测不到时，先检查 iCloud 云盘是否已开启，也可点「选择同步文件夹」，选取云盘中与其他设备一致的目录。确认启用后才会同步。
 
-从源码打包需要 Node.js 24.24、Go 1.24 或更新版本、NSIS 3.10 或更新版本、curl 和系统解压工具。Windows 可设置 `MAKENSIS` 为 makensis.exe 的完整路径，Mac 可用 Go 交叉编译。运行 `npm ci`、`npm run windows` 生成全部四个 EXE，也可用 `npm run windows -- arm64` 只生成一个版本。打包脚本会校验下载文件及托盘程序、运行环境的处理器类型，在 `release/` 输出安装器。详见 [Windows 验证流程](../.github/workflows/windows.yml)。
+从源码打包需要 Node.js 24.24、Go 1.24 或更新版本、NSIS 3.10 或更新版本、curl 和系统解压工具。Windows 可设置 `MAKENSIS` 为 makensis.exe 的完整路径，Mac 可用 Go 交叉编译。运行 `npm ci`、`npm run windows` 生成 Windows x64 专用安装包。打包脚本会校验下载文件及托盘程序、运行环境的处理器类型，在 `release/` 输出安装器。详见 [Windows 验证流程](../.github/workflows/windows.yml)。
 
 ## 在 Mac 上构建
 
-使用 macOS 14 或更高版本、Xcode Command Line Tools 和 Node.js 24.24 或兼容的较新版本。Apple 芯片与 Intel Mac 均可构建。
+在搭载 Apple 芯片并运行 macOS 14 或更高版本的 Mac 上，准备好 Xcode Command Line Tools 和 Node.js 24.24 或兼容的较新版本。
 
 ```sh
 git clone https://github.com/ws0325/argus-ai-usage.git
@@ -118,11 +131,11 @@ npm test
 npm run mac
 ```
 
-构建会生成通用版 `release/Argus AI Usage.app`、一个通用 DMG 和三个 ZIP。首次打包会下载并校验两种处理器的 Node.js 运行时。ZIP 会解压并逐一验证应用签名和两份可执行文件的架构。运行 `bash scripts/mac-smoke.sh` 可在当前 Mac 上验证单架构 ZIP、通用 ZIP 和挂载后的 DMG，使用的都是临时账本。详见 [Mac 验证流程](../.github/workflows/macos.yml)。
+默认构建会生成供本机使用的 `release/Argus AI Usage.app` 和供分发的 arm64 DMG。首次打包会下载并校验 arm64 版 Node.js。运行 `bash scripts/mac-smoke.sh` 可只读挂载 DMG，验证应用签名和程序架构，并用临时账本测试启动。详见 [Mac 验证流程](../.github/workflows/macos.yml)。
 
 ## 在 Mac 使用
 
-1. 打开 DMG，将 `Argus AI Usage.app` 拖入「应用程序」。使用 ZIP 时，解压后拷贝到「应用程序」。从 AI Meter 升级时，先退出旧版并保留原数据目录。不要让新旧版本同时读写同一账本。打开应用后点击菜单栏的三条斜线图标。
+1. 打开 DMG，将 `Argus AI Usage.app` 拖入「应用程序」。从 AI Meter 升级时，先退出旧版并保留原数据目录。不要让新旧版本同时读写同一账本。打开应用后点击菜单栏的三条斜线图标。
 2. 首次启动自动扫描这台电脑上支持的现有日志，包括 Codex 的活动与归档目录。在「数据管理 → 数据来源」查看状态、修改路径或断开。其他位置和首次启动后才出现的目录可手动连接。无变化时默认每 5 分钟补查一次，刷新会立即检查已连接来源。已清除、未记录或仅存在于服务端的用量无法补扫。
 3. 「总览」选择 Claude Code、本月和 USD，即可查看该工具本月的 API 等效费用。币种也可选 CNY 或 MYR。日期菜单里的今天、本周、本月用量按当前平台和统计时区计算。总览默认最近 14 天。较上期采用紧邻的等长日历区间，今天尚未结束时请留意对比口径。
 4. 在「用量分析 → 模型」点「详细工具」，按厂商、服务商、客户端、项目、设备或账户筛选。点击表格行或活动记录可看计数、原币价格、费用拆分和版本。在「用量分析 → 项目与预算」中，未命名项目以匿名标识区分，点「归类」为项目或会话设置相同名称即可合并。清空名称可撤销归类。
@@ -199,7 +212,7 @@ npm run test:ui
 npm run mac
 ```
 
-UI 测试使用本机 Chrome 和临时数据库。打包脚本只更新项目发布目录。若工作目录由网盘管理，建议使用 ZIP 或 DMG 中的副本，以避免文件同步附加的元数据影响签名检查。
+UI 测试使用本机 Chrome 和临时数据库。打包脚本只更新项目发布目录。若工作目录由网盘管理，建议使用 DMG 中的副本，以避免文件同步附加的元数据影响签名检查。
 
 `node scripts/smoke.mjs` 在有本机账本时复制一份临时数据库，撤销临时副本的扫描配置，启动隐藏 WebKit 窗口验证应用，无需打开其他用户应用。仅在已同意读取本机账本时运行。详见[架构与测试](ARCHITECTURE.md)和[第三方许可](THIRD_PARTY.md)。
 

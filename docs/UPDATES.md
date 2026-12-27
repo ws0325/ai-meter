@@ -4,11 +4,25 @@
 
 1.5.1 是首个内置更新器的版本。1.5.0 和更早的安装需要手动升级一次。两端都从本仓库的 Latest 正式版读取签名文件。仅推送 Git 提交或标记预发布不会让客户端安装新包。
 
+## 发行范围
+
+从 1.6.0 开始，每次发布只附加两个安装包和三份配套文件。以下以 1.6.0 为例。
+
+| 文件 | 用途 |
+| --- | --- |
+| `Argus-AI-Usage-1.6.0-macOS-arm64.dmg` | 搭载 Apple 芯片的 Mac，macOS 14 或更高版本。手动安装和 Sparkle 更新共用此映像。 |
+| `Argus-AI-Usage-1.6.0-Windows-x64.exe` | Intel 或 AMD x64 处理器上的 64 位 Windows |
+| `appcast.xml` | Mac 签名更新源 |
+| `windows.json` | Windows 签名更新清单，仅含 `x64` |
+| `SHA256SUMS-1.6.0.txt` | 两个安装包的 SHA-256 校验值 |
+
+保留 [1.5.6 历史发行版](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) 中的旧架构安装包。Windows x64 电脑上装有旧通用版或 x86 版的用户需先[手动换装一次 x64 版](GUIDE.zh-CN.md#获取桌面更新)。
+
 ## 发布前
 
 1. 将 `package.json`、`package-lock.json`、`mac/Info.plist` 和账号客户端中的产品版本同步到新的三段式版本号，并严格递增 Mac 的 `CFBundleVersion`。Windows 比较三段数字，Mac 比较构建号。
 2. 在同一个提交上运行 `npm ci`、`npm test`、`npm run test:ui`、`bash scripts/island-test.sh` 和 `cd windows && go test ./...`。确认两套桌面工作流通过安装验证。
-3. 在发布机上用 `npm run windows` 和 `npm run mac` 生成安装包，或使用相同提交已验证的工作流产物。在 `release/` 中只选择对应新版本的四个 EXE、三个 ZIP 和一个 DMG。
+3. 在发布机上用 `npm run windows` 和 `npm run mac` 生成安装包，或使用相同提交已验证的工作流产物。在 `release/` 中只选择新版本的 Windows x64 EXE 和 macOS arm64 DMG。
 4. 执行以下命令。签名工具只通过 macOS 钥匙串使用发布密钥。私钥不要放进仓库、日志、打包目录或任何安装包。
 
 ```sh
@@ -21,13 +35,13 @@ node scripts/sign-updates.mjs
 
 ## 发布与复核
 
-1. 在 GitHub 新建对应 `v主版本.次版本.补丁` 标签的草稿，指向构建所用提交。附上八个安装文件、校验清单、`appcast.xml` 和 `windows.json`。任何安装文件有变化，都要重新生成签名和校验清单。
+1. 在 GitHub 新建对应 `v主版本.次版本.补丁` 标签的草稿，指向构建所用提交。附上两个安装包、校验清单、`appcast.xml` 和 `windows.json`。任何安装文件有变化，都要重新生成签名和校验清单。
 2. 核对线上每个文件的长度与 SHA-256。可先用预发布验证带标签的地址。不要编辑已签名的 XML 和 JSON，也不要把缺少更新文件的版本标成 Latest。
-3. 设为正式版并标成 Latest 后，检查 [Mac 更新源](https://github.com/ws0325/argus-ai-usage/releases/latest/download/appcast.xml) 和 [Windows 更新源](https://github.com/ws0325/argus-ai-usage/releases/latest/download/windows.json) 能否直接下载。使用旧构建检查能否发现新版，再用同版本检查是否跳过。
+3. 设为正式版并标成 Latest 后，检查 [Mac 更新源](https://github.com/ws0325/argus-ai-usage/releases/latest/download/appcast.xml) 和 [Windows 更新源](https://github.com/ws0325/argus-ai-usage/releases/latest/download/windows.json) 能否直接下载。核对更新源指向同一版本的 arm64 DMG 和 x64 EXE。用上一版的 Apple 芯片 Mac 客户端与 Windows x64 专用客户端检查能否发现新版，再用同版本检查是否跳过。
 4. 如果发布出错，先将 Latest 指回上一个已验证且有完整更新文件的版本，修复后用更高版本号重新发布。客户端不会自动降级。
 
 ## 客户端如何校验
 
-- **Mac** 随应用内置发布公钥。Sparkle 要求更新源包含正确的应用标识与签名，下载两个架构通用的 ZIP，先验证签名再解压。系统需要额外权限时可能需要用户确认。
+- **Mac** 随应用内置发布公钥。Sparkle 要求更新源包含正确的应用标识与签名，更新源将 `sparkle:hardwareRequirements` 设为 `arm64`，最低系统版本设为 macOS 14。Sparkle 下载并验证 DMG 后安装应用。系统需要额外权限时可能需要用户确认。
 - **Windows** 使用 Go 标准库 Ed25519 验证签名的清单，检查产品标识、三段式版本和已安装的架构。下载地址由客户端从固定仓库、版本和架构生成。下载完成时校验大小和 SHA-256，退出时锁定安装文件并再次验证。安装器等待旧实例退出，拒绝同版和降级，先解包到同一卷再替换程序目录。
 - **数据边界** 更新器不调用用量采集或设备同步接口。GitHub 会收到正常下载所需的网络请求。应用账本与安装目录分离。更新签名不等同于 Apple 公证或 Windows Authenticode 证书。

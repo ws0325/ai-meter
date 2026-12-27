@@ -2,7 +2,9 @@
 
 这里记录每次改动的起因、用户能看到的变化，以及验证到哪一步。历史版本根据仓库标签和提交整理。点击版本号可以查看当时的安装包，点击「代码变化」可以查看具体修改。
 
-## 1.6.0 · 本地开发中
+## [1.6.0](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.6.0) · 2026-12-27
+
+[Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-macOS-arm64.dmg) · [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-Windows-x64.exe) · [代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.5.6...v1.6.0)
 
 ### 重大更新 · One Reset，重置前用好每一份额度
 
@@ -54,7 +56,13 @@ Windows 实时用量栏位于屏幕左下角、任务栏上方，展开时向右
 
 手动同步和自动同步恰好撞在一起时，自动检查发现数据已经发出，仍会让下一笔用量等满一轮。现在只有实际发起同步才会开始计时。用同一台 Mac 上的两个独立账本和临时共享目录测试，反向同步从约 13.6 秒缩短到约 2.3 秒。连续三轮都核对了两端总量，也确认关闭同步后只显示本机记录。
 
-**验证范围**　160 项自动化测试通过。8 个本地安装包完成校验。Mac 在 Apple 芯片和 Rosetta 下分别验证单架构 ZIP、通用 ZIP 和通用 DMG，六轮均通过。早先一次超过 24 秒的等待没有复现，已加上超时诊断，仍无法确定当时的全部原因。三家公开站点分别实测，Google 官方客户端在 Mac 只读核实。Mac 原生界面和 Windows 页面覆盖中、英、日、韩，另测了 Windows 实时栏的 128 种展示状态。Windows 新版以模拟交互和交叉编译验证，仍待实机复测。设备同步使用独立账本与临时目录，未验证个人网盘的实际传输速度。
+### 从这一版开始，只维护两个安装包
+
+- **Mac** 继续支持 macOS 14 及以上的 Apple 芯片机型。通用版 1.5.6 在 Apple 芯片上可直接检查更新。手动安装和应用内更新共用同一份签名校验的 DMG。
+- **Windows** 继续支持 Intel 和 AMD 的 x64 电脑。1.5.6 x64 专用版可直接在主窗口更新。旧通用版或 x86 版会按旧文件名查找更新，需要退出后[在原位置安装一次 x64 版](docs/GUIDE.zh-CN.md#获取桌面更新)，保留账本，后续恢复应用内更新。
+- Intel Mac、Windows ARM64 和 32 位 Windows 保留 [1.5.6 历史下载](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6)，停止提供新版本。
+
+**验证范围**　160 项自动化测试通过。最终的 Apple 芯片 DMG 通过只读挂载、主窗口和双向同步测试。Windows x64 客户端通过主窗口与安装测试。旧版 x64 更新器能核实新安装包的签名清单和哈希值。三家公告站点分别实测，Google 官方客户端在 Mac 只读核实。两端界面覆盖中、英、日、韩。测试账本间交换使用临时目录，未计入个人网盘实际传输耗时。
 
 ## 2026-12-27
 

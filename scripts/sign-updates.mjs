@@ -1,7 +1,7 @@
 // Run on the release Mac. Only Sparkle's tools access the private signing key.
 import { execFileSync } from 'node:child_process'
 import { createPublicKey, verify } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { digest } from './runtimes.mjs'
@@ -39,13 +39,10 @@ try {
       throw Error('Signature mismatch for ' + path)
     return signature
   }
-  const files = {}
-  for (const variant of ['Universal', 'x64', 'arm64', 'x86']) {
-    const file = join('release', prefix + 'Windows-' + variant + '.exe')
-    const size = statSync(file).size
-    if (size < 1e6 || size > 256 * 1024 * 1024) throw Error('Invalid installer: ' + file)
-    files[variant] = { size, sha256: digest(file) }
-  }
+  const installer = join('release', prefix + 'Windows-x64.exe')
+  const size = statSync(installer).size
+  if (size < 1e6 || size > 256 * 1024 * 1024) throw Error('Invalid installer: ' + installer)
+  const files = { x64: { size, sha256: digest(installer) } }
   const data = Buffer.from(JSON.stringify({ product: 'ws0325/argus-ai-usage/windows/v1', version, files }))
   const manifest = join(dir, 'windows.dat')
   writeFileSync(manifest, data)
@@ -54,11 +51,36 @@ try {
     'release/windows.json',
     JSON.stringify({ payload: data.toString('base64'), signature }) + '\n',
   )
-  console.log('Signed Windows metadata for all four installers')
-  const archive = prefix + 'macOS-Universal.zip'
+  console.log('Signed Windows x64 update metadata')
+  const archive = prefix + 'macOS-arm64.dmg'
   const file = join('release', archive)
-  const plist = execFileSync('unzip', ['-p', file, 'Argus AI Usage.app/Contents/Info.plist'])
-  if (!plist.equals(readFileSync('mac/Info.plist'))) throw Error('Wrong Mac application metadata')
+  const mount = join(dir, 'disk')
+  mkdirSync(mount)
+  execFileSync('hdiutil', ['verify', '-quiet', file])
+  execFileSync('hdiutil', [
+    'attach',
+    '-quiet',
+    '-readonly',
+    '-nobrowse',
+    '-noautoopen',
+    '-mountpoint',
+    mount,
+    file,
+  ])
+  try {
+    const app = join(mount, 'Argus AI Usage.app')
+    const plist = readFileSync(join(app, 'Contents', 'Info.plist'))
+    if (!plist.equals(readFileSync('mac/Info.plist'))) throw Error('Wrong Mac application metadata')
+    execFileSync('codesign', ['--verify', '--all-architectures', '--deep', '--strict', app])
+    for (const binary of ['Argus AI Usage', 'node']) {
+      const machine = execFileSync('lipo', ['-archs', join(app, 'Contents', 'MacOS', binary)], {
+        encoding: 'utf8',
+      }).trim()
+      if (machine !== 'arm64') throw Error('Expected an Apple silicon executable: ' + binary)
+    }
+  } finally {
+    execFileSync('hdiutil', ['detach', '-quiet', mount])
+  }
   const xml = join(dir, 'appcast.xml')
   writeFileSync(
     xml,
@@ -72,6 +94,7 @@ try {
       <pubDate>${new Date().toUTCString()}</pubDate>
       <sparkle:version>${build}</sparkle:version>
       <sparkle:shortVersionString>${version}</sparkle:shortVersionString>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <sparkle:minimumSystemVersion>${extract('LSMinimumSystemVersion')}</sparkle:minimumSystemVersion>
       <enclosure url="${base}${archive}" length="${statSync(file).size}" type="application/octet-stream" sparkle:edSignature="${sign(file)}" />
     </item>
@@ -82,7 +105,7 @@ try {
   run('sign_update', xml)
   run('sign_update', '--verify', xml)
   copyFileSync(xml, 'release/appcast.xml')
-  console.log('Signed and verified macOS archive and appcast for build ' + build)
+  console.log('Signed and verified Apple silicon DMG and appcast for build ' + build)
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

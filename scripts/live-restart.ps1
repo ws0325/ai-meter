@@ -1,7 +1,7 @@
 # Only on an ephemeral GitHub-hosted Windows desktop. No test flags or mocked offers.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-if ($env:OS -ne 'Windows_NT' -or $env:GITHUB_ACTIONS -ne 'true' -or
+if ($env:OS -ne 'Windows_NT' -or $env:RUNNER_ARCH -ne 'X64' -or $env:GITHUB_ACTIONS -ne 'true' -or
     $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP -or
     $env:GITHUB_REPOSITORY -ne 'ws0325/argus-ai-usage' -or $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') {
   throw 'This test requires a manually dispatched, disposable GitHub-hosted Windows VM.'
@@ -19,10 +19,11 @@ $feedPath = Join-Path $env:RUNNER_TEMP 'argus-production-windows.json'
 Invoke-WebRequest "$base/latest/download/windows.json" -UseBasicParsing -TimeoutSec 40 -OutFile $feedPath
 $feed = Get-Content -Path $feedPath -Raw | ConvertFrom-Json
 $manifest = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($feed.payload)) | ConvertFrom-Json
-if ($manifest.version -ne '1.6.0') { throw "Requires 1.6.0 as latest, found $($manifest.version)" }
+$target = (Get-Content package.json -Raw | ConvertFrom-Json).version
+if ($manifest.version -ne $target -or !($manifest.files.x64)) { throw "Expected a $target x64 release" }
 $setup = Join-Path $env:RUNNER_TEMP 'argus-1.5.6.exe'
-Invoke-WebRequest "$base/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-Universal.exe" -OutFile $setup -UseBasicParsing -TimeoutSec 120
-if ((Get-FileHash $setup).Hash -ne 'ff0c4abff8c904cdc20f4806cd8642aea3dbe74cdd5cf8fb922bc391676efb81') {
+Invoke-WebRequest "$base/download/v1.5.6/Argus-AI-Usage-1.5.6-Windows-x64.exe" -OutFile $setup -UseBasicParsing -TimeoutSec 120
+if ((Get-FileHash $setup).Hash -ne '82586c58d9c3466bc206a27fdcd533662b623da3aeeb68048946ebb1db9a5afe') {
   throw 'Unexpected 1.5.6 installer digest'
 }
 $profileRoot = Join-Path $env:RUNNER_TEMP "clean-$([guid]::NewGuid())"
@@ -57,11 +58,8 @@ $buttons = [Windows.Automation.PropertyCondition]::new(
   [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
 $scope = [Windows.Automation.TreeScope]::Descendants
 function Confirm-NativeArchitecture {
-  $machine = switch ($env:RUNNER_ARCH) {
-    'X64' { 0x8664 }
-    'ARM64' { 0xaa64 }
-    default { throw "Unexpected CPU $env:RUNNER_ARCH" }
-  }
+  if ((Get-Content "$app\installer.txt" -Raw).Trim() -ne 'x64') { throw 'Unexpected update channel' }
+  $machine = 0x8664
   $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($exe))
   try {
     $reader.BaseStream.Position = 0x3c
@@ -145,19 +143,19 @@ try {
   $old = Wait-Dashboard '1.5.6' 0
   if ($old.Id -ne $first.Id) { throw 'Unexpected initial instance' }
   # Wait for the automatic offer. Never call the installer for the upgrade.
-  Select-Action 'Download update' 95 'Version 1.6.0 is available'
-  Select-Action 'Restart now' 210 'Version 1.6.0 is downloaded and verified'
+  Select-Action 'Download update' 95 "Version $target is available"
+  Select-Action 'Restart now' 210 "Version $target is downloaded and verified"
   if (!$old.WaitForExit(40000) -or $old.ExitCode -ne 0) { throw '1.5.6 did not exit cleanly' }
-  $next = Wait-Dashboard '1.6.0' $old.Id
+  $next = Wait-Dashboard $target $old.Id
   Confirm-NativeArchitecture
   if ((Get-FileHash $exe).Hash -eq $before) { throw 'Dashboard executable did not change' }
   Start-Sleep -Seconds 3
-  if (@(Get-Argus).Count -ne 1 -or $next.HasExited) { throw 'Expected a single stable 1.6.0 process' }
+  if (@(Get-Argus).Count -ne 1 -or $next.HasExited) { throw 'Expected a single stable updated process' }
   Select-Action 'Quit Argus AI Usage' 50 ''
   if (!$next.WaitForExit(25000) -or $next.ExitCode -ne 0) { throw 'Dashboard quit failed' }
   Start-Sleep -Seconds 2
   if (Get-Argus) { throw 'Argus is still running after Quit' }
-  Write-Host "Verified live 1.5.6 to 1.6.0 upgrade, restart and quit on $env:RUNNER_ARCH"
+  Write-Host "Verified live 1.5.6 to $target upgrade, restart and quit on $env:RUNNER_ARCH"
 } catch {
   $reason = $_
   Get-Argus | Format-Table Id,Path,MainWindowTitle

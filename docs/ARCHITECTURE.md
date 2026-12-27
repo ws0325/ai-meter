@@ -14,7 +14,7 @@
 
 - [mac/App.swift](../mac/App.swift) 负责 AppKit 窗口、非持久化 WKWebView、原生打开与保存对话框、启动和回收 Node 子进程。应用只接受本次本机服务地址，外部定价链接交给默认浏览器。命令行运行时没有 AppKit 外壳。
 - [mac/Status.swift](../mac/Status.swift) 将 NSStatusItem 的点击交给同一个 MeterIsland。右键菜单提供导航、显示偏好、更新和退出。用量及账号变化由本机服务推送，每分钟补查跨日与过期窗口。无活动时释放面板内容。显示偏好保存在 UserDefaults。
-- Mac 使用 [Sparkle](https://sparkle-project.org/documentation/) 验证绑定应用标识的更新源和 Universal ZIP。Windows 在 [updates.go](../windows/updates.go) 验证签名、版本、架构、长度及 SHA-256，退出时再次锁定并核对文件。[setup.nsi](../windows/setup.nsi) 等待旧进程释放服务，先解包再替换。发布步骤见[更新指南](UPDATES.md)。
+- Mac 使用 [Sparkle](https://sparkle-project.org/documentation/) 验证绑定应用标识的更新源和 arm64 DMG。Windows 在 [updates.go](../windows/updates.go) 验证签名、版本、架构、长度及 SHA-256，退出时再次锁定并核对文件。[setup.nsi](../windows/setup.nsi) 等待旧进程释放服务，先解包再替换。发布步骤见[更新指南](UPDATES.md)。
 - [server/index.ts](../server/index.ts) 在 Windows 桌面应用内使用管道，在 Mac 和命令行 Web 模式下通过回环地址提供本地 HTTP 服务。打包后只依赖 Node 标准库和内嵌依赖。React 客户端按版本增量拉取新事件，页面不可见时停止定时拉取。目录扫描由 worker thread 串行执行，重复触发合并。Mac 启动扫描完成后空闲 12 秒即释放扫描线程，后续扫描及其他平台的等待时间为 55 秒。服务通过标准输入管道感知父进程退出。WebKit 按需加载，关闭主窗口时释放，编辑中的表单和导入预览除外。
 - [server/watch.ts](../server/watch.ts) 监听已启用的目录。对长时间保持打开的活动日志，另按设置的间隔核对文件编号、大小和修改时间。只有发生变化的来源才会触发增量读取。Claude 日志与桌面索引一起检查。索引文件未变时复用内存中的匿名标识和活动时间，每次重新匹配当前日志。手动刷新会跳过该缓存。不支持监听的目录按原间隔重试。默认每 5 分钟重建监听并补查，若设置的扫描间隔更长则按该间隔补查。Mac 对有系统监听且静置满 5 分钟的目录将备用检查间隔延至至少 45 秒，文件事件会提前触发检查。未变更且无待重试任务的受监测来源跳过重复扫描。
 - [server/store.ts](../server/store.ts) 使用 SQLite WAL。events 存放单调修订号、稳定主键、来源、事件时间和结构化 JSON。kv 存放应用配置、费用、汇率、价格、快照与用户命名。cursors 按来源和文件路径摘要保存检查点。数据和游标按文件事务写入，失败可重试。删除或修正用量后在同一事务内更新 epoch，前端重新装载全量数据。
@@ -46,9 +46,9 @@
 
 ### 桌面安装包
 
-- [运行时清单](../scripts/runtimes.mjs) 固定各平台的 Node.js 版本与 SHA-256，下载和缓存复用时都会校验。开发构建使用 Node.js 24 或更新版本，内置服务的打包目标兼容 22.24。Windows x86 使用 22.24.0，其他架构使用 24.24.0。
-- [Windows 打包](../scripts/windows.mjs) 检查每一对托盘程序与 Node.js 的 PE 架构。[通用安装器](../windows/setup.nsi) 的引导程序为 32 位，按系统原生架构选取唯一一套程序。独立的 x64 与 ARM64 安装器会拒绝不匹配的系统。安装与卸载均检查同一个运行事件，防止覆盖正在使用的程序文件。
-- [Mac 打包](../scripts/mac.sh) 分别编译 arm64 和 x86_64，对主程序和 Node.js 分别合并，再签名和封装。压缩包解压后重新验签。[安装检查](../scripts/mac-smoke.sh) 以临时账本启动对应架构和通用版，并从只读挂载的安装盘验证程序和「应用程序」链接。
+- [运行时清单](../scripts/runtimes.mjs) 固定各平台的 Node.js 版本与 SHA-256，下载和缓存复用时都会校验。从 1.6.0 起，两个发布目标为 macOS 14+ 的 Apple 芯片 Mac 和 Windows x64，均内置 Node.js 24.24.0。
+- [Windows 打包](../scripts/windows.mjs) 核对托盘程序与 Node.js 的 PE 架构均为 x64。[NSIS 安装器](../windows/setup.nsi) 只接受原生 x64 系统。安装与卸载均检查同一个运行事件，防止覆盖正在使用的程序文件。
+- [Mac 打包](../scripts/mac.sh) 编译 arm64 主程序，连同 arm64 版 Node.js 签名并封装成 DMG。[安装检查](../scripts/mac-smoke.sh) 只读挂载 DMG，验证应用签名、可执行文件架构和「应用程序」链接，并使用临时账本进行启动测试。
 - 两个平台都只打包发行文件。测试环境从同一次构建中下载相同的安装包，分别在对应架构上验证。跨设备测试只使用临时目录和合成日志。
 
 ### 设备同步
@@ -116,6 +116,8 @@ macOS 状态栏和 React 共用账号结果。已连接时本机日志和旧版�
 
 ## 1.5.0 本地验证
 
+以下验证记录对应当时的发行范围。Intel Mac、Windows x86 和 Windows ARM64 的旧安装包保留在 [1.5.6 历史发行版](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6)。
+
 - 通过 75 项自动测试、类型检查、生产构建及四种语言的独立 Swift 组件测试。覆盖首次引导、跨设备冲突修正、静态文案、缓存失效和浮层交互。GitHub 交换使用模拟接口和三份临时账本。
 - 对四种语言的 100 个静态界面状态逐一检查 390、760、820、1024、1440 像素五种宽度。交互测试覆盖六个侧栏入口、17 个页面、网关详情、快速搜索、键盘操作和未保存更改。示例图片均使用合成数据。
 - `node --expose-gc --import tsx scripts/bench-status.ts` 使用临时账本。首次读取后，用 12,000 条记录做 5 组各 500 次无变化读取。在 Apple 芯片 Mac、Node 26.13.0 下，单次平均 CPU 时间的组间中位数从 236 微秒降到 51 微秒。此项只测汇总函数，不代表整款应用的常驻 CPU 或内存。
@@ -159,5 +161,5 @@ macOS 状态栏和 React 共用账号结果。已连接时本机日志和旧版�
 ## 发布检查
 
 1. 在同一个提交上完成 [Windows 验证](../.github/workflows/windows.yml) 和 [macOS 验证](../.github/workflows/macos.yml)，取回通过安装测试的 `windows-installers` 与 `macos-installers` 中的文件放到 `release/`。
-2. 运行 `node scripts/checksums.mjs`，核对八个下载文件均来自当前版本。校验清单仅包含四个 Windows EXE、三个 Mac ZIP 和一个通用 DMG，不会选入旧版本或工作目录里的应用副本。
-3. 根据[桌面更新发布步骤](UPDATES.md)运行 `node scripts/sign-updates.mjs`，在发布目录复核文件。发布页应包含八个安装文件、校验清单和两份已签名的更新文件 `appcast.xml`、`windows.json`。
+2. 运行 `node scripts/checksums.mjs`，核对 `SHA256SUMS-版本号.txt`。校验清单仅包含当前版本的 Windows x64 EXE 和 macOS arm64 DMG，不会选入旧版本或工作目录里的应用副本。
+3. 根据[桌面更新发布步骤](UPDATES.md)运行 `node scripts/sign-updates.mjs`，在发布目录复核文件。发布页应包含两个安装包、校验清单和两份已签名的更新文件 `appcast.xml`、`windows.json`。

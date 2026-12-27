@@ -1,4 +1,7 @@
 Unicode True
+!if "${VARIANT}" != "x64"
+  !error "Only Windows x64 is supported"
+!endif
 Name "Argus AI Usage"
 OutFile "ArgusAIUsage-${VARIANT}.exe"
 RequestExecutionLevel user
@@ -57,14 +60,10 @@ LangString StopFirst ${LANG_ENGLISH} "Quit the running version from the tray and
 LangString StopFirst ${LANG_SIMPCHINESE} "请先从系统托盘退出正在运行的版本，然后重试。"
 LangString StopFirst ${LANG_JAPANESE} "タスクトレイから使用中のバージョンを終了してから、再試行してください。"
 LangString StopFirst ${LANG_KOREAN} "트레이에서 실행 중인 버전을 종료한 후 다시 시도하세요."
-LangString UnknownCPU ${LANG_ENGLISH} "This processor could not be identified."
-LangString UnknownCPU ${LANG_SIMPCHINESE} "无法识别此系统的处理器架构。"
-LangString UnknownCPU ${LANG_JAPANESE} "プロセッサの種類を特定できません。"
-LangString UnknownCPU ${LANG_KOREAN} "프로세서 유형을 확인할 수 없습니다."
-LangString WrongCPU ${LANG_ENGLISH} "This package is for ${VARIANT}. Use the Universal installer on this PC."
-LangString WrongCPU ${LANG_SIMPCHINESE} "此安装包适用于 ${VARIANT}。请改用 Universal 通用安装包。"
-LangString WrongCPU ${LANG_JAPANESE} "このパッケージは ${VARIANT} 用です。Universal 版をご使用ください。"
-LangString WrongCPU ${LANG_KOREAN} "이 파일은 ${VARIANT}용입니다. Universal 설치 파일을 이용하세요."
+LangString WrongCPU ${LANG_ENGLISH} "Argus AI Usage requires Windows on an Intel or AMD x64 processor."
+LangString WrongCPU ${LANG_SIMPCHINESE} "Argus AI Usage 仅支持使用 Intel 或 AMD x64 处理器的 Windows 电脑。"
+LangString WrongCPU ${LANG_JAPANESE} "Argus AI Usage は Intel または AMD の x64 プロセッサを搭載した Windows PC でのみ使用できます。"
+LangString WrongCPU ${LANG_KOREAN} "Argus AI Usage는 Intel 또는 AMD x64 프로세서를 사용하는 Windows PC에서만 실행됩니다."
 
 LangString InstallFailed ${LANG_ENGLISH} "The update could not finish. Reopen Argus AI Usage and try again. If it cannot open, run the installer again."
 LangString InstallFailed ${LANG_SIMPCHINESE} "更新未完成，请重新打开 Argus AI Usage 后重试。若无法打开，请重新运行安装程序。"
@@ -95,7 +94,6 @@ VIAddVersionKey "LegalCopyright" "Argus AI Usage contributors"
   ${EndIf}
 !macroend
 
-Var NativeTarget
 Var AutoUpdate
 Var Relaunch
 Var Staged
@@ -182,25 +180,11 @@ Function .onInit
       StrCpy $Original "$1"
     ${EndIf}
   ${EndIf}
-  ; This bootstrap runs as x86. Select by native OS architecture even under emulation.
-  ${If} ${IsNativeARM64}
-    StrCpy $NativeTarget "arm64"
-  ${ElseIf} ${IsNativeAMD64}
-    StrCpy $NativeTarget "x64"
-  ${ElseIf} ${IsNativeIA32}
-    StrCpy $NativeTarget "x86"
-  ${Else}
-    MessageBox MB_ICONSTOP "$(UnknownCPU)" /SD IDOK
+  ; Check the native OS before replacing any installed files.
+  ${IfNot} ${IsNativeAMD64}
+    MessageBox MB_ICONSTOP "$(WrongCPU)" /SD IDOK
     Abort
   ${EndIf}
-  !if "${VARIANT}" != "Universal"
-    !if "${VARIANT}" != "x86"
-      ${If} $NativeTarget != "${VARIANT}"
-        MessageBox MB_ICONSTOP "$(WrongCPU)" /SD IDOK
-        Abort
-      ${EndIf}
-    !endif
-  !endif
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/ARGUSUPDATE" $1
@@ -401,17 +385,7 @@ Section
   ${EndIf}
   ClearErrors
   SetOutPath "$Staged"
-  !if "${VARIANT}" == "Universal"
-    ${If} $NativeTarget == "x64"
-      File "x64\*"
-    ${ElseIf} $NativeTarget == "arm64"
-      File "arm64\*"
-    ${Else}
-      File "x86\*"
-    ${EndIf}
-  !else
-    File "${VARIANT}\*"
-  !endif
+  File "x64\*"
   File /r "common\*"
   FileOpen $0 "$Staged\installer.txt" w
   FileWrite $0 "${VARIANT}"
