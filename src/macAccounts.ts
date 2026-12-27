@@ -1,54 +1,12 @@
-import type { Expense, QuotaProvider } from '../shared/types'
+import type { Expense, QuotaProvider, WindowInfo } from '../shared/types'
 import { quotaPlatforms, quotaProviders, readIssue } from '../shared/types'
 import { type View, compact, costKind, full, money, paidValue, pct, sum, summarize } from './core'
 import { quotaView, systemText, tr } from './i18n'
 import { windowLabel } from './ui'
 
-const periods = [
-  '今天',
-  '昨天',
-  '本周',
-  '最近 7 天',
-  '最近 14 天',
-  '最近 30 天',
-  '本月',
-  '全部历史',
-  '自定义',
-]
+const geminiLoginHint = '请先在 Antigravity CLI（agy）登录 Google 账号，再回来核实 Gemini 额度和重置时间。'
 
-export const geminiLoginHint =
-  '请先在 Antigravity CLI（agy）登录 Google 账号，再回来核实 Gemini 额度和重置时间。'
-
-// Keep the native account page and overview on the same verified, unexpired readings.
-export function macLimits(v: View, id: QuotaProvider) {
-  const a = v.state.accounts?.[id]
-  const windows =
-    a?.linked && a.verified
-      ? a.windows.filter(
-          (w) =>
-            w.platform === quotaPlatforms[id] &&
-            w.origin === '账号' &&
-            w.reset > v.now &&
-            (id !== 'gemini' || (w.name === w.platform && (w.minutes === 300 || w.minutes === 10080))),
-        )
-      : []
-  if (id === 'gemini') windows.sort((x, y) => x.minutes - y.minutes)
-  return {
-    plan: windows[0]?.plan,
-    limits: windows.map((w) => {
-      const q = quotaView(w.percent, v.state.quotaDisplay)
-      return {
-        label: (w.name === w.platform ? '' : w.name + ' · ') + windowLabel(w.minutes),
-        value: q.value,
-        usedPercent: w.percent,
-        text: q.text,
-        alternate: q.alternate,
-        warning: w.percent >= v.state.prefs.threshold,
-        reset: tr('{0} 重置', v.ctx.when(w.reset).slice(5, 16).replace('-', '/')),
-      }
-    }),
-  }
-}
+import { currentWindows } from './mac/quota'
 
 function localUsage(v: View, id: QuotaProvider) {
   // Gemini CLI usage logs do not describe the account signed into Antigravity.
@@ -74,23 +32,23 @@ function localUsage(v: View, id: QuotaProvider) {
 function account(v: View, id: QuotaProvider) {
   const { state, ctx } = v
   const claude = id === 'claude'
-  const name = quotaPlatforms[id]
   const auth = claude ? state.claudeAuth : undefined
   const a = state.accounts?.[id]
   const checking = !!state.checking?.includes(id)
-  const { limits, plan: verifiedPlan } = macLimits(v, id)
-  const verified = limits.length > 0
+  const windows = currentWindows(v, id)
+  const verified = windows.length > 0
   const signed =
     verified ||
     (auth?.state === 'signedIn' &&
       auth.method === 'claude.ai' &&
       a?.message !== 'Claude 登录已失效，请重新登录')
-  const plan = verifiedPlan ?? (signed ? auth?.plan : undefined)
+  const plan = windows[0]?.plan ?? (signed ? auth?.plan : undefined)
   return {
     id,
-    name,
+    name: quotaPlatforms[id],
     plan: plan === 'prolite' ? 'Pro Lite' : plan ? plan[0].toUpperCase() + plan.slice(1) : '',
     linked: !!a?.linked,
+    verified,
     checking,
     signed,
     missing: auth?.state === 'missing',
@@ -117,16 +75,59 @@ function account(v: View, id: QuotaProvider) {
             : claude
               ? tr('使用 Claude Code 的订阅账号，核实 5 小时和每周限额。')
               : tr('使用 Codex 当前登录的账号，读取可用的额度窗口。'),
-    limits,
     local: localUsage(v, id),
   }
 }
 
-function subscription(v: View, x: Expense) {
-  const first = new Date(x.day)
+const origins: Record<WindowInfo['origin'], string> = {
+  日志: '日志快照',
+  手动: '手动记录',
+  Orca: 'Orca 账号快照',
+  账号: '官方账号快照',
+}
+
+// Readings outside the verified accounts: typed in by hand, found in a log or
+// left over from an account that has not been checked since.
+function snapshots(v: View) {
+  const shown = new Set(quotaProviders.flatMap((id) => currentWindows(v, id).map((w) => w.id)))
+  return v.state.windows
+    .filter((w) => !shown.has(w.id))
+    .sort((a, b) => b.at - a.at)
+
+    .map((w) => ({
+      id: w.id,
+      platform: w.platform,
+      name: w.name === w.platform ? '' : w.name,
+      window: windowLabel(w.minutes),
+      text: quotaView(w.percent, v.state.quotaDisplay).text,
+      percent: w.percent,
+      expired: w.reset <= v.now,
+      reset: v.ctx.when(w.reset).slice(5, 16).replaceAll('-', '/'),
+      origin: tr(origins[w.origin]) + ' · ' + v.ctx.when(w.at).slice(5, 16).replaceAll('-', '/'),
+      manual: w.origin === '手动',
+    }))
+}
+
+export function macAccounts(v: View, pane: string) {
+  if (pane !== 'accounts') return undefined
+  return {
+    providers: quotaProviders.map((id) => account(v, id)),
+    interval: v.state.quotaMinutes ?? 5,
+    zone: v.state.prefs.zone,
+    threshold: v.state.prefs.threshold,
+    snapshots: snapshots(v),
+  }
+}
+
+function nextMonth(day: string) {
+  const first = new Date(day)
   first.setUTCDate(1)
   first.setUTCMonth(first.getUTCMonth() + 1)
-  const end = x.end || x.renew || first.toISOString().slice(0, 10)
+  return first.toISOString().slice(0, 10)
+}
+
+function subscription(v: View, x: Expense) {
+  const end = x.end || x.renew || nextMonth(x.day)
   const data = summarize(
     v.all.filter(
       (r) =>
@@ -137,31 +138,47 @@ function subscription(v: View, x: Expense) {
     ),
   )
   const paid = paidValue(x, v.ctx)
+  const multiple = paid && data.equiv != null ? data.equiv / paid : undefined
   return {
+    id: x.id,
     name: x.platform,
     plan: x.plan || tr('订阅'),
     period:
-      x.day +
+      x.day.replaceAll('-', '/') +
       ' ' +
       tr('起 ·') +
       ' ' +
-      (x.end ? tr('终止 ') + x.end : x.renew ? tr('续费 ') + x.renew : tr('统计至当月月底')),
+      (x.end ? tr('终止 ') + x.end : x.renew ? tr('续费 ') + x.renew : tr('统计至当月月底')).replaceAll(
+        '-',
+        '/',
+      ),
     paid: v.ctx.fmt(paid),
     estimate: v.ctx.fmt(data.equiv),
-    coverage: data.coverage == null ? tr('无匹配用量') : tr('计价覆盖 ') + pct(data.coverage, 2),
+    multiple: multiple == null ? '—' : +multiple.toFixed(2) + '×',
+    ratio: multiple,
+    actualAmount: paid,
+    estimatedAmount: data.equiv,
+    usage:
+      compact(data.total) +
+      ' Token · ' +
+      (data.coverage == null ? tr('无匹配用量') : tr('计价覆盖 ') + pct(data.coverage)),
+    due: !!x.renew && x.renew <= v.today && !x.end,
+    low: multiple != null && multiple < 1 && end <= v.today,
   }
 }
 
-function billing(v: View, preset: string) {
+export function macBilling(v: View, page: number) {
+  if (page !== 4) return undefined
   const { ctx, expenses } = v
   const data = summarize(v.rows)
   const amount = (x: Expense) => paidValue(x, ctx)
   const ledger = sum(expenses.filter(costKind), amount)
   const paid = ledger == null && data.paid == null ? undefined : (ledger ?? 0) + (data.paid ?? 0)
   const subs = expenses.filter((x) => x.kind === '订阅')
-  const sorted = expenses.slice().sort((a, b) => b.day.localeCompare(a.day))
-  // Match the latest payment per active subscription like Billing. Identifiers,
-  // account aliases and the underlying usage records never cross the bridge.
+  const topups = expenses.filter((x) => x.kind === '充值')
+  const month = v.today.slice(0, 7)
+  // Match the latest payment per active subscription. Account aliases and the
+  // underlying usage records stay in the web process.
   const seen = new Set<string>()
   const plans = v.state.expenses
     .filter(
@@ -175,46 +192,64 @@ function billing(v: View, preset: string) {
       seen.add(key)
       return true
     })
+  const sorted = expenses.slice().sort((a, b) => b.day.localeCompare(a.day))
   return {
-    period: preset,
-    periods,
-    range: v.from === v.to ? v.from : v.from + ' – ' + v.to,
-    currency: v.state.prefs.currency,
-    total: ctx.fmt(paid),
-    subscriptions: ctx.fmt(sum(subs, amount)),
-    topups: ctx.fmt(
-      sum(
-        expenses.filter((x) => x.kind === '充值'),
-        amount,
+    metrics: [
+      {
+        title: tr('实际总支出'),
+        value: ctx.fmt(paid),
+        hint:
+          paid != null && data.total
+            ? tr('每百万 Token ') + ctx.fmt((paid / data.total) * 1e6, 4)
+            : tr('按已录入账单'),
+      },
+      { title: tr('订阅实付'), value: ctx.fmt(sum(subs, amount)), hint: subs.length + tr(' 笔付款') },
+      { title: tr('充值金额'), value: ctx.fmt(sum(topups, amount)), hint: tr('不计入消费') },
+      {
+        title: tr('API 等效费用'),
+        value: ctx.fmt(data.equiv),
+        hint: tr('按 {0} Token 估算，不计入支出', compact(data.total)),
+      },
+    ],
+    month:
+      tr('本月实付') +
+      ' ' +
+      ctx.fmt(
+        sum(
+          v.state.expenses.filter((x) => x.kind === '订阅' && x.day.startsWith(month)),
+          amount,
+        ),
+      ) +
+      ' ' +
+      tr('· 本月全部等效') +
+      ' ' +
+      ctx.fmt(
+        sum(
+          v.all.filter((x) => x.day.startsWith(month)),
+          (x) => x.equiv,
+        ),
       ),
-    ),
     missing:
       expenses.some((x) => amount(x) == null) || v.rows.some((r) => r.actual != null && r.paid == null),
-    estimate: ctx.fmt(data.equiv),
-    hint: tr('按 {0} Token 估算，不计入支出', compact(data.total)),
-    coverage: data.coverage == null ? '' : tr('计价覆盖 ') + pct(data.coverage, 2),
-    plans: plans.slice(0, 4).map((x) => subscription(v, x)),
-    planCount: full(plans.length),
-    rows: sorted.slice(0, 12).map((x) => ({
+    extra:
+      data.paid == null
+        ? ''
+        : tr('另有用量明细中的实际费用') + ' ' + ctx.fmt(data.paid) + ' ' + tr('已纳入总支出。'),
+    plans: plans.map((x) => subscription(v, x)),
+    rows: sorted.map((x) => ({
+      id: x.id,
+      day: x.day.replaceAll('-', '/'),
       name: x.platform,
-      day: x.day,
+      plan: x.plan ?? '',
       kind: tr(x.kind),
-      original: x.currency === v.state.prefs.currency ? '' : money(x.amount, x.currency),
+      original: money(x.amount, x.currency),
       paid: ctx.fmt(amount(x)),
+      rate:
+        x.currency === v.state.prefs.currency
+          ? tr('同币种')
+          : (ctx.rate(x.day)?.day.replaceAll('-', '/') ?? tr('缺汇率')),
       included: costKind(x),
     })),
-    rowCount: full(sorted.length),
+    count: full(sorted.length),
   }
-}
-
-export function macAccounts(v: View, page: number, pane: string, preset: string) {
-  if (page === 7 && pane === 'accounts')
-    return {
-      providers: quotaProviders.map((id) => account(v, id)),
-      quota: v.state.quotaDisplay || 'used',
-      interval: String(v.state.quotaMinutes ?? 5),
-      zone: v.state.prefs.zone,
-    }
-  if (page === 4) return { billing: billing(v, preset) }
-  return undefined
 }

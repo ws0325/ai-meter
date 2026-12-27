@@ -131,6 +131,18 @@ export function Tabs({ items, value, set }: { items: string[]; value: string; se
     </div>
   )
 }
+// Keep existing controls and submission behavior on the other platforms.
+export function ModalActions({ close, children }: { close: () => void; children: ReactNode }) {
+  if (document.documentElement.dataset.platform !== 'mac') return <>{children}</>
+  return (
+    <div className="m-form-actions">
+      <button type="button" className="btn" onClick={close}>
+        {tr('取消')}
+      </button>
+      {children}
+    </div>
+  )
+}
 export function Modal({
   title,
   close,
@@ -146,6 +158,11 @@ export function Modal({
   useEffect(() => {
     const d = ref.current!
     d.showModal()
+    if (document.documentElement.dataset.platform === 'mac') {
+      d.querySelector<HTMLElement>(
+        'input:not([type=hidden]):not([disabled]), select:not([disabled]),textarea',
+      )?.focus({ preventScroll: true })
+    }
     return () => d.close()
   }, [])
   return (

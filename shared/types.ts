@@ -69,6 +69,7 @@ export const sessionTiming = {
 export type LiveSession = {
   // Ephemeral display identity. Never a provider session id or a file path.
   sessionKey: string
+  project?: string // Anonymous ledger key on the local Mac dashboard only.
   provider: string
   model: string
   state: 'thinking' | 'streaming' | 'completed' | 'waiting' | 'stopped'

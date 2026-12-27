@@ -2,6 +2,40 @@
 
 这里记录每次改动的起因、用户能看到的变化，以及验证到哪一步。历史版本根据仓库标签和提交整理。点击版本号可以查看当时的安装包，点击「代码变化」可以查看具体修改。
 
+## [1.8.0](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.0) · 2026-12-27
+
+[Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-macOS-arm64.dmg) · [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-Windows-x64.exe) · [代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.7.0...v1.8.0)
+
+### Mac 主窗口
+
+以前需要在多个页面间寻找账号、额度、账单和同步。新版把常用任务放到侧栏，按 ⌘2 查公告，按 ⌘3 看谁在工作，按 ⌘7 核实账号，按 ⌘9 查设备记录。用量分析可按时间、平台、模型和项目切换，实际付款与 API 估值分开显示。
+
+- 账号改为通栏排列，修正工具栏遮挡和底部裁切。价格、汇率、数据来源、备份、设置、引导和编辑弹窗沿用总览的排版。
+- 设备同步区分本机写入、上传与已收到的其他设备记录。网盘未提供回执时，不推断对方已读。
+- Windows x64 保留原有窗口和托盘，沿用跨平台账本。Mac 新窗口和快捷键只在 Mac 生效。
+
+本机核对了四种语言、三档窗口的 19 个页面与三步引导。221 项单元测试、Mac 窗口自检、灵动岛透明玻璃和动画测试通过。同步测试使用两个隔离账本，未连接个人网盘。
+
+### Mac 重大更新 · One Reset 跟踪 Tibo 的临时重置
+
+以前，个人额度中最早结束的窗口会占据 One Reset 首屏。现在总览、侧栏与公告页一起倒数到 Tibo 预告的 Codex 临时重置，方便你在重置前安排代码审查、测试等任务。
+
+- **公告和个人周期分开。** 公告页按所选时区显示明确预告，保留「8 点前」的截止含义。五小时和每周额度、个人提醒放在「个人额度」。
+- **保留原定时间。** 预告到点时标明是否仍待确认。收到同一轮的生效或观测时间后显示提前或延后多久。观测时间单独标注，个人实际额度仍由账号核实。
+- **少些干扰。** 公开提醒不再逐行显示原始域名和外链箭头，来源统一放在页脚。账号页的顶部控件和末行留出边距。
+
+已用公开 MCP 核对 Tibo 预告和上次重置时间。提前、延后、等待确认、断网重试与跨重启用模拟数据测试。
+
+### 灵动岛展开后可看全部工具
+
+**为什么改？** 展开后只能看到两个工具，第三个账号没有地方放。Codex 和 Antigravity 已经开工，灵动岛有时要等十几秒才知道。
+
+- **展开看全部，收起看一两个。** 额度页每个账号占一行，5 小时和每周上下对齐。用量表列出本月用过的所有工具。会话页一次能看到更多条。工具开工或收工时，各行位置不变。
+- **Codex 和 Antigravity 的状态更及时。** 这两个工具会一直开着记录文件，macOS 不会为此发通知，以前只能等定时检查。现在直接监听这些文件，实测约 0.1 秒就有反应。
+- **不再误报「思考中」。** 打开一段旧的 Antigravity 对话，或任务结束后它整理数据库，都不会点亮灵动岛。
+
+以上问题都先在旧代码上重现，再补成回归检查。Codex 和 Antigravity 对照了真实任务的写入时间。Gemini CLI、Qwen Code 和 Kimi Code 只用模拟记录验证。
+
 ## [1.7.0](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.7.0) · 2026-12-27
 
 [Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.7.0/Argus-AI-Usage-1.7.0-macOS-arm64.dmg) · [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.7.0/Argus-AI-Usage-1.7.0-Windows-x64.exe) · [代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.6.0...v1.7.0)

@@ -91,6 +91,52 @@ test('持续打开的文件追加写入仍可检测，不需要关闭文件或�
   assert.notEqual(logStamp(source), before)
 })
 
+// Codex holds its log open for the whole session. macOS then stays silent about
+// the folder until the file is closed, however often it is written.
+test('Mac 长开的日志每次写入都即时侦测，不等定时检查，也不重复监听', { timeout: 9000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'argus-open-'))
+  const day = join(dir, '2026', '12', '27')
+  mkdirSync(day, { recursive: true })
+  const open = (name: string) => {
+    const fd = openSync(join(day, name), 'a')
+    writeSync(fd, '{}\n')
+    return fd
+  }
+  const first = open('first.jsonl')
+  const files = [first]
+  const calls: number[] = []
+  const stop = watchSources(
+    [{ key: 'codex', dir, enabled: true, exists: true, status: '' }],
+    15,
+    () => calls.push(Date.now()),
+    true,
+    true,
+  )
+  t.after(() => {
+    stop()
+    files.forEach((fd) => closeSync(fd))
+    rmSync(dir, { recursive: true, force: true })
+  })
+  await delay(700)
+  calls.length = 0
+  async function heard(fd: number) {
+    const before = calls.length
+    writeSync(fd, '{"type":"event_msg"}\n')
+    for (let i = 0; i < 20 && calls.length === before; i++) await delay(50)
+    return calls.length - before
+  }
+  assert.equal(await heard(first), 1)
+  assert.equal(await heard(first), 1)
+  // A session that starts later is followed as well.
+  const second = open('second.jsonl')
+  files.push(second)
+  await delay(700)
+  assert.equal(await heard(second), 1)
+  assert.equal(await heard(first), 1)
+  stop()
+  assert.equal(await heard(first), 0)
+})
+
 test('Mac 空闲退避只作用于有系统监听的静置目录，持续写入和未监听目录不减速', () => {
   const now = Date.now()
   assert.equal(probeDelay(15000, true, now - 300001, now), 45000)

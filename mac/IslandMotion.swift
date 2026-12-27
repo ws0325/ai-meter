@@ -7,7 +7,10 @@ struct IslandPose: Equatable {
   let placement: IslandPlacement
   let phase: IslandPhase
   let active: [IslandProvider]
-  var frame: CGRect { placement.rect(phase, count: active.isEmpty ? 2 : active.count) }
+  let rows: Int
+  var frame: CGRect {
+    placement.rect(phase, count: active.isEmpty ? 2 : active.count, rows: rows)
+  }
   var hiddenFrame: CGRect {
     let r = frame
     let width = placement.hasNotch ? placement.cutout + 12 : min(48, r.width)
@@ -19,6 +22,8 @@ struct IslandPose: Equatable {
     placement = model.placement
     phase = model.phase
     active = model.active
+    // Closed poses do not depend on the list, so a new account moves nothing.
+    rows = model.phase == .expanded ? model.rows : 2
   }
 
   fileprivate func outline(hidden: Bool = false) -> IslandOutline {

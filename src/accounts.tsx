@@ -1,3 +1,4 @@
+import { ModalActions } from './ui'
 import { quotaView, tr, systemText } from './i18n'
 import { useEffect, useState, useMemo } from 'react'
 import {
@@ -805,7 +806,7 @@ function StandardAccount({ v, provider }: AccountProps) {
     </div>
   )
 }
-function QuotaForm({ v, close }: { v: View; close: () => void }) {
+export function QuotaForm({ v, close }: { v: View; close: () => void }) {
   return (
     <Modal title={tr('记录额度快照')} close={close}>
       <form
@@ -861,7 +862,9 @@ function QuotaForm({ v, close }: { v: View; close: () => void }) {
           <input type="datetime-local" name="reset" required />
         </Field>
         <p>{tr('请填写平台提供的数值。再次填写同名窗口会更新快照，重置后等待新数据。')}</p>
-        <button className="primary">{tr('保存快照')}</button>
+        <ModalActions close={close}>
+          <button className="primary">{tr('保存快照')}</button>
+        </ModalActions>
       </form>
     </Modal>
   )

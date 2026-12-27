@@ -59,6 +59,8 @@ struct MeterSummary: Decodable {
     let checked: Double?
     let verified: Bool
     let message: String?
+    /// The subscription recorded in the ledger, for a tool that reports no plan.
+    var plan: String? = nil
   }
   struct Limit: Decodable {
     let name: String
@@ -293,7 +295,6 @@ final class MeterBar: NSObject, ObservableObject {
   private var stopped = false
   private var polling = false
   private var pollAgain = false
-  private var resetWindow: NSWindow?
   @Published private(set) var changingReset: ResetProvider?
   @Published private(set) var resetSaveFailed: ResetProvider?
   var resetAvailable: Bool { !stopped && summary?.oneReset != nil }
@@ -574,20 +575,7 @@ final class MeterBar: NSObject, ObservableObject {
     entry.toolTip = tr("公开重置公告")
   }
 
-  @objc func showOneReset() {
-    guard !test else { return }
-    island?.collapse()
-    let window = resetWindow ?? OneResetPanel.window(bar: self)
-    resetWindow = window
-    if window.isMiniaturized { window.deminiaturize(nil) }
-    window.makeKeyAndOrderFront(nil)
-    NSApp.activate(ignoringOtherApps: true)
-  }
-
-  func releaseOneReset(_ window: NSWindow) {
-    guard window === resetWindow else { return }
-    resetWindow = nil
-  }
+  @objc func showOneReset() { openWindow("one-reset") }
 
   func setResetFeed(_ provider: ResetProvider, enabled: Bool) {
     guard let feed = summary?.oneReset?[provider], feed.enabled != enabled else { return }

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { openStore, defaults } from '../server/store'
 import { statusProvider } from '../server/status'
-import { type Usage, type WindowInfo, quotaView } from '../shared/types'
+import { type Expense, type Usage, type WindowInfo, quotaPlatforms, quotaView } from '../shared/types'
 import { LocalActivity } from '../server/activity'
 import { mergeBackup } from '../server/import'
 test('菜单栏无需 Web 页面，按时区和周一边界增量更新，跨月清零并重算价格', (t) => {
@@ -333,4 +333,63 @@ test('桌面实时栏仅使用当前已核实账号的未过期额度，备份�
   assert.doesNotMatch(JSON.stringify(data), /private-|model|session|account|plan/)
   // The main menu still receives all verified windows including named buckets.
   assert.equal(status(liveAt).windows.filter((w) => w.origin === '账号').length, 3)
+})
+
+test('A tool that reports no plan shows only the running subscription the user recorded', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'argus-plan-'))
+  const store = openStore(join(dir, 'db'))
+  t.after(() => {
+    store.db.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const bill = (id: string, platform: string, day: string, plan?: string, end?: string): Expense => ({
+    id,
+    kind: '订阅',
+    platform,
+    plan,
+    day,
+    end,
+    amount: 20,
+    currency: 'USD',
+  })
+  const day = (offset: number) => new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10)
+  const window: WindowInfo = {
+    id: 'w',
+    name: 'Codex',
+    platform: 'Codex',
+    minutes: 300,
+    percent: 20,
+    reset: Date.now() + 3600000,
+    at: Date.now(),
+    origin: '账号',
+    plan: 'plus',
+  }
+  const account = (windows: WindowInfo[], linked = true) => ({
+    linked,
+    verified: true,
+    checked: Date.now(),
+    message: '',
+    windows,
+  })
+  const gemini = quotaPlatforms.gemini
+  store.set('accounts', {
+    codex: account([window]),
+    gemini: account([{ ...window, id: 'g', name: gemini, platform: gemini, plan: undefined }]),
+  })
+  const plans = () => Object.fromEntries(statusProvider(store)().accounts.map((a) => [a.platform, a.plan]))
+  // Nothing recorded, nothing shown. An official plan needs no second source.
+  assert.deepEqual(plans(), { 'Claude Code': undefined, Codex: undefined, [gemini]: undefined })
+  store.set('expenses', [
+    bill('old', 'Gemini', day(-80), 'AI Plus'),
+    bill('new', 'Gemini', day(-20), 'AI Pro'),
+    bill('ended', 'Gemini', day(-5), 'AI Ultra', day(-1)),
+    bill('blank', 'Gemini', day(-2)),
+    bill('other', 'Cursor', day(-1), 'Business'),
+    { ...bill('usage', 'Gemini', day(-1), 'Metered'), kind: '额度购买' },
+    bill('codex', 'ChatGPT', day(-3), 'Private note'),
+    bill('claude', 'Claude', day(-3), 'Max'),
+  ])
+  assert.deepEqual(plans(), { 'Claude Code': undefined, Codex: undefined, [gemini]: 'AI Pro' })
+  store.set('accounts', { gemini: account([], false) })
+  assert.equal(plans()[gemini], undefined)
 })

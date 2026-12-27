@@ -2,11 +2,13 @@ import { syncState } from './deviceSync'
 import { visibleWindows } from './accounts'
 import type { Store } from './store'
 import { defaults } from './store'
+import { recordedPlan } from '../shared/plans'
 import { builtPrices, builtFX, pricing } from '../shared/pricing'
 import {
   quotaPlatforms,
   quotaProviders,
   type AccountLinks,
+  type Expense,
   type Usage,
   type WindowInfo,
 } from '../shared/types'
@@ -177,6 +179,10 @@ export function statusProvider(store: Store) {
             checked: a?.checked,
             verified: !!a?.verified,
             message: a?.verified ? undefined : a?.message,
+            plan:
+              a?.linked && !a.windows.some((w) => w.plan)
+                ? recordedPlan(store.get<Expense[]>('expenses', []), p, today)
+                : undefined,
           }
         }),
         accountNotes: (['claude', 'codex'] as const).flatMap((p) => {

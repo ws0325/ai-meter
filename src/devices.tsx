@@ -1,3 +1,4 @@
+import { Card, Button } from './mac/parts'
 import { tr, systemText } from './i18n'
 import { useState, useEffect, useRef } from 'react'
 import { windowsDesktop, windowsRequest } from './windows'
@@ -49,6 +50,7 @@ function SyncProgress({ cfg, device }: { cfg: DeviceSync; device: string }) {
       active = false
     }
   }, [isCloud, cfg.checked, cfg.savedAt, cfg.syncName, device])
+  const mac = document.documentElement.dataset.platform === 'mac'
   const failed = !!report?.issue && report.issue !== 'unknown'
   return (
     <div className="sync-progress" role="status">
@@ -58,6 +60,16 @@ function SyncProgress({ cfg, device }: { cfg: DeviceSync; device: string }) {
           {cfg.localFiles && cfg.savedAt ? tr('已写入 {0} 个用量文件', cfg.localFiles) : tr('等待本机写入')}
         </span>
       </div>
+      {mac && !isCloud && (
+        <div>
+          <strong>{tr('网盘上传')}</strong>
+          <span>
+            {cfg.service === 'github' && cfg.checked && !cfg.error
+              ? tr('上次成功检查') + ' · GitHub'
+              : tr('请在网盘客户端确认上传进度')}
+          </span>
+        </div>
+      )}
       {isCloud && (
         <div>
           <strong>iCloud Drive</strong>
@@ -67,6 +79,7 @@ function SyncProgress({ cfg, device }: { cfg: DeviceSync; device: string }) {
       <div>
         <strong>{tr('其他设备')}</strong>
         <span>
+          {mac && <small>{tr('无法确认对方是否已读取本机记录。')} </small>}
           {cfg.peers.length
             ? tr('已读取 {0} 台其他设备的记录', cfg.peers.length)
             : tr('尚未收到其他设备的用量文件')}
@@ -232,237 +245,327 @@ export function Devices({ v }: { v: View }) {
       }
     }
   }
-  return (
-    <div className="grid2 devices">
-      <Panel title={tr('跨设备同步')} tools={<Cloud size={20} />}>
-        <form
-          data-managed-draft="true"
-          data-draft={
-            waiting ||
-            (!cfg.enabled &&
-              ((folder && folder !== saved.folder) ||
-                (repository && repository !== saved.repository) ||
-                verified ||
-                accepted ||
-                candidates.length))
-              ? '1'
-              : undefined
-          }
-          className="pad stack"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void save(true, cfg.enabled)
-          }}
-        >
-          <p>{tr('在多台 Mac 和 Windows 上选择同一位置。每台设备独立记录，合并时自动去重。')}</p>
-          {cfg.enabled ? (
-            <strong>
-              {tr(services[cfg.service!])} {tr('· 已开启')}
-            </strong>
-          ) : (
-            <Field title={tr('同步位置')}>
-              <select
-                data-device-preview="true"
-                aria-label={tr('同步位置')}
-                value={service}
-                disabled={waiting}
-                onChange={(e) => {
-                  previewService(e.target.value)
-                  pick(e.target.value as typeof service)
-                  setRepo('')
-                  change('')
-                  problem('')
-                  setCandidates([])
-                  setVerified(undefined)
-                  consent(false)
-                }}
-              >
-                {Object.entries(services).map(([k, name]) => (
-                  <option key={k} value={k}>
-                    {tr(name)}
+  const mac = document.documentElement.dataset.platform === 'mac'
+  const [changing, changeLocation] = useState(false)
+  const editor = (
+    <form
+      data-managed-draft="true"
+      data-draft={
+        waiting ||
+        (!cfg.enabled &&
+          ((folder && folder !== saved.folder) ||
+            (repository && repository !== saved.repository) ||
+            verified ||
+            accepted ||
+            candidates.length))
+          ? '1'
+          : undefined
+      }
+      className="pad stack"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void save(true, cfg.enabled)
+      }}
+    >
+      <p>{tr('在多台 Mac 和 Windows 上选择同一位置。每台设备独立记录，合并时自动去重。')}</p>
+      {cfg.enabled ? (
+        <strong>
+          {tr(services[cfg.service!])} {tr('· 已开启')}
+        </strong>
+      ) : (
+        <Field title={tr('同步位置')}>
+          <select
+            data-device-preview="true"
+            aria-label={tr('同步位置')}
+            value={service}
+            disabled={waiting}
+            onChange={(e) => {
+              previewService(e.target.value)
+              pick(e.target.value as typeof service)
+              setRepo('')
+              change('')
+              problem('')
+              setCandidates([])
+              setVerified(undefined)
+              consent(false)
+            }}
+          >
+            {Object.entries(services).map(([k, name]) => (
+              <option key={k} value={k}>
+                {tr(name)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {icloud && !cfg.enabled && (
+        <>
+          <p role="status">{icloudStatus}</p>
+          {candidates.length > 1 && (
+            <Field title={tr('选择同步文件夹')}>
+              <select value={folder} onChange={(e) => change(e.target.value)}>
+                <option value="">{tr('选择账号目录')}</option>
+                {candidates.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
                   </option>
                 ))}
               </select>
             </Field>
           )}
-          {icloud && !cfg.enabled && (
-            <>
-              <p role="status">{icloudStatus}</p>
-              {candidates.length > 1 && (
-                <Field title={tr('选择同步文件夹')}>
-                  <select value={folder} onChange={(e) => change(e.target.value)}>
-                    <option value="">{tr('选择账号目录')}</option>
-                    {candidates.map((f) => (
-                      <option key={f} value={f}>
-                        {f}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              )}
-              <div className="tools">
-                <button type="button" className="btn" disabled={waiting} onClick={browse}>
-                  {tr('选择同步文件夹')}
-                </button>
-                <button type="button" className="btn" disabled={waiting} onClick={() => again((n) => n + 1)}>
-                  {tr('重新检测')}
-                </button>
-              </div>
-            </>
-          )}
-          {drive && !cfg.enabled && (
-            <>
-              <p>
-                {tr('在各设备上用同一账号登录 Google Drive 桌面版，选择「我的云端硬盘」内的同一私人文件夹。')}
-              </p>
-              <button type="button" className="btn" disabled={waiting} onClick={check}>
-                {tr('查找 Google Drive')}
-              </button>
-              {candidates.length > 1 && (
-                <Field title={tr('选择云端硬盘')}>
-                  <select value={folder} onChange={(e) => change(e.target.value)}>
-                    <option value="">{tr('选择账号目录')}</option>
-                    {candidates.map((x) => (
-                      <option key={x} value={x}>
-                        {x}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              )}
-            </>
-          )}
-          {github && (
-            <>
-              {!cfg.enabled && (
-                <>
-                  <p>
-                    {tr(
-                      '在各设备上登录 GitHub。不同账号可通过同一个专用私人仓库协作，每个账号都需要读写权限。',
-                    )}
-                  </p>
-                  <div className="sync-actions">
-                    <button type="button" className="btn" disabled={waiting} onClick={login}>
-                      {tr('登录 GitHub')}
-                    </button>
-                    <a href="https://cli.github.com/" target="_blank" rel="noreferrer">
-                      {tr('安装 GitHub CLI')}
-                    </a>
-                    <a href="https://github.com/new" target="_blank" rel="noreferrer">
-                      {tr('新建仓库')}
-                    </a>
-                  </div>
-                  <Field title={tr('私人仓库')}>
-                    <input
-                      aria-label={tr('私人仓库')}
-                      placeholder="owner/argus-ai-usage-private"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={repository}
-                      disabled={waiting}
-                      onChange={(e) => {
-                        setRepo(e.target.value)
-                        setVerified(undefined)
-                        consent(false)
-                        problem('')
-                      }}
-                      required
-                    />
-                  </Field>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={waiting || !repository.trim()}
-                    onClick={check}
-                  >
-                    {tr('核实账号和仓库权限')}
-                  </button>
-                </>
-              )}
-              {target && (
-                <div className="sync-path">
-                  <strong>
-                    @{target.user} · {target.repository}
-                  </strong>
-                  <div>{tr('GitHub · 私人仓库 · argus-ai-usage-sync/')}</div>
-                </div>
-              )}
-              <p>{tr('所有仓库读者都能查看同步数据。关闭同步不会清除 Git 历史。请勿将仓库转为公开。')}</p>
-              {!cfg.enabled && verified && (
-                <label className="check">
-                  <input type="checkbox" checked={accepted} onChange={(e) => consent(e.target.checked)} />
-                  {tr('同意将此设备的历史和新增用量提交到上方私人仓库')}
-                </label>
-              )}
-            </>
-          )}
-          {error && (
-            <div role="alert" className="error">
-              {systemText(error)}
-            </div>
-          )}
-          {!cfg.enabled && (service === 'custom' || drive || icloud) && (
-            <Field title={tr('已有文件夹的完整路径')}>
-              <input
-                aria-label={tr('文件夹路径')}
-                value={folder}
-                onChange={(e) => change(e.target.value)}
-                placeholder={
-                  icloud ? 'D:\\iCloudDrive' : state.os === 'Windows' ? 'D:\\OneDrive' : '/Users/…/OneDrive'
-                }
-                required
-              />
+          <div className="tools">
+            <button type="button" className="btn" disabled={waiting} onClick={browse}>
+              {tr('选择同步文件夹')}
+            </button>
+            <button type="button" className="btn" disabled={waiting} onClick={() => again((n) => n + 1)}>
+              {tr('重新检测')}
+            </button>
+          </div>
+        </>
+      )}
+      {drive && !cfg.enabled && (
+        <>
+          <p>
+            {tr('在各设备上用同一账号登录 Google Drive 桌面版，选择「我的云端硬盘」内的同一私人文件夹。')}
+          </p>
+          <button type="button" className="btn" disabled={waiting} onClick={check}>
+            {tr('查找 Google Drive')}
+          </button>
+          {candidates.length > 1 && (
+            <Field title={tr('选择云端硬盘')}>
+              <select value={folder} onChange={(e) => change(e.target.value)}>
+                <option value="">{tr('选择账号目录')}</option>
+                {candidates.map((x) => (
+                  <option key={x} value={x}>
+                    {x}
+                  </option>
+                ))}
+              </select>
             </Field>
           )}
-          {path && (
-            <div className="sync-path">
-              {cfg.enabled && cfg.exchangeFolder
-                ? cfg.exchangeFolder
-                : displayExchange(path, state.os === 'Windows')}
-            </div>
-          )}
-          <p>
-            {tr(
-              '只交换时间、平台、模型、Token 分项和匿名标识。文件经过压缩，未另外加密。对话、代码、登录凭证、账单和账号额度都留在本机。',
-            )}
-          </p>
-          {service === 'onedrive' && (
-            <p className="sub">
-              {tr('OneDrive 使用压缩历史包和增量文件。请将所有设备升级到 1.5.4 或更高版本。')}
-            </p>
-          )}
-          {cfg.enabled && !github && <SyncProgress cfg={cfg} device={state.device} />}
-          {cfg.error && (
-            <div className="error" role="alert">
-              {systemText(cfg.error)}
-            </div>
-          )}
-          <div className="sync-actions">
-            <button
-              className="primary"
-              disabled={
-                waiting ||
-                (icloud && !cfg.enabled && !folder.trim()) ||
-                (github && !cfg.enabled && (!verified || !accepted))
-              }
-            >
-              {cfg.enabled && <RefreshCw size={15} />}
-              {waiting ? tr('处理中…') : cfg.enabled ? tr('立即同步设备') : tr('开启设备同步')}
-            </button>
-            {cfg.enabled && (
-              <button type="button" className="btn" disabled={stopping} onClick={() => void save(false)}>
-                {tr('关闭同步')}
+        </>
+      )}
+      {github && (
+        <>
+          {!cfg.enabled && (
+            <>
+              <p>
+                {tr('在各设备上登录 GitHub。不同账号可通过同一个专用私人仓库协作，每个账号都需要读写权限。')}
+              </p>
+              <div className="sync-actions">
+                <button type="button" className="btn" disabled={waiting} onClick={login}>
+                  {tr('登录 GitHub')}
+                </button>
+                <a href="https://cli.github.com/" target="_blank" rel="noreferrer">
+                  {tr('安装 GitHub CLI')}
+                </a>
+                <a href="https://github.com/new" target="_blank" rel="noreferrer">
+                  {tr('新建仓库')}
+                </a>
+              </div>
+              <Field title={tr('私人仓库')}>
+                <input
+                  aria-label={tr('私人仓库')}
+                  placeholder="owner/argus-ai-usage-private"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={repository}
+                  disabled={waiting}
+                  onChange={(e) => {
+                    setRepo(e.target.value)
+                    setVerified(undefined)
+                    consent(false)
+                    problem('')
+                  }}
+                  required
+                />
+              </Field>
+              <button type="button" className="btn" disabled={waiting || !repository.trim()} onClick={check}>
+                {tr('核实账号和仓库权限')}
               </button>
-            )}
+            </>
+          )}
+          {target && (
+            <div className="sync-path">
+              <strong>
+                @{target.user} · {target.repository}
+              </strong>
+              <div>{tr('GitHub · 私人仓库 · argus-ai-usage-sync/')}</div>
+            </div>
+          )}
+          <p>{tr('所有仓库读者都能查看同步数据。关闭同步不会清除 Git 历史。请勿将仓库转为公开。')}</p>
+          {!cfg.enabled && verified && (
+            <label className="check">
+              <input type="checkbox" checked={accepted} onChange={(e) => consent(e.target.checked)} />
+              {tr('同意将此设备的历史和新增用量提交到上方私人仓库')}
+            </label>
+          )}
+        </>
+      )}
+      {error && (
+        <div role="alert" className="error">
+          {systemText(error)}
+        </div>
+      )}
+      {!cfg.enabled && (service === 'custom' || drive || icloud) && (
+        <Field title={tr('已有文件夹的完整路径')}>
+          <input
+            aria-label={tr('文件夹路径')}
+            value={folder}
+            onChange={(e) => change(e.target.value)}
+            placeholder={
+              icloud ? 'D:\\iCloudDrive' : state.os === 'Windows' ? 'D:\\OneDrive' : '/Users/…/OneDrive'
+            }
+            required
+          />
+        </Field>
+      )}
+      {path && (
+        <div className="sync-path">
+          {cfg.enabled && cfg.exchangeFolder
+            ? cfg.exchangeFolder
+            : displayExchange(path, state.os === 'Windows')}
+        </div>
+      )}
+      <p>
+        {tr(
+          '只交换时间、平台、模型、Token 分项和匿名标识。文件经过压缩，未另外加密。对话、代码、登录凭证、账单和账号额度都留在本机。',
+        )}
+      </p>
+      {service === 'onedrive' && (
+        <p className="sub">
+          {tr('OneDrive 使用压缩历史包和增量文件。请将所有设备升级到 1.5.4 或更高版本。')}
+        </p>
+      )}
+      {!mac && cfg.enabled && !github && <SyncProgress cfg={cfg} device={state.device} />}
+      {cfg.error && (
+        <div className="error" role="alert">
+          {systemText(cfg.error)}
+        </div>
+      )}
+      <div className="sync-actions">
+        <button
+          className="primary"
+          disabled={
+            waiting ||
+            (icloud && !cfg.enabled && !folder.trim()) ||
+            (github && !cfg.enabled && (!verified || !accepted))
+          }
+        >
+          {cfg.enabled && <RefreshCw size={15} />}
+          {waiting ? tr('处理中…') : cfg.enabled ? tr('立即同步设备') : tr('开启设备同步')}
+        </button>
+        {cfg.enabled && (
+          <button type="button" className="btn" disabled={stopping} onClick={() => void save(false)}>
+            {tr('关闭同步')}
+          </button>
+        )}
+      </div>
+      <p className="sub">
+        {cfg.enabled
+          ? tr('关闭后只显示本机记录，远端文件保留。')
+          : github
+            ? tr('使用本机 GitHub CLI 授权，不需要 Argus AI Usage 账号。')
+            : tr('请在各设备登录同一网盘。路径不匹配时可以选择自选文件夹。')}
+      </p>
+    </form>
+  )
+  if (mac) {
+    const status = cfg.error
+      ? systemText(cfg.error)
+      : !cfg.enabled
+        ? tr('当前仅统计本机数据。')
+        : cfg.peers.length
+          ? tr('已读取 {0} 台其他设备的记录', cfg.peers.length)
+          : cfg.savedAt && cfg.localFiles
+            ? tr('已写入本机，等待另一台设备')
+            : tr('等待本机写入')
+    return (
+      <>
+        <div className="m-title m-reset-title">
+          <div>
+            <h1>{tr('设备同步')}</h1>
+            <p role="status">
+              {status}
+              {cfg.enabled && cfg.checked ? ' · ' + tr('上次检查') + ' ' + v.ctx.when(cfg.checked) : ''}
+            </p>
           </div>
-          <p className="sub">
-            {cfg.enabled
-              ? tr('关闭后只显示本机记录，远端文件保留。')
-              : github
-                ? tr('使用本机 GitHub CLI 授权，不需要 Argus AI Usage 账号。')
-                : tr('请在各设备登录同一网盘。路径不匹配时可以选择自选文件夹。')}
-          </p>
-        </form>
+          {cfg.enabled && (
+            <div className="m-tools">
+              <Button main icon={<RefreshCw />} disabled={waiting} onClick={() => void save(true, true)}>
+                {waiting ? tr('处理中…') : tr('立即同步设备')}
+              </Button>
+              <Button disabled={stopping} onClick={() => void save(false)}>
+                {tr('关闭同步')}
+              </Button>
+            </div>
+          )}
+        </div>
+        <Card
+          title={tr('设备')}
+          tools={
+            <small>
+              {tr('全部历史 · 去重后')} · {compact(sum(v.all, (r) => r.total) ?? 0)} Token
+            </small>
+          }
+        >
+          {ids.map((id) => {
+            const rows = records.get(id) ?? []
+            const stamp = id === state.device ? cfg.savedAt : cfg.peers.find((p) => p.device === id)?.updated
+            return (
+              <div key={id} className="m-rule">
+                {id === state.device ? <Laptop /> : <Monitor />}
+                <span>
+                  <b>{deviceName(state, id)}</b>
+                  <small>
+                    {stamp
+                      ? tr('上次写入 ') + v.ctx.when(stamp)
+                      : id === state.device
+                        ? tr('本机采集')
+                        : tr('导入历史')}
+                  </small>
+                </span>
+                <div>{tr('{0} 条记录', full(rows.length))}</div>
+                <b>{compact(sum(rows, (r) => r.total) ?? 0)} Token</b>
+              </div>
+            )
+          })}
+          {cfg.enabled && (
+            <small>
+              {tr('合并前')} {full(state.rawRecords)} · {tr('去重')}{' '}
+              {full(Math.max(0, (state.rawRecords ?? 0) - v.all.length))} · {tr('合计')} {full(v.all.length)}
+            </small>
+          )}
+        </Card>
+        {cfg.enabled ? (
+          <Card
+            title={tr(services[cfg.service!])}
+            tools={
+              <Button small onClick={() => changeLocation(!changing)}>
+                {changing ? tr('收起') : tr('更改')}
+              </Button>
+            }
+          >
+            <SyncProgress cfg={cfg} device={state.device} />
+            {changing && (
+              <div className="m-rule">
+                <span>
+                  <b>{cfg.github?.repository || cfg.exchangeFolder || path}</b>
+                  <small>{tr('请先关闭同步，再选择新的位置。远端文件保留。')}</small>
+                </span>
+              </div>
+            )}
+          </Card>
+        ) : (
+          <Card title={tr('跨设备同步')}>{editor}</Card>
+        )}
+      </>
+    )
+  }
+  return (
+    <div className="grid2 devices">
+      <Panel title={tr('跨设备同步')} tools={<Cloud size={20} />}>
+        {editor}
       </Panel>
       <Panel title={tr('同步对账')} tools={<span className="sub">{tr('全部历史 · 去重后')}</span>}>
         <div className="pad stack">

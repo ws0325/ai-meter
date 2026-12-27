@@ -1,12 +1,13 @@
 import { existsSync, lstatSync, watch, type FSWatcher, type Stats } from 'node:fs'
 import { liveTools, recentMillis } from './activity'
 import { discoversLogs, logRoots } from './windowsLogs'
+import { keepNewest, listenToFiles } from './openFiles'
 import { files, liveScanBatch } from './scan'
 import type { Source, Adapter } from '../shared/types'
 
 const checkMetadata = new Set<Adapter>(['codex', 'claude', 'qwen', 'kimi', 'gemini'])
 const quietAfter = 5 * 60_000
-type Reading = { stamp: string; latest: number; hot?: number[] }
+type Reading = { stamp: string; latest: number; hot?: number[]; newest?: string[] }
 function signature(info: Stats) {
   return [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(',')
 }
@@ -32,7 +33,8 @@ function readRoot(src: Source, prioritizeAt?: number): Reading {
       list.length >= liveScanBatch.minimumFiles &&
       (src.key === 'claude' || src.key === 'codex')
     // A bounded list of positions, never paths from watcher notifications.
-    const newest: { at: number; index: number }[] = []
+    const hot: { at: number; item: number }[] = []
+    const newest: { at: number; item: string }[] = []
     for (let index = 0; index < list.length; index++) {
       const path = list[index]
       let info
@@ -43,18 +45,10 @@ function readRoot(src: Source, prioritizeAt?: number): Reading {
         continue
       }
       latest = Math.max(latest, info.mtimeMs)
-      if (
-        prioritize &&
-        info.isFile() &&
-        info.mtimeMs >= prioritizeAt - recentMillis &&
-        info.mtimeMs < prioritizeAt + 1000
-      ) {
-        let position = newest.length
-        while (position && newest[position - 1].at < info.mtimeMs) position--
-        if (position < liveScanBatch.limit) {
-          newest.splice(position, 0, { at: info.mtimeMs, index })
-          if (newest.length > liveScanBatch.limit) newest.pop()
-        }
+      if (info.isFile()) {
+        keepNewest(newest, info.mtimeMs, path)
+        if (prioritize && info.mtimeMs >= prioritizeAt - recentMillis && info.mtimeMs < prioritizeAt + 1000)
+          keepNewest(hot, info.mtimeMs, index, liveScanBatch.limit)
       }
       parts.push(signature(info))
       if (/\.(db|sqlite)$/.test(path)) {
@@ -66,7 +60,8 @@ function readRoot(src: Source, prioritizeAt?: number): Reading {
     return {
       stamp: parts.join(';'),
       latest,
-      hot: newest.length ? newest.map((item) => item.index) : undefined,
+      hot: hot.length ? hot.map(({ item }) => item) : undefined,
+      newest: newest.map(({ item }) => item),
     }
   } catch {
     return { stamp: 'unreadable', latest: 0 }
@@ -99,6 +94,7 @@ export function watchSources(
   if (!active.length) return () => {}
   const watchers = new Map<Adapter, FSWatcher>()
   const stamps = new Map<Adapter, Reading>()
+  const openFiles = new Map<Adapter, ReturnType<typeof listenToFiles>>()
   const dirty = new Set<Adapter>()
   // File sharing violations can clear without touching mtime, size or inode.
   // Retry those sources at the next poll, backing off on persistent errors.
@@ -123,7 +119,19 @@ export function watchSources(
     if (old && old.stamp !== next.stamp) next.latest = now
     else if (old) next.latest = Math.max(old.latest > now ? 0 : old.latest, next.latest)
     stamps.set(src.key, next)
+    if (mac && live && liveTools.has(src.key) && checkMetadata.has(src.key)) follow(src.key, next.newest)
     return !!old && old.stamp !== next.stamp
+  }
+
+  function follow(key: Adapter, newest: string[] = []) {
+    let listeners = openFiles.get(key)
+    if (!listeners) {
+      listeners = listenToFiles(() => {
+        if (!stopped) notify(key)
+      })
+      openFiles.set(key, listeners)
+    }
+    listeners.follow(newest)
   }
 
   function consumeProbe(src: Source, now: number) {
@@ -294,5 +302,6 @@ export function watchSources(
     clearTimeout(pending)
     clearTimeout(preflight)
     detach()
+    for (const listeners of openFiles.values()) listeners.close()
   }
 }

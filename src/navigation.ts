@@ -88,6 +88,11 @@ export const panes = {
       'reset',
     ],
   },
+  // The Mac app gives it a page. Elsewhere it opens as a dialog.
+  reset: {
+    title: 'One Reset',
+    terms: ['重置时间', '下一次重置', '倒计时', '公开重置公告', '提醒', '通知', 'reset', 'reminder', 'countdown'],
+  },
   sources: {
     title: '数据来源',
     terms: [

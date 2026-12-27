@@ -146,7 +146,7 @@ if (!isMainThread) {
     )
   }
   pollAccounts()
-  const resets = createOneReset(store)
+  const resets = createOneReset(store, { alignCodexResets: macDesktop })
   let feedTimer: NodeJS.Timeout | undefined
   function scheduleFeed(retry = 0) {
     clearTimeout(feedTimer)
@@ -396,8 +396,8 @@ if (!isMainThread) {
             accounts: links,
             oneReset: resets.state(),
             windowsLive: windowsDesktop && !!activity,
-            // The dashboard only receives the same anonymized, short-lived samples as the bar.
-            liveSessions: activity?.liveSessions(liveEnabled) ?? [],
+            // Only the Mac dashboard can join samples to locally named, anonymized projects.
+            liveSessions: activity?.liveSessions(liveEnabled, Date.now(), macDesktop) ?? [],
             islandPreferences,
             quotaMinutes: accounts.interval(),
             quotaDisplay: store.quotaDisplay(),

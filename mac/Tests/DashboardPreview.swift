@@ -3,203 +3,235 @@ import ScreenCaptureKit
 import SwiftUI
 import WebKit
 
-// Exercise the exact SwiftUI trees from the synthetic desktop fixture, without
-// starting the packaged service, joining the status bar or showing a window.
+// Shows the real window, the real pages and synthetic data above a drawn
+// desktop, then takes pictures of these two windows only. It has no updater,
+// service, status item or access to a profile, and it never takes the focus.
+
+/// Glass is see-through only in a window that looks active.
+private final class ActiveWindow: NSWindow {
+  override var isKeyWindow: Bool { true }
+  override var isMainWindow: Bool { true }
+  @objc(_hasActiveAppearance) func activeAppearance() -> Bool { true }
+  @objc(_hasKeyAppearance) func keyAppearance() -> Bool { true }
+}
+
+private final class Desktop: NSView {
+  var picture: NSImage?
+  override func draw(_ rect: NSRect) {
+    if let picture, picture.size.width > 0 {
+      let scale = max(bounds.width / picture.size.width, bounds.height / picture.size.height)
+      let size = NSSize(width: picture.size.width * scale, height: picture.size.height * scale)
+      picture.draw(
+        in: NSRect(
+          x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width,
+          height: size.height))
+      return
+    }
+    NSGradient(colors: [
+      NSColor(srgbRed: 0.05, green: 0.16, blue: 0.42, alpha: 1),
+      NSColor(srgbRed: 0.20, green: 0.45, blue: 0.62, alpha: 1),
+      NSColor(srgbRed: 0.86, green: 0.55, blue: 0.36, alpha: 1),
+      NSColor(srgbRed: 0.42, green: 0.14, blue: 0.30, alpha: 1),
+    ])?.draw(in: bounds, angle: 38)
+  }
+}
+
+struct PreviewShot: Decodable {
+  let name, route: String
+  var width: CGFloat?
+  var height: CGFloat?
+  var scroll: Double?
+  /// Runs in the page before the picture, for hover states and dialogs.
+  var script: String?
+  /// Saves only the window, without the drawn desktop around it.
+  var bare: Bool?
+}
+
+@MainActor private final class Bridge: NSObject, WKScriptMessageHandler,
+  WKScriptMessageHandlerWithReply
+{
+  weak var model: DashboardModel?
+  var settings: [String: Any] = [
+    "permission": "allowed", "reset": true, "early": 10, "threshold": false, "notices": false,
+    "muted": [String](),
+  ]
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    if message.name == "nativeDashboard", let text = message.body as? String {
+      model?.update(text)
+    }
+  }
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler: @escaping @MainActor (Any?, String?) -> Void
+  ) {
+    if message.name == "dashboardPreferences" {
+      replyHandler(["islandEnabled": true, "menuOnly": true], nil)
+      return
+    }
+    var reply = settings
+    reply["ok"] = true
+    let data = try? JSONSerialization.data(withJSONObject: reply)
+    replyHandler(data.map { String(decoding: $0, as: UTF8.self) }, nil)
+  }
+}
+
 @main @MainActor struct DashboardPreview {
-  // AppKit cacheDisplay omits the compositor-backed glass on macOS 26+.
-  // Capture only the synthetic window in this process. Never ask for broader
-  // access, inspect other windows or fall back to a display screenshot.
-  private static func render(_ window: NSWindow, to file: URL) async throws {
-    // WindowServer can miss the first frame after resizing or replacing
-    // the hosting controller. Retry only this window with a fresh filter.
-    for attempt in 0...2 {
-      window.contentView?.layoutSubtreeIfNeeded()
-      window.display()
-      do {
-        try await capture(window, to: file)
-        return
-      } catch let error as NSError
-        where error.code == -3811 && error.domain.contains("SCStreamErrorDomain")
-      {
-        if attempt == 2 {
-          print("Using AppKit view rendering for", file.lastPathComponent)
-          try renderOwnView(window, to: file)
-          return
-        }
-        print("Retrying preview", file.lastPathComponent, error.domain, error.code)
-        try await Task.sleep(for: .milliseconds(450 * (attempt + 1)))
-      }
-    }
-  }
-
-  // Last resort for a stalled compositor. This draws the fixture's AppKit
-  // view hierarchy in memory. Glass highlights may differ from WindowServer.
-  private static func renderOwnView(_ window: NSWindow, to file: URL) throws {
-    guard let content = window.contentView else { throw CocoaError(.fileReadUnknown) }
-    let view = window.toolbar == nil ? content : (content.superview ?? content)
-    guard view.window === window, !view.bounds.isEmpty,
-      let buffer = view.bitmapImageRepForCachingDisplay(in: view.bounds)
-    else { throw CocoaError(.fileReadUnknown) }
-    view.cacheDisplay(in: view.bounds, to: buffer)
-    guard let png = buffer.representation(using: .png, properties: [:]) else {
-      throw CocoaError(.fileWriteUnknown)
-    }
-    try png.write(to: file, options: .atomic)
-  }
-
-  private static func capture(_ window: NSWindow, to file: URL) async throws {
-    guard window.windowNumber > 0 else { throw CocoaError(.fileReadUnknown) }
-    let id = CGWindowID(window.windowNumber)
-    let content = try await SCShareableContent.currentProcess
-    guard
-      let own = content.windows.first(where: {
-        $0.windowID == id && $0.owningApplication?.processID == getpid()
-      })
-    else {
-      throw CocoaError(.fileReadNoPermission)
-    }
-    let filter = SCContentFilter(desktopIndependentWindow: own)
-    let options = SCStreamConfiguration()
-    options.showsCursor = false
-    options.ignoreShadowsSingleWindow = true
-    options.ignoreGlobalClipSingleWindow = true
-    options.width = Int(window.frame.width * 2)
-    options.height = Int(window.frame.height * 2)
-    let image = try await SCScreenshotManager.captureImage(
-      contentFilter: filter, configuration: options)
-    guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-    else {
-      throw CocoaError(.fileWriteUnknown)
-    }
-    try png.write(to: file, options: .atomic)
-  }
-
   static func main() async throws {
+    let arguments = CommandLine.arguments
+    let server = URL(string: arguments[1])!
+    let folder = URL(fileURLWithPath: arguments[2], isDirectory: true)
+    let start = Double(arguments[3])!
+    let language = arguments[4]
+    let shots = try JSONDecoder().decode([PreviewShot].self, from: Data(arguments[5].utf8))
     let app = NSApplication.shared
-    if let logo = NSImage(named: "preview-icon") { app.applicationIconImage = logo }
     app.appearance = NSAppearance(named: .darkAqua)
     app.setActivationPolicy(.prohibited)
-    let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-    let pages = [
-      "0", "1", "2", "3", "4", "5", "6", "accounts", "general", "island", "privacy", "sources",
-      "backup", "sync", "api", "prices", "rates", "budgets",
-    ]
-    precondition(Set(pages) == DashboardSnapshot.expectedRoutes)
-    precondition(DashboardTheme.health(usedPercent: 64.99) == DashboardTheme.healthy)
-    precondition(DashboardTheme.health(usedPercent: 65) == DashboardTheme.warning)
-    precondition(DashboardTheme.health(usedPercent: 84.99) == DashboardTheme.warning)
-    precondition(DashboardTheme.health(usedPercent: 85) == DashboardTheme.critical)
-    var count = 0
-    for locale in ["", "ja", "ko", "en"] {
-      let base = folder.appendingPathComponent(locale, isDirectory: true)
-      let language = locale.isEmpty ? "zh-Hans" : locale
-      _ = AppLanguage.select(language)
-      // Keep the four language runs independent, including search and navigation state.
-      let config = WKWebViewConfiguration()
-      config.websiteDataStore = .nonPersistent()
-      let store = DashboardModel(web: WKWebView(frame: .zero, configuration: config), zoom: 1)
-      let root = NSHostingController(
-        rootView: NativeDashboard(model: store, openOneReset: {}).preferredColorScheme(.dark))
-      root.sizingOptions = []
-      let frame = NSRect(x: 0, y: 0, width: 1380, height: 992)
-      let window = NSWindow(
-        contentRect: frame,
-        styleMask: [.fullSizeContentView, .titled, .closable, .miniaturizable, .resizable],
-        backing: .buffered, defer: false)
-      window.titlebarAppearsTransparent = true
-      window.titlebarSeparatorStyle = .none
-      window.backgroundColor = NSColor(DashboardTheme.canvas)
-      window.titleVisibility = .hidden
-      window.appearance = NSAppearance(named: .darkAqua)
-      window.contentViewController = root
-      window.setFrame(frame, display: false)
-      window.ignoresMouseEvents = true
-      window.animationBehavior = .none
-      window.collectionBehavior = [.transient, .ignoresCycle]
-      // Windows positioned fully offscreen do not get a compositor surface.
-      // Keep this one strictly below the desktop, never frontmost or key.
-      let desktop = Int(CGWindowLevelForKey(.desktopWindow))
-      window.level = NSWindow.Level(rawValue: desktop - 1)
-      guard window.level.rawValue < desktop, app.activationPolicy() == .prohibited else { exit(2) }
-      window.orderBack(nil)
-      defer {
-        window.orderOut(nil)
-        window.contentViewController = nil
-      }
-      for page in pages {
-        let capture = locale.isEmpty || ["0", "2", "island", "4", "general"].contains(page)
-        let data = try Data(contentsOf: base.appendingPathComponent(page + ".json"))
-        do {
-          let content = try JSONDecoder().decode(DashboardSnapshot.self, from: data)
-          guard content.native, content.route == page, content.theme == "dark",
-            window.effectiveAppearance.name == .darkAqua,
-            content.sections.map(\.id) == [
-              "overview", "live", "accounts", "platforms", "billing", "island", "sources",
-            ],
-            content.sections.map({ $0.items.map(\.id) }) == DashboardSnapshot.routesBySection
-          else {
-            print("No SwiftUI page", page)
-            exit(1)
-          }
-          if capture { store.snapshot = content }
-        } catch {
-          print(language, page, error)
-          exit(1)
-        }
-        count += 1
-        if !capture { continue }
-        try await Task.sleep(for: .milliseconds(page == "0" ? 420 : 285))
-        window.contentView?.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
-        if locale.isEmpty || ["0", "island"].contains(page) {
-          try await render(window, to: base.appendingPathComponent(page + ".png"))
-        }
-        if ["0", "2", "4", "general", "island"].contains(page) {
-          window.setFrame(NSRect(x: 0, y: 0, width: 1024, height: 740), display: true)
-          try await Task.sleep(for: .milliseconds(320))
-          let name =
-            page == "0"
-            ? "compact.png" : page == "2" ? "compact-table.png" : "compact-" + page + ".png"
-          try await render(window, to: base.appendingPathComponent(name))
-          if ["2", "4", "general", "island"].contains(page) {
-            window.setFrame(NSRect(x: 0, y: 0, width: 760, height: 560), display: true)
-            try await Task.sleep(for: .milliseconds(300))
-            try await render(
-              window,
-              to: base.appendingPathComponent(
-                page == "2" ? "minimum.png" : "minimum-" + page + ".png"))
-          }
-          window.setFrame(frame, display: true)
-        }
-      }
-      // Preview the actual first-run content without presenting a modal window.
-      window.toolbar = nil
-      window.styleMask = .borderless
-      let tours: [(String, Int, IslandPreferences)] = [
-        ("welcome", 0, IslandPreferences()),
-        ("welcome-smart", 1, IslandPreferences()),
-        ("welcome-live", 1, IslandPreferences(mode: .live)),
-        ("welcome-pinned", 1, IslandPreferences(mode: .pinned, pinned: [.gemini, .claude])),
-      ]
-      for (name, page, preferences) in tours {
-        let welcome = DashboardWelcome(
-          language: language, busy: false, message: "", changeLanguage: { _ in }, finish: { _ in },
-          islandEnabled: .constant(true), islandPreferences: .constant(preferences), page: page)
-        let sheet = NSHostingController(rootView: welcome.preferredColorScheme(.dark))
-        window.contentViewController = sheet
-        window.setContentSize(sheet.view.fittingSize)
-        try await Task.sleep(for: .milliseconds(300))
-        // A new sheet in the same borderless window may have no fresh compositor
-        // surface. Draw the static, opaque tour content directly from its own view.
-        if page == 1 {
-          try renderOwnView(window, to: base.appendingPathComponent(name + ".png"))
-        } else {
-          try await render(window, to: base.appendingPathComponent(name + ".png"))
-        }
-      }
+    _ = AppLanguage.select(language)
+    // Strictly below the desktop picture: never visible, frontmost or key.
+    let base = Int(CGWindowLevelForKey(.desktopWindow)) - 8
+    let screen = NSScreen.screens[0]
+    let paper = NSWindow(
+      contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+    let desktop = Desktop()
+    if arguments.count > 6 { desktop.picture = NSImage(contentsOfFile: arguments[6]) }
+    paper.contentView = desktop
+    paper.level = .init(rawValue: base)
+    paper.isReleasedWhenClosed = false
+
+    let bridge = Bridge()
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.preferences.inactiveSchedulingPolicy = .none
+    DashboardContainer.prepare(config)
+    config.userContentController.add(bridge, name: "nativeDashboard")
+    config.userContentController.addScriptMessageHandler(
+      bridge, contentWorld: .page, name: "reminders")
+    config.userContentController.addScriptMessageHandler(
+      bridge, contentWorld: .page, name: "dashboardPreferences")
+    // The fixture describes one moment. Its clock runs on from there.
+    config.userContentController.addUserScript(
+      WKUserScript(
+        source: """
+          (() => {
+            const Real = Date, begin = Real.now()
+            const now = () => \(start) + Real.now() - begin
+            window.Date = new Proxy(Real, {
+              construct: (target, args) => args.length ? new target(...args) : new target(now()),
+              apply: () => new Real(now()).toString(),
+              get: (target, key) => key === 'now' ? now : target[key],
+            })
+            Object.defineProperty(document, 'hidden', { get: () => false })
+            window.problems = []
+            addEventListener('error', (e) => problems.push(e.message))
+            addEventListener('unhandledrejection', (e) => problems.push(String(e.reason)))
+          })()
+          """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    let web = WKWebView(frame: .zero, configuration: config)
+    DashboardContainer.prepare(web)
+    // WebKit pauses animations in a covered window, and this one always is.
+    if web.responds(to: Selector(("_setWindowOcclusionDetectionEnabled:"))) {
+      web.setValue(false, forKey: "windowOcclusionDetectionEnabled")
     }
-    print(
-      "Decoded", count,
-      "SwiftUI dashboards. Saved 24 full-width, 36 narrow and 16 guide previews in dark mode.")
+    let model = DashboardModel()
+    bridge.model = model
+    model.attach(web)
+
+    let window = ActiveWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    DashboardContainer.prepare(window)
+    window.contentViewController = DashboardContainer(DashboardView(model: model, web: web))
+    window.level = .init(rawValue: base + 1)
+    window.ignoresMouseEvents = true
+    window.animationBehavior = .none
+    web.load(URLRequest(url: server))
+
+    var problems = [String]()
+    var size = NSSize.zero
+    for shot in shots {
+      let next = NSSize(width: shot.width ?? 1240, height: shot.height ?? 820)
+      if next != size {
+        size = next
+        let frame = NSRect(
+          x: screen.frame.minX + 60, y: screen.frame.maxY - next.height - 70, width: next.width,
+          height: next.height)
+        window.setFrame(frame, display: true)
+        paper.setFrame(frame.insetBy(dx: -46, dy: -40), display: true)
+        paper.orderFrontRegardless()
+        window.order(.above, relativeTo: paper.windowNumber)
+      }
+      for _ in 0..<200 where !model.connected { try await Task.sleep(for: .milliseconds(30)) }
+      guard model.connected, let place = DashboardPage.resolve(shot.route) else {
+        let detail = try? await web.evaluateJavaScript(
+          "location.href.split('#')[0] + ' ' + JSON.stringify(window.problems) + ' ' + document.body?.innerText.slice(0, 300)")
+        problems.append(shot.name + ": the page did not load. " + String(describing: detail ?? ""))
+        break
+      }
+      model.open(place)
+      for _ in 0..<200 where model.shared.route != shot.route {
+        try await Task.sleep(for: .milliseconds(30))
+      }
+      if model.shared.route != shot.route { problems.append(shot.name + ": wrong route") }
+      _ = try? await web.evaluateJavaScript("scrollTo(0, \(shot.scroll ?? 0))")
+      if let script = shot.script {
+        try await Task.sleep(for: .milliseconds(700))
+        _ = try? await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
+      }
+      try await Task.sleep(for: .milliseconds(650))
+      // Between two ticks of the countdown, so no digit is caught on its way.
+      let report = try await web.callAsyncJavaScript(
+        """
+        if(document.querySelector('.m-countdown')) await new Promise((resolve) => setTimeout(resolve, (1450 - Date.now() % 1000) % 1000))
+        const wide = document.documentElement.scrollWidth - innerWidth
+        const cut = [...document.querySelectorAll('main button, main h1, main h2, main b, main strong, main time, dialog[open] button, dialog[open] h2')]
+          .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 1 && !el.closest('[data-clip]'))
+          .map((el) => el.textContent.trim().slice(0, 40))
+        return JSON.stringify({ wide, cut, viewport: [innerWidth, innerHeight], glass: CSS.supports('-apple-visual-effect', '-apple-system-glass-material') })
+        """, arguments: [:], in: nil, contentWorld: .page)
+      print(shot.name, report as? String ?? "no report")
+      if let text = report as? String,
+        let result = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+        let wide = result["wide"] as? Int, let cut = result["cut"] as? [String] {
+        if wide > 0 || !cut.isEmpty { problems.append(shot.name + ": " + text) }
+      } else { problems.append(shot.name + ": missing layout result") }
+      if let errors = try? await web.evaluateJavaScript("window.problems") as? [String], !errors.isEmpty {
+        problems.append(shot.name + ": " + errors.joined(separator: ", "))
+      }
+      try await capture(
+        shot.bare == true ? [window] : [paper, window],
+        frame: shot.bare == true ? window.frame : paper.frame, screen: screen,
+        to: folder.appendingPathComponent(shot.name + ".png"))
+    }
+    for problem in problems { print("FAILED", problem) }
+    exit(problems.isEmpty ? 0 : 1)
+  }
+
+  private static func capture(_ windows: [NSWindow], frame: NSRect, screen: NSScreen, to file: URL)
+    async throws
+  {
+    let content = try await SCShareableContent.currentProcess
+    let ids = Set(windows.map { CGWindowID($0.windowNumber) })
+    let own = content.windows.filter {
+      ids.contains($0.windowID) && $0.owningApplication?.processID == getpid()
+    }
+    guard own.count == windows.count, let display = content.displays.first else {
+      throw CocoaError(.fileReadNoPermission)
+    }
+    let options = SCStreamConfiguration()
+    options.sourceRect = CGRect(
+      x: frame.minX - screen.frame.minX, y: screen.frame.maxY - frame.maxY, width: frame.width,
+      height: frame.height)
+    options.width = Int(frame.width * 2)
+    options.height = Int(frame.height * 2)
+    options.showsCursor = false
+    let image = try await SCScreenshotManager.captureImage(
+      contentFilter: SCContentFilter(display: display, including: own), configuration: options)
+    guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    else { throw CocoaError(.fileWriteUnknown) }
+    try png.write(to: file, options: .atomic)
   }
 }

@@ -1,3 +1,4 @@
+import { ModalActions } from './ui'
 import { tr } from './i18n'
 import { useState } from 'react'
 import { Plus, Coins, Wallet, CreditCard, ArrowUpRight, Pencil, Trash2 } from 'lucide-react'
@@ -39,7 +40,7 @@ export function suggestions(v: View) {
     ...v.state.expenses.map((x) => x.platform),
   ])
 }
-const possibleClients: Record<string, string> = {
+export const possibleClients: Record<string, string> = {
   ChatGPT: 'Codex',
   Claude: 'Claude Code',
   Gemini: 'Gemini CLI',
@@ -48,7 +49,15 @@ const possibleClients: Record<string, string> = {
   Kimi: 'Kimi Code',
 }
 const optional = (s?: string) => s?.trim() || undefined
-function ExpenseForm({ v, initial, close }: { v: View; initial: Partial<Expense>; close: () => void }) {
+export function ExpenseForm({
+  v,
+  initial,
+  close,
+}: {
+  v: View
+  initial: Partial<Expense>
+  close: () => void
+}) {
   const [kind, choose] = useState(initial.kind || '订阅'),
     [platform, set] = useState(initial.platform || '')
   const [client, pick] = useState(initial.client || '')
@@ -168,7 +177,9 @@ function ExpenseForm({ v, initial, close }: { v: View; initial: Partial<Expense>
             ? tr('只记本次实际付款，不自动续记。等效费用按真实 Token 另算，不设订阅金额上限。')
             : tr('充值和赠送单列。请勿再录入用量文件中已包含的实际消费。')}
         </p>
-        <button className="primary">{tr('保存账单')}</button>
+        <ModalActions close={close}>
+          <button className="primary">{tr('保存账单')}</button>
+        </ModalActions>
       </form>
     </Modal>
   )
@@ -371,25 +382,28 @@ export function Billing({ v }: { v: View }) {
         )}
       </Panel>
       {edit && <ExpenseForm v={v} initial={edit} close={() => open(undefined)} />}
-      {remove && (
-        <Modal title={tr('删除账单？')} close={() => ask(undefined)}>
-          <div className="pad stack">
-            <p>
-              {remove.day} · {remove.platform} · {money(remove.amount, remove.currency)}
-              {tr('。相关 Token 记录将保留。')}
-            </p>
-            <button
-              className="btn danger"
-              onClick={async () => {
-                if (await v.act('remove', { kind: 'expenses', id: remove.id }, tr('已删除账单')))
-                  ask(undefined)
-              }}
-            >
-              {tr('确认删除')}
-            </button>
-          </div>
-        </Modal>
-      )}
+      {remove && <RemoveExpense v={v} remove={remove} close={() => ask(undefined)} />}
     </>
+  )
+}
+
+export function RemoveExpense({ v, remove, close }: { v: View; remove: Expense; close: () => void }) {
+  return (
+    <Modal title={tr('删除账单？')} close={close}>
+      <div className="pad stack">
+        <p>
+          {remove.day} · {remove.platform} · {money(remove.amount, remove.currency)}
+          {tr('。相关 Token 记录将保留。')}
+        </p>
+        <button
+          className="btn danger"
+          onClick={async () => {
+            if (await v.act('remove', { kind: 'expenses', id: remove.id }, tr('已删除账单'))) close()
+          }}
+        >
+          {tr('确认删除')}
+        </button>
+      </div>
+    </Modal>
   )
 }

@@ -1,0 +1,365 @@
+[
+  {
+    "name": "0",
+    "route": "0",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "reset",
+    "route": "reset",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "5",
+    "route": "5",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "6",
+    "route": "6",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "1",
+    "route": "1",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "2",
+    "route": "2",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "3",
+    "route": "3",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "4",
+    "route": "4",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "budgets",
+    "route": "budgets",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "api",
+    "route": "api",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "prices",
+    "route": "prices",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "rates",
+    "route": "rates",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "accounts",
+    "route": "accounts",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "sources",
+    "route": "sources",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "sync",
+    "route": "sync",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "backup",
+    "route": "backup",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "island",
+    "route": "island",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "general",
+    "route": "general",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "privacy",
+    "route": "privacy",
+    "width": 1380,
+    "height": 992
+  },
+  {
+    "name": "compact",
+    "route": "0",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-reset",
+    "route": "reset",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-5",
+    "route": "5",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-6",
+    "route": "6",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-1",
+    "route": "1",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-2",
+    "route": "2",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-3",
+    "route": "3",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-4",
+    "route": "4",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-budgets",
+    "route": "budgets",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-api",
+    "route": "api",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-prices",
+    "route": "prices",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-rates",
+    "route": "rates",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-accounts",
+    "route": "accounts",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-sources",
+    "route": "sources",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-sync",
+    "route": "sync",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-backup",
+    "route": "backup",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-island",
+    "route": "island",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-general",
+    "route": "general",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "compact-privacy",
+    "route": "privacy",
+    "width": 1024,
+    "height": 740
+  },
+  {
+    "name": "minimum",
+    "route": "0",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-reset",
+    "route": "reset",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-5",
+    "route": "5",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-6",
+    "route": "6",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-1",
+    "route": "1",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-2",
+    "route": "2",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-3",
+    "route": "3",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-4",
+    "route": "4",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-budgets",
+    "route": "budgets",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-api",
+    "route": "api",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-prices",
+    "route": "prices",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-rates",
+    "route": "rates",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-accounts",
+    "route": "accounts",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-sources",
+    "route": "sources",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-sync",
+    "route": "sync",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-backup",
+    "route": "backup",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-island",
+    "route": "island",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-general",
+    "route": "general",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "minimum-privacy",
+    "route": "privacy",
+    "width": 760,
+    "height": 560
+  },
+  {
+    "name": "welcome",
+    "route": "general",
+    "width": 1024,
+    "height": 740,
+    "script": "window.dispatchEvent(new Event('meter-guide'))"
+  },
+  {
+    "name": "welcome-island",
+    "route": "general",
+    "width": 1024,
+    "height": 740,
+    "script": "document.querySelector('.intro-bottom button:last-child').click()"
+  },
+  {
+    "name": "welcome-sync",
+    "route": "general",
+    "width": 1024,
+    "height": 740,
+    "script": "document.querySelector('.intro-bottom button:last-child').click()"
+  }
+]

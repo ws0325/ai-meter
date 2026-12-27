@@ -25,11 +25,13 @@ export type ToolEdge = {
   counted?: boolean
   pid?: number
   model?: string
+  project?: string
   sample?: Counters & { id: string; duration?: number }
 }
 type Session = {
   key: Adapter
   sessionKey: string
+  project?: string
   activeUntil: number
   leaseUntil: number
   model: string
@@ -125,14 +127,20 @@ export class LocalActivity {
     private readonly notify?: () => void,
   ) {}
 
-  requested(key: 'claude' | 'gemini' | 'kimi' | 'qwen', session: string, at: number, pid?: number) {
+  requested(
+    key: 'claude' | 'gemini' | 'kimi' | 'qwen',
+    session: string,
+    at: number,
+    pid?: number,
+    project?: string,
+  ) {
     if (!this.detailed) return
-    this.record({ key, session, at, ended: false, start: true, state: 'thinking', pid })
+    this.record({ key, session, at, ended: false, start: true, state: 'thinking', pid, project })
   }
 
   // Lifecycle records can include an entire answer. Only use the scanner's
   // bounded prefix to identify lifecycle, tool and ownership metadata.
-  codex(session: string | undefined, prefix: string, model?: string) {
+  codex(session: string | undefined, prefix: string, model?: string, project?: string) {
     if (!session) return
     // Some writers put timestamp between type and payload. Do not skip
     // arbitrary fields or look for lifecycle names inside a message body.
@@ -185,6 +193,7 @@ export class LocalActivity {
       session,
       at,
       model,
+      project,
       state,
       pid,
       ended: finished(state),
@@ -222,6 +231,7 @@ export class LocalActivity {
       ended: finished(state),
       state,
       model: row.model,
+      project: row.project,
       followup: options.followup,
       counted: !options.state,
       sample: {
@@ -259,6 +269,8 @@ export class LocalActivity {
       state,
       model: modelId(edge.model),
     }
+    // Accept only a project digest already produced by the local usage parser.
+    if (this.detailed && edge.project && /^[a-f0-9]{24}$/.test(edge.project)) clean.project = edge.project
     if (edge.start) clean.start = true
     if (edge.followup) clean.followup = true
     if (edge.progress) clean.progress = true
@@ -420,6 +432,7 @@ export class LocalActivity {
       }
       this.sessions.set(id, current)
     }
+    if (edge.project) current.project = edge.project
     // Token counts only imply a state when nothing better is known. Codex and
     // Kimi settle a step after its tool, long after that text was visible.
     const state =
@@ -507,7 +520,7 @@ export class LocalActivity {
     }
     return [...live].map(([key, until]) => ({ platform: adapters[key].name, until }))
   }
-  liveSessions(enabled: Enabled, now = Date.now()): LiveSession[] {
+  liveSessions(enabled: Enabled, now = Date.now(), dashboard = false): LiveSession[] {
     this.flush(enabled, now)
     const result: LiveSession[] = []
     for (const s of this.sessions.values()) {
@@ -520,6 +533,7 @@ export class LocalActivity {
       const state = !running ? terminal(s) : quiet ? 'thinking' : s.state
       result.push({
         sessionKey: s.sessionKey,
+        ...(dashboard && s.project ? { project: s.project } : {}),
         provider: adapters[s.key].name,
         model: s.model,
         state: state === 'completed' && now >= activeUntil + sessionTiming.notice ? 'waiting' : state,

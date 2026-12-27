@@ -1,10 +1,12 @@
+import { ModalActions } from './ui'
+import { Button, Card, Amount } from './mac/parts'
 import { tr } from './i18n'
 import { Budgets } from './budgets'
 import { General, IslandSettings, Monitoring, Privacy } from './preferences'
 import { AccountSettings } from './accounts'
 import type { Pane } from './navigation'
 import { Devices } from './devices'
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import {
   Download,
   Upload,
@@ -21,9 +23,10 @@ import {
 import { type Price, currencies } from '../shared/types'
 import { type View, api, download, unique, full } from './core'
 import { Panel, Field, form, Modal, Table, Brand, Facts } from './ui'
-import { LocalSources, CloudSources, ImportDialog } from './connections'
+import { LocalSources, CloudSources, ImportDialog, templates } from './connections'
 export { Platforms } from './connections'
 export { Billing } from './billing'
+const onMac = () => document.documentElement.dataset.platform === 'mac'
 function PriceForm({ v, item, close }: { v: View; item: Partial<Price>; close: () => void }) {
   return (
     <Modal title={tr('添加价格版本')} close={close}>
@@ -106,7 +109,9 @@ function PriceForm({ v, item, close }: { v: View; item: Partial<Price>; close: (
         <Field title={tr('来源')}>
           <input name="source" required maxLength={500} defaultValue={item.source || tr('手动报价')} />
         </Field>
-        <button className="primary">{tr('保存版本')}</button>
+        <ModalActions close={close}>
+          <button className="primary">{tr('保存版本')}</button>
+        </ModalActions>
       </form>
     </Modal>
   )
@@ -116,6 +121,140 @@ function Prices({ v }: { v: View }) {
     [busy, wait] = useState(false)
   const [search, find] = useState('')
   const missing = unique(v.all.filter((r) => !v.ctx.quote(r)).map((r) => r.model))
+  const table = (
+    <Table
+      cols={[
+        tr('模型'),
+        tr('版本日期'),
+        tr('币种'),
+        tr('输入'),
+        tr('缓存读'),
+        tr('短写 / 长写'),
+        tr('输出'),
+        tr('来源'),
+        '',
+      ]}
+    >
+      {v.state.prices
+        .filter((x) => x.model.toLowerCase().includes(search.toLowerCase()))
+        .map((p) => (
+          <tr key={p.id}>
+            <td>
+              <Brand name={p.model} />
+              {p.longAt && (
+                <small>
+                  &gt; {full(p.longAt)} {tr('输入 ×')}
+                  {p.longFactor} {tr('/ 输出 ×')}
+                  {p.outFactor}
+                </small>
+              )}
+              {p.peak && <small>{tr('工作日高峰 ×2（近似）')}</small>}
+            </td>
+            <td>
+              {p.from}
+              {p.reference && <small> {tr('· 参考')}</small>}
+            </td>
+            <td>{p.currency}</td>
+            <td>{p.input}</td>
+            <td>{p.read ?? '—'}</td>
+            <td>
+              {p.write ?? '—'} / {p.writeLong ?? '—'}
+            </td>
+            <td>{p.output}</td>
+            <td>
+              {/^https:\/\//.test(p.source) ? (
+                <a target="_blank" rel="noreferrer" href={p.source} title={p.source}>
+                  {tr('定价页')} <ArrowUpRight size={13} />
+                </a>
+              ) : (
+                <span className="ell">{p.source}</span>
+              )}
+            </td>
+            <td>
+              <button
+                className="icon"
+                title={tr('以此为基础新建价格版本')}
+                onClick={() => set({ ...p, from: undefined })}
+              >
+                <Pencil />
+              </button>
+              {!p.reference && (
+                <button
+                  className="icon"
+                  title={tr('删除价格版本')}
+                  onClick={() => v.act('remove', { kind: 'prices', id: p.id }, tr('版本已移除'))}
+                >
+                  <Trash2 />
+                </button>
+              )}
+            </td>
+          </tr>
+        ))}
+    </Table>
+  )
+  if (onMac())
+    return (
+      <>
+        <div className="m-title m-reset-title">
+          <div>
+            <h1>{tr('模型价格')}</h1>
+            <p>
+              {tr(
+                '{0} 个模型有价格，{1} 个还缺。',
+                unique(v.state.prices.map((p) => p.model)).length,
+                missing.length,
+              )}
+            </p>
+          </div>
+          <div className="m-tools">
+            <Button onClick={() => set({})} icon={<Plus />}>
+              {tr('新增版本')}
+            </Button>
+            <Button
+              main
+              disabled={busy}
+              icon={<RefreshCw />}
+              onClick={async () => {
+                wait(true)
+                try {
+                  await v.act('update-prices')
+                } finally {
+                  wait(false)
+                }
+              }}
+            >
+              {busy ? tr('正在查询…') : tr('获取官网价格')}
+            </Button>
+          </div>
+        </div>
+        {missing.length > 0 && (
+          <p className="m-hint">
+            <AlertTriangle />
+            <b>{tr('有 {0} 个模型缺少价格', missing.length)}</b> {missing.join(' · ')}
+          </p>
+        )}
+        <Card
+          title={tr('模型价格 · 每百万 Token')}
+          tools={
+            <input
+              type="search"
+              placeholder={tr('搜索价格表')}
+              aria-label={tr('搜索价格表')}
+              value={search}
+              onChange={(e) => find(e.target.value)}
+            />
+          }
+        >
+          {table}
+        </Card>
+        <small>
+          {tr(
+            '内置价取自官方标准文本 API。早于首份报价的用量按内置参考价回算。获取更新时只访问 OpenAI、Anthropic、Z.AI 公开文档，不发送本机用量，保留历史版本。',
+          )}
+        </small>
+        {price && <PriceForm v={v} item={price} close={() => set(undefined)} />}
+      </>
+    )
   return (
     <>
       <Panel
@@ -163,75 +302,7 @@ function Prices({ v }: { v: View }) {
             onChange={(e) => find(e.target.value)}
           />
         </div>
-        <Table
-          cols={[
-            tr('模型'),
-            tr('版本日期'),
-            tr('币种'),
-            tr('输入'),
-            tr('缓存读'),
-            tr('短写 / 长写'),
-            tr('输出'),
-            tr('来源'),
-            '',
-          ]}
-        >
-          {v.state.prices
-            .filter((x) => x.model.toLowerCase().includes(search.toLowerCase()))
-            .map((p) => (
-              <tr key={p.id}>
-                <td>
-                  <Brand name={p.model} />
-                  {p.longAt && (
-                    <small>
-                      &gt; {full(p.longAt)} {tr('输入 ×')}
-                      {p.longFactor} {tr('/ 输出 ×')}
-                      {p.outFactor}
-                    </small>
-                  )}
-                  {p.peak && <small>{tr('工作日高峰 ×2（近似）')}</small>}
-                </td>
-                <td>
-                  {p.from}
-                  {p.reference && <small> {tr('· 参考')}</small>}
-                </td>
-                <td>{p.currency}</td>
-                <td>{p.input}</td>
-                <td>{p.read ?? '—'}</td>
-                <td>
-                  {p.write ?? '—'} / {p.writeLong ?? '—'}
-                </td>
-                <td>{p.output}</td>
-                <td>
-                  {/^https:\/\//.test(p.source) ? (
-                    <a target="_blank" rel="noreferrer" href={p.source} title={p.source}>
-                      {tr('定价页')} <ArrowUpRight size={13} />
-                    </a>
-                  ) : (
-                    <span className="ell">{p.source}</span>
-                  )}
-                </td>
-                <td>
-                  <button
-                    className="icon"
-                    title={tr('以此为基础新建价格版本')}
-                    onClick={() => set({ ...p, from: undefined })}
-                  >
-                    <Pencil />
-                  </button>
-                  {!p.reference && (
-                    <button
-                      className="icon"
-                      title={tr('删除价格版本')}
-                      onClick={() => v.act('remove', { kind: 'prices', id: p.id }, tr('版本已移除'))}
-                    >
-                      <Trash2 />
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-        </Table>
+        {table}
       </Panel>
       {price && <PriceForm v={v} item={price} close={() => set(undefined)} />}
     </>
@@ -241,40 +312,35 @@ function Rates({ v }: { v: View }) {
   const [day, set] = useState(v.today),
     [count, more] = useState(18),
     entry = v.ctx.rate(day)
-  return (
-    <Panel
-      title={tr('历史汇率')}
-      tools={
-        <button className="btn" onClick={() => v.act('update-fx')}>
-          <RefreshCw />
-          {tr('获取最新汇率')}
-        </button>
-      }
+  const edit = (
+    <form
+      key={entry?.id}
+      className="pad stack"
+      onSubmit={form((o) => v.act('fx', { day, CNY: +o.CNY, MYR: +o.MYR }, tr('已保存当日汇率')))}
     >
-      <form
-        key={entry?.id}
-        className="pad stack"
-        onSubmit={form((o) => v.act('fx', { day, CNY: +o.CNY, MYR: +o.MYR }, tr('已保存当日汇率')))}
-      >
-        <p>
-          {tr(
-            '按原币和日期换算，1 USD 对应以下金额。缺少当天报价时沿用最近此前报价，首份报价前不换算。最新汇率取自 Frankfurter。手动修改会重新折算对应时段。',
-          )}
-        </p>
-        <div className="tools">
-          <Field title={tr('日期')}>
-            <input required type="date" value={day} onChange={(e) => set(e.target.value)} />
+      <p>
+        {tr(
+          '按原币和日期换算，1 USD 对应以下金额。缺少当天报价时沿用最近此前报价，首份报价前不换算。最新汇率取自 Frankfurter。手动修改会重新折算对应时段。',
+        )}
+      </p>
+      <div className="tools">
+        <Field title={tr('日期')}>
+          <input required type="date" value={day} onChange={(e) => set(e.target.value)} />
+        </Field>
+        {(['CNY', 'MYR'] as const).map((c) => (
+          <Field title={'1 USD → ' + c} key={c}>
+            <input name={c} type="number" defaultValue={entry?.[c]} min=".000001" step="any" required />
           </Field>
-          {(['CNY', 'MYR'] as const).map((c) => (
-            <Field title={'1 USD → ' + c} key={c}>
-              <input name={c} type="number" defaultValue={entry?.[c]} min=".000001" step="any" required />
-            </Field>
-          ))}
-          <button className="primary" style={{ alignSelf: 'end' }}>
-            {tr('保存当日汇率')}
-          </button>
-        </div>
-      </form>
+        ))}
+        <button className="primary" style={{ alignSelf: 'end' }}>
+          {tr('保存当日汇率')}
+        </button>
+      </div>
+    </form>
+  )
+  const history = (
+    <>
+      {' '}
       <Table cols={[tr('日期'), 'CNY', 'MYR', tr('来源')]}>
         {v.state.fx
           .slice()
@@ -296,6 +362,50 @@ function Rates({ v }: { v: View }) {
           </button>
         </div>
       )}
+    </>
+  )
+  if (onMac())
+    return (
+      <>
+        <div className="m-title m-reset-title">
+          <div>
+            <h1>{tr('汇率')}</h1>
+            <p>
+              {entry?.day || '—'} · {entry?.source || tr('缺汇率')}
+            </p>
+          </div>
+          <Button icon={<RefreshCw />} onClick={() => v.act('update-fx')}>
+            {tr('获取最新汇率')}
+          </Button>
+        </div>
+        <div className="m-pair">
+          <Card title="1 USD">
+            <div className="m-stats m-rate">
+              {(['CNY', 'MYR'] as const).map((c) => (
+                <div key={c}>
+                  <span>{c}</span>
+                  <Amount text={String(entry?.[c] ?? '—')} />
+                </div>
+              ))}
+            </div>
+            {edit}
+          </Card>
+          <Card title={tr('历史汇率')}>{history}</Card>
+        </div>
+      </>
+    )
+  return (
+    <Panel
+      title={tr('历史汇率')}
+      tools={
+        <button className="btn" onClick={() => v.act('update-fx')}>
+          <RefreshCw />
+          {tr('获取最新汇率')}
+        </button>
+      }
+    >
+      {edit}
+      {history}{' '}
     </Panel>
   )
 }
@@ -303,76 +413,157 @@ function Backups({ v }: { v: View }) {
   const [show, open] = useState(false),
     [data, restore] = useState<any>(),
     [busy, wait] = useState(false)
+  const [initial, drop] = useState<File>()
+  const merge = useRef<HTMLInputElement>(null)
+  const file = useRef<HTMLInputElement>(null)
+  const backup = (
+    <button
+      className={onMac() ? 'btn' : 'primary'}
+      disabled={busy}
+      onClick={async () => {
+        try {
+          wait(true)
+          download('Argus-AI-Usage-backup-' + v.today + '.json', JSON.stringify(await api('backup')))
+        } catch {
+          v.notify(tr('备份生成失败'))
+        } finally {
+          wait(false)
+        }
+      }}
+    >
+      <Download />
+      {tr('导出备份')}
+    </button>
+  )
+  const select = (
+    <input
+      ref={merge}
+      hidden={onMac()}
+      type="file"
+      accept=".json"
+      onChange={async (e) => {
+        const f = e.target.files?.[0]
+        if (!f) return
+        try {
+          if (f.size > 38 * 1024 * 1024) throw Error()
+          const json = JSON.parse(await f.text())
+          if (!['ai-meter-v1', 'argus-ai-usage-v1'].includes(json.format) || !Array.isArray(json.events))
+            throw Error()
+          restore(json)
+        } catch {
+          v.notify(tr('请提供 38 MB 以内的 Argus AI Usage 备份'))
+        } finally {
+          e.target.value = ''
+        }
+      }}
+    />
+  )
+  function choose(f?: File) {
+    if (!f) return
+    drop(f)
+    open(true)
+  }
   return (
     <>
-      <Panel title={tr('导入用量与账单')}>
-        <div className="pad stack">
-          <p>{tr('从 CSV 或 JSON 文件导入用量和账单。确认前可以预览记录。')}</p>
-          <div className="tools">
-            <button className="primary" onClick={() => open(true)}>
-              <Upload />
-              {tr('导入文件')}
-            </button>
+      {onMac() ? (
+        <>
+          <div className="m-title">
+            <h1>{tr('导入与备份')}</h1>
+            <p>{tr('从 CSV 或 JSON 文件导入用量和账单。确认前可以预览记录。')}</p>
           </div>
-        </div>
-      </Panel>
-      <Panel title={tr('本机备份')}>
-        <div className="pad stack">
-          <div className="pref-warning">
-            <AlertTriangle size={18} />
-            <strong>{tr('备份文件未加密，请保存在安全的位置。')}</strong>
+          <div className="m-pair">
+            <Card title={tr('导入用量与账单')}>
+              <div
+                className="m-drop"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  choose(e.dataTransfer.files[0])
+                }}
+              >
+                <input
+                  hidden
+                  type="file"
+                  ref={file}
+                  accept=".json,.jsonl,.csv"
+                  onChange={(e) => {
+                    choose(e.target.files?.[0])
+                    e.target.value = ''
+                  }}
+                />
+                <Button main icon={<Upload />} onClick={() => file.current?.click()}>
+                  {tr('选择文件')}
+                </Button>
+                <small>{tr('JSON、JSONL 或 CSV')}</small>
+              </div>
+              <div className="m-tools">
+                <Button small onClick={() => download('usage.csv', templates['usage.csv'])}>
+                  {tr('用量模板')}
+                </Button>
+                <Button small onClick={() => download('invoice.csv', templates['invoice.csv'])}>
+                  {tr('账单模板')}
+                </Button>
+              </div>
+            </Card>
+            <Card title={tr('本机备份')}>
+              <p className="m-hint">
+                <AlertTriangle />
+                {tr('备份文件未加密，请保存在安全的位置。')}
+              </p>
+              <p>
+                {tr(
+                  'JSON 备份包含本机用量、账单、额度、对账结果、价格、汇率、项目别名、月预算和偏好。其他设备缓存和同步路径不导出。不含 API Key、原始日志、扫描路径或目录授权。文件未加密，请妥善保管。',
+                )}
+              </p>
+              <div className="m-tools">
+                {backup}
+                {select}
+                <Button onClick={() => merge.current?.click()}>{tr('合并备份')}</Button>
+              </div>
+            </Card>
           </div>
-          <p>
-            {tr(
-              'JSON 备份包含本机用量、账单、额度、对账结果、价格、汇率、项目别名、月预算和偏好。其他设备缓存和同步路径不导出。不含 API Key、原始日志、扫描路径或目录授权。文件未加密，请妥善保管。',
-            )}
-          </p>
-          <div className="tools">
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={async () => {
-                try {
-                  wait(true)
-                  download('Argus-AI-Usage-backup-' + v.today + '.json', JSON.stringify(await api('backup')))
-                } catch {
-                  v.notify(tr('备份生成失败'))
-                } finally {
-                  wait(false)
-                }
-              }}
-            >
-              <Download />
-              {tr('导出备份')}
-            </button>
-          </div>
-          <Field title={tr('选择要合并的 Argus AI Usage 备份')}>
-            <input
-              type="file"
-              accept=".json"
-              onChange={async (e) => {
-                const f = e.target.files?.[0]
-                if (!f) return
-                try {
-                  if (f.size > 38 * 1024 * 1024) throw Error()
-                  const json = JSON.parse(await f.text())
-                  if (
-                    !['ai-meter-v1', 'argus-ai-usage-v1'].includes(json.format) ||
-                    !Array.isArray(json.events)
-                  )
-                    throw Error()
-                  restore(json)
-                } catch {
-                  v.notify(tr('请提供 38 MB 以内的 Argus AI Usage 备份'))
-                } finally {
-                  e.target.value = ''
-                }
-              }}
-            />
-          </Field>
-        </div>
-      </Panel>
-      {show && <ImportDialog v={v} close={() => open(false)} />}
+        </>
+      ) : (
+        <>
+          {' '}
+          <Panel title={tr('导入用量与账单')}>
+            <div className="pad stack">
+              <p>{tr('从 CSV 或 JSON 文件导入用量和账单。确认前可以预览记录。')}</p>
+              <div className="tools">
+                <button className="primary" onClick={() => open(true)}>
+                  <Upload />
+                  {tr('导入文件')}
+                </button>
+              </div>
+            </div>
+          </Panel>
+          <Panel title={tr('本机备份')}>
+            <div className="pad stack">
+              <div className="pref-warning">
+                <AlertTriangle size={18} />
+                <strong>{tr('备份文件未加密，请保存在安全的位置。')}</strong>
+              </div>
+              <p>
+                {tr(
+                  'JSON 备份包含本机用量、账单、额度、对账结果、价格、汇率、项目别名、月预算和偏好。其他设备缓存和同步路径不导出。不含 API Key、原始日志、扫描路径或目录授权。文件未加密，请妥善保管。',
+                )}
+              </p>
+              <div className="tools">{backup} </div>
+              <Field title={tr('选择要合并的 Argus AI Usage 备份')}>{select} </Field>
+            </div>
+          </Panel>
+        </>
+      )}
+      {show && (
+        <ImportDialog
+          v={v}
+          initial={initial}
+          close={() => {
+            drop(undefined)
+            open(false)
+          }}
+        />
+      )}
       {data && (
         <Modal title={tr('合并备份？')} close={() => restore(undefined)}>
           <div className="pad stack">
@@ -382,17 +573,19 @@ function Backups({ v }: { v: View }) {
                 '条用量，并合并账单、价格、额度和项目名称。相同 ID 保留现有记录，时区和扫描间隔按备份恢复。不会授权新目录。',
               )}
             </p>
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={async () => {
-                wait(true)
-                if (await v.act('restore', data)) restore(undefined)
-                wait(false)
-              }}
-            >
-              {tr('确认合并')}
-            </button>
+            <ModalActions close={() => restore(undefined)}>
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={async () => {
+                  wait(true)
+                  if (await v.act('restore', data)) restore(undefined)
+                  wait(false)
+                }}
+              >
+                {tr('确认合并')}
+              </button>
+            </ModalActions>
           </div>
         </Modal>
       )}
@@ -495,6 +688,58 @@ function Gateway({ v }: { v: View }) {
   )
 }
 function Sources({ v }: { v: View }) {
+  const [gateway, open] = useState(false)
+  const [interval, edit] = useState<string>()
+  const prefs = v.state.prefs
+  if (onMac())
+    return (
+      <>
+        <LocalSources v={v} />
+        <Card>
+          <form
+            data-managed-draft="true"
+            data-draft={interval !== undefined && interval !== String(prefs.interval) ? '1' : undefined}
+            onSubmit={form(async (o) => {
+              if (await v.act('prefs', { ...prefs, interval: Number(o.interval) }, tr('偏好已更新')))
+                edit(undefined)
+            })}
+            className="m-rule"
+          >
+            <span>
+              <b>{tr('扫描间隔（秒）')}</b>
+              <small>{tr('允许 5 到 3600 秒。')}</small>
+            </span>
+            <input
+              type="number"
+              aria-label={tr('扫描间隔（秒）')}
+              value={interval ?? prefs.interval}
+              onChange={(e) => edit(e.target.value)}
+              min={5}
+              max={3600}
+              required
+              name="interval"
+            />
+            <Button small type="submit">
+              {tr('保存')}
+            </Button>
+          </form>
+          <div className="m-rule" id="gateway">
+            <span>
+              <b>{tr('本地网关')}</b>
+              <small>{tr(v.state.gateway ? '已启用' : '已关闭')}</small>
+            </span>
+            <Button small onClick={() => open(true)}>
+              {tr('设置')}
+            </Button>
+          </div>
+        </Card>
+        {gateway && (
+          <Modal title={tr('本地网关')} close={() => open(false)}>
+            <Gateway v={v} />
+          </Modal>
+        )}
+      </>
+    )
   return (
     <>
       <LocalSources v={v} />
@@ -504,7 +749,9 @@ function Sources({ v }: { v: View }) {
     </>
   )
 }
-const components = {
+const components: Record<Pane, (p: { v: View }) => React.ReactNode> = {
+  // Only the Mac app has a page for resets, see src/mac/reset.tsx.
+  reset: AccountSettings,
   island: IslandSettings,
   budgets: Budgets,
   general: General,

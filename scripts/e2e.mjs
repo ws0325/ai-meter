@@ -692,7 +692,7 @@ try {
   assert.ok(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth + 2))
   console.log('✓ narrow high-contrast layout, reduced motion and keyboard dialog')
   assert.deepEqual(errors, [])
-  console.log('✓ 7 sidebar sections, 18 destinations × 4 widths, no page errors')
+  console.log('✓ Windows/web layout · 7 sidebar sections, 18 destinations × 4 widths, no page errors')
 } catch (e) {
   console.error('UI errors', errors)
   if (page) await page.screenshot({ path: '.build/failed.png' })
@@ -702,3 +702,6 @@ try {
   child.kill()
   rmSync(home, { recursive: true, force: true })
 }
+
+// Exercise the separate Mac shell with a synthetic bridge and intercepted requests.
+await import('./mac-account-layout.mjs')

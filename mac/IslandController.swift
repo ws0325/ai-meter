@@ -224,7 +224,9 @@ import SwiftUI
   }
 
   func receive(_ value: MeterSummary) {
-    guard bar.islandEnabled, !suspended, !shuttingDown else { return }
+    guard !shuttingDown else { return }
+    // The menu can open the panel even while the island itself is turned off.
+    guard bar.islandEnabled, !suspended else { return list(value) }
     let title = tr("Argus AI Usage 灵动岛")
     if panel.title != title { panel.title = title }
     let now = clock()
@@ -315,12 +317,12 @@ import SwiftUI
     // An intentional expansion stays open, but expired cards never keep
     // a seat, a timer, or an outdated session alive.
     if sessions != model.sessions { model.sessions = sessions }
-    let list = IslandProvider.top(
+    let tools = IslandProvider.top(
       value, at: now, preferences: config, keeping: model.active)
-    if list != model.active {
+    if tools != model.active {
       let wasEmpty = model.active.isEmpty
-      model.active = list
-      if !wasEmpty && list.isEmpty && !manuallyOpened {
+      model.active = tools
+      if !wasEmpty && tools.isEmpty && !manuallyOpened {
         collapseToHidden()
       } else if model.phase != .expanded {
         // Expanded content observes the model directly. Replacing its view
@@ -328,9 +330,20 @@ import SwiftUI
         transition(model.phase)
       }
     }
+    list(summary)
     // One deadline for the next change. No extra periodic work when idle.
     let deadlines = value.liveSessions?.map(\.deadline) ?? value.activeTools?.map(\.until) ?? []
     scheduleExpiry(at: deadlines.filter { $0 > ms }.min())
+  }
+
+  // Follow the accounts on this Mac. The first reading or a new account can add
+  // a row to an open panel. Nothing else ever resizes it.
+  private func list(_ summary: MeterSummary) {
+    let linked = IslandProvider.allCases.filter { $0.account(summary)?.linked == true }
+    if linked != model.linked { model.linked = linked }
+    if model.phase == .expanded, let shown = host?.pose, shown.rows != model.rows {
+      transition(.expanded)
+    }
   }
 
   private func scheduleExpiry(at deadline: Double?) {

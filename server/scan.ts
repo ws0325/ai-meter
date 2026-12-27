@@ -536,7 +536,10 @@ export function scanSource(
               const newRecord = fresh || (!force && timeline?.lastTurn != null)
               if (newRecord && (!id || id !== cp.lastTurnId)) {
                 const pid = key === 'claude' ? (d.cliPid ?? d.cli_pid) : undefined
-                if (session) activity.requested(key, session, at, pid)
+                if (session) {
+                  const project = key === 'claude' ? anon(d.cwd) : cp.state.project
+                  activity.requested(key, session, at, pid, project)
+                }
               }
               cp.lastTurnId = id
             }
@@ -590,7 +593,7 @@ export function scanSource(
               if (line[0] === 0xef && line[1] === 0xbb && line[2] === 0xbf) line = line.subarray(3)
               const prefix = key === 'codex' || key === 'archive' ? line.subarray(0, 240).toString() : ''
               if (!partial && !force && activity && key === 'codex')
-                activity.codex(cp.state.session, prefix, cp.state.model)
+                activity.codex(cp.state.session, prefix, cp.state.model, cp.state.project)
               if (
                 !partial &&
                 (((key === 'codex' || key === 'archive') &&
@@ -608,7 +611,7 @@ export function scanSource(
                 const record = JSON.parse(line.toString())
                 // A turn_complete prefix can land before its last bytes.
                 if (partial && !force && activity && key === 'codex')
-                  activity.codex(cp.state.session, prefix, cp.state.model)
+                  activity.codex(cp.state.session, prefix, cp.state.model, cp.state.project)
                 emit(record)
                 return true
               } catch {

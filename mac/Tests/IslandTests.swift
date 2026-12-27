@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import SwiftUI
 
 @MainActor private final class MotionSamples: NSObject {
@@ -808,7 +809,7 @@ import SwiftUI
     // A running session never takes the place of the gauges. It has its own
     // tab, and the panel always opens on quota, wherever it was closed.
     owner.expand()
-    precondition(model.page == .quota && model.quotaProviders == [.claude, .gemini])
+    precondition(model.page == .quota && model.quotaProviders == [.claude, .codex, .gemini])
     precondition(owner.handle(key(8)) && model.chart == .history)
     try render("smart-details", bar, model)
     precondition(owner.handle(key(123)) && model.page == .quota)
@@ -850,7 +851,8 @@ import SwiftUI
     precondition(model.page == .quota)
     owner.collapse()
 
-    // A tool without an account quota takes a wing, never a set of gauges.
+    // A tool without an account quota takes a wing, never a row of gauges. The
+    // favorites lead the list in the order in which they were chosen.
     now = clock
     data.liveSessions = [
       .init(
@@ -858,9 +860,8 @@ import SwiftUI
         sessionTokens: 14, elapsedSeconds: 2, updatedAt: ms)
     ]
     bar.summary = data
-    precondition(model.active == [.claude, .qwen] && model.quotaProviders == [.claude, .codex])
-    // The favorite returns to the side the visitor took, and a tool that was
-    // pinned on purpose keeps its column even without a quota.
+    precondition(
+      model.active == [.claude, .qwen] && model.quotaProviders == [.claude, .codex, .gemini])
     bar.setIslandPreferences(.init(mode: .smart, pinned: [.codex, .claude]))
     data.liveSessions! += [
       .init(
@@ -868,13 +869,14 @@ import SwiftUI
         sessionTokens: 14, elapsedSeconds: 2, updatedAt: ms)
     ]
     bar.summary = data
-    precondition(model.active == [.qwen, .claude] && model.quotaProviders == [.codex, .claude])
+    precondition(
+      model.active == [.qwen, .claude] && model.quotaProviders == [.codex, .claude, .gemini])
     bar.setIslandPreferences(.init(mode: .pinned, pinned: [.opencode, .claude]))
-    precondition(model.quotaProviders == [.opencode, .claude])
+    precondition(model.quotaProviders == [.claude, .codex, .gemini])
     bar.setIslandPreferences(.init(mode: .live))
     data.liveSessions!.removeLast()
     bar.summary = data
-    precondition(model.active == [.qwen] && model.quotaProviders == [.claude, .codex])
+    precondition(model.active == [.qwen] && model.quotaProviders == [.claude, .codex, .gemini])
 
     now = clock
     bar.setIslandPreferences(.init(slotCount: 1, mode: .smart, pinned: [.codex]))
@@ -893,6 +895,277 @@ import SwiftUI
     precondition(model.active == [.codex] && model.phase == .idle && owner.nextExpiry == nil)
     precondition(owner.currentFrame == notch.rect(.idle, count: 1))
     print("Verified smart slot takeover, restoration, old preferences, three tabs and quota colors")
+  }
+
+  // The wings hold one or two tools. The open panel lists all of them, is as
+  // tall as that list, and keeps every row in place while tools come and go.
+  static func listTests() throws {
+    var now = clock
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { now })
+    defer { owner.stop() }
+    let model = owner.model
+    func working(_ tools: [IslandProvider]) -> [MeterSummary.LiveSession] {
+      tools.map {
+        .init(
+          provider: $0.rawValue, model: "", state: .thinking, tokensPerSecond: nil,
+          sessionTokens: 50, elapsedSeconds: 3, updatedAt: ms, until: ms + 900_000,
+          sessionKey: $0.key)
+      }
+    }
+    // Two accounts keep the height of two session cards.
+    bar.summary = fixture()
+    owner.expand()
+    precondition(model.quotaProviders == [.claude, .codex] && model.rows == 2)
+    precondition(owner.currentFrame == notch.rect(.expanded) && owner.currentFrame.height == 240)
+    // A third account adds one card to the open panel, and does so once.
+    let before = owner.presentationCount
+    var data = fixture(gemini: true)
+    bar.summary = data
+    precondition(model.quotaProviders == [.claude, .codex, .gemini] && model.rows == 3)
+    precondition(owner.currentFrame == notch.rect(.expanded, rows: 3))
+    precondition(owner.currentFrame.height == 240 + IslandMetrics.card + IslandMetrics.group)
+    precondition(owner.currentFrame.maxY == screen.maxY && owner.presentationCount == before + 1)
+    // Whoever is working, no row moves, and the panel is never presented again.
+    for tools in [[IslandProvider.gemini], [.qwen, .gemini], [.opencode], [.codex, .claude], []] {
+      data.liveSessions = working(tools)
+      bar.summary = data
+      precondition(model.active.count == 2)
+      precondition(model.quotaProviders == [.claude, .codex, .gemini])
+      for page in model.pages {
+        model.page = page
+        precondition(owner.currentFrame == notch.rect(.expanded, rows: 3))
+      }
+    }
+    precondition(owner.presentationCount == before + 1)
+    model.page = .quota
+    data.liveSessions = working([.claude, .gemini])
+    bar.summary = data
+    for style in IslandChart.allCases {
+      model.chart = style
+      try render("list-" + style.rawValue, bar, model)
+    }
+    model.chart = .steps
+    model.relative = false
+    try render("list-clock", bar, model)
+    model.relative = true
+    model.page = .live
+    data.liveSessions = working([.claude, .gemini, .codex])
+    bar.summary = data
+    try render("list-live", bar, model)
+    // Closing goes back to one or two tools. A new account does not touch them.
+    owner.collapse()
+    let closed = owner.presentationCount
+    precondition(owner.currentFrame == notch.rect(.idle) && model.active.count == 2)
+    bar.summary = fixture()
+    data.liveSessions = []
+    bar.summary = data
+    precondition(owner.currentFrame == notch.rect(.idle) && model.rows == 3)
+    precondition(owner.presentationCount <= closed + 1)
+    // With the island turned off, the menu still opens the complete list.
+    bar.islandEnabled = false
+    bar.summary = fixture()
+    bar.summary = data
+    bar.toggle()
+    precondition(model.phase == .expanded && model.quotaProviders.count == 3)
+    precondition(owner.currentFrame == notch.rect(.expanded, rows: 3))
+    bar.toggle()
+    bar.islandEnabled = true
+    // Plans use the provider's own names. A missing one is left out, never guessed.
+    precondition(IslandProvider.claude.plan(data, at: clock) == "Max")
+    precondition(IslandProvider.codex.plan(data, at: clock) == "Pro")
+    let named: [(String?, String?)] = [
+      ("pro", "Pro"), ("max", "Max"), ("prolite", "Pro Lite"), ("plus", "Plus"),
+      ("AI Pro", "AI Pro"), ("education", "Edu"), ("unknown", nil), (" ", nil), (nil, nil),
+    ]
+    for (raw, name) in named { precondition(IslandProvider.planName(raw) == name) }
+    var recorded = MeterSummary.Account(
+      platform: "Gemini · Antigravity", linked: true, checked: ms, verified: true, message: nil)
+    let silent = { (account: MeterSummary.Account) -> String? in
+      var base = fixture()
+      base = MeterSummary(
+        quotaDisplay: base.quotaDisplay, deviceCount: nil, busy: false, failed: false,
+        currency: base.currency, zone: base.zone, at: base.at, lastClaude: nil, claudeEnabled: nil,
+        threshold: base.threshold, periods: base.periods, windows: base.windows, checking: false,
+        accounts: [account])
+      return IslandProvider.gemini.plan(base, at: clock)
+    }
+    precondition(silent(recorded) == nil)
+    recorded.plan = "AI Pro"
+    precondition(silent(recorded) == "AI Pro")
+    // A working tool without an account appears with a way to connect it.
+    var guest = fixture()
+    guest.liveSessions = working([.gemini])
+    bar.summary = guest
+    owner.expand()
+    precondition(model.quotaProviders == [.claude, .codex, .gemini])
+    try render("list-unlinked", bar, model)
+    owner.collapse()
+    // The usage table lists every tool on record, favorites first and then by
+    // this month's tokens.
+    let extra: [(IslandProvider, Double)] = [
+      (.kimi, 4_000_000), (.opencode, 88_000_000), (.gemini, 31_000_000), (.zcode, 1_200_000),
+    ]
+    func usage(_ count: Int) -> MeterSummary {
+      let base = fixture(gemini: true)
+      let periods = base.periods.enumerated().map { index, period in
+        MeterSummary.Period(
+          name: period.name, amount: period.amount, tokens: period.tokens, rows: period.rows,
+          priced: period.priced,
+          groups: period.groups
+            + extra.prefix(count).filter { index > 0 || $0.0 != .kimi }.map {
+              MeterSummary.Platform(
+                platform: $0.0.rawValue, model: nil, rows: 10, priced: $0.0 == .opencode ? 0 : 10,
+                tokens: $0.1, amount: $0.0 == .opencode ? nil : $0.1 / 1_000_000)
+            })
+      }
+      return MeterSummary(
+        quotaDisplay: base.quotaDisplay, deviceCount: 1, busy: false, failed: false,
+        currency: base.currency, zone: base.zone, at: base.at, lastClaude: nil, claudeEnabled: true,
+        threshold: 80, periods: periods, windows: base.windows, checking: false,
+        accounts: base.accounts, activeTools: [])
+    }
+    model.active = [.claude, .codex]
+    precondition(model.usageProviders(usage(0)) == [.claude, .codex])
+    precondition(
+      model.usageProviders(usage(4)) == [.claude, .codex, .opencode, .gemini, .kimi, .zcode])
+    for count in [0, 1, 2, 3, 4] {
+      bar.summary = usage(count)
+      owner.expand()
+      model.page = .usage
+      try render("list-usage-\(count + 2)", bar, model)
+      owner.collapse()
+    }
+    now = clock.addingTimeInterval(1)
+    print(
+      "Verified the complete account list, fixed rows, panel height and one or two closed tools")
+  }
+
+  /// Reports focus to its views without ever taking the keyboard.
+  private final class FocusedPanel: NSPanel {
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+    // Clear glass blurs in the background and turns clear with focus, which
+    // AppKit asks for here rather than through the two properties above.
+    @objc(_hasActiveAppearance) func activeAppearance() -> Bool { true }
+    @objc(_hasKeyAppearance) func keyAppearance() -> Bool { true }
+  }
+  /// Sharp stripes, so that any frosting in front of them shows.
+  private final class StripedView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+      NSColor.white.setFill()
+      bounds.fill()
+      NSColor.black.setFill()
+      for x in stride(from: 0, to: bounds.width, by: 24) {
+        CGRect(x: x, y: 0, width: 12, height: bounds.height).fill()
+      }
+    }
+  }
+  // Glass samples what is behind a window, which an offscreen bitmap cannot
+  // show, and it looks different once the panel has focus. Both windows stay
+  // below the desktop picture. Only windows of this process are captured.
+  @available(macOS 26.0, *)
+  static func glassTests() async throws {
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    guard let display = NSScreen.screens.first else { return }
+    let area = CGRect(origin: display.frame.origin, size: CGSize(width: 1200, height: 700))
+    let placement = IslandPlacement(
+      frame: area, visible: area, inset: 32,
+      left: CGRect(x: area.minX, y: area.maxY - 32, width: 507.5, height: 32),
+      right: CGRect(x: area.minX + 692.5, y: area.maxY - 32, width: 507.5, height: 32), anchor: nil)
+    let model = IslandModel(placement: placement, preferences: nil)
+    // This panel shows the real time, so move the sample resets to today.
+    let base = fixture(gemini: true)
+    let now = Date().timeIntervalSince1970 * 1000
+    bar.summary = MeterSummary(
+      quotaDisplay: .used, deviceCount: 1, busy: false, failed: false, currency: base.currency,
+      zone: base.zone, at: now, lastClaude: nil, claudeEnabled: true, threshold: 80,
+      periods: base.periods,
+      windows: base.windows.map {
+        .init(
+          name: $0.name, plan: $0.plan, platform: $0.platform, minutes: $0.minutes,
+          percent: $0.percent, origin: $0.origin, reset: $0.reset - ms + now, at: now - 1000)
+      }, checking: false, accounts: base.accounts, activeTools: [])
+    model.active = [.claude, .codex]
+    model.linked = [.claude, .codex, .gemini]
+    model.sessions = liveFixture().liveSessions!
+    model.phase = .expanded
+    model.relative = false
+    func window(_ frame: CGRect, _ view: NSView, _ level: Int) -> NSPanel {
+      let window = FocusedPanel(
+        contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+        defer: false)
+      window.isReleasedWhenClosed = false
+      window.ignoresMouseEvents = true
+      window.hasShadow = false
+      window.isOpaque = false
+      window.backgroundColor = .clear
+      window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 4 + level)
+      window.contentView = view
+      window.orderBack(nil)
+      return window
+    }
+    let paper = window(model.bounds.insetBy(dx: -24, dy: -16), StripedView(), 0)
+    let canvas = IslandCanvas(frame: CGRect(origin: .zero, size: model.bounds.size))
+    let panel = window(model.bounds, canvas, 1)
+    canvas.present(IslandPose(model), panel: panel, data: bar, model: model, animate: false) {}
+    defer {
+      canvas.cancel()
+      panel.orderOut(nil)
+      paper.orderOut(nil)
+    }
+    // Bare glass between the first two rows, where nothing else is drawn.
+    let gap =
+      placement.topBand + IslandMetrics.gap + IslandMetrics.bar + IslandMetrics.group
+      + IslandMetrics.card
+    func sharpness(_ name: String) async throws -> Double {
+      try await Task.sleep(for: .milliseconds(400))
+      let content = try await SCShareableContent.currentProcess
+      let own = content.windows.filter {
+        [panel.windowNumber, paper.windowNumber].contains(Int($0.windowID))
+      }
+      guard own.count == 2, let screen = content.displays.first else {
+        fatalError("The glass is not on a display")
+      }
+      let setup = SCStreamConfiguration()
+      setup.sourceRect = CGRect(
+        x: panel.frame.minX - display.frame.minX, y: display.frame.maxY - panel.frame.maxY,
+        width: panel.frame.width, height: panel.frame.height)
+      setup.width = Int(panel.frame.width) * 2
+      setup.height = Int(panel.frame.height) * 2
+      setup.showsCursor = false
+      setup.ignoreShadowsDisplay = true
+      let shot = NSBitmapImageRep(
+        cgImage: try await SCScreenshotManager.captureImage(
+          contentFilter: SCContentFilter(display: screen, including: own), configuration: setup))
+      if let path = ProcessInfo.processInfo.environment["AI_METER_ISLAND_RENDERS"] {
+        try shot.representation(using: .png, properties: [:])!.write(
+          to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
+      }
+      var edges = [Double]()
+      for y in Int((gap + 2) * 2)..<Int((gap + IslandMetrics.group - 2) * 2) {
+        let line = (80..<(Int(panel.frame.width) - 40) * 2).compactMap { x in
+          shot.colorAt(x: x, y: y).map {
+            0.2126 * $0.redComponent + 0.7152 * $0.greenComponent + 0.0722 * $0.blueComponent
+          }
+        }
+        edges += zip(line, line.dropFirst()).map { abs($0 - $1) }
+      }
+      edges.sort()
+      return edges[edges.count * 98 / 100]
+    }
+    guard
+      let glass = canvas.subviews.compactMap({ $0 as? IslandGlass }).first,
+      let lens = glass.subviews.compactMap({ $0 as? NSGlassEffectView }).first
+    else { fatalError("Missing glass") }
+    let clear = try await sharpness("glass")
+    // The same panel with the frosted variant tells what a blur measures here.
+    lens.style = .regular
+    let frosted = try await sharpness("glass-frosted")
+    precondition(clear > 3 * frosted, "The page behind is a blur: \(clear), frosted \(frosted)")
+    print("Verified clear glass in a focused panel", clear, "against frosted", frosted)
   }
 
   static func liveTests() throws {
@@ -952,7 +1225,7 @@ import SwiftUI
       model.preferencesConfig.pinned == [.claude, .gemini]
         && model.preferencesConfig.mode == .pinned)
     model.page = .quota
-    precondition(model.quotaProviders == [.claude, .gemini])
+    precondition(model.quotaProviders == [.claude, .gemini, .codex])
     try render("gemini-quota", bar, model)
     var idle = data
     idle.liveSessions = []
@@ -1178,6 +1451,7 @@ import SwiftUI
     markTests()
     try residencyTests()
     try smartTests()
+    try listTests()
     try liveTests()
     precondition(notch.cutout == 185 && notch.center == 864)
     precondition(external.statusAnchored && !external.hasNotch)
@@ -1335,6 +1609,14 @@ import SwiftUI
     owner.stop()
     if ProcessInfo.processInfo.environment["ARGUS_TEST_MOTION"] == "1" {
       try exerciseMotion(bar, model)
+    }
+    if ProcessInfo.processInfo.environment["ARGUS_TEST_GLASS"] == "1", #available(macOS 26.0, *) {
+      var result: Result<Void, Error>?
+      Task { @MainActor in
+        do { result = .success(try await glassTests()) } catch { result = .failure(error) }
+      }
+      while result == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+      try result?.get()
     }
     precondition(bar.island == nil && !owner.hasAttachedContent)
     let quit = menu.item(withTitle: tr("退出 Argus AI Usage"))

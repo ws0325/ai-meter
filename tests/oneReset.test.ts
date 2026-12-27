@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createOneReset } from '../server/resetFeed'
-import { endpoints, specialistEvent } from '../server/resetSources'
+import { endpoints, publicTimes, specialistEvent } from '../server/resetSources'
 import { openStore } from '../server/store'
 import { resetProviders, resetSources } from '../shared/resetFeed'
 
@@ -440,6 +440,29 @@ test('One Reset chooses the closest verified effective times, never a forecast, 
   const result = await feed.refresh()
   assert.equal(result.previous?.id, '21')
   assert.equal(result.next?.id, '23')
+})
+
+test('a superseded deadline cannot hide the next exact reset, regardless of feed order', () => {
+  const post = (announcedAt: number, effectiveAt: number) => ({
+    id: String(announcedAt),
+    url: 'https://x.com/thsottiaux/status/' + announcedAt,
+    confirmed: true,
+    announcedAt,
+    effectiveAt,
+  })
+  const previous = post(200, 220)
+  const stale = { ...post(110, 400), byTime: true }
+  const next = post(250, 500)
+  for (const items of [
+    [stale, previous, next],
+    [next, stale, previous],
+    [previous, next, stale],
+  ]) {
+    assert.deepEqual(publicTimes(items, 300), { previous, next })
+  }
+  assert.deepEqual(publicTimes([stale, previous], 300), { previous, next: undefined })
+  const upcoming = { ...post(240, 450), byTime: true }
+  assert.deepEqual(publicTimes([stale, upcoming, next, previous], 300), { previous, next: upcoming })
 })
 
 test('Claude keeps date-only direct resets separate from newer manual credits, and AGY weekly events do not predict a next date', async (t) => {

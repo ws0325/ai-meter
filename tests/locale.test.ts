@@ -34,14 +34,18 @@ test('All catalog entries include English, Japanese and Korean with equivalent p
 
 test('Literal translation keys exist across the dashboard, Mac and Windows shells', () => {
   const labels = JSON.parse(readFileSync('i18n/catalog.json', 'utf8'))
+  const missing = new Set<string>()
   for (const dir of ['src', 'mac', 'windows']) {
-    for (const name of readdirSync(dir).filter((f) => /\.(tsx?|swift|go)$/.test(f))) {
+    // The Mac dashboard lives under src/mac alongside the shared top-level views.
+    const files = readdirSync(dir, { encoding: 'utf8', recursive: dir === 'src' })
+    for (const name of files.filter((f) => /\.(tsx?|swift|go)$/.test(f))) {
       const file = dir + '/' + name
       const source = readFileSync(file, 'utf8')
       for (const match of source.matchAll(/\btr\(\s*(['"])([^'"\n]+)\1/g)) {
         const key = match[2].trim()
-        assert.ok(Object.hasOwn(labels, key), file + ' – ' + key)
+        if (!Object.hasOwn(labels, key)) missing.add(file + ' – ' + key)
       }
     }
   }
+  assert.equal(missing.size, 0, [...missing].join('\n'))
 })

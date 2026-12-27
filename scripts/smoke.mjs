@@ -69,30 +69,37 @@ try {
   assert.equal(result.theme, 'dark')
   assert.deepEqual(result.sections, [
     'overview',
+    'reset',
     'live',
-    'accounts',
-    'platforms',
+    'usage',
     'billing',
-    'island',
+    'prices',
+    'accounts',
     'sources',
+    'sync',
+    'backup',
+    'island',
+    'general',
+    'privacy',
   ])
   assert.deepEqual(result.pages, [
     '0',
+    'reset',
     '5',
-    'accounts',
+    '6',
     '1',
     '2',
     '3',
-    '6',
     '4',
     'budgets',
     'api',
     'prices',
     'rates',
-    'island',
+    'accounts',
     'sources',
     'sync',
     'backup',
+    'island',
     'general',
     'privacy',
   ])
@@ -101,6 +108,7 @@ try {
   assert.equal(result.bridge, true)
   assert.equal(result.claudeBridge, true)
   assert.equal(result.locator, true)
+  assert.equal(result.reminders, true)
   console.log('WKWebView', result)
 } finally {
   rmSync(dir, { recursive: true, force: true })

@@ -13,6 +13,9 @@ export type ResetEvent = {
   announcedAt?: number
   announcedOn?: string
   effectiveAt?: number
+  /** Original public target and publisher observation, never a local poll time. */
+  scheduledAt?: number
+  observedAt?: number
   byTime?: boolean
   confirmed: boolean
   banked?: boolean
@@ -25,6 +28,7 @@ export type ResetFeedState = {
   latest?: ResetEvent
   previous?: ResetEvent
   next?: ResetEvent
+  schedule?: ResetEvent
   checkedAt?: number
   nextCheckAt?: number
   unread: boolean

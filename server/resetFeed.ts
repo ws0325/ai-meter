@@ -1,3 +1,4 @@
+import manifest from '../package.json' with { type: 'json' }
 // Data: codex-reset.com (https://codex-reset.com/). Keep the linked credit
 // alongside any displayed event. This public timeline is not an account API.
 import { z } from 'zod'
@@ -23,7 +24,7 @@ import {
 } from '../shared/resetFeed'
 export type { ResetFeedState, ResetEvent } from '../shared/resetFeed'
 
-const userAgent = 'ArgusAIUsage/1.7.0 (+https://github.com/ws0325/argus-ai-usage)'
+const userAgent = `ArgusAIUsage/${manifest.version} (+https://github.com/ws0325/argus-ai-usage)`
 const interval = 15 * 60_000
 const maxBytes = 1_048_576
 const etag = /^(?:W\/)?"[\x21\x23-\x7e]{1,160}"$/
@@ -37,6 +38,8 @@ const marker = z
     banked: z.boolean().optional(),
     expiresAt: millis.optional(),
     effectiveAt: millis.optional(),
+    scheduledAt: millis.optional(),
+    observedAt: millis.optional(),
     byTime: z.boolean().optional(),
     confirmed: z.boolean(),
     url: z.string(),
@@ -47,6 +50,7 @@ const saved = z.strictObject({
   latest: marker.optional(),
   previous: marker.optional(),
   next: marker.optional(),
+  schedule: marker.optional(),
   checkedAt: millis.optional(),
   nextCheckAt: millis.optional(),
   unread: z.boolean(),
@@ -58,6 +62,7 @@ const saved = z.strictObject({
 type Saved = z.infer<typeof saved>
 type Options = {
   bootstrapHistory?: boolean
+  alignCodexResets?: boolean
   provider?: ResetProvider
   fetch?: typeof fetch
   now?: () => number
@@ -119,10 +124,17 @@ function latestEvent(value: unknown, now: number, records: ResetEvent[]) {
     const announcedAt = Date.parse(e.announced_at)
     if (!Number.isFinite(announcedAt) || announcedAt <= 0 || announcedAt > now) continue
     const effectiveAt = iso.safeParse(e.effective_at).success ? Date.parse(e.effective_at) : undefined
+    const observedAt =
+      e.announcement_state === 'announced' &&
+      e.observation_result === 'reset_observed' &&
+      iso.safeParse(e.observed_at).success
+        ? Date.parse(e.observed_at)
+        : undefined
     const item: ResetEvent = {
       id: e.id,
       url: e.url,
       announcedAt,
+      ...(observedAt && observedAt > 0 && observedAt <= now ? { observedAt } : {}),
       ...(effectiveAt && effectiveAt > 0 ? { effectiveAt } : {}),
       confirmed: e.announcement_state === 'announced',
     }
@@ -185,7 +197,7 @@ function retryDelay(header: string | null, now: number) {
   return Number.isSafeInteger(delay) && delay > 0 && Number.isSafeInteger(delay + now) ? delay : 0
 }
 
-// Only this fixed, read-only MCP tool can run. Never follow instructions,
+// Only two fixed, read-only MCP tools can run. Never follow instructions,
 // URLs or tool definitions supplied by the remote service. A session header
 // lives for one poll only and is never written to the database.
 const protocol = '2025-03-26'
@@ -194,6 +206,7 @@ async function mcpTimeline(
   fetcher: typeof fetch,
   signal: AbortSignal,
   backoff: (header: string | null) => void,
+  withSignal: boolean,
 ) {
   let session: string | undefined
   async function rpc(method: string, params: object, id?: number) {
@@ -237,29 +250,96 @@ async function mcpTimeline(
   }
   await rpc(
     'initialize',
-    { protocolVersion: protocol, capabilities: {}, clientInfo: { name: 'ArgusAIUsage', version: '1.7.0' } },
+    { protocolVersion: protocol, capabilities: {}, clientInfo: { name: 'ArgusAIUsage', version: manifest.version } },
     1,
   )
   await rpc('notifications/initialized', {})
-  const result = await rpc(
-    'tools/call',
-    { name: 'get_reset_timeline', arguments: { group: 'reset', limit: 10 } },
-    2,
-  )
-  const tool = z
-    .object({
-      isError: z.literal(false).optional(),
-      content: z.array(z.object({ type: z.literal('text'), text: z.string() })).length(1),
-    })
-    .parse(result)
+  async function read(name: 'get_reset_timeline' | 'get_reset_forecast', args: object, id: number) {
+    const result = await rpc('tools/call', { name, arguments: args }, id)
+    const tool = z
+      .object({
+        isError: z.literal(false).optional(),
+        content: z.array(z.object({ type: z.literal('text'), text: z.string() })).length(1),
+      })
+      .parse(result)
+    return JSON.parse(tool.content[0].text) as unknown
+  }
   const timeline = z
     .object({ events: z.array(z.record(z.string(), z.unknown())).max(50) })
-    .parse(JSON.parse(tool.content[0].text))
-  // The verified timeline omits the detailed REST announcement and effective
-  // time fields. Don't invent an effective timestamp from the post time.
-  return {
-    events: timeline.events.map((e) => ({ ...e, announcement_state: e.announcement_state ?? 'none' })),
+    .parse(await read('get_reset_timeline', { group: 'reset', limit: 10 }, 2))
+  // The compact timeline drops both active promises and the verification flag.
+  // Use exactly two facts from the companion tool. Never use forecast probabilities.
+  const details = withSignal
+    ? z
+        .object({
+          last_reset_at: iso.nullish(),
+          official_signal: z.record(z.string(), z.unknown()).nullish(),
+        })
+        .parse(await read('get_reset_forecast', {}, 3))
+    : undefined
+  const stamp = details?.last_reset_at
+  const last = stamp ? Date.parse(stamp) : undefined
+  const events: Record<string, unknown>[] = timeline.events.map((e) => {
+    const verified =
+      last && [e.announced_at, e.effective_at].some((at) => typeof at === 'string' && Date.parse(at) === last)
+    return {
+      ...e,
+      announcement_state: e.announcement_state ?? (verified ? 'announced' : 'none'),
+      ...(verified ? { observation_result: 'reset_observed', observed_at: stamp } : {}),
+    }
+  })
+  const promise = details?.official_signal
+  if (
+    promise?.signal_type === 'promise' &&
+    promise.kind === 'signal' &&
+    typeof promise.tweet_id === 'string' &&
+    typeof promise.url === 'string' &&
+    isResetPost(promise.tweet_id, promise.url) &&
+    iso.safeParse(promise.at).success
+  ) {
+    events.push({
+      type: 'reset',
+      group: 'reset',
+      source: 'live',
+      scope: 'global',
+      announcement_state: 'none',
+      id: promise.tweet_id,
+      announced_at: promise.at,
+      url: promise.url,
+      summary: promise.summary,
+    })
   }
+  return { events, last }
+}
+
+// Keep one original target while its announcement is active. A by-time promise
+// is commonly followed by a *different* Tibo post. Don't pair it with a later
+// day's reset, an older event, a claimable credit or a polling timestamp.
+function withSchedule(current: Saved, times: ReturnType<typeof publicTimes>, now: number) {
+  let { next, previous } = times
+  const plan = current.schedule ?? current.next
+  const due = plan?.effectiveAt
+  if (previous && previous.id === current.previous?.id) previous = { ...current.previous, ...previous }
+  const observed = previous?.effectiveAt ?? previous?.observedAt
+  if (
+    plan &&
+    due &&
+    previous &&
+    (previous.id === plan.id ||
+      (plan.byTime &&
+        previous.id !== current.previous?.id &&
+        orderTime(previous) > orderTime(plan) &&
+        (observed ?? orderTime(previous)) >= orderTime(plan) &&
+        (observed ?? orderTime(previous)) < due + 86400000))
+  ) {
+    previous = { ...previous, scheduledAt: plan.scheduledAt ?? due }
+    if (next?.id === plan.id) next = undefined
+    return { previous, next, schedule: next }
+  }
+  if (next && next.id === plan?.id && due && next.effectiveAt !== due)
+    next = { ...next, scheduledAt: plan.scheduledAt ?? due }
+  const schedule = next ?? (due && due <= now && now < due + 86400000 ? plan : undefined)
+  return { previous, next, schedule }
 }
 
 // No timer is installed here. The desktop owner calls refresh on enable,
@@ -267,10 +347,21 @@ async function mcpTimeline(
 export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, options: Options = {}) {
   const now = options.now ?? Date.now
   const provider = options.provider ?? 'codex'
+  const align = provider === 'codex' && options.alignCodexResets
+  // Reuse a regular poll when taking it now would put the reset inside the
+  // next cooldown. Never move a persisted check or a Retry-After earlier.
+  function pollTime(s: Saved, earliest: number) {
+    const target = s.next?.effectiveAt
+    return align && target && target > earliest && target < earliest + interval ? target : earliest
+  }
   const key = provider === 'codex' ? 'resetFeed-v1' : 'resetFeed-v1-' + provider
   const load = (): Saved => {
     const s = saved.safeParse(store.get(key, null)).data
-    if (s && [s.latest, s.previous, s.next].every((p) => !p || isResetPost(p.id, p.url, provider))) return s
+    if (
+      s &&
+      [s.latest, s.previous, s.next, s.schedule].every((p) => !p || isResetPost(p.id, p.url, provider))
+    )
+      return s
     return { enabled: false, unread: false, failures: 0 }
   }
   const save = (record: Saved) => store.set(key, record)
@@ -287,12 +378,18 @@ export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, option
         ? {
             latest: s.latest,
             previous: s.previous,
+            ...(align ? { schedule: s.schedule ?? s.next } : {}),
             next: s.next?.effectiveAt && s.next.effectiveAt > now() ? s.next : undefined,
             checkedAt: s.checkedAt,
             nextCheckAt: s.nextCheckAt,
           }
         : {}),
     }
+  }
+  function publicState(current: Saved, records: ResetEvent[]) {
+    const at = now()
+    const times = publicTimes(records, at)
+    return align ? withSchedule(current, times, at) : { ...times, schedule: undefined }
   }
   function stop() {
     active?.abort()
@@ -335,14 +432,21 @@ export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, option
       if (active !== controller) return
       store.tx(() => {
         const current = load()
-        if (current.enabled && current.nextCheckAt === s.nextCheckAt) save(fn(current))
+        if (!current.enabled || current.nextCheckAt !== s.nextCheckAt) return
+        const result = fn(current)
+        if (!result.failures && result.nextCheckAt) result.nextCheckAt = pollTime(result, result.nextCheckAt)
+        save(result)
       })
     }
     // A first-run MCP timeline omits verification fields. Bootstrap the
     // product from the publisher’s detailed history before taking updates.
+    // A scheduled effective time needs the detailed history for revalidation.
+    // At a by-time deadline, ask the MCP for the latest confirmed timestamp.
+    const due = align && !s.next?.byTime && s.next?.effectiveAt && s.next.effectiveAt <= now()
     const useMCP =
       provider === 'codex' &&
       options.transport !== 'rest' &&
+      !due &&
       !s.useRestNext &&
       (!options.bootstrapHistory || s.checkedAt !== undefined || s.failures > 0)
     const records: ResetEvent[] = []
@@ -353,10 +457,40 @@ export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, option
       let event: ResetEvent | undefined,
         tag: string | null = null
       if (useMCP) {
-        const timeline = await mcpTimeline(fetcher, controller.signal, (header) => {
-          retry = retryDelay(header, now())
-        })
+        const timeline = await mcpTimeline(
+          fetcher,
+          controller.signal,
+          (header) => {
+            retry = retryDelay(header, now())
+          },
+          !!align,
+        )
         event = latestEvent(timeline, now(), records)
+        // The confirmed timestamp can advance before its public post arrives.
+        const plan = s.schedule ?? s.next
+        const last = timeline.last
+        if (
+          align &&
+          plan?.effectiveAt &&
+          last &&
+          last <= now() &&
+          last > orderTime(plan) &&
+          last < plan.effectiveAt + 86400000 &&
+          last > (s.previous?.observedAt ?? s.previous?.effectiveAt ?? s.previous?.announcedAt ?? 0) &&
+          !records.some(
+            (r) => r.confirmed && !r.byTime && (r.effectiveAt ?? r.observedAt ?? r.announcedAt) === last,
+          )
+        ) {
+          const confirmed: ResetEvent = {
+            id: plan.id,
+            url: plan.url,
+            announcedAt: plan.announcedAt,
+            observedAt: last,
+            confirmed: true,
+          }
+          records.push(confirmed)
+          event = mergePost(event, confirmed)
+        }
       } else {
         const response = await fetcher(endpoints[provider], {
           method: 'GET',
@@ -376,9 +510,9 @@ export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, option
           // event. A “by” deadline is never evidence that it happened.
           update((current) => ({
             ...current,
-            ...publicTimes(
+            ...publicState(
+              current,
               [current.previous, current.next].filter((p): p is ResetEvent => !!p),
-              now(),
             ),
             useRestNext: false,
             checkedAt: now(),
@@ -417,9 +551,14 @@ export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, option
           !records.some((r) => r.id === current.previous?.id && r.confirmed)
         )
           records.push(current.previous)
-        if (useMCP && current.next?.effectiveAt && current.next.effectiveAt > now())
+        if (
+          useMCP &&
+          current.next?.effectiveAt &&
+          current.next.effectiveAt > now() &&
+          !records.some((r) => r.id === current.next?.id && r.confirmed)
+        )
           records.push(current.next)
-        const times = publicTimes(records, now())
+        const times = publicState(current, records)
         // Keep an elapsed scheduled instant internally until the publisher
         // revalidates it. state() never presents an elapsed instant as next.
         if (
@@ -439,7 +578,7 @@ export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, option
           ...current,
           checkedAt: now(),
           failures: 0,
-          useRestNext: useMCP && (!event?.effectiveAt || !event.confirmed),
+          useRestNext: useMCP && (!event?.effectiveAt || !event.confirmed) && !times.schedule?.byTime,
           etag: useMCP ? s.etag : tag && etag.test(tag) ? tag : undefined,
           latest,
           ...times,
@@ -468,6 +607,12 @@ export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, option
       const current = load(),
         time = now()
       if (!current.enabled || time < (current.nextCheckAt ?? 0)) return
+      // Waking from sleep can put an overdue poll just before a reset.
+      const at = pollTime(current, time)
+      if (at > time) {
+        save({ ...current, nextCheckAt: at })
+        return
+      }
       const next = { ...current, nextCheckAt: time + interval }
       save(next)
       return next

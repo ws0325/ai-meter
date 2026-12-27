@@ -1,4 +1,7 @@
-import { useState, type ReactNode } from 'react'
+import { Card, Button, Switch, Segmented } from './mac/parts'
+const host = () => (window as any).webkit?.messageHandlers
+const onMac = () => !!host()?.nativeDashboard
+import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronRight, CircleHelp, PanelTop, ArrowDownToLine } from 'lucide-react'
 import { currencies } from '../shared/types'
 import type { Pane } from './navigation'
@@ -59,6 +62,74 @@ export function General({ v }: Props) {
       wait(false)
     }
   }
+  if (onMac())
+    return (
+      <>
+        <div className="m-title">
+          <h1>{tr('通用')}</h1>
+        </div>
+        <Card title={tr('语言与地区')}>
+          <LanguagePicker v={v} />
+          <div className="m-rule">
+            <span>
+              <b>{tr('显示币种')}</b>
+            </span>
+            <Segmented
+              label={tr('显示币种')}
+              items={currencies.map((id) => ({ id, label: id }))}
+              value={prefs.currency}
+              set={(currency) => void save({ currency })}
+              disabled={busy}
+            />
+          </div>
+          <div className="m-rule">
+            <span>
+              <b>{tr('统计时区')}</b>
+              <small>{tr('决定每日、每周和每月的起止时间。')}</small>
+            </span>
+            <select
+              aria-label={tr('统计时区')}
+              value={prefs.zone}
+              disabled={busy}
+              onChange={(e) => void save({ zone: e.target.value })}
+            >
+              {zones.map((t) => (
+                <option key={t} value={t}>
+                  {tr(t)}
+                </option>
+              ))}
+            </select>
+          </div>
+        </Card>
+        <Card title={tr('其他')}>
+          <div className="m-rule">
+            <span>
+              <b>{tr('使用引导')}</b>
+            </span>
+            <Button small onClick={() => window.dispatchEvent(new Event('meter-guide'))}>
+              {tr('打开')}
+            </Button>
+          </div>
+          <div className="m-rule">
+            <span>
+              <b>{tr('软件更新')}</b>
+            </span>
+            <Button
+              small
+              onClick={async () => {
+                try {
+                  await host().dashboardPreferences.postMessage({ op: 'update' })
+                } catch {
+                  v.notify(tr('暂时无法检查更新'))
+                }
+              }}
+            >
+              {tr('检查更新…')}
+            </Button>
+          </div>
+        </Card>
+      </>
+    )
   return (
     <div className="pref-stack">
       {windowsDesktop && (
@@ -125,6 +196,69 @@ export function General({ v }: Props) {
 
 export function IslandSettings({ v }: Props) {
   const [busy, wait] = useState(false)
+  const [settings, apply] = useState<{ menuOnly: boolean; islandEnabled: boolean }>()
+  const bridge = host()?.dashboardPreferences
+  async function change(op: string, value?: boolean) {
+    try {
+      if (bridge) apply(await bridge.postMessage({ op, value }))
+    } catch {
+      v.notify(tr('未能保存更改，请重试'))
+    }
+  }
+  useEffect(() => {
+    if (!onMac()) return
+    const read = () => void change('read')
+    read()
+    window.addEventListener('meter-active', read)
+    return () => window.removeEventListener('meter-active', read)
+  }, [])
+  if (onMac())
+    return (
+      <>
+        <div className="m-title">
+          <h1>{tr('灵动岛与菜单栏')}</h1>
+          <p>{tr('悬停预览，点按展开。所有 Mac 都能从菜单栏打开。')}</p>
+        </div>
+        <IslandIntro
+          v={v}
+          saving={wait}
+          enabled={
+            <div className="m-rule">
+              <span>
+                <b>{tr('显示灵动岛')}</b>
+              </span>
+              <Switch
+                label={tr('显示灵动岛')}
+                disabled={!settings || busy}
+                on={settings?.islandEnabled ?? true}
+                set={(val) => void change('islandEnabled', val)}
+              />
+            </div>
+          }
+        />
+        <Card>
+          <div className="m-rule">
+            <span>
+              <b>{tr('启动时仅显示菜单栏')}</b>
+            </span>
+            <Switch
+              label={tr('启动时仅显示菜单栏')}
+              disabled={!settings}
+              on={settings?.menuOnly ?? true}
+              set={(val) => void change('menuOnly', val)}
+            />
+          </div>
+          <div className="m-rule">
+            <span>
+              <b>{tr('定位菜单栏图标')}</b>
+            </span>
+            <Button small onClick={() => host().locateMeter?.postMessage(true)}>
+              {tr('定位菜单栏图标')} ⇧⌘M
+            </Button>
+          </div>
+        </Card>
+      </>
+    )
   return (
     <div className="pref-stack">
       {windowsDesktop ? (
@@ -283,6 +417,33 @@ export function Privacy({ v }: Props) {
     [tr('本地网关'), tr(v.state.gateway ? '已启用' : '已关闭')],
     [tr('远程遥测'), tr('关闭')],
   ]
+  if (onMac())
+    return (
+      <>
+        <div className="m-title">
+          <h1>{tr('隐私')}</h1>
+          <p>
+            {tr(
+              '用量和匿名标识保存在本机。桌面版默认从 GitHub 检查和下载更新，可在菜单栏或托盘关闭。账号核实、设备同步、价格汇率更新和网关按需联网。手动输入的 API 密钥不保存。',
+            )}
+          </p>
+        </div>
+        <Card title={tr('本地存储')}>
+          {[
+            [tr('保存'), tr('时间、模型、Token 分项和匿名标识')],
+            [tr('不保存'), tr('对话正文、代码和凭证')],
+            ...info,
+          ].map(([label, value]) => (
+            <div key={label} className="m-rule">
+              <span>
+                <b>{label}</b>
+              </span>
+              <div className="m-path">{value}</div>
+            </div>
+          ))}
+        </Card>
+      </>
+    )
   return (
     <div className="pref-stack">
       <Group

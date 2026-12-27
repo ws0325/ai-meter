@@ -26,6 +26,7 @@ import {
   ArchiveRestore,
   Network,
   Power,
+  RotateCcw,
   type LucideIcon,
 } from 'lucide-react'
 import {
@@ -63,6 +64,7 @@ const paneIcons: Record<Pane, [LucideIcon, string]> = {
   general: [Settings, 'slate'],
   monitoring: [Bell, 'red'],
   accounts: [CircleUserRound, 'blue'],
+  reset: [RotateCcw, 'gold'],
   sources: [Database, 'gold'],
   api: [KeyRound, 'teal'],
   sync: [Cloud, 'blue'],
@@ -83,7 +85,12 @@ export function PreferenceIcon({ pane }: { pane: Destination }) {
 
 type Entry = Route & { top: number }
 type Move = Route | 'back' | 'forward'
-export function useNavigation() {
+// Mac pages scroll with the document. The shared Web shell scrolls inside main.
+function pageScroller() {
+  const main = document.querySelector('main')
+  return main?.matches('.m-page') ? document.scrollingElement : main
+}
+export function useNavigation(native = false) {
   const [route, setRoute] = useState<Route>({ page: 0 })
   const stack = useRef<Entry[]>([{ ...route, top: 0 }])
   const cursor = useRef(0)
@@ -120,7 +127,7 @@ export function useNavigation() {
     if (anchor)
       requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: 'start' }))
     confirmNavigation(undefined)
-    current.top = document.querySelector('main')?.scrollTop ?? 0
+    current.top = pageScroller()?.scrollTop ?? 0
     query('')
     if (innerWidth <= 820) collapse(false)
     if (typeof next === 'string') {
@@ -161,12 +168,13 @@ export function useNavigation() {
   useLayoutEffect(() => {
     if (!moved.current) return
     moved.current = false
-    document.querySelector('main')?.scrollTo(0, stack.current[cursor.current]?.top || 0)
+    pageScroller()?.scrollTo(0, stack.current[cursor.current]?.top || 0)
     if (!document.activeElement?.matches('.page-choice[aria-pressed=true]'))
       document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
     document.querySelector('aside [aria-current="page"]')?.scrollIntoView({ block: 'nearest' })
   }, [route])
   useEffect(() => {
+    if (native) return
     function key(e: KeyboardEvent) {
       if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return
       const mod = e.metaKey || e.ctrlKey
@@ -199,7 +207,7 @@ export function useNavigation() {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [settings, startSearch, toggle, visit])
+  }, [native, settings, startSearch, toggle, visit])
   return {
     route,
     go,

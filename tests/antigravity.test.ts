@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as wait } from 'node:timers/promises'
 import { LocalActivity } from '../server/activity'
 import { watchAntigravity } from '../server/antigravity'
@@ -144,16 +145,26 @@ function timeline(t: TestContext) {
     touch(brain, join(logs, 'transcript.jsonl'))
     touch(brain, join(logs, 'transcript_full.jsonl'))
   }
+  // The conversation stays open while text arrives, and macOS then tells only
+  // a listener on the file itself. The folder hears nothing until it is closed.
+  function append(ms: number) {
+    until(ms)
+    const path = join(f.dir, 'private-session.db-wal')
+    writeFileSync(path, 'private-prompt'.repeat(++size))
+    utimesSync(path, new Date(), new Date())
+    listeners.get(path)?.('change', 'private-session.db-wal')
+  }
   const until = (ms: number) => t.mock.timers.tick(at + ms - Date.now())
   const sessions = (ms: number) => f.live.liveSessions(() => true, at + ms)
-  // Notifications are merged for 100 ms before they reach the island.
-  function burst(ms: number) {
+  // Notifications are merged for 100 ms before they reach the island, or for
+  // 400 ms while they keep coming.
+  function burst(ms: number, merged = 100) {
     until(ms)
     write()
-    until(ms + 100)
-    return sessions(ms + 100).map((s) => s.state)
+    until(ms + merged)
+    return sessions(ms + merged).map((s) => s.state)
   }
-  return { at, burst, sessions, until, notices: f.notices }
+  return { at, burst, append, sessions, until, notices: f.notices }
 }
 
 test('Antigravity 同一次操作的多个文件只算思考，持续写入超过 1.2 秒才算生成', (t) => {
@@ -163,7 +174,7 @@ test('Antigravity 同一次操作的多个文件只算思考，持续写入超�
   assert.deepEqual(burst(1100), ['thinking'])
   assert.deepEqual(burst(1700), ['thinking'])
   assert.deepEqual(burst(2100), ['thinking'])
-  assert.deepEqual(burst(2300), ['streaming'])
+  assert.deepEqual(burst(2300, 400), ['streaming'])
   assert.deepEqual(burst(4700), ['streaming'])
   const [s] = sessions(4800)
   assert.ok(Math.abs(s.activeUntil - (at + 8200)) <= 1)
@@ -194,6 +205,65 @@ test('Antigravity 云端思考期无写入仍保持思考 25 秒，工具间隙�
   assert.equal(sessions(55_901)[0].state, 'waiting')
   const [s] = sessions(23_000)
   assert.ok(Math.abs(s.elapsedSeconds - 21.9) < 0.01)
+})
+
+// The rhythm of a real task: a few steps, a long remote pause, then text.
+test('Antigravity 会话库一直开着时，思考和生成都不会掉成待命，也不会每次写入都推送', (t) => {
+  const { append, burst, sessions, until, notices } = timeline(t)
+  assert.deepEqual(burst(1000), ['thinking'])
+  const seen: string[] = []
+  const look = (ms: number) => {
+    until(ms)
+    seen.push(sessions(ms)[0]?.state ?? 'gone')
+  }
+  for (const ms of [3900, 4600, 5000, 20_900, 25_100, 29_600]) {
+    append(ms)
+    look(ms + 400)
+  }
+  assert.deepEqual([...new Set(seen)], ['thinking'])
+  const before = notices()
+  seen.length = 0
+  for (let ms = 30_600; ms <= 90_600; ms += 200) {
+    append(ms)
+    if (ms >= 32_600) seen.push(sessions(ms)[0]?.state ?? 'gone')
+  }
+  assert.deepEqual([...new Set(seen)], ['streaming'])
+  // Five writes a second for a minute. The island needs far fewer updates.
+  assert.ok(notices() - before <= 155, String(notices() - before))
+  until(91_100)
+  assert.equal(sessions(94_000)[0].state, 'streaming')
+  assert.equal(sessions(94_200)[0].state, 'completed')
+  assert.equal(sessions(102_200)[0].state, 'waiting')
+})
+
+test('Antigravity 打开旧对话、关闭对话时整理数据库，都不算开始思考', { timeout: 9000 }, async (t) => {
+  const { dir, start, live, notices } = fixture(t)
+  mkdirSync(dir, { recursive: true })
+  const path = join(dir, 'private-session.db')
+  const open = () => new DatabaseSync(path)
+  let db = open()
+  db.exec('PRAGMA journal_mode=WAL; CREATE TABLE steps(v)')
+  db.close()
+  await wait(60)
+  start()
+  await wait(300)
+  // Reading an old conversation only leaves an empty write-ahead log behind.
+  db = open()
+  db.prepare('SELECT count(*) FROM steps').get()
+  await wait(700)
+  assert.equal(notices(), 0)
+  const insert = db.prepare('INSERT INTO steps VALUES (?)')
+  insert.run('private-prompt')
+  for (let i = 0; i < 30 && !notices(); i++) await wait(50)
+  assert.equal(live.liveSessions(() => true)[0].state, 'thinking')
+  const [{ updatedAt }] = live.liveSessions(() => true)
+  await wait(900)
+  const before = notices()
+  // Closing copies the same content into the database file.
+  db.close()
+  await wait(900)
+  assert.equal(notices(), before)
+  assert.equal(live.liveSessions(() => true)[0].updatedAt, updatedAt)
 })
 
 test(

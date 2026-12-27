@@ -1,3 +1,4 @@
+import { ModalActions } from './ui'
 import { Board } from './board'
 import { sessionTiming, type LiveSession } from '../shared/types'
 import { tr } from './i18n'
@@ -16,24 +17,10 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react'
-import {
-  type View,
-  type Row,
-  sum,
-  full,
-  compact,
-  ranked,
-  pct,
-  group,
-  summarize,
-  unique,
-  monday,
-  exportRows,
-  costKind,
-  paidValue,
-} from './core'
+import { type View, type Row, sum, full, compact, ranked, pct, summarize, unique, paidValue } from './core'
 import { Panel, Select, Tabs, Empty, Table, Activity, Modal, form, Field, Brand, Logo } from './ui'
 import { KPI, palette, points } from './dashboard'
+import { exportReport, observations, reportModes, reportRows } from './report'
 const vendors = (x: Row) => x.vendor || tr('未知厂商')
 const byProject = (x: Row) => x.projectName
 const byModel = (x: Row) => x.model || tr('未知型号')
@@ -119,7 +106,7 @@ function useFilters(v: View, project = true) {
   )
   return { rows, toolbar }
 }
-function Paging({ list, v }: { list: Row[]; v: View }) {
+export function Paging({ list, v }: { list: Row[]; v: View }) {
   const [page, jump] = useState(0),
     pages = Math.max(1, Math.ceil(list.length / 40)),
     current = Math.min(page, pages - 1)
@@ -417,39 +404,52 @@ export function Projects({ v }: { v: View }) {
           <Paging list={target.items} v={v} />
         </Modal>
       )}
-      {editing && (
-        <Modal title={tr('项目归类')} close={() => edit(undefined)}>
-          <form
-            className="pad stack"
-            onSubmit={form(async ({ name }) => {
-              if (await v.act('rename', { id: editing.id, name })) edit(undefined)
-            })}
-          >
-            <Field title={tr('项目名 · 清空可恢复默认')}>
-              <input
-                name="name"
-                maxLength={60}
-                list="names"
-                defaultValue={v.state.names[editing.id] || ''}
-                placeholder={editing.name}
-                autoFocus
-              />
-            </Field>
-            <datalist id="names">
-              {unique(Object.values(v.state.names)).map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-            </datalist>
-            <button className="primary">{tr('保存归类')}</button>
-          </form>
-        </Modal>
-      )}
+      {editing && <ProjectName v={v} editing={editing} close={() => edit(undefined)} />}
     </>
+  )
+}
+export function ProjectName({
+  v,
+  editing,
+  close,
+}: {
+  v: View
+  editing: { id: string; name: string }
+  close: () => void
+}) {
+  return (
+    <Modal title={tr('项目归类')} close={() => close()}>
+      <form
+        className="pad stack"
+        onSubmit={form(async ({ name }) => {
+          if (await v.act('rename', { id: editing.id, name })) close()
+        })}
+      >
+        <Field title={tr('项目名 · 清空可恢复默认')}>
+          <input
+            name="name"
+            maxLength={60}
+            list="names"
+            defaultValue={v.state.names[editing.id] || ''}
+            placeholder={editing.name}
+            autoFocus
+          />
+        </Field>
+        <datalist id="names">
+          {unique(Object.values(v.state.names)).map((n) => (
+            <option key={n}>{n}</option>
+          ))}
+        </datalist>
+        <ModalActions close={close}>
+          <button className="primary">{tr('保存归类')}</button>
+        </ModalActions>
+      </form>
+    </Modal>
   )
 }
 // A backgrounded Web dashboard may resume between service notifications.
 // Reconstruct the stage from the original deadlines, never from the poll time.
-function sessionAt(sample: LiveSession, now: number): LiveSession {
+export function sessionAt(sample: LiveSession, now: number): LiveSession {
   const end = sample.activeUntil ?? sample.until
   const quiet = sample.updatedAt + sessionTiming.writes
   if (end > now)
@@ -621,119 +621,13 @@ export function Live({ v }: { v: View }) {
     </>
   )
 }
-const dimensions = ['每日', '每周', '每月', '平台', '模型', '项目', '会话', '用量明细', '账单明细']
 export function Reports({ v }: { v: View }) {
-  const [mode, set] = useState('每日')
-  const time = dimensions.indexOf(mode) < 3
-  const period = (day: string) => (mode === '每周' ? monday(day) : mode === '每月' ? day.slice(0, 7) : day)
-  const pick = (r: Row) =>
-    time
-      ? period(r.day)
-      : mode === '平台'
-        ? r.platform
-        : mode === '模型'
-          ? byModel(r)
-          : mode === '项目'
-            ? r.projectName
-            : (r.session ?? tr('未标明会话'))
-  const report = useMemo(() => {
-    const data = ranked(v.rows, pick)
-    const keys = time
-      ? unique([...data.map((x) => x.name), ...v.expenses.map((e) => period(e.day))]).reverse()
-      : data.map((x) => x.name)
-    const lookup = new Map(data.map((x) => [x.name, x]))
-    return keys.map((name) => {
-      const s = lookup.get(name) ?? summarize([])
-      const ex = v.expenses.filter((x) =>
-        time ? period(x.day) === name : mode === '平台' && x.platform === name,
-      )
-      const ledger = sum(ex.filter(costKind), (x) => paidValue(x, v.ctx))
-      return {
-        group: name,
-        dimension: mode,
-        currency: v.state.prefs.currency,
-        total: s.total,
-        input: s.input,
-        output: s.output,
-        cacheRead: s.read,
-        cacheWrite: s.write,
-        reasoning: s.reasoning,
-        requests: s.count,
-        apiEquivalent: s.equiv,
-        actual: ledger == null ? s.paid : ledger + (s.paid ?? 0),
-        topUp: sum(
-          ex.filter((x) => x.kind === '充值'),
-          (x) => paidValue(x, v.ctx),
-        ),
-        coverage: s.coverage,
-      }
-    })
-  }, [v.rows, v.expenses, mode, v.ctx])
+  const [mode, set] = useState<string>('每日')
+  const report = useMemo(() => reportRows(v, mode), [v.rows, v.expenses, mode, v.ctx])
   const invoices = mode === '账单明细',
     details = mode === '用量明细'
-  function save(format: string) {
-    const records = invoices
-      ? v.expenses.map((x) => ({
-          ...x,
-          displayCurrency: v.state.prefs.currency,
-          converted: paidValue(x, v.ctx),
-          fxDate: v.ctx.rate(x.day)?.day,
-        }))
-      : details
-        ? v.rows.map((r) => {
-            const q = v.ctx.quote(r)
-            return {
-              ...r,
-              timestamp: r.recordedDay || new Date(r.timestamp).toISOString(),
-              displayCurrency: v.state.prefs.currency,
-              apiEquivalent: r.equiv,
-              priceFrom: q?.price.from,
-              priceSource: q?.price.source,
-              originalEquivalent: q?.amount,
-              priceCurrency: q?.price.currency,
-              fxDate: q?.fx?.day,
-              fxCNY: q?.fx?.CNY,
-              fxMYR: q?.fx?.MYR,
-            }
-          })
-        : report
-    exportRows('Argus-AI-Usage-' + tr(mode) + '-' + v.from + '_' + v.to, records, format)
-  }
-  const insights = useMemo(() => {
-    const a: string[] = []
-    const high = ranked(v.rows, byModel)
-      .filter((x) => x.equiv != null)
-      .sort((a, b) => b.equiv! - a.equiv!)[0]
-    if (high) a.push(tr('{0} 的 API 等效费用最高，为 {1}。', high.name, v.ctx.fmt(high.equiv)))
-    const session = ranked(
-      v.rows.filter((x) => x.session != null),
-      (r) => r.session!,
-    )[0]
-    if (session)
-      a.push(
-        tr(
-          '{0} 的会话 {1} 累计用量最高，达到 {2} Token。',
-          session.items[0].projectName,
-          session.name.slice(0, 8),
-          compact(session.total),
-        ),
-      )
-    const project = ranked(v.rows, byProject)
-    if (project.length >= 3 && project[0].total! > 3 * project[Math.floor(project.length / 2)].total!)
-      a.push(tr('{0} 的用量超过项目中位数的 3 倍。', project[0].name))
-    for (const x of ranked(
-      v.rows.filter((r) => r.input != null && r.read != null),
-      byClient,
-    ))
-      if (x.input && x.read != null && x.read / x.input < 0.3)
-        a.push(tr('{0} 的缓存读取占输入 {1}，低于 30%。', x.name, pct(x.read / x.input)))
-    const duplicate = group(
-      v.expenses.filter((e) => e.kind === '订阅'),
-      (x) => [x.platform, x.account, x.day.slice(0, 7)].join('|'),
-    ).find(([, rs]) => rs.length > 1)
-    if (duplicate) a.push(tr('{0} 同月有多笔订阅付款，请核对是否重复。', duplicate[1][0].platform))
-    return a
-  }, [v.rows, v.expenses, v.ctx])
+  const save = (format: string) => exportReport(v, mode, format, () => report)
+  const insights = useMemo(() => observations(v), [v.rows, v.expenses, v.ctx])
   const empty = invoices ? !v.expenses.length : details ? !v.rows.length : !report.length
   return (
     <>
@@ -754,7 +648,7 @@ export function Reports({ v }: { v: View }) {
         title={tr('用量和费用')}
         tools={
           <div className="tools">
-            <Select label={tr('报告维度')} items={dimensions} value={mode} set={set} />
+            <Select label={tr('报告维度')} items={[...reportModes]} value={mode} set={set} />
             <button className="btn" disabled={empty} onClick={() => save('csv')}>
               <FileSpreadsheet />
               CSV

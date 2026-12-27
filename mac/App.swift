@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Sparkle
 import SwiftUI
 import UniformTypeIdentifiers
@@ -13,11 +14,14 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   private var island: MeterIsland?
   private var window: NSWindow!
   private var web: WKWebView!
-  private var nativeDashboard: DashboardModel?
+  private let model = DashboardModel()
+  private var reminders = DashboardReminders(defaults: nil, center: nil)
+  private var summaryObserver: AnyCancellable?
+  private var reminderQueue: Task<Void, Never>?
   private var ready = false
   private var dashboard = DashboardLifecycle()
   private var pendingTarget = ""
-  private var previousPane: [String: String]?
+  private var syncPreview: String?
   private var channel = Data()
   private var service: Process?
   private var address: URL?
@@ -39,6 +43,12 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     if !smoke {
       updater = SPUStandardUpdaterController(
         startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+      reminders = DashboardReminders(
+        defaults: .standard,
+        center: SystemReminders { [weak self] in
+          self?.pendingTarget = "one-reset"
+          self?.reopen()
+        })
     }
     configureMenu()
     setupWindow()
@@ -61,8 +71,31 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     if item.action == #selector(checkUpdates) {
       return updater?.updater.canCheckForUpdates == true
     }
-    return true
+    switch item.action {
+    case #selector(dashboardShortcut(_:)), #selector(searchDashboard), #selector(openSettings):
+      return !model.shared.modal
+    case #selector(previousPage):
+      return model.connected && !model.shared.modal && model.shared.back
+    case #selector(nextPage):
+      return model.connected && !model.shared.modal && model.shared.forward
+    case #selector(syncDashboard):
+      return model.connected && !model.shared.modal && !model.shared.busy
+    default: return true
+    }
   }
+  @objc private func dashboardShortcut(_ item: NSMenuItem) {
+    guard DashboardPage.shortcuts.indices.contains(item.tag) else { return }
+    let page = DashboardPage.shortcuts[item.tag]
+    if !window.isKeyWindow { reopen() }
+    model.open(page)
+  }
+  @objc private func searchDashboard() {
+    if !window.isKeyWindow { reopen() }
+    model.search()
+  }
+  @objc private func previousPage() { model.back() }
+  @objc private func nextPage() { model.forward() }
+  @objc private func syncDashboard() { model.act("sync") }
   @objc private func checkUpdates() {
     guard updater?.updater.canCheckForUpdates == true else { return }
     island?.collapse()
@@ -104,6 +137,11 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     }
     main.addItem(withTitle: edit.title, action: nil, keyEquivalent: "").submenu = edit
     let view = NSMenu(title: tr("显示"))
+    let sidebar = view.addItem(
+      withTitle: tr("切换侧边栏"), action: #selector(NSSplitViewController.toggleSidebar(_:)),
+      keyEquivalent: "s")
+    sidebar.keyEquivalentModifierMask = [.command, .control]
+    view.addItem(.separator())
     view.addItem(withTitle: tr("放大"), action: #selector(larger), keyEquivalent: "=").target = self
     view.addItem(withTitle: tr("缩小"), action: #selector(smaller), keyEquivalent: "-").target = self
     let original = view.addItem(
@@ -116,6 +154,30 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     islandItem.keyEquivalentModifierMask = [.option, .command]
     islandItem.target = self
     main.addItem(withTitle: view.title, action: nil, keyEquivalent: "").submenu = view
+    let go = NSMenu(title: tr("前往"))
+    for (title, action, key) in [
+      (tr("返回"), #selector(previousPage), "["),
+      (tr("前进"), #selector(nextPage), "]"),
+      (tr("搜索功能"), #selector(searchDashboard), "f"),
+      (tr("搜索功能"), #selector(searchDashboard), "k"),
+      (tr("立即同步"), #selector(syncDashboard), "r"),
+    ] {
+      let item = go.addItem(withTitle: title, action: action, keyEquivalent: key)
+      item.target = self
+      if key == "k" {
+        item.isHidden = true
+        item.allowsKeyEquivalentWhenHidden = true
+      }
+    }
+    go.addItem(.separator())
+    for (index, page) in DashboardPage.shortcuts.enumerated() {
+      let item = go.addItem(
+        withTitle: page.title, action: #selector(dashboardShortcut(_:)),
+        keyEquivalent: String(index + 1))
+      item.tag = index
+      item.target = self
+    }
+    main.addItem(withTitle: go.title, action: nil, keyEquivalent: "").submenu = go
     let windows = NSMenu(title: tr("窗口"))
     windows.addItem(
       withTitle: tr("显示 Argus AI Usage"), action: #selector(reopen), keyEquivalent: "0"
@@ -140,11 +202,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       backing: .buffered, defer: false
     )
     window.title = "Argus AI Usage"
-    window.appearance = NSAppearance(named: .darkAqua)
-    window.backgroundColor = NSColor(DashboardTheme.canvas)
-    window.titleVisibility = .hidden
-    window.titlebarAppearsTransparent = true
-    window.titlebarSeparatorStyle = .none
+    DashboardContainer.prepare(window)
     window.isReleasedWhenClosed = false
     window.delegate = self
     window.minSize = NSSize(width: 760, height: 560)
@@ -162,7 +220,6 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     let next = min(200, max(80, percent))
     UserDefaults.standard.set(next, forKey: "dashboardZoom")
     web?.pageZoom = CGFloat(next) / 100
-    nativeDashboard?.zoom = CGFloat(next) / 100
   }
   @objc private func larger() { setZoom(zoomPercent + 10) }
   @objc private func smaller() { setZoom(zoomPercent - 10) }
@@ -171,13 +228,14 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     guard web == nil, service != nil, let url = address else { return }
     ready = false
     let config = WKWebViewConfiguration()
+    DashboardContainer.prepare(config)
     // The probe never shows a window. Only its private web view must keep running offscreen.
     if smoke { config.preferences.inactiveSchedulingPolicy = .none }
-    config.userContentController.addScriptMessageHandler(
-      self, contentWorld: .page, name: "icloudStatus")
+    for name in ["icloudStatus", "reminders", "dashboardPreferences"] {
+      config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: name)
+    }
     config.userContentController.add(self, name: "dashboardReady")
     config.userContentController.add(self, name: "nativeDashboard")
-    config.userContentController.add(self, name: "nativeGuide")
     config.websiteDataStore = .nonPersistent()
     config.userContentController.add(self, name: "download")
     config.userContentController.add(self, name: "locateMeter")
@@ -185,48 +243,39 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     config.userContentController.add(self, name: "claudeDesktop")
     config.userContentController.add(self, name: "claudeCLI")
     web = WKWebView(frame: .zero, configuration: config)
-    web.appearance = NSAppearance(named: .darkAqua)
-    web.underPageBackgroundColor = NSColor(DashboardTheme.canvas)
+    DashboardContainer.prepare(web)
     web.pageZoom = CGFloat(zoomPercent) / 100
     web.uiDelegate = self
     web.navigationDelegate = self
     let frame = window.frame
-    let root = DashboardModel(web: web, zoom: web.pageZoom)
-    root.liveActivity = island?.liveActivity
-    root.islandEnabled = bar?.islandEnabled ?? true
-    root.changeIslandEnabled = { [weak self] enabled in self?.bar?.islandEnabled = enabled }
-    root.islandPreferences = bar?.islandPreferences ?? .init()
-    root.changeIslandPreferences = { [weak self] value in self?.bar?.setIslandPreferences(value) }
-    nativeDashboard = root
-    let controller = NSHostingController(
-      rootView: NativeDashboard(model: root) { [weak self] in self?.bar?.showOneReset() })
-    controller.sizingOptions = []
-    window.contentViewController = controller
+    model.attach(web)
+    window.contentViewController = DashboardContainer(DashboardView(model: model, web: web))
     window.setFrame(frame, display: false)
     web.load(URLRequest(url: url))
   }
   private func deliverTarget() {
-    let targets = [
-      "accounts": "meter-accounts", "models": "meter-models", "claude": "meter-claude",
-      "settings": "meter-settings",
-    ]
-    guard ready, let web else { return }
-    let previous = previousPane
-    previousPane = nil
-    if pendingTarget.isEmpty, let previous {
-      web.callAsyncJavaScript(
-        "window.dispatchEvent(new CustomEvent('meter-restore', {detail: snapshot}))",
-        arguments: ["snapshot": previous], in: nil, in: .page, completionHandler: nil)
-      return
-    }
-    if pendingTarget == "island-settings", let root = nativeDashboard {
+    if pendingTarget == "claude" {
+      // An island click opens the existing login sheet on top of the current page.
+      guard model.connected, !model.shared.modal else { return }
       pendingTarget = ""
-      root.send("goto", "island")
-      return
+      model.act("claude")
     }
-    guard let event = targets[pendingTarget] else { return }
-    pendingTarget = ""
-    web.evaluateJavaScript("window.dispatchEvent(new Event('\(event)'))")
+    if !pendingTarget.isEmpty {
+      guard !model.shared.modal else { return }
+      let target = pendingTarget
+      pendingTarget = ""
+      syncPreview = nil
+      // Before the page is ready the model remembers where to go on connection.
+      if let place = DashboardPage.resolve(target) { model.open(place) }
+    }
+    guard ready, model.connected, model.shared.route == "sync", let web,
+      let service = syncPreview
+    else { return }
+    syncPreview = nil
+    web.callAsyncJavaScript(
+      "window.dispatchEvent(new CustomEvent('meter-restore', {detail: snapshot}))",
+      arguments: ["snapshot": ["pane": "sync", "service": service]],
+      in: nil, in: .page, completionHandler: nil)
   }
   private func flushDashboardChanges() {
     guard !closing, let web,
@@ -248,7 +297,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     page.evaluateJavaScript(
       """
       (() => {
-        if (document.querySelector('dialog[open] form, dialog[open] input[type=file]:not([hidden]), [data-draft]')) return null
+        if (document.querySelector('dialog[open], [data-draft]')) return null
         return {pane: document.querySelector('main')?.dataset.settings ?? '',
                 service: document.querySelector('[data-device-preview]')?.value ?? ''}
       })()
@@ -258,22 +307,18 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         self.dashboard.canRelease(token, visible: self.window.isVisible), error == nil,
         let snapshot = value as? [String: String], let pane = snapshot["pane"]
       else { return }
-      let panes = [
-        "general", "monitoring", "accounts", "sources", "api", "sync",
-        "prices", "rates", "privacy", "backup", "gateway",
-      ]
-      self.previousPane = panes.contains(pane) ? ["pane": pane] : nil
+      self.syncPreview = nil
       if pane == "sync", let service = snapshot["service"],
         ["onedrive", "icloud", "gdrive", "github", "custom"].contains(service)
       {
-        self.previousPane?["service"] = service
+        self.syncPreview = service
       }
       page.navigationDelegate = nil
       page.uiDelegate = nil
       page.configuration.userContentController.removeAllScriptMessageHandlers()
       page.stopLoading()
+      self.model.detach()
       self.window.contentViewController = nil
-      self.nativeDashboard = nil
       self.web = nil
       self.ready = false
       self.pendingTarget = ""
@@ -333,6 +378,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
   func applicationWillTerminate(_ notification: Notification) {
     closing = true
+    summaryObserver = nil
+    reminderQueue?.cancel()
     island?.stop()
     island = nil
     bar?.serviceStopped()
@@ -419,8 +466,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       channel.removeSubrange(...end)
       if address != nil {
         if raw == "first-scan" && !smoke { reopen() }
-        if raw == "island-changed" { bar?.poll(afterChange: true) }
-        if raw == "changed" {
+        if raw == "changed" || raw == "island-changed" {
           bar?.poll(afterChange: true)
           if web != nil {
             dashboard.changed()
@@ -443,16 +489,16 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
           self?.pendingTarget = target
           self?.reopen()
         })
-      self.bar?.islandEnabledChanged = { [weak self] enabled in
-        self?.nativeDashboard?.islandEnabled = enabled
-      }
-      self.bar?.islandPreferencesChanged = { [weak self] value in
-        self?.nativeDashboard?.islandPreferences = value
-      }
       self.bar?.addUpdateItems = { [weak self] menu in self?.addUpdateItems(menu) }
       self.bar?.languageChanged = { [weak self] in self?.configureMenu() }
       if !self.smoke, let meter = self.bar, let placement = MeterIsland.placement(for: meter) {
         self.island = MeterIsland(bar: meter, placement: placement)
+      }
+      if !smoke, let bar {
+        // Reminders keep following the meter even after the web view is released.
+        summaryObserver = bar.$summary.compactMap { $0 }.sink { [weak self] summary in
+          self?.enqueueReminder { reminders in await reminders.update(summary) }
+        }
       }
       if self.smoke || self.window.isVisible { self.loadDashboard() }
     }
@@ -482,6 +528,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         return
       }
       ready = false
+      model.attach(webView)
       webView.load(URLRequest(url: url))
     }
   }
@@ -503,12 +550,122 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       completionHandler(result == .OK ? panel.urls : nil)
     }
   }
+
+  // The notification center is asynchronous. Serialize updates with user edits so a slow
+  // permission response can't undo a later edit or reinstate a cancelled notification.
+  private func enqueueReminder(
+    _ operation: @escaping @MainActor (DashboardReminders) async -> Void
+  ) {
+    let previous = reminderQueue
+    reminderQueue = Task { [reminders] in
+      await previous?.value
+      await operation(reminders)
+    }
+  }
+
+  private struct ReminderRequest: Decodable {
+    enum Operation: String, Decodable { case read, change, test, settings }
+    let op: Operation
+    let reset, threshold, notices: Bool?
+    let early: Int?
+    let mute, unmute: String?
+
+    var valid: Bool {
+      if let early, !ReminderSettings.earlyChoices.contains(early) { return false }
+      return [mute, unmute].compactMap { $0 }.allSatisfy { key in
+        key.utf8.count <= 512 && key.rangeOfCharacter(from: .controlCharacters) == nil
+          && key.components(separatedBy: "|").count == 3
+      }
+    }
+    func apply(_ settings: inout ReminderSettings) {
+      if let reset { settings.reset = reset }
+      if let threshold { settings.threshold = threshold }
+      if let notices { settings.notices = notices }
+      if let early { settings.early = early }
+      if let mute { settings.muted.insert(mute) }
+      if let unmute { settings.muted.remove(unmute) }
+    }
+  }
+
+  private func handleReminder(
+    _ body: Any, reply: @escaping @MainActor (Any?, String?) -> Void
+  ) {
+    guard let text = body as? String, text.utf8.count <= 4096,
+      let request = try? JSONDecoder().decode(ReminderRequest.self, from: Data(text.utf8)),
+      request.valid, !smoke || request.op == .read
+    else {
+      reply(nil, "Unavailable")
+      return
+    }
+    enqueueReminder { [weak self] reminders in
+      guard let self, !self.closing else {
+        reply(nil, "Unavailable")
+        return
+      }
+      var ok = true
+      switch request.op {
+      case .read:
+        await reminders.refreshPermission()
+      case .change:
+        ok = await reminders.change(self.bar?.summary, request.apply)
+      case .test:
+        ok = await reminders.test()
+      case .settings:
+        if let id = Bundle.main.bundleIdentifier,
+          let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)")
+        {
+          ok = NSWorkspace.shared.open(url)
+        } else { ok = false }
+      }
+      let settings = reminders.settings
+      let result: [String: Any] = [
+        "ok": ok, "permission": String(describing: reminders.permission),
+        "reset": settings.reset, "early": settings.early,
+        "threshold": settings.threshold, "notices": settings.notices, "muted": settings.muted.sorted(),
+      ]
+      guard let data = try? JSONSerialization.data(withJSONObject: result) else {
+        reply(nil, "Unavailable")
+        return
+      }
+      reply(String(decoding: data, as: UTF8.self), nil)
+    }
+  }
+
   func userContentController(
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
     replyHandler: @escaping @MainActor (Any?, String?) -> Void
   ) {
-    guard message.name == "icloudStatus", !smoke, !closing, message.frameInfo.isMainFrame,
-      let web, message.webView === web, local(message.frameInfo.request.url),
+    guard !closing, message.frameInfo.isMainFrame, let web, message.webView === web,
+      local(message.frameInfo.request.url)
+    else {
+      replyHandler(nil, "Unavailable")
+      return
+    }
+    if message.name == "dashboardPreferences", let request = message.body as? [String: Any],
+      let operation = request["op"] as? String, let bar
+    {
+      switch operation {
+      case "read": break
+      case "islandEnabled", "menuOnly":
+        guard !smoke, let value = request["value"] as? Bool else {
+          replyHandler(nil, "Unavailable")
+          return
+        }
+        if operation == "islandEnabled" { bar.islandEnabled = value } else { bar.menuOnly = value }
+      case "update" where !smoke && updater?.updater.canCheckForUpdates == true:
+        checkUpdates()
+      default:
+        replyHandler(nil, "Unavailable")
+        return
+      }
+      replyHandler(["islandEnabled": bar.islandEnabled, "menuOnly": bar.menuOnly], nil)
+      return
+    }
+    if message.name == "reminders" {
+      handleReminder(message.body, reply: replyHandler)
+      return
+    }
+    guard message.name == "icloudStatus", !smoke,
       let fields = message.body as? [String: String],
       let device = fields["device"], let name = fields["name"]
     else {
@@ -529,22 +686,11 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     guard !closing, let web, message.webView === web, message.frameInfo.isMainFrame,
       local(message.frameInfo.request.url)
     else { return }
-    if message.name == "nativeGuide", let state = message.body as? [String: Any] {
-      bar?.applyLanguage(state["language"] as? String)
-      nativeDashboard?.updateGuide(state)
-      return
-    }
     if message.name == "nativeDashboard", let text = message.body as? String {
-      let previousCount = smoke ? nativeDashboard?.nativePages.count : nil
-      nativeDashboard?.update(text)
-      if smoke {
-        guard let dashboard = nativeDashboard, dashboard.snapshot != nil else {
-          error("Cannot decode native dashboard snapshot")
-          return
-        }
-        if dashboard.nativePages.count != previousCount {
-          smokeTrace("Decoded native pages: \(dashboard.nativePages.count)")
-        }
+      model.update(text)
+      if model.connected {
+        bar?.applyLanguage(model.shared.language)
+        deliverTarget()
       }
       return
     }
@@ -623,80 +769,88 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard smoke else { return }
     smokeTrace("Web view loaded")
-    DispatchQueue.main.async {
-      webView.callAsyncJavaScript(
-        """
-        const all = (s) => [...document.querySelectorAll(s)]
-        const one = (s) => document.querySelector(s)
-        // Wait for the React commit itself, not a chain of timers on an invisible page.
-        // The host process applies a hard timeout even if WebKit stops responding.
-        const until = (check) => new Promise(resolve => {
-          if (check()) return resolve()
-          const observer = new MutationObserver(() => {
-            if (!check()) return
-            observer.disconnect()
-            resolve()
-          })
-          observer.observe(document.documentElement, { childList: true, attributes: true, subtree: true })
-        })
-        await until(() => one('main') && one('aside .nav[data-section]'))
-        window.webkit.messageHandlers.download.postMessage({filename:'probe.csv',body:'test'})
-        const sections = all('aside .nav[data-section]')
-        const result = {
-          theme: document.documentElement.dataset.theme,
-          sections: sections.map(s => s.dataset.section),
-          pages: [],
-          search: !!one('aside input[type=search]'),
-          cards: all('.kpi').length, chart: !!one('.plot svg'), rows: all('tbody tr').length,
-          bridge: !!window.webkit.messageHandlers.download,
-          claudeBridge: !!window.webkit.messageHandlers.claudeCLI && !!window.webkit.messageHandlers.claudeDesktop,
-          locator: !!window.webkit.messageHandlers.locateMeter
+    Task {
+      do { try await verifyDashboard(webView) }
+      catch { self.error("WebKit navigation failed") }
+    }
+  }
+
+  private func verifyDashboard(_ web: WKWebView) async throws {
+    for _ in 0..<500 where !ready || !model.connected || bar?.rendered != true {
+      try await Task.sleep(for: .milliseconds(30))
+    }
+    guard ready, model.connected, model.shared.route == "0", bar?.rendered == true,
+      window.effectiveAppearance.name == .darkAqua,
+      window.contentViewController is DashboardContainer
+    else {
+      error("The dashboard or meter did not start")
+      return
+    }
+    let probe = try await web.callAsyncJavaScript(
+      """
+      const handlers = window.webkit.messageHandlers
+      handlers.download.postMessage({filename: 'probe.csv', body: 'test'})
+      const reminders = JSON.parse(await handlers.reminders.postMessage(JSON.stringify({op:'read'})))
+      return {
+        theme: document.documentElement.dataset.theme,
+        cards: document.querySelectorAll('main.m-page .m-stats > button').length,
+        bridge: !!handlers.download && !!handlers.nativeDashboard && !handlers.nativeGuide,
+        claudeBridge: !!handlers.claudeCLI && !!handlers.claudeDesktop,
+        locator: !!handlers.locateMeter,
+        reminders: reminders.ok && reminders.permission === 'unknown' &&
+          !reminders.reset && !reminders.threshold && !reminders.notices &&
+          reminders.early === 0 && reminders.muted.length === 0
+      }
+      """, arguments: [:], in: nil, contentWorld: .page)
+    guard var result = probe as? [String: Any], verifiedDownload else {
+      error("The native dashboard bridge did not respond")
+      return
+    }
+    let sections = DashboardPage.Group.allCases.flatMap(\.pages)
+    result["sections"] = sections.map(\.id)
+    result["search"] = DashboardSearch.find("reset", terms: model.shared.terms).contains {
+      $0.place.page == .reset
+    }
+    var pages = [String]()
+    // Exercise real sidebar and toolbar destinations. A native selection alone doesn't
+    // prove React actually mounted the requested page.
+    for section in sections {
+      let tabs = section.tabs
+      let places =
+        tabs.isEmpty
+        ? [DashboardPlace(page: section)]
+        : tabs.map { DashboardPlace(page: section, tab: $0.id) }
+      for place in places {
+        model.open(place)
+        for _ in 0..<200 where model.shared.route != place.route {
+          try await Task.sleep(for: .milliseconds(20))
         }
-        const send = (key,value = '') => window.dispatchEvent(new CustomEvent('argus-native',{detail:{key,value}}))
-        send('advanced')
-        await until(() => one('.kpi'))
-        result.cards = all('.kpi').length
-        result.chart = !!one('.plot svg')
-        send('summary')
-        await until(() => !one('.kpi'))
-        const current = () => one('main').dataset.settings || one('main').dataset.page
-        // Exercise the actual React routes in WebKit without changing preferences or authorizing a source.
-        const activate = async (button, check) => {
-          button.click()
-          await until(check)
-        }
-        // The native pills dispatch goto. Only standalone Web renders .page-choice buttons.
-        for (const [index, section] of sections.entries()) {
-          await activate(section, () => section.matches('[aria-current=page]'))
-          for (const id of routes[index]) {
-            if (current() !== id) send('goto', id)
-            await until(() => current() === id && section.matches('[aria-current=page]'))
-            result.pages.push(current())
-          }
-        }
-        return JSON.stringify(result)
-        """, arguments: ["routes": DashboardSnapshot.routesBySection], in: nil, in: .page
-      ) { result in
-        guard case .success(let value) = result, let out = value as? String else {
-          self.error("WebKit navigation failed")
+        let route = try await web.evaluateJavaScript(
+          """
+          (() => {
+            const page = document.querySelector('main.m-page')
+            if (!page?.childElementCount) return ''
+            return page.dataset.settings || page.dataset.page
+          })()
+          """)
+        guard let current = route as? String, current == place.route, current == model.shared.route,
+          model.place == place
+        else {
+          error("Could not display dashboard route \(place.route)")
           return
         }
-        self.smokeTrace("Navigation complete")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-          print(
-            self.verifiedDownload && self.bar?.rendered == true
-              && self.nativeDashboard?.nativeMetrics == 4
-              && self.nativeDashboard?.nativePages == DashboardSnapshot.expectedRoutes
-              && self.window.effectiveAppearance.name == .darkAqua
-              && self.nativeDashboard?.snapshot?.theme == "dark"
-              ? out
-              : "FAILED: native integration "
-                + (self.nativeDashboard?.nativePages.sorted().joined(separator: ",")
-                  ?? "no dashboard"))
-          NSApp.terminate(nil)
-        }
+        pages.append(current)
       }
     }
+    guard Set(pages) == DashboardPage.expectedRoutes else {
+      error("Incomplete dashboard navigation")
+      return
+    }
+    result["pages"] = pages
+    let output = try JSONSerialization.data(withJSONObject: result)
+    smokeTrace("Navigation complete")
+    print(String(decoding: output, as: UTF8.self))
+    NSApp.terminate(nil)
   }
 }
 @main struct Entry {

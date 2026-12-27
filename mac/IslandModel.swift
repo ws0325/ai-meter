@@ -26,9 +26,15 @@ enum IslandMetrics {
   static let mark: CGFloat = 12.5
   // A panel with one wing leans left, which gives that wing its usual width.
   static let lean: CGFloat = 56
-  // Every tab is exactly two session cards tall, so switching never resizes.
-  static let content = card * 2 + group
-  static let details = gap + bar + group + content + group + bar + 12
+  // One card per account. Every tab is as tall as that list, so switching
+  // never resizes. A single account gets the room of two.
+  static func content(rows: Int) -> CGFloat {
+    let rows = CGFloat(max(2, rows))
+    return card * rows + group * (rows - 1)
+  }
+  static func details(rows: Int) -> CGFloat {
+    gap + bar + group + content(rows: rows) + group + bar + 12
+  }
 }
 
 enum IslandChart: String, CaseIterable {
@@ -125,6 +131,24 @@ enum IslandProvider: String, CaseIterable {
     data?.accounts.first { $0.platform == displayName }
       ?? data?.accounts.first { $0.platform == rawValue }
   }
+  /// The plan as its provider names it. A reading of the account comes first.
+  /// An unknown plan stays blank, because a guess would look like a fact.
+  func plan(_ data: MeterSummary?, at time: Date) -> String? {
+    guard let link = account(data), link.linked else { return nil }
+    let official = limits(data, at: time).lazy.compactMap { Self.planName($0.plan) }.first
+    return official ?? Self.planName(link.plan)
+  }
+  static func planName(_ raw: String?) -> String? {
+    guard let name = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+      return nil
+    }
+    switch name.lowercased() {
+    case "unknown": return nil
+    case "prolite", "pro_lite": return "Pro Lite"
+    case "edu", "education": return "Edu"
+    default: return name == name.lowercased() ? name.capitalized : name
+    }
+  }
   func group(_ period: MeterSummary.Period?) -> MeterSummary.Platform? {
     period?.groups.first { $0.platform == rawValue || $0.platform == displayName }
   }
@@ -152,6 +176,13 @@ enum IslandProvider: String, CaseIterable {
     guard let data else { return tr("读取中") }
     guard let link = account(data), link.linked else { return tr("未连接") }
     return data.checking ? tr("核实中") : tr("待核实")
+  }
+}
+
+extension [IslandProvider] {
+  fileprivate var unique: Self {
+    var seen = Set<IslandProvider>()
+    return filter { seen.insert($0).inserted }
   }
 }
 
@@ -240,7 +271,8 @@ struct IslandPlacement: Equatable {
       self.anchor = anchor
     }
   }
-  func rect(_ phase: IslandPhase, count: Int = 2) -> CGRect {
+  // The wings hold one or two tools. The open panel lists every account.
+  func rect(_ phase: IslandPhase, count: Int = 2, rows: Int = 2) -> CGRect {
     let width: CGFloat
     let height: CGFloat
     switch phase {
@@ -252,7 +284,7 @@ struct IslandPlacement: Equatable {
       height = topBand + 8
     case .expanded:
       width = max(640, cutout + 392)
-      height = topBand + IslandMetrics.details
+      height = topBand + IslandMetrics.details(rows: rows)
     }
     // Borderless NSPanel rounds its frame to whole points, even on Retina.
     // Leave an extra point for an odd camera width to keep the two wings centered.
@@ -280,16 +312,24 @@ struct IslandPlacement: Equatable {
   }
   var providers: [IslandProvider] { active.isEmpty ? preferencesConfig.pinned : active }
   let pages = IslandPage.allCases
-  // The gauges follow the wings, so the panel explains what was just clicked.
-  // A visitor without an account quota hands its place back to a favorite.
+  @Published var linked: [IslandProvider] = []
+  // The wings show one or two tools. Opening the panel shows every account.
+  // Favorites come first and the rest keep one order, so that no row moves
+  // when a tool starts or stops.
   var quotaProviders: [IslandProvider] {
-    var spare = preferencesConfig.pinned.filter { $0.supportsQuota && !providers.contains($0) }
-    var list = providers.map { $0.supportsQuota || spare.isEmpty ? $0 : spare.removeFirst() }
-    list += spare.prefix(max(0, preferencesConfig.slotCount - list.count))
-    return list
+    let others = IslandProvider.allCases.filter { linked.contains($0) || active.contains($0) }
+    let list = (preferencesConfig.pinned + others).filter(\.supportsQuota).unique
+    return list.isEmpty ? providers : list
   }
+  func usageProviders(_ summary: MeterSummary) -> [IslandProvider] {
+    let periods = summary.periods.prefix(3)
+    let used = IslandProvider.allCases.filter { tool in periods.contains { tool.group($0) != nil } }
+    let month = { (tool: IslandProvider) in tool.group(periods.last)?.tokens ?? 0 }
+    return (preferencesConfig.pinned + used.sorted { month($0) > month($1) } + active).unique
+  }
+  var rows: Int { max(2, quotaProviders.count) }
   var running: MeterSummary.LiveSession? { sessions.first { $0.state.running } }
-  var bounds: CGRect { placement.rect(phase, count: providers.count) }
+  var bounds: CGRect { placement.rect(phase, count: providers.count, rows: rows) }
   var hasCompactPanel: Bool { !active.isEmpty }
   @Published var page: IslandPage = .quota
   @Published var placement: IslandPlacement

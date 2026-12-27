@@ -19,18 +19,18 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSBackgroundOnly</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
 
-node scripts/windows-design.mjs --mac-snapshots
 cp i18n/catalog.json "$app/Resources"
-node scripts/mac-icons.mjs "$app/Resources"
-sips -s format png -z 256 256 public/mark.svg --out "$app/Resources/preview-icon.png" >/dev/null
-swiftc -warnings-as-errors -swift-version 5 -parse-as-library -D ISLAND_TESTS -target "$(uname -m)-apple-macos14.4" \
- mac/Dashboard*.swift mac/Localization.swift mac/Status.swift mac/OneReset.swift mac/Island*.swift mac/Tests/DashboardPreview.swift -o "$app/MacOS/Preview"
-"$app/MacOS/Preview" "$PWD/.build/mac-design"
-for locale in "" en/ ja/ ko/; do
-  for view in 0 island compact minimum compact-island minimum-island welcome-smart welcome-live welcome-pinned; do
-    test -s "$PWD/.build/mac-design/${locale}${view}.png"
-  done
+swiftc -warnings-as-errors -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macos14.4" \
+ mac/Dashboard{Theme,Window,Data,Model,Pages}.swift mac/Dashboard.swift mac/Localization.swift \
+ mac/Tests/DashboardPreview.swift -o "$app/MacOS/Preview"
+failed=0
+for locale in zh-Hans en ja ko; do
+  dest="$PWD/.build/mac-design"
+  if [[ "$locale" != "zh-Hans" ]]; then dest="$dest/$locale"; fi
+  node scripts/mac-preview.mjs "$app/MacOS/Preview" "$dest" --language="$locale" || failed=1
 done
+exit "$failed"

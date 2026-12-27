@@ -15,7 +15,8 @@ const loginStatus = { signedIn: '已登录', signedOut: '未登录', missing: '�
 const codeUrl = 'https://claude.ai/code'
 const docs =
   'https://code.claude.com/docs/en/claude-code-on-the-web#continue-a-cloud-session-in-your-terminal'
-function info(v: View) {
+export const exportRequest = () => ({ 'zh-Hans': zh, en, ja, ko })[locale].trim()
+export function claudeInfo(v: View) {
   const logs = v.state.sources.find((s) => s.key === 'claude')!,
     desktop = v.state.sources.find((s) => s.key === 'claudeDesktop')!
   const last = v.state.events.reduce(
@@ -26,7 +27,7 @@ function info(v: View) {
 }
 
 function ImportClaude({ v }: { v: View }) {
-  const exportRequest = { 'zh-Hans': zh, en, ja, ko }[locale]
+  const request = exportRequest()
   const [preview, set] = useState<{
     content: string
     events: number
@@ -43,7 +44,7 @@ function ImportClaude({ v }: { v: View }) {
   const [manual, showPrompt] = useState(false)
   async function copyRequest() {
     try {
-      await navigator.clipboard.writeText(exportRequest.trim())
+      await navigator.clipboard.writeText(request)
       showPrompt(false)
       tell(tr('已复制，发给要补录的那条云端会话即可。'))
     } catch {
@@ -129,7 +130,7 @@ function ImportClaude({ v }: { v: View }) {
           aria-label={tr('云端导出指令')}
           rows={5}
           readOnly
-          value={exportRequest.trim()}
+          value={request}
           onFocus={(e) => e.currentTarget.select()}
         />
       )}
@@ -204,7 +205,7 @@ export function ClaudeConnect({
   close: () => void
   children?: React.ReactNode
 }) {
-  const { desktop, logs, last, auth } = info(v)
+  const { desktop, logs, last, auth } = claudeInfo(v)
   const [busy, setBusy] = useState(''),
     [confirm, request] = useState(false)
   const [handoff, setHandoff] = useState('')

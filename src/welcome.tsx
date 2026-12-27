@@ -1,3 +1,4 @@
+import { Card, Segmented } from './mac/parts'
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import {
   ArrowRight,
@@ -51,51 +52,6 @@ export function LanguagePicker({ v }: { v: View }) {
 type Destination = 'overview' | 'accounts' | 'sync'
 type TourProps = { v: View; close: (target: Destination) => Promise<void | false> }
 
-// Only a Mac host with the SwiftUI sheet installed advertises this channel.
-// Both presentations use the same preference and first-run completion handlers.
-const guide = (window as any).webkit?.messageHandlers?.nativeGuide
-export const nativeGuide = !!guide
-
-function NativeWelcome({ v, close }: TourProps) {
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const pending = useRef(false)
-  useLayoutEffect(() => () => guide.postMessage({ open: false }), [])
-  useLayoutEffect(() => {
-    guide.postMessage({
-      open: true,
-      language: v.state.language ?? 'auto',
-      busy,
-      message: failed ? tr('未能保存更改，请重试') : '',
-    })
-  }, [busy, failed, v.state.language])
-  useLayoutEffect(() => {
-    async function receive(event: Event) {
-      const { key, value } = (event as CustomEvent).detail ?? {}
-      if (pending.current) return
-      if (
-        key === 'language'
-          ? !languages.includes(value)
-          : key !== 'finish' || !['overview', 'accounts', 'sync'].includes(value)
-      )
-        return
-      pending.current = true
-      setBusy(true)
-      setFailed(false)
-      try {
-        const result = key === 'language' ? await v.act('language', { language: value }) : await close(value)
-        setFailed(result === false)
-      } finally {
-        pending.current = false
-        setBusy(false)
-      }
-    }
-    window.addEventListener('argus-guide', receive)
-    return () => window.removeEventListener('argus-guide', receive)
-  }, [close, v])
-  return null
-}
-
 type IslandProvider = (typeof islandProviders)[number]
 const islandNames: Record<IslandProvider, string> = {
   claude: 'Claude Code',
@@ -120,7 +76,15 @@ function islandChoice(choice?: Partial<IslandPreferences>): IslandPreferences {
   }
 }
 
-export function IslandIntro({ v, saving }: { v: View; saving: (value: boolean) => void }) {
+export function IslandIntro({
+  v,
+  saving,
+  enabled,
+}: {
+  v: View
+  enabled?: React.ReactNode
+  saving: (value: boolean) => void
+}) {
   const [demo, show] = useState<number>()
   const [pending, setPending] = useState<IslandPreferences>()
   const [failed, setFailed] = useState(false)
@@ -189,23 +153,113 @@ export function IslandIntro({ v, saving }: { v: View; saving: (value: boolean) =
       </div>
     )
   }
+  const preview = (
+    <div className="intro-desktop" style={{ height: 65 }}>
+      <span className="intro-menu">Argus AI Usage</span>
+      <div
+        className="intro-cutout"
+        data-count={visible.length}
+        data-mode={mode}
+        role="img"
+        aria-label={visible.length ? visible.map((id) => islandNames[id]).join(', ') : tr('空闲')}
+      >
+        {visible[0] && wing(visible[0], true)}
+        <span className="intro-camera" />
+        {visible[1] && wing(visible[1], false)}
+      </div>
+      <strong>{tr('示例')}</strong>
+    </div>
+  )
+  if ((window as any).webkit?.messageHandlers?.nativeDashboard) {
+    const settings = (
+      <>
+        {enabled}
+        <div className="m-rule">
+          <span>
+            <b>{tr('显示模式')}</b>
+          </span>
+          <Segmented
+            label={tr('显示模式')}
+            value={mode}
+            items={[
+              { id: 'smart', label: tr('智能混合') },
+              { id: 'live', label: tr('仅实时浮现') },
+              { id: 'pinned', label: tr('纯固定锁定') },
+            ]}
+            disabled={!!pending}
+            set={(islandMode) => void update({ islandMode })}
+          />
+        </div>
+        <div className="m-rule">
+          <span>
+            <b>{tr('槽位数量')}</b>
+          </span>
+          <Segmented
+            label={tr('槽位数量')}
+            value={String(slots)}
+            items={['1', '2'].map((id) => ({ id, label: id }))}
+            disabled={!!pending}
+            set={(n) => void update({ islandSlotCount: n === '1' ? 1 : 2 })}
+          />
+        </div>
+        {mode !== 'live' && (
+          <div className="m-rule">
+            <span>
+              <b>{tr('常驻工具')}</b>
+            </span>
+            <div className="m-tools">
+              {provider(0)}
+              {slots === 2 && (
+                <>
+                  <button
+                    type="button"
+                    className="icon"
+                    aria-label={tr('交换左右位置')}
+                    disabled={!!pending}
+                    onClick={() => void update({ islandPinnedProviders: [...pinned].reverse() })}
+                  >
+                    <ArrowLeftRight size={16} />
+                  </button>
+                  {provider(1)}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+        {failed && <p role="alert">{tr('未能保存更改，请重试')}</p>}
+      </>
+    )
+    return (
+      <>
+        {preview}
+        {enabled ? (
+          <Card>
+            {mode !== 'pinned' && (
+              <div className="m-rule">
+                <span>
+                  <b>{tr('示例')}</b>
+                </span>
+                <Segmented
+                  label={tr('示例')}
+                  value={String(tools)}
+                  items={[tr('空闲'), tr('一个工具'), tr('两个工具')]
+                    .slice(0, slots + 1)
+                    .map((label, i) => ({ label, id: String(i) }))}
+                  set={(n) => show(Number(n))}
+                />
+              </div>
+            )}
+            {settings}
+          </Card>
+        ) : (
+          <div className="m-guide-island">{settings}</div>
+        )}
+      </>
+    )
+  }
   return (
     <div className="intro-island" style={{ minWidth: 0, gap: 9 }}>
-      <div className="intro-desktop" style={{ height: 65 }}>
-        <span className="intro-menu">Argus AI Usage</span>
-        <div
-          className="intro-cutout"
-          data-count={visible.length}
-          data-mode={mode}
-          role="img"
-          aria-label={visible.length ? visible.map((id) => islandNames[id]).join(', ') : tr('空闲')}
-        >
-          {visible[0] && wing(visible[0], true)}
-          <span className="intro-camera" />
-          {visible[1] && wing(visible[1], false)}
-        </div>
-        <strong>{tr('示例')}</strong>
-      </div>
+      {preview}
       {mode !== 'pinned' && (
         <div className="tabs" role="group" aria-label={tr('示例')}>
           {[0, 1, 2].slice(0, slots + 1).map((n) => (
@@ -295,7 +349,7 @@ export function IslandIntro({ v, saving }: { v: View; saving: (value: boolean) =
   )
 }
 export function Welcome(props: TourProps) {
-  return nativeGuide ? <NativeWelcome {...props} /> : <WebWelcome {...props} />
+  return <WebWelcome {...props} />
 }
 function WebWelcome({ v, close }: TourProps) {
   const [page, step] = useState(0)
@@ -385,10 +439,18 @@ function WebWelcome({ v, close }: TourProps) {
         {page === 0 && (
           <>
             <LanguagePicker v={v} />
-            <div className="intro-note">
-              <b>{tr('API 等效费用')}</b>
-              <span>{tr('用实际 Token 乘以 API 单价。订阅费和实际支出单独记录。')}</span>
-            </div>
+            {mac ? (
+              <div className="intro-tools">
+                <Logo name="Claude" size={32} />
+                <Logo name="Codex" size={32} />
+                <Logo name="Gemini" size={32} />
+              </div>
+            ) : (
+              <div className="intro-note">
+                <b>{tr('API 等效费用')}</b>
+                <span>{tr('用实际 Token 乘以 API 单价。订阅费和实际支出单独记录。')}</span>
+              </div>
+            )}
           </>
         )}
         {page === 1 && (
@@ -402,7 +464,7 @@ function WebWelcome({ v, close }: TourProps) {
                 <span>Claude Code · Codex</span>
               </div>
             )}
-            <p>{tr('连接官方账号后显示已核实的额度和重置时间。只查看本机 Token 无需登录。')}</p>
+            {!mac && <p>{tr('连接官方账号后显示已核实的额度和重置时间。只查看本机 Token 无需登录。')}</p>}
             <button className="link" disabled={savingIsland} onClick={() => void finish('accounts')}>
               {tr('查看账号连接')} <ArrowRight size={15} />
             </button>
@@ -417,7 +479,7 @@ function WebWelcome({ v, close }: TourProps) {
               <i />
               <Monitor />
             </div>
-            <p>{tr('同步默认关闭。开启前可查看交换的字段，账号凭证和对话会留在本机。')}</p>
+            {!mac && <p>{tr('同步默认关闭。开启前可查看交换的字段，账号凭证和对话会留在本机。')}</p>}
             <button className="link" onClick={() => void finish('sync')}>
               {tr('查看设备同步')} <ArrowRight size={15} />
             </button>

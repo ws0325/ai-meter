@@ -4,11 +4,9 @@
 
 [跨平台测试](../.github/workflows/drive-exchange.yml) 使用独立的 Mac 和 Windows 运行环境。Mac 生成一份模拟用量，Windows 读取并返回自己的记录，Mac 再将其合并。中间通过 GitHub Actions 传递测试文件，不使用个人网盘或真实账本。该测试验证两端文件格式、目录选择和重复接收，不验证 Apple 的账户或传输服务。
 
-## 1.6.0 的桌面架构选择
+## 桌面架构
 
 系统交互由各平台自己的桌面程序负责。Mac 使用 SwiftUI 和 AppKit 处理菜单栏、刘海与主窗口。Windows 使用 Go 管理 Win32 窗口、托盘、实时栏和更新，在 WebView2 内呈现 React 界面。两端共用 TypeScript 和 Node.js 实现的账本、定价、去重与同步逻辑。这样，同一组历史记录在两端使用同一套规则计算，调整一边的窗口也不需要重写另一边的交互。
-
-本版保留这一结构。现有同步等待已定位到发布计时，修改调度即可消除。若后续 Windows 实测显示后台成本过高，优先分别测量桌面程序、WebView2 和用量服务。只有在相同日志、相同硬件下确认 CPU 或内存有持续收益，且导入修正、断开、旧版升级和双向同步结果一致时，再考虑将耗时的后台工作迁到 Rust。评估常驻开销时应统计全部进程。
 
 ## 进程和数据流
 
@@ -16,7 +14,7 @@
 - [mac/Status.swift](../mac/Status.swift) 将 NSStatusItem 的点击交给同一个 MeterIsland。右键菜单提供导航、显示偏好、更新和退出。用量及账号变化由本机服务推送，每分钟补查跨日与过期窗口。无活动时释放面板内容。显示偏好保存在 UserDefaults。
 - Mac 使用 [Sparkle](https://sparkle-project.org/documentation/) 验证绑定应用标识的更新源和 arm64 DMG。Windows 在 [updates.go](../windows/updates.go) 验证签名、版本、架构、长度及 SHA-256，退出时再次锁定并核对文件。[setup.nsi](../windows/setup.nsi) 等待旧进程释放服务，先解包再替换。发布步骤见[更新指南](UPDATES.md)。
 - [server/index.ts](../server/index.ts) 在 Windows 桌面应用内使用管道，在 Mac 和命令行 Web 模式下通过回环地址提供本地 HTTP 服务。打包后只依赖 Node 标准库和内嵌依赖。React 客户端按版本增量拉取新事件，页面不可见时停止定时拉取。目录扫描由 worker thread 串行执行，重复触发合并。Mac 启动扫描完成后空闲 12 秒即释放扫描线程，后续扫描及其他平台的等待时间为 55 秒。服务通过标准输入管道感知父进程退出。WebKit 按需加载，关闭主窗口时释放，编辑中的表单和导入预览除外。
-- [server/watch.ts](../server/watch.ts) 监听已启用的目录。对长时间保持打开的活动日志，另按设置的间隔核对文件编号、大小和修改时间。只有发生变化的来源才会触发增量读取。Claude 日志与桌面索引一起检查。索引文件未变时复用内存中的匿名标识和活动时间，每次重新匹配当前日志。手动刷新会跳过该缓存。不支持监听的目录按原间隔重试。默认每 5 分钟重建监听并补查，若设置的扫描间隔更长则按该间隔补查。Mac 对有系统监听且静置满 5 分钟的目录将备用检查间隔延至至少 45 秒，文件事件会提前触发检查。未变更且无待重试任务的受监测来源跳过重复扫描。
+- [server/watch.ts](../server/watch.ts) 监听已启用的目录。对长时间保持打开的活动日志，另按设置的间隔核对文件编号、大小和修改时间。只有发生变化的来源才会触发增量读取。Claude 日志与桌面索引一起检查。索引文件未变时复用内存中的匿名标识和活动时间，每次重新匹配当前日志。手动刷新会跳过该缓存。不支持监听的目录按原间隔重试。默认每 5 分钟重建监听并补查，若设置的扫描间隔更长则按该间隔补查。Mac 对有系统监听且静置满 5 分钟的目录将备用检查间隔延至至少 45 秒，文件事件会提前触发检查。macOS 只在写入方关闭文件后才通知目录监听，所以[另外监听](../server/openFiles.ts)每个来源最近写入的 16 个日志文件，空闲时没有开销。未变更且无待重试任务的受监测来源跳过重复扫描。
 - [server/store.ts](../server/store.ts) 使用 SQLite WAL。events 存放单调修订号、稳定主键、来源、事件时间和结构化 JSON。kv 存放应用配置、费用、汇率、价格、快照与用户命名。cursors 按来源和文件路径摘要保存检查点。数据和游标按文件事务写入，失败可重试。删除或修正用量后在同一事务内更新 epoch，前端重新装载全量数据。
 - [server/scan.ts](../server/scan.ts) 按目录策略发现文件，不跟随扫描树中的符号链接。JSONL 按字节分块读取，用 inode、修改时间、读取位置和末尾摘要识别追加与替换。未完成的尾行延迟，合法末行即使没有换行也可读取。被截断或替换的文件重新解析，稳定主键防重。SQLite 上游使用只读连接、白名单列、更新时间和回看窗口。
 - [server/parse.ts](../server/parse.ts) 是日志归一层。Adapter 是 [shared/types.ts](../shared/types.ts) 中目录注册表的键，统一入口为 normalize(key, record, cursor, device)。输出是可选用量、额度快照和错误标志。模型厂商按可识别型号前缀推断，服务商只取上游记录。原始标识经摘要处理，不依赖目录明文匹配项目。
@@ -26,9 +24,11 @@
 
 ## Dashboard 导航与布局
 
-[Mac 主窗口](../mac/Dashboard.swift) 由 SwiftUI 的分栏导航和原生页面组成。[MacBridge](../src/macBridge.tsx) 按当前路由生成可解码的视图数据，SwiftUI 将点击和选择交回共享的导航与操作处理器。[原生总览](../mac/DashboardOverview.swift) 使用 Swift Charts。[账号与账单](../mac/DashboardAccounts.swift) 将有效的官方额度窗口、本地用量、实际支付与 API 估算分开展示。
+[Mac 主窗口](../mac/Dashboard.swift) 的分栏、搜索、前进后退和工具栏由 SwiftUI 与 AppKit 负责。[页面映射](../mac/DashboardPages.swift) 定义四组、十三个入口和十九个页面目标。[窗口宿主](../mac/DashboardWindow.swift) 在系统玻璃上放置透明的非持久 WKWebView。[页面入口](../src/mac/app.tsx) 使用同一份账本和导航状态渲染总览、One Reset、会话、分析、账单及设置。Windows 不注册 Mac 消息通道。
 
-「详细工具」、导入预览和编辑表单仍使用同一窗口里的 WKWebView。切换页面或返回原生概览时检查待保存的输入。窗口关闭时如仍有草稿，宿主保留编辑状态，完全退出应用不会把草稿写入账本。
+[窗口模型](../mac/DashboardModel.swift) 只接收导航与工具栏所需摘要，按需向页面发送动作。关闭窗口前检查草稿，释放网页后保留待打开的目标。[本机提醒](../mac/DashboardReminders.swift) 对相同窗口去重，在测试中隔离通知中心。预览只使用 [模拟数据](../scripts/fixture.mjs)，由 [独立宿主](../mac/Tests/DashboardPreview.swift) 采集本进程的窗口与绘制桌面。
+
+### Windows 与浏览器导航
 
 [dashboard.oui](../src/dashboard.oui) 使用 [OpenUI](https://github.com/thesysdev/openui) 描述七个入口、页面归属和总览、模型、项目页的面板排列。[构建插件](../scripts/dashboardLayout.ts) 用官方解析器和本地组件定义校验页面及面板，拒绝未知、缺失、重复或未解析的项目。应用只接收静态布局数据，无需模型、密钥或在线服务。工具链的许可见[第三方声明](THIRD_PARTY.md)。
 
@@ -69,7 +69,7 @@
 
 ## Mac 实时浮层
 
-[活动检测](../server/activity.ts) 与统计分开。近期本机活动决定哪些工具可以出现，历史补扫、异机导入、归档记录和额度轮询不会单独点亮浮层。按工具归并会话，在活跃工具中按今日用量排名，最多展示两项。一分钟的用量统计窗口独立于会话状态。工作结束时间由 `activeUntil` 决定，驻留结束时间由 `leaseUntil` 决定。正常完成后显示 8 秒提示，随后转为待命，从完成时起共保留 6 分钟。中断后驻留 3 分钟，确认进程退出后最多保留 12 秒。长时间没有日志的任务可能暂时显示为已暂停或已完成。
+[活动检测](../server/activity.ts) 与统计分开。近期本机活动决定哪些工具可以出现，历史补扫、异机导入、归档记录和额度轮询不会单独点亮浮层。按工具归并会话，在活跃工具中按今日用量排名，收起时最多展示两项，展开后列出全部已连接账号。一分钟的用量统计窗口独立于会话状态。工作结束时间由 `activeUntil` 决定，驻留结束时间由 `leaseUntil` 决定。正常完成后显示 8 秒提示，随后转为待命，从完成时起共保留 6 分钟。中断后驻留 3 分钟，确认进程退出后最多保留 12 秒。长时间没有日志的任务可能暂时显示为已暂停或已完成。
 
 [控制器](../mac/IslandController.swift) 管理屏幕选择、预览、点击、键盘操作和隐藏。智能混合模式空闲时显示常驻工具，运行中的工具可以临时占用位置。每次展开先显示额度页，再按需切换用量与费用或实时会话。额度曲线只在内存保留本次运行的采样，详见[模型](../mac/IslandModel.swift)和[图表](../mac/IslandCharts.swift)。[组件测试](../mac/Tests/IslandTests.swift)使用合成数据，独立于应用主进程。
 
@@ -85,17 +85,17 @@ macOS 状态栏和 React 共用账号结果。已连接时本机日志和旧版�
 
 ### One Reset · 三个独立的公开消息源
 
-[Mac 菜单栏面板](../mac/OneReset.swift) 和 [Windows 托盘对话框](../src/oneReset.tsx) 使用同一份[消息结构](../shared/resetFeed.ts)。默认都不查询，按平台单独开启。[调度与缓存](../server/resetFeed.ts) 共用一个计时器，各来源独立保存上一次、预告、已读状态和重试时间。状态留在本机 SQLite，不参与设备同步。
+[Mac 的 One Reset 页面](../src/mac/reset.tsx) 和 [Windows 托盘对话框](../src/oneReset.tsx) 使用同一份[消息结构](../shared/resetFeed.ts)。默认都不查询，按平台单独开启。[调度与缓存](../server/resetFeed.ts) 共用一个计时器，各来源独立保存上一次、预告、已读状态和重试时间。状态留在本机 SQLite，不参与设备同步。
 
 | 来源 | 请求和判断 |
 | --- | --- |
-| [Data: codex-reset.com](https://codex-reset.com/) | 首次用 [REST 时间线](https://codex-reset.com/developers)读取详细记录。后续内置 MCP 只调用 `get_reset_timeline`，缺少时间或确认信息时再用 REST 核对。只采用符合条件的 Tibo 原帖。 |
+| [Data: codex-reset.com](https://codex-reset.com/) | 首次用 [REST 时间线](https://codex-reset.com/developers)读取详细记录。后续内置 MCP 读取 `get_reset_timeline`。Mac 还通过 `get_reset_forecast` 读取已确认的 `last_reset_at` 和 Tibo 原帖的 `official_signal`，忽略预测概率。缺少详情时再通过同一来源的时间线核对。 |
 | [Claude Resets](https://clauderesets.com/) | [JSON Feed](https://clauderesets.com/feed.json) 中的自动重置和手动重置券分开处理，只有日期的记录不补时分。 |
 | [AGY Resets](https://agyresets.com/) | 从 [Antigravity 状态](https://agyresets.com/api/v1/status) 中读取重置记录和明确预告。忽略概率和历史间隔。 |
 
 [来源适配器](../server/resetSources.ts) 限定站点与链接。请求不携带账号及用量，禁止跳转，超时 10 秒，响应上限 1 MiB。各来源最短检查间隔 15 分钟，支持条件请求与失败退避。单个站点失败时保留已知结果，其他站点可继续刷新。
 
-首次成功读取只建立基线。公开时间不写入个人额度。明确的「最晚于」保留截止语义，无预告时不外推。预告到期不自动视为生效。只有新确认的 Codex 重置、账号已连接且允许自动核实、距上次检查超过一分钟时，才会触发一次额外的 Codex 官方查询。
+首次成功读取只建立基线。公开时间不写入个人额度。明确的「最晚于」保留截止语义，无预告时不外推。[Mac 公告时钟](../src/mac/publicReset.ts)在预告到时切换显示，并单独标明「等待平台确认」。原定时间在本机保留，确认后按生效时间或明确标注的观测时间计算偏差。没有这两个时间时不推算偏差。确认后展示一天，之后仍可在「上一次」查看历史。只有新确认的 Codex 重置、账号已连接且允许自动核实、距上次检查超过一分钟时，才会触发一次额外的 Codex 官方查询。
 
 构建服务后运行 [离线管道测试](../scripts/reset-feed-check.mjs) `node scripts/reset-feed-check.mjs`，使用临时账本和模拟时间线验证各来源开关、基线、提醒、已读与停用。[Windows 界面测试](../scripts/windows-reset-ui.mjs) 覆盖四种语言、明暗主题、预告过期和重试。
 
@@ -163,3 +163,9 @@ macOS 状态栏和 React 共用账号结果。已连接时本机日志和旧版�
 1. 在同一个提交上完成 [Windows 验证](../.github/workflows/windows.yml) 和 [macOS 验证](../.github/workflows/macos.yml)，取回通过安装测试的 `windows-installers` 与 `macos-installers` 中的文件放到 `release/`。
 2. 运行 `node scripts/checksums.mjs`，核对 `SHA256SUMS-版本号.txt`。校验清单仅包含当前版本的 Windows x64 EXE 和 macOS arm64 DMG，不会选入旧版本或工作目录里的应用副本。
 3. 根据[桌面更新发布步骤](UPDATES.md)运行 `node scripts/sign-updates.mjs`，在发布目录复核文件。发布页应包含两个安装包、校验清单和两份已签名的更新文件 `appcast.xml`、`windows.json`。
+
+## Mac 界面回归
+
+- `bash scripts/dashboard-test.sh` 检查导航、搜索、待打开的页面与本地提醒计划。
+- `npm run test:ui` 包括 [Mac 页面操作](../scripts/mac-account-layout.mjs)。使用拦截请求的测试环境检查首行、末行、图表、表单、同步关闭和三步引导。
+- 在有图形会话的 Mac 上运行 `bash scripts/mac-design.sh`，按 [截图清单](../scripts/mac-shots.json) 核对四种语言、三档窗口和引导。重新生成的图片在 `.build/mac-design`。按路由、横向溢出、文字裁切和页面异常判定失败。

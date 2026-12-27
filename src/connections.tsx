@@ -1,12 +1,14 @@
+import { ModalActions } from './ui'
+import { Card, Mark } from './mac/parts'
 import { tr, systemText } from './i18n'
 import { PreferenceLink } from './preferences'
 import { readIssue } from '../shared/types'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { ChevronRight, Trash2, Download } from 'lucide-react'
 import { adapters, type Source, type Adapter, type Cloud } from '../shared/types'
 import { api, type View, full, sum, compact, ranked, group, dayAdd, download, pct } from './core'
 import { Panel, Table, Modal, form, Field, Brand, Facts, Logo, Arrow } from './ui'
-const apiOptions: Record<string, string> = {
+export const apiOptions: Record<string, string> = {
   DeepSeek: '余额查询 · 普通 API Key',
   OpenAI: '组织用量和费用 · Admin API Key',
   Anthropic: '组织用量和费用 · Console Admin Key',
@@ -37,11 +39,19 @@ export const manual = [
   'GitHub Copilot',
   'Antigravity',
 ]
-export function ImportDialog({ v, close }: { v: View; close: () => void }) {
-  const [file, set] = useState<File>(),
+export const templates = {
+  'usage.csv':
+    'timestamp,platform,provider,client,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,total_tokens,request_id,session_id,project,actual_cost,currency,device\n',
+  'invoice.csv': 'date,platform,kind,amount,currency,plan,account,bill_id,renew,client\n',
+}
+export function ImportDialog({ v, close, initial }: { v: View; close: () => void; initial?: File }) {
+  const [file, set] = useState<File | undefined>(initial),
     [busy, wait] = useState(false),
     [summary, show] = useState<any>(),
     [error, fail] = useState('')
+  useEffect(() => {
+    if (initial) void parse(initial)
+  }, [initial])
   async function parse(f: File, commit = false) {
     try {
       wait(true)
@@ -79,27 +89,11 @@ export function ImportDialog({ v, close }: { v: View; close: () => void }) {
           )}
         </p>
         <div className="tools">
-          <button
-            className="link"
-            onClick={() =>
-              download(
-                'usage.csv',
-                'timestamp,platform,provider,client,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,total_tokens,request_id,session_id,project,actual_cost,currency,device\n',
-              )
-            }
-          >
+          <button className="link" onClick={() => download('usage.csv', templates['usage.csv'])}>
             <Download size={14} />
             {tr('用量模板')}
           </button>
-          <button
-            className="link"
-            onClick={() =>
-              download(
-                'invoice.csv',
-                'date,platform,kind,amount,currency,plan,account,bill_id,renew,client\n',
-              )
-            }
-          >
+          <button className="link" onClick={() => download('invoice.csv', templates['invoice.csv'])}>
             <Download size={14} />
             {tr('账单模板')}
           </button>
@@ -122,6 +116,7 @@ export function ImportDialog({ v, close }: { v: View; close: () => void }) {
             }}
           />
         </Field>
+        {initial && file && <strong>{file.name}</strong>}
         {summary && (
           <>
             <Facts
@@ -147,35 +142,40 @@ export function ImportDialog({ v, close }: { v: View; close: () => void }) {
           </>
         )}
         {error && <p className="danger">{systemText(error)}</p>}
-        <button
-          className="primary"
-          disabled={busy || !file || !summary || (!summary.events && !summary.updated && !summary.expenses)}
-          onClick={() => parse(file!, true)}
-        >
-          {busy ? tr('处理中…') : tr('导入有效记录')}
-        </button>
+        <ModalActions close={close}>
+          <button
+            className="primary"
+            disabled={busy || !file || !summary || (!summary.events && !summary.updated && !summary.expenses)}
+            onClick={() => parse(file!, true)}
+          >
+            {busy ? tr('处理中…') : tr('导入有效记录')}
+          </button>
+        </ModalActions>
       </div>
     </Modal>
   )
+}
+// What a scan reads from each tool. The native Mac editor shows the same text.
+export function sourceNote(key: Adapter) {
+  return key === 'orcaClaude'
+    ? 'Orca 的 orca-claude-usage-sources.json 请求列及 orca-usage-readings.json 中的 Claude 额度，只按明确的请求 ID 补缺，不扫描账户配置'
+    : key === 'claudeDesktop'
+      ? '桌面版 Code 的 local_*.json 索引，仅统计会话匹配数和活动时间，不计作 Token'
+      : key === 'zcode'
+        ? 'db/db.sqlite 的 model_usage 和 rollout/model-io-*.jsonl'
+        : key === 'opencode'
+          ? 'opencode.db 中的用量和会话标识'
+          : key === 'kimi'
+            ? '子目录中的 wire.jsonl'
+            : key === 'gemini' || key === 'qwen'
+              ? 'chats 目录内的会话文件'
+              : '目录及子目录中的 JSONL 会话文件'
 }
 function Local({ src, v, close }: { src: Source; v: View; close: () => void }) {
   const [forget, confirm] = useState(false)
   const d = adapters[src.key],
     rows = v.all.filter((e) => e.source === src.key)
-  const desc =
-    src.key === 'orcaClaude'
-      ? 'Orca 的 orca-claude-usage-sources.json 请求列及 orca-usage-readings.json 中的 Claude 额度，只按明确的请求 ID 补缺，不扫描账户配置'
-      : src.key === 'claudeDesktop'
-        ? '桌面版 Code 的 local_*.json 索引，仅统计会话匹配数和活动时间，不计作 Token'
-        : src.key === 'zcode'
-          ? 'db/db.sqlite 的 model_usage 和 rollout/model-io-*.jsonl'
-          : src.key === 'opencode'
-            ? 'opencode.db 中的用量和会话标识'
-            : src.key === 'kimi'
-              ? '子目录中的 wire.jsonl'
-              : src.key === 'gemini' || src.key === 'qwen'
-                ? 'chats 目录内的会话文件'
-                : '目录及子目录中的 JSONL 会话文件'
+  const desc = sourceNote(src.key)
   return (
     <Modal title={tr(d.name) + ' · ' + tr(d.format)} close={close}>
       <form
@@ -211,7 +211,9 @@ function Local({ src, v, close }: { src: Source; v: View; close: () => void }) {
             '。保存时间、模型、Token、额度及匿名标识，不保存消息正文、源代码或登录凭证。更换目录会保留已导入的记录。',
           )}
         </p>
-        <button className="primary">{src.enabled ? tr('保存并重新连接') : tr('授权读取并导入历史')}</button>
+        <ModalActions close={close}>
+          <button className="primary">{src.enabled ? tr('保存并重新连接') : tr('授权读取并导入历史')}</button>
+        </ModalActions>
         {src.enabled && (
           <button
             type="button"
@@ -254,6 +256,73 @@ export function LocalSources({ v }: { v: View }) {
   const src = v.state.sources.find((s) => s.key === picked)
   const sources = [...v.state.sources].sort((a, b) => Number(b.enabled) - Number(a.enabled))
   const bySource = new Map(group(v.all, (x) => x.source))
+  if (document.documentElement.dataset.platform === 'mac') {
+    const local = v.all.filter((r) => r.device === v.state.device)
+    const rowsBySource = new Map(group(local, (x) => x.source))
+    const reading = sources.filter((s) => s.enabled && (s.exists || readIssue(s)))
+    const found = sources.filter((s) => s.exists && !s.enabled)
+    const absent = sources.filter((s) => !reading.includes(s) && !found.includes(s))
+    const row = (s: Source) => {
+      const d = adapters[s.key],
+        rows = rowsBySource.get(s.key) ?? []
+      const dates = rows.length
+        ? [rows.at(-1)!.day, rows[0].day].join(' – ')
+        : s.latest
+          ? tr('最近活动 ') + v.ctx.when(s.latest)
+          : ''
+      const detail = [
+        tr(d.format),
+        s.indexSize != null ? s.indexSize + tr(' 个会话') : tr('{0} 条记录', full(rows.length)),
+        dates,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      return (
+        <button key={s.key} data-source={s.key} className="m-rule m-source" onClick={() => set(s.key)}>
+          <Mark name={d.name} />
+          <span>
+            <b>{s.key === 'archive' ? tr('Codex 归档') : tr(d.name)}</b>
+            <small>{detail}</small>
+          </span>
+          <small className={readIssue(s) ? 'm-warning' : ''}>
+            {!s.exists && !readIssue(s)
+              ? tr('未发现目录')
+              : s.enabled
+                ? [systemText(s.status), s.checked && v.ctx.clock(s.checked)].filter(Boolean).join(' ')
+                : tr('启用')}
+          </small>
+          <ChevronRight />
+        </button>
+      )
+    }
+    return (
+      <>
+        <div className="m-title">
+          <h1>{tr('数据来源')}</h1>
+          <p>
+            {tr(
+              '{0} 个来源正在读取，本机共 {1} 条记录。',
+              reading.filter((s) => !readIssue(s)).length,
+              full(local.length),
+            )}
+          </p>
+        </div>
+        {!!reading.length && <Card title={tr('正在读取')}>{reading.map(row)}</Card>}
+        {(!!found.length || !!absent.length) && (
+          <Card title={tr('可以接入')}>
+            {found.map(row)}
+            {!!absent.length && (
+              <details>
+                <summary>{tr('另外 {0} 种工具不在这台 Mac 上', absent.length)}</summary>
+                {absent.map(row)}
+              </details>
+            )}
+          </Card>
+        )}
+        {src && <Local src={src} v={v} close={() => set(undefined)} />}
+      </>
+    )
+  }
   return (
     <div className="pref-stack">
       {[true, false].map((enabled) => {
@@ -320,7 +389,7 @@ export function LocalSources({ v }: { v: View }) {
     </div>
   )
 }
-function AuthDialog({ v, initial, close }: { v: View; initial: Partial<Cloud>; close: () => void }) {
+export function AuthDialog({ v, initial, close }: { v: View; initial: Partial<Cloud>; close: () => void }) {
   const [platform, set] = useState(initial.platform || 'DeepSeek'),
     [busy, wait] = useState(false)
   const utc = new Date().toISOString().slice(0, 10)
@@ -376,9 +445,11 @@ function AuthDialog({ v, initial, close }: { v: View; initial: Partial<Cloud>; c
           )}
           {balance ? tr('不查询历史明细。') : tr('每次最多 31 天，不含个人聊天订阅。')}
         </p>
-        <button className="primary" disabled={busy}>
-          {busy ? tr('查询中…') : tr('授权本次查询')}
-        </button>
+        <ModalActions close={close}>
+          <button className="primary" disabled={busy}>
+            {busy ? tr('查询中…') : tr('授权本次查询')}
+          </button>
+        </ModalActions>
       </form>
     </Modal>
   )
@@ -437,57 +508,7 @@ export function CloudSources({ v }: { v: View }) {
         </Panel>
       )}
       {pick && <AuthDialog initial={pick} v={v} close={() => choose(undefined)} />}
-      {detail && (
-        <Modal title={detail.platform + ' · ' + detail.account} close={() => open(undefined)} wide>
-          <div className="pad stack">
-            <p>
-              {tr('查询于')} {v.ctx.when(detail.at)} · {detail.from} {tr('至')} {detail.to} UTC
-            </p>
-            {detail.balances.map((b) => (
-              <strong key={b.currency}>
-                {tr('余额')} {full(b.value)} {b.currency}
-              </strong>
-            ))}
-            {detail.costs.length > 0 && (
-              <Table cols={[tr('日期'), tr('费用')]}>
-                {detail.costs.map((c, i) => (
-                  <tr key={i}>
-                    <td>{c.day}</td>
-                    <td>
-                      {full(c.value)} {c.currency}
-                    </td>
-                  </tr>
-                ))}
-              </Table>
-            )}
-            {detail.usage.length > 0 && (
-              <Table
-                cols={[
-                  tr('日期'),
-                  tr('模型'),
-                  tr('项目'),
-                  tr('输入'),
-                  tr('缓存读取'),
-                  tr('输出'),
-                  tr('请求'),
-                ]}
-              >
-                {detail.usage.map((r, i) => (
-                  <tr key={i}>
-                    <td>{r.day}</td>
-                    <td>{r.model || '—'}</td>
-                    <td>{r.project?.slice(0, 6) || '—'}</td>
-                    <td>{full(r.input)}</td>
-                    <td>{full(r.read)}</td>
-                    <td>{full(r.output)}</td>
-                    <td>{full(r.requests)}</td>
-                  </tr>
-                ))}
-              </Table>
-            )}
-          </div>
-        </Modal>
-      )}
+      {detail && <CloudDetail v={v} detail={detail} close={() => open(undefined)} />}
     </div>
   )
 }
@@ -599,5 +620,51 @@ export function Platforms({ v }: { v: View }) {
         </div>
       </Panel>
     </>
+  )
+}
+
+export function CloudDetail({ v, detail, close }: { v: View; detail: Cloud; close: () => void }) {
+  return (
+    <Modal title={detail.platform + ' · ' + detail.account} close={close} wide>
+      <div className="pad stack">
+        <p>
+          {tr('查询于')} {v.ctx.when(detail.at)} · {detail.from} {tr('至')} {detail.to} UTC
+        </p>
+        {detail.balances.map((b) => (
+          <strong key={b.currency}>
+            {tr('余额')} {full(b.value)} {b.currency}
+          </strong>
+        ))}
+        {detail.costs.length > 0 && (
+          <Table cols={[tr('日期'), tr('费用')]}>
+            {detail.costs.map((c, i) => (
+              <tr key={i}>
+                <td>{c.day}</td>
+                <td>
+                  {full(c.value)} {c.currency}
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+        {detail.usage.length > 0 && (
+          <Table
+            cols={[tr('日期'), tr('模型'), tr('项目'), tr('输入'), tr('缓存读取'), tr('输出'), tr('请求')]}
+          >
+            {detail.usage.map((r, i) => (
+              <tr key={i}>
+                <td>{r.day}</td>
+                <td>{r.model || '—'}</td>
+                <td>{r.project?.slice(0, 6) || '—'}</td>
+                <td>{full(r.input)}</td>
+                <td>{full(r.read)}</td>
+                <td>{full(r.output)}</td>
+                <td>{full(r.requests)}</td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </div>
+    </Modal>
   )
 }

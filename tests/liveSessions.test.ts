@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LocalActivity } from '../server/activity'
-import { normalize } from '../server/parse'
+import { anon, normalize } from '../server/parse'
 import { scanSource } from '../server/scan'
 import { openStore } from '../server/store'
 
@@ -63,6 +63,9 @@ test('Codex 跨扫描计时，批内按事件时序合并，计数去重，降�
   )
   scan()
   assert.equal(main.liveSessions(enabled, now - 8000)[0].state, 'thinking')
+  // Project metadata is only exposed to the local Mac dashboard, not the bar.
+  assert.equal(main.liveSessions(enabled, now - 8000, true)[0].project, anon('private-path'))
+  assert.ok(!('project' in main.liveSessions(enabled, now - 8000)[0]))
   appendFileSync(file, event(now - 6000, 'token_count', 140) + event(now - 5000, 'token_count', 140))
   scan()
   assert.equal(main.snapshot(enabled, now - 5000).length, 1)
@@ -293,6 +296,7 @@ test('Claude 等待首段输出、同请求增量、原样重传及重扫，账�
     type: 'user',
     timestamp: now - 9000,
     sessionId: 'private-session',
+    cwd: 'private-claude-project',
     uuid: 'private-turn',
     message: { role: 'user', content: 'private-prompt' },
   })
@@ -301,6 +305,8 @@ test('Claude 等待首段输出、同请求增量、原样重传及重扫，账�
   appendFileSync(file, start.slice(-5))
   scan()
   const [waiting] = main.liveSessions(enabled, now - 8500)
+  assert.equal(main.liveSessions(enabled, now - 8500, true)[0].project, anon('private-claude-project'))
+  assert.equal(waiting.project, undefined)
   assert.equal(waiting.state, 'thinking')
   assert.equal(waiting.tokensPerSecond, null)
   assert.equal(waiting.sessionTokens, 0)

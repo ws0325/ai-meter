@@ -45,9 +45,10 @@ struct IslandGauge: View, Animatable {
         }
       case .grid, .steps:
         let grid = style == .grid
-        // The grid has a hundred cells, so each one is a single percent.
-        let cols = grid ? 25 : 28
+        // A usual gauge has a hundred cells, so each one is a single percent.
+        // A wider one gets more of the same cells, never bigger ones.
         let rows = grid ? 4 : 1
+        let cols = max(25, Int(width / 4))
         let dx = width / CGFloat(cols)
         let dy = grid ? min(dx, height / CGFloat(rows)) : height
         let offset = (height - CGFloat(rows) * dy) / 2

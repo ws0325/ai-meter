@@ -163,12 +163,16 @@ export function tiboDeadline(summary: unknown, post: ResetEvent): ResetEvent | u
 export function publicTimes(items: ResetEvent[], now: number) {
   let previous: ResetEvent | undefined, next: ResetEvent | undefined
   const time = (item: ResetEvent) => item.effectiveAt ?? orderTime(item)
-  for (const item of items) {
-    if (!item.confirmed || item.banked) continue
-    if (time(item) > now) {
-      if (item.effectiveAt && (!next || time(item) < time(next))) next = item
-    } else if (!item.byTime && (!previous || time(item) > time(previous))) previous = item
+  const resets = items.filter((item) => item.confirmed && !item.banked)
+  for (const item of resets) {
+    if (item.byTime || time(item) > now) continue
+    if (!previous || time(item) > time(previous)) previous = item
   }
-  if (previous && next?.byTime && orderTime(previous) >= orderTime(next)) next = undefined
+  // Resolve the last reset first so superseded deadlines never compete with valid future times.
+  for (const item of resets) {
+    if (!item.effectiveAt || item.effectiveAt <= now) continue
+    if (item.byTime && previous && orderTime(previous) >= orderTime(item)) continue
+    if (!next || item.effectiveAt < time(next)) next = item
+  }
   return { previous, next }
 }

@@ -1,9 +1,10 @@
+import manifest from '../package.json' with { type: 'json' }
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { createResetFeed } from '../server/resetFeed'
+import { createOneReset, createResetFeed } from '../server/resetFeed'
 import { openStore } from '../server/store'
 
 const start = Date.parse('2026-01-01T12:00:00Z')
@@ -33,16 +34,14 @@ function fixture(t: TestContext) {
   function next(r: Response) {
     queue.push(() => r)
   }
+  const fetch: typeof globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), options })
+    return queue.shift()!(options?.signal)
+  }
+  const mock = { now: () => time, fetch }
   const client = (timeoutMs?: number, transport: 'auto' | 'rest' = 'rest') =>
-    createResetFeed(db, {
-      now: () => time,
-      transport,
-      timeoutMs,
-      fetch: async (url, options) => {
-        calls.push({ url: String(url), options })
-        return queue.shift()!(options?.signal)
-      },
-    })
+    createResetFeed(db, { ...mock, transport, timeoutMs })
+  const mac = () => createOneReset(db, { ...mock, alignCodexResets: true }).feeds.codex
   t.after(() => {
     db.db.close()
     rmSync(dir, { force: true, recursive: true })
@@ -50,6 +49,7 @@ function fixture(t: TestContext) {
   return {
     db,
     client,
+    mac,
     calls,
     queue,
     next,
@@ -58,6 +58,96 @@ function fixture(t: TestContext) {
     },
   }
 }
+
+for (const byTime of [false, true]) {
+  test(`Mac aligns a Codex check with a ${byTime ? 'deadline' : 'scheduled reset'} without assuming it happened`, async (t) => {
+    const { mac, next, calls, tick } = fixture(t)
+    const feed = mac()
+    feed.setEnabled(true)
+    const past = post('38', { announced_at: '2025-12-31T23:20:00Z' })
+    const target = start + 20 * 60_000
+    const upcoming = post('39', {
+      announced_at: '2026-01-01T01:00:00Z',
+      ...(byTime
+        ? {
+            announcement_state: 'none',
+            source: 'live',
+            scope: 'global',
+            summary: 'Tomorrow there will be another reset. Lands by 4:20am PST.',
+          }
+        : { effective_at: new Date(target).toISOString() }),
+    })
+    next(Response.json({ events: [upcoming, past] }, { headers: { etag: '"pending"' } }))
+    const first = await feed.refresh()
+    assert.equal(first.next?.effectiveAt, target)
+    assert.equal(first.nextCheckAt, target)
+    tick(target - start - 1)
+    await mac().refresh()
+    assert.equal(calls.length, 1)
+    tick(1)
+    assert.equal(feed.state().previous?.id, past.id)
+    if (byTime) macMCP(next, [past], { last_reset_at: past.announced_at })
+    else next(new Response(null, { status: 304 }))
+    const [fresh] = await Promise.all([mac().refresh(), feed.refresh()])
+    assert.equal(calls.length, byTime ? 5 : 2)
+    if (byTime)
+      assert.equal(JSON.parse(String(calls.at(-1)?.options?.body)).params.name, 'get_reset_forecast')
+    else {
+      assert.equal(calls[1].url, 'https://codex-reset.com/api/timeline')
+      assert.equal(new Headers(calls[1].options?.headers).get('if-none-match'), '"pending"')
+    }
+    assert.equal(fresh.failed, false)
+    assert.equal(fresh.previous?.id, byTime ? past.id : upcoming.id)
+    assert.equal(fresh.next, undefined)
+    assert.equal(fresh.nextCheckAt, target + interval)
+    assert.equal(fresh.unread, false)
+    assert.equal(feed.takeConfirmation(), undefined)
+  })
+}
+
+test('Mac revalidates late Codex resets over REST only after persisted cooldowns and Retry-After', async (t) => {
+  const { mac, next, calls, tick } = fixture(t)
+  const feed = mac()
+  feed.setEnabled(true)
+  const event = post('40', { effective_at: '2026-01-01T12:10:00Z' })
+  next(batch(event))
+  assert.equal((await feed.refresh()).nextCheckAt, start + interval)
+  tick(10 * 60_000)
+  await mac().refresh()
+  assert.equal(calls.length, 1)
+  tick(5 * 60_000)
+  next(new Response(null, { status: 429, headers: { 'Retry-After': '3600' } }))
+  const failed = await mac().refresh()
+  assert.equal(failed.nextCheckAt, start + 5 * interval)
+  assert.equal(failed.previous, undefined)
+  tick(4 * interval - 1)
+  await mac().refresh()
+  assert.equal(calls.length, 2)
+  tick(1)
+  next(batch(event))
+  assert.equal((await mac().refresh()).previous?.id, event.id)
+  assert.deepEqual(
+    calls.map((c) => c.options?.method),
+    ['GET', 'GET', 'GET'],
+  )
+})
+
+test('Mac waking just before a Codex reset defers a late poll to the announced instant', async (t) => {
+  const { mac, next, calls, tick } = fixture(t)
+  const feed = mac()
+  feed.setEnabled(true)
+  const target = start + 35 * 60_000
+  const event = post('41', { effective_at: new Date(target).toISOString() })
+  next(batch(event))
+  assert.equal((await feed.refresh()).nextCheckAt, start + interval)
+  tick(25 * 60_000)
+  assert.equal((await mac().refresh()).nextCheckAt, target)
+  assert.equal(calls.length, 1)
+  tick(10 * 60_000)
+  next(batch(event))
+  assert.equal((await feed.refresh()).previous?.id, event.id)
+  assert.equal(calls.length, 2)
+})
 
 test('off by default, credentials omitted, fixed origin and no background requests after opting out', async (t) => {
   const { client, db, next, calls, tick } = fixture(t)
@@ -86,7 +176,7 @@ test('off by default, credentials omitted, fixed origin and no background reques
   assert.equal(options?.redirect, 'error')
   assert.equal(options?.body, undefined)
   assert.deepEqual(options?.headers, {
-    'User-Agent': 'ArgusAIUsage/1.7.0 (+https://github.com/ws0325/argus-ai-usage)',
+    'User-Agent': `ArgusAIUsage/${manifest.version} (+https://github.com/ws0325/argus-ai-usage)`,
     Accept: 'application/json',
   })
   assert.equal(JSON.stringify(db.get('resetFeed-v1', null)).includes('original post'), false)
@@ -475,4 +565,144 @@ test('a Pacific next-day deadline stays a deadline across the UTC date boundary,
     next(batch(event(text)))
     assert.equal((await feed.refresh()).next, undefined)
   }
+})
+
+function macMCP(next: (response: Response) => void, events: unknown[], details: object) {
+  next(
+    Response.json({
+      jsonrpc: '2.0',
+      id: 1,
+      result: { protocolVersion: '2025-03-26', capabilities: { tools: {} } },
+    }),
+  )
+  next(new Response(null, { status: 202 }))
+  for (const [id, data] of [
+    [2, { events }],
+    [3, details],
+  ] as const) {
+    next(
+      Response.json({
+        jsonrpc: '2.0',
+        id,
+        result: { content: [{ type: 'text', text: JSON.stringify(data) }] },
+      }),
+    )
+  }
+}
+const signal = {
+  tweet_id: '39',
+  url: 'https://x.com/thsottiaux/status/39',
+  at: '2026-01-01T01:00:00Z',
+  kind: 'signal',
+  signal_type: 'promise',
+  summary: 'Tomorrow there is another reset. Lands by 5am PST.',
+}
+for (const minutes of [-18, 17]) {
+  test(
+    'Mac MCP matches a Tibo deadline across restart and reports the observed difference ' + minutes,
+    async (t) => {
+      const { mac, next, tick, db, calls } = fixture(t)
+      const target = start + 3600000
+      const past = post('38', { announced_at: '2025-12-31T23:20:00Z' })
+      mac().setEnabled(true)
+      next(batch(past))
+      await mac().refresh()
+      tick()
+      macMCP(next, [{ ...past, announcement_state: undefined }], {
+        last_reset_at: past.announced_at,
+        official_signal: signal,
+        probabilities: { rounded_24h: 1 },
+      })
+      const pending = await mac().refresh()
+      assert.equal(pending.next?.effectiveAt, target)
+      assert.equal(pending.next?.byTime, true)
+      assert.equal(pending.latest?.confirmed, false)
+      assert.equal(JSON.parse(String(calls.at(-1)?.options?.body)).params.name, 'get_reset_forecast')
+      assert.doesNotMatch(JSON.stringify(db.get('resetFeed-v1', {})), /Lands|probabilities/)
+      if (minutes > 0) {
+        tick(3 * interval)
+        macMCP(next, [past], { last_reset_at: past.announced_at, official_signal: signal })
+        const due = await mac().refresh()
+        assert.equal(due.previous?.id, '38')
+        assert.equal(due.next, undefined)
+        assert.equal(mac().state().schedule?.effectiveAt, target)
+        tick(2 * interval)
+      } else tick(2 * interval)
+      const actual = target + minutes * 60000
+      const stamp = new Date(actual).toISOString()
+      macMCP(next, [post('40', { announcement_state: undefined, announced_at: stamp })], {
+        last_reset_at: stamp,
+        official_signal: signal,
+      })
+      const done = await mac().refresh()
+      assert.equal(done.previous?.id, '40')
+      assert.equal(done.previous?.observedAt, actual)
+      assert.equal(done.previous?.scheduledAt, target)
+      assert.equal(done.next, undefined)
+      assert.equal(mac().state().previous?.scheduledAt, target)
+      assert.equal(mac().state().schedule, undefined)
+      mac().setEnabled(false)
+      assert.equal(mac().state().previous, undefined)
+    },
+  )
+}
+
+test('Mac keeps the original time for a revised schedule, never measures against receipt time', async (t) => {
+  const { mac, next, tick } = fixture(t)
+  const feed = mac()
+  feed.setEnabled(true)
+  next(batch(post('77', { effective_at: '2026-01-01T12:20:00Z' })))
+  await feed.refresh()
+  tick(25 * 60000)
+  next(batch(post('77', { effective_at: '2026-01-01T12:38:00Z' })))
+  assert.equal((await mac().refresh()).next?.effectiveAt, start + 38 * 60000)
+  tick(20 * 60000)
+  next(batch(post('77', { effective_at: '2026-01-01T12:38:00Z' })))
+  const result = await mac().refresh()
+  assert.equal(result.previous?.scheduledAt, start + 20 * 60000)
+  assert.equal(result.previous?.effectiveAt, start + 38 * 60000)
+})
+
+test('Mac accepts an advancing MCP last_reset_at before the matching post, never a score or a stale timestamp', async (t) => {
+  const { mac, next, tick, db } = fixture(t)
+  mac().setEnabled(true)
+  const announcement = post('39', {
+    ...signal,
+    announced_at: signal.at,
+    scope: 'global',
+    source: 'live',
+    announcement_state: 'none',
+  })
+  next(batch(announcement))
+  await mac().refresh()
+  tick()
+  macMCP(next, [], {
+    official_signal: signal,
+    last_reset_at: '2025-12-31T23:20:00Z',
+    probabilities: { rounded_24h: 1 },
+  })
+  assert.equal((await mac().refresh()).previous, undefined)
+  tick()
+  macMCP(next, [], { official_signal: signal, last_reset_at: '2026-01-01T12:29:00Z' })
+  const confirmed = await mac().refresh()
+  assert.equal(confirmed.previous?.observedAt, start + 29 * 60000)
+  assert.equal(confirmed.previous?.scheduledAt, start + 3600000)
+  assert.equal(confirmed.next, undefined)
+  assert.doesNotMatch(JSON.stringify(db.get('resetFeed-v1', {})), /Lands|probabilities/)
+})
+
+test('Mac ignores probability and a promise from the wrong source', async (t) => {
+  const { mac, next, tick } = fixture(t)
+  mac().setEnabled(true)
+  next(batch())
+  await mac().refresh()
+  tick()
+  macMCP(next, [], {
+    official_signal: { ...signal, url: 'https://example.org/' },
+    probabilities: { rounded_24h: 1 },
+  })
+  const pending = await mac().refresh()
+  assert.equal(pending.previous, undefined)
+  assert.equal(pending.next, undefined)
+  assert.equal(pending.latest, undefined)
 })
