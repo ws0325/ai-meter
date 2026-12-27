@@ -19,6 +19,7 @@
         --mint: #77e4be;
       }
       body {
+        height: 100vh;
         margin: 0;
         background: #15181e;
         color: #f7f9fb;
@@ -49,8 +50,8 @@
         background: #ffffff0d;
       }
       main {
-        height: 100vh;
-        width: 100vw;
+        height: 100%;
+        width: 100%;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
@@ -699,6 +700,16 @@
       const time = (w) => clock.format(new Date(w.reset))
       const bar = (w) =>
         '<span class="track"><i style="width:' + Math.min(100, Math.max(0, val(w))) + '%"></i></span>'
+      // Windows can clamp the native window to a very small work area at
+      // high display scales. Let the chart flex first, then fit the controls.
+      const minimum = { compact: [264, 56], preview: [320, 152], expanded: [360, 310] }
+      function fitWindow() {
+        if (!mode || !innerWidth || !innerHeight) return
+        const [width, height] = minimum[mode]
+        const scale = Math.min(1, innerWidth / width, innerHeight / height)
+        main.style.zoom = scale < 0.99 ? String(scale) : ''
+      }
+      window.addEventListener('resize', fitWindow)
       function render(enter = false, chartChange = false) {
         const ts = data.tools,
           t = ts.find((i) => i.platform === chosen) || ts[0],
@@ -710,6 +721,7 @@
         const compact = (x) => number.format(x)
         const dot = '<span class="dot"></span>'
         main.dataset.mode = mode
+        if (enter) fitWindow()
         main.style.setProperty('--tool', brands[t.platform][1])
         main.className = enter ? 'enter' : chartChange ? 'switch-chart' : ''
         let html = ''

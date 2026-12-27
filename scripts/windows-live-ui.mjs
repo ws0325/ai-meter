@@ -86,8 +86,7 @@ try {
       tool('Codex', huge ? 6543454545454521 : 74730000, 1, empty),
     ].slice(0, n),
   })
-  async function render(mode, data) {
-    const [width, height] = sizes[mode]
+  async function render(mode, data, [width, height] = sizes[mode]) {
     await page.setViewportSize({ width, height })
     await page.evaluate((frame) => window.sendFrame(frame), { mode, data })
     await page.locator('main[data-mode="' + mode + '"]').waitFor()
@@ -140,7 +139,9 @@ try {
         const [r, g, b] = getComputedStyle(icon).color.match(/\d+/g).map(Number)
         if (Math.max(r, g, b) - Math.min(r, g, b) > 30) errors.push('saturated icon color')
       }
-      if (main.scrollHeight > innerHeight + 1 || main.scrollWidth > innerWidth + 1)
+      if (Math.abs(bounds.width - innerWidth) > 1 || Math.abs(bounds.height - innerHeight) > 1)
+        errors.push('window fit')
+      if (main.scrollHeight > main.clientHeight + 1 || main.scrollWidth > main.clientWidth + 1)
         errors.push('document overflow')
       return [...new Set(errors)]
     })
@@ -243,6 +244,23 @@ try {
         assert.equal(await page.locator('.big').getAttribute('title'), '0')
         assert.equal(await page.locator('.limit').count(), 0)
         await check(brand + '/empty')
+      }
+    }
+  }
+  for (const language of ['zh-Hans', 'en', 'ja', 'ko']) {
+    const data = sample(language)
+    for (const mode of Object.keys(sizes)) {
+      for (const [width, height] of [[185, 132], [310, 280], sizes[mode]]) {
+        const box = [Math.min(width, sizes[mode][0]), Math.min(height, sizes[mode][1])]
+        await render(mode, data, box)
+        await page.evaluate(
+          () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+        )
+        await check([language, mode, box.join('x')].join('/'))
+        if (mode === 'expanded') {
+          await click('pick1')
+          await click('pick0')
+        }
       }
     }
   }
