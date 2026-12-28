@@ -255,6 +255,14 @@ struct MeterSummary: Decodable {
 
 @MainActor
 final class MeterBar: NSObject, ObservableObject {
+  @Published private(set) var accent: DashboardAccent
+  // Cache the last dashboard choice for launches that start with only the island.
+  // Do not re-present the panel or touch its pose, timers or session selection.
+  func applyAccent(_ id: String) {
+    guard let next = DashboardAccent.presets[id], next != accent else { return }
+    accent = next
+    displayDefaults?.set(id, forKey: "accentColor")
+  }
   var languageChanged: (() -> Void)?
   func applyLanguage(_ language: String?) {
     if AppLanguage.select(language) {
@@ -349,6 +357,7 @@ final class MeterBar: NSObject, ObservableObject {
     self.server = server
     let settings = displayDefaults ?? (test ? nil : UserDefaults.standard)
     self.displayDefaults = settings
+    self.accent = DashboardAccent.presets[settings?.string(forKey: "accentColor") ?? "amber"] ?? .amber
     self.islandPreferences = test ? .init() : (IslandPreferences.saved() ?? .init())
     self.islandEnabled =
       test || (UserDefaults.standard.object(forKey: "islandEnabled") as? Bool ?? true)

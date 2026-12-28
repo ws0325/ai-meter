@@ -1,6 +1,7 @@
 import { eventKey } from './combined'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { accentIDs } from '../shared/accents'
 import Papa from 'papaparse'
 import { currencies, kinds, vendorOf, type Expense, type Usage } from '../shared/types'
 import { hash, anon, label, stamp, normalize } from './parse'
@@ -22,6 +23,7 @@ export const prefs = z.object({
     }
   }),
   theme: z.enum(['auto', 'light', 'dark']),
+  accentColor: z.enum(accentIDs).default('amber'),
   currency: c,
   threshold: z.number().min(1).max(100),
   interval: n.min(5).max(3600),

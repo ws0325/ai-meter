@@ -28,6 +28,8 @@ struct DashboardSnapshot: Decodable, Equatable {
   var back = false
   var forward = false
   var language = "auto"
+  var accentColor = "amber"
+  var accent: DashboardAccent { DashboardAccent.presets[accentColor] ?? .amber }
   var modal = false
   var busy = false
   var sync = ""
@@ -46,7 +48,7 @@ struct DashboardSnapshot: Decodable, Equatable {
   init() {}
   private enum Key: String, CodingKey {
     case loading, error, route, back, forward, language, modal, busy, sync, issue, issueRoute
-    case toast, nextReset, unread, running, awaiting, terms, period, alerts
+    case toast, nextReset, unread, running, awaiting, terms, period, alerts, accentColor
   }
   init(from decoder: Decoder) throws {
     let box = try decoder.container(keyedBy: Key.self)
@@ -59,6 +61,8 @@ struct DashboardSnapshot: Decodable, Equatable {
     back = read(.back, back)
     forward = read(.forward, forward)
     language = read(.language, language)
+    let preset = read(.accentColor, accentColor)
+    if DashboardAccent.presets[preset] != nil { accentColor = preset }
     modal = read(.modal, modal)
     busy = read(.busy, busy)
     sync = read(.sync, sync)

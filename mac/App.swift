@@ -497,6 +497,12 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       self.bar?.languageChanged = { [weak self] in self?.configureMenu() }
       if !self.smoke, let meter = self.bar, let placement = MeterIsland.placement(for: meter) {
         self.island = MeterIsland(bar: meter, placement: placement)
+        self.island?.isAccentClick = { [weak self] event in
+          guard let self, event.type == .leftMouseDown, event.window === self.window,
+            self.model.page == .general, !self.model.shared.modal, let web = self.web
+          else { return false }
+          return await DashboardContainer.hitsAccentPicker(web, at: event.locationInWindow)
+        }
       }
       if !smoke, let bar {
         // Reminders keep following the meter even after the web view is released.
@@ -694,6 +700,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       model.update(text)
       if model.connected {
         bar?.applyLanguage(model.shared.language)
+        bar?.applyAccent(model.shared.accentColor)
         deliverTarget()
       }
       return
@@ -842,6 +849,29 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         else {
           error("Could not display dashboard route \(place.route)")
           return
+        }
+        if current == "general", ProcessInfo.processInfo.environment["ARGUS_SMOKE_ACCENT"] == "1" {
+          // The smoke profile is isolated. Exercise the actual WKWebView →
+          // native bridge, including the palette and SVG in the signed app.
+          guard DashboardAccent.presets.count == 6,
+            let artwork = Bundle.main.url(forResource: "openai-blossom", withExtension: "svg"),
+            NSImage(contentsOf: artwork)?.isValid == true
+          else {
+            error("Missing bundled accent palette or OpenAI Blossom")
+            return
+          }
+          let target = model.shared.accentColor == "cobalt" ? "iris" : "cobalt"
+          _ = try await web.callAsyncJavaScript(
+            "document.querySelector('input[name=accentColor][value=' + target + ']').click()",
+            arguments: ["target": target], in: nil, contentWorld: .page)
+          for _ in 0..<100 where model.shared.accentColor != target {
+            try await Task.sleep(for: .milliseconds(20))
+          }
+          guard model.shared.accentColor == target, bar?.accent == model.shared.accent else {
+            error("Accent did not reach both the dashboard and the island")
+            return
+          }
+          result["accent"] = true
         }
         pages.append(current)
       }

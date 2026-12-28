@@ -194,7 +194,7 @@ struct DashboardSearch {
         tr("重置时间"), tr("提醒"), tr("公开重置公告"), tr("倒计时"), tr("额度"), "reset", "reminder",
         "notification",
       ]
-    case .general: return [tr("额度显示"), tr("扫描间隔"), "zoom"]
+    case .general: return [tr("额度显示"), tr("扫描间隔"), tr("界面强调色"), "zoom"]
     case .island: return [tr("启动时仅显示菜单栏")]
     case .sources: return [tr("API 网关"), "gateway", "proxy"]
     case .backup: return [tr("Claude 云端历史"), "claude history"]

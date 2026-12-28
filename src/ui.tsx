@@ -2,45 +2,48 @@ import { quotaView, tr } from './i18n'
 import { useEffect, useRef, type ReactNode, type FormEvent } from 'react'
 import { X, ChevronDown, Inbox, Box, ArrowRight, ChevronRight } from 'lucide-react'
 import { type Row, type View, compact, full, countdown } from './core'
+import blossom from './assets/openai-blossom.svg'
 const icons = import.meta.glob<string>(
-  '../node_modules/@lobehub/icons-static-svg/icons/{codex-color,claude-color,gemini-color,deepseek-color,qwen-color,kimi-color,opencode,zhipu-color,openai,openrouter-color,minimax-color,doubao-color,grok,siliconcloud-color,cursor,mistral-color}.svg',
+  '../node_modules/@lobehub/icons-static-svg/icons/{claude-color,gemini-color,deepseek-color,qwen-color,kimi-color,opencode,zhipu-color,openrouter-color,minimax-color,doubao-color,grok,siliconcloud-color,cursor,mistral-color}.svg',
   { eager: true, query: '?url', import: 'default' },
 )
 export function Logo({ name, size = 22 }: { name: string; size?: number }) {
   const lower = name.toLowerCase()
+  if (/codex|openai|chatgpt|gpt-|^o[134](-|$)/.test(lower))
+    return (
+      <span aria-hidden="true" className="logo blossom" style={{ width: size, height: size }}>
+        <img src={blossom} alt="" />
+      </span>
+    )
   const key = /claude|anthropic/.test(lower)
     ? 'claude-color'
-    : /codex/.test(lower)
-      ? 'codex-color'
-      : /openai|gpt-/.test(lower)
-        ? 'openai'
-        : /zcode|glm|智谱/.test(lower)
-          ? 'zhipu-color'
-          : /qwen|百炼|阿里/.test(lower)
-            ? 'qwen-color'
-            : /gemini|google/.test(lower)
-              ? 'gemini-color'
-              : /opencode/.test(lower)
-                ? 'opencode'
-                : /deepseek/.test(lower)
-                  ? 'deepseek-color'
-                  : /kimi|月之暗面/.test(lower)
-                    ? 'kimi-color'
-                    : /openrouter/.test(lower)
-                      ? 'openrouter-color'
-                      : /minimax/.test(lower)
-                        ? 'minimax-color'
-                        : /doubao|豆包|火山/.test(lower)
-                          ? 'doubao-color'
-                          : /silicon/.test(lower)
-                            ? 'siliconcloud-color'
-                            : /grok/.test(lower)
-                              ? 'grok'
-                              : /cursor/.test(lower)
-                                ? 'cursor'
-                                : /mistral/.test(lower)
-                                  ? 'mistral-color'
-                                  : ''
+    : /zcode|glm|智谱/.test(lower)
+      ? 'zhipu-color'
+      : /qwen|百炼|阿里/.test(lower)
+        ? 'qwen-color'
+        : /gemini|google/.test(lower)
+          ? 'gemini-color'
+          : /opencode/.test(lower)
+            ? 'opencode'
+            : /deepseek/.test(lower)
+              ? 'deepseek-color'
+              : /kimi|月之暗面/.test(lower)
+                ? 'kimi-color'
+                : /openrouter/.test(lower)
+                  ? 'openrouter-color'
+                  : /minimax/.test(lower)
+                    ? 'minimax-color'
+                    : /doubao|豆包|火山/.test(lower)
+                      ? 'doubao-color'
+                      : /silicon/.test(lower)
+                        ? 'siliconcloud-color'
+                        : /grok/.test(lower)
+                          ? 'grok'
+                          : /cursor/.test(lower)
+                            ? 'cursor'
+                            : /mistral/.test(lower)
+                              ? 'mistral-color'
+                              : ''
   const src = key && Object.entries(icons).find(([p]) => p.endsWith('/' + key + '.svg'))?.[1]
   return src ? (
     <img

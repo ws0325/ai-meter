@@ -1,5 +1,7 @@
 # Argus AI Usage · 第三方声明
 
+OpenAI Blossom 标志归 OpenAI 所有，仅用于识别 OpenAI、ChatGPT 与 Codex。白色矢量图来自 [OpenAI 官方品牌资源](https://openai.com/brand/)，不属于本项目的 MIT 授权范围。
+
 macOS 应用内含 Node.js 24.24.0，随附许可位于 Contents/Resources/Node-LICENSE.txt。应用图标为本项目设计，服务标识仅用于识别对应软件和服务，商标归原权利人。
 
 ## react 19.3.1

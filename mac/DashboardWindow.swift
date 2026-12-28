@@ -63,6 +63,20 @@ import WebKit
 /// Puts the SwiftUI tree on the glass.
 @MainActor final class DashboardContainer: NSViewController {
   let backdrop = DashboardBackdrop(frame: .zero)
+
+  // Test the live DOM, since the picker moves with scrolling, zoom and localization.
+  // Only a boolean leaves WebKit. This runs on a click, never on mouse movement.
+  static func hitsAccentPicker(_ web: WKWebView, at windowPoint: NSPoint) async -> Bool {
+    let point = web.convert(windowPoint, from: nil)
+    let rect = web.bounds
+    guard rect.contains(point) else { return false }
+    let x = (point.x - rect.minX) / rect.width
+    let y = (point.y - rect.minY) / rect.height
+    let hit = try? await web.callAsyncJavaScript(
+      "return !!document.elementFromPoint(x * innerWidth, y * innerHeight)?.closest('.accent-swatches label')",
+      arguments: ["x": x, "y": web.isFlipped ? y : 1 - y], in: nil, contentWorld: .page)
+    return hit as? Bool == true
+  }
   private let content: NSHostingController<DashboardView>
   init(_ root: DashboardView) {
     content = NSHostingController(rootView: root)

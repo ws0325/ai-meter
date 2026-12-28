@@ -254,6 +254,9 @@ html[data-platform='windows'] {
     background: #fff;
     left: 22px;
   }
+  html[data-accent='titanium'] .pref-row input[role='switch']:checked::before {
+    background: var(--on-ui);
+  }
 }
 @media (forced-colors: active) {
   .pref-row input[role='switch']::before {

@@ -9,7 +9,7 @@ import { compileLayout } from './dashboardLayout.ts'
 
 const directory = '.build/windows-reset'
 const icons = Object.fromEntries(
-  ['gemini-color', 'codex-color', 'claude-color'].map((name) => {
+  ['gemini-color', 'claude-color'].map((name) => {
     const path = 'node_modules/@lobehub/icons-static-svg/icons/' + name + '.svg'
     return [path, 'data:image/svg+xml;base64,' + readFileSync(path, 'base64')]
   }),
@@ -71,6 +71,7 @@ const initial = Object.fromEntries(
 )
 const bundle = await build({
   bundle: true,
+  loader: { '.svg': 'dataurl' },
   write: false,
   jsx: 'automatic',
   define: { 'import.meta.glob': 'testIcons' },

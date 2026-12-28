@@ -47,7 +47,8 @@ struct DashboardView: View {
       columns = .all
       searching = true
     }
-    .tint(DashboardTheme.accent)
+    .environment(\.dashboardAccent, model.shared.accent)
+    .tint(model.shared.accent.primary)
     .preferredColorScheme(.dark)
     .overlay(alignment: .bottom) { toast }
     .overlay(alignment: .bottomTrailing) {
@@ -73,7 +74,7 @@ struct DashboardView: View {
             Button { model.chooseUpdate(offer, install: true) } label: {
               Text(tr("立即更新")).foregroundStyle(.black)
                 .padding(.horizontal, 16).frame(height: 32)
-                .background(DashboardTheme.accent, in: Capsule())
+                .background(model.shared.accent.primary, in: Capsule())
             }
           }.font(.system(size: 13, weight: .semibold)).buttonStyle(.plain)
         }
@@ -259,7 +260,7 @@ private struct DashboardSidebar: View {
         switch page {
         case .reset:
           if model.shared.unread {
-            Circle().fill(DashboardTheme.accent).frame(width: 6, height: 6)
+            Circle().fill(DashboardTheme.notice).frame(width: 6, height: 6)
               .accessibilityLabel(tr("未读"))
           }
           Text(model.shared.nextReset)
@@ -324,6 +325,7 @@ private struct DashboardSidebar: View {
 }
 
 private struct DashboardRow<Badge: View>: View {
+  @Environment(\.dashboardAccent) private var accent
   let symbol, title: String
   var detail = ""
   var selected = false
@@ -331,7 +333,7 @@ private struct DashboardRow<Badge: View>: View {
   var body: some View {
     HStack(spacing: 9) {
       Image(systemName: symbol).font(.system(size: 14, weight: .regular))
-        .foregroundStyle(selected ? DashboardTheme.accent : DashboardTheme.soft)
+        .foregroundStyle(selected ? accent.primary : DashboardTheme.soft)
         .frame(width: 20)
       VStack(alignment: .leading, spacing: 0) {
         Text(title).font(.system(size: 13, weight: selected ? .semibold : .medium))
@@ -372,13 +374,12 @@ private struct DashboardRowStyle: ButtonStyle {
 }
 
 private struct DashboardHighlight: View {
+  @Environment(\.dashboardAccent) private var accent
+  @Environment(\.pixelLength) private var pixel
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-    shape.fill(.white.opacity(0.13)).overlay {
-      shape.strokeBorder(
-        LinearGradient(
-          colors: [.white.opacity(0.34), .white.opacity(0.07)], startPoint: .top, endPoint: .bottom),
-        lineWidth: 0.5)
+    shape.fill(accent.fill).overlay {
+      shape.strokeBorder(accent.rim, lineWidth: pixel)
     }
   }
 }
@@ -421,6 +422,7 @@ private struct DashboardPeriodMenu: View {
 }
 
 private struct DashboardRange: View {
+  @Environment(\.dashboardAccent) private var accent
   let apply: (Date, Date, Calendar) -> Void
   @Local private var from: Date
   @Local private var to: Date
@@ -462,7 +464,7 @@ private struct DashboardRange: View {
       }.dashboardButton(prominent: true).controlSize(.large).keyboardShortcut(.defaultAction)
     }
     .font(.system(size: 13)).padding(18).frame(width: 268)
-    .tint(DashboardTheme.accent).preferredColorScheme(.dark)
+    .tint(accent.primary).preferredColorScheme(.dark)
   }
 }
 

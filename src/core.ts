@@ -197,6 +197,7 @@ import type { Pane } from './navigation'
 export { names } from './navigation'
 export type View = {
   state: State
+  accent: ReturnType<typeof import('./accent').useAccent>
   // Only in this Dashboard instance. Never persist searches or form contents.
   filters: Partial<
     Record<'models' | 'projects', { values: Record<string, string>; query: string; expanded: boolean }>

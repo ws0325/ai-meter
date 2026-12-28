@@ -349,6 +349,14 @@
     "height": 560
   },
   {
+    "name": "accent-cobalt",
+    "route": "general",
+    "width": 1024,
+    "height": 740,
+    "accent": "cobalt",
+    "script": "document.querySelector('input[name=accentColor][value=cobalt]').click()"
+  },
+  {
     "name": "welcome",
     "route": "general",
     "width": 1024,

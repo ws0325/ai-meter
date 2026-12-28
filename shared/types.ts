@@ -1,5 +1,6 @@
 import type { OneResetState } from './resetFeed'
 import type { Language } from './locale'
+import type { AccentColor } from './accents'
 export const currencies = ['USD', 'CNY', 'MYR'] as const
 export type Currency = (typeof currencies)[number]
 export const adapters = {
@@ -219,6 +220,7 @@ export type Cloud = {
 }
 export type Prefs = {
   theme: 'light' | 'dark' | 'auto'
+  accentColor?: AccentColor
   currency: Currency
   zone: string
   interval: number

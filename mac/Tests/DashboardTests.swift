@@ -8,6 +8,13 @@ import Foundation
     var destinations: [String] = []
     model.deliver = { if $0 == "goto" { destinations.append($1) } }
     model.update(#"{"route":"0"}"#)
+    precondition(model.shared.accent == .amber)
+    for (key, palette) in DashboardAccent.presets {
+      model.update(#"{"route":"0","accentColor":"\#(key)"}"#)
+      precondition(model.shared.accent == palette && destinations.isEmpty)
+    }
+    model.update(#"{"route":"0","accentColor":"unknown"}"#)
+    precondition(model.shared.accent == .amber)
     model.open(.overview)
     // The page does not repeat an identical snapshot when reselected.
     model.update(#"{"route":"reset","back":true}"#)
@@ -30,6 +37,7 @@ import Foundation
     precondition(model.place.route == "budgets")
     precondition(DashboardPage.resolve("monitoring")?.page == .general)
     precondition(DashboardSearch.find("扫描间隔", terms: [:]).first?.place.page == .general)
+    precondition(DashboardSearch.find("界面强调色", terms: [:]).first?.place.page == .general)
     precondition(DashboardPage.resolve("one-reset")?.page == .reset)
     precondition(DashboardPage.resolve("gateway")?.page == .sources)
     precondition(DashboardPage.expectedRoutes.count == 19)

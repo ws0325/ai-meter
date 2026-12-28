@@ -42,7 +42,12 @@ try {
   // icons remain neutral. OpenCode currently has only a currentColor logo.
   for (const id of ['claude', 'codex', 'gemini', 'kimi', 'qwen', 'zhipu', 'opencode']) {
     const file = id === 'opencode' ? id : id + '-color'
-    const original = readFileSync('node_modules/@lobehub/icons-static-svg/icons/' + file + '.svg', 'utf8')
+    const original = readFileSync(
+      id === 'codex'
+        ? 'src/assets/openai-blossom.svg'
+        : 'node_modules/@lobehub/icons-static-svg/icons/' + file + '.svg',
+      'utf8',
+    )
     const same = await page.evaluate(
       ({ id, original }) => {
         const expected = new DOMParser().parseFromString(original, 'image/svg+xml').documentElement

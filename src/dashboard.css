@@ -9,7 +9,7 @@
   --border: #41444c;
   --blue: #ffa469;
   --accent: #e07a38;
-  --on-accent: #19120d;
+  --on-accent: var(--on-ui);
   --signal: #3b82f6;
   --tint: rgb(224 122 56 / 14%);
   --green: #22c55e;
@@ -29,7 +29,10 @@
   --line: rgb(255 255 255 / 16%);
   --rule: var(--hairline);
   --rail: #111214;
-  --accent-fill: var(--accent);
+  --accent-fill: var(--ui-accent, var(--accent));
+  --ui-hover: color-mix(in srgb, var(--ui-accent) 88%, white);
+  --ui-edge: inset 0 0 0 1px var(--ui-rim);
+  --on-ui: #080a10;
   --control: rgb(255 255 255 / 7%);
   --rail-hover: var(--control);
 }
@@ -124,7 +127,7 @@ select {
   font-weight: 560;
 }
 .primary:not(:disabled):hover {
-  background: var(--blue);
+  background: var(--ui-hover);
   color: var(--on-accent);
 }
 .btn:not(:disabled):hover,
@@ -169,10 +172,8 @@ main .primary {
 .tabs button[aria-pressed='true'],
 .quota-switch .tabs button[aria-pressed='true'] {
   color: var(--text);
-  background: var(--keycap);
-  box-shadow:
-    0 1px 4px #0000001a,
-    0 0 0 1px #00000008;
+  background: var(--ui-fill);
+  box-shadow: var(--ui-edge);
 }
 .tabs button:focus-visible {
   outline-offset: -2px;
@@ -541,8 +542,9 @@ main[data-page='0'] .section-tools {
   background: var(--panel);
 }
 .device-filter button[aria-pressed='true'] {
-  color: var(--blue);
-  background: color-mix(in srgb, var(--blue) 10%, var(--panel));
+  color: var(--text);
+  background: var(--ui-fill);
+  box-shadow: var(--ui-edge);
 }
 .device-filter .sub {
   font-size: 12.5px;
@@ -995,8 +997,8 @@ details .manual {
 }
 .section-switch button[aria-pressed='true'] {
   color: white;
-  border-color: var(--accent);
-  background: var(--tint);
+  border-color: var(--ui-rim);
+  background: var(--ui-fill);
 }
 .section-switch button[data-pane='prices'] {
   margin-left: auto;

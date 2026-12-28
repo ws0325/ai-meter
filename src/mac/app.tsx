@@ -129,6 +129,7 @@ export function MacApp(p: Input) {
       forward: nav.canForward,
       language: state.language ?? 'auto',
       theme: 'dark',
+      accentColor: v.accent.id,
       modal,
       busy: state.busy,
       sync: p.sync,

@@ -49,6 +49,7 @@ const server = createServer((request, response) => {
     request.on('data', (part) => (body += part))
     request.on('end', () => {
       if (path === '/api/quota-display') state.quotaDisplay = JSON.parse(body).display
+      if (path === '/api/prefs') Object.assign(state.prefs, JSON.parse(body))
       response.setHeader('content-type', 'application/json')
       response.end(JSON.stringify(path === '/api/state' ? state : {}))
     })

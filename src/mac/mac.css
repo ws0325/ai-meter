@@ -76,7 +76,7 @@ html[data-platform='mac'] ::selection {
 .m-page a:focus-visible,
 .m-page input:focus-visible,
 .m-page select:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
 }
 .m-page small {
@@ -214,12 +214,15 @@ html[data-platform='mac'] ::selection {
 .m-btn:active:not(:disabled) {
   scale: 0.955;
 }
+.m-btn.main {
+  color: var(--on-ui);
+}
 .m-btn.main::before {
-  background: linear-gradient(rgb(247 154 92 / 0.92), rgb(222 112 48 / 0.92));
+  background: var(--ui-accent);
   box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.5);
 }
 .m-btn.main:hover:not(:disabled)::before {
-  background: linear-gradient(rgb(255 170 110 / 0.96), rgb(233 124 58 / 0.96));
+  background: var(--ui-hover);
 }
 .m-btn.small {
   height: 28px;
@@ -247,10 +250,9 @@ html[data-platform='mac'] ::selection {
   top: 2px;
   height: 24px;
   border-radius: 12px;
-  background: rgb(255 255 255 / 0.17);
+  background: var(--ui-fill);
   box-shadow:
-    inset 0 0.5px 0 rgb(255 255 255 / 0.4),
-    inset 0 0 0 0.5px rgb(255 255 255 / 0.12),
+    var(--ui-edge),
     0 1px 4px rgb(0 0 0 / 0.24);
   transition:
     transform 0.36s var(--spring),
@@ -297,7 +299,10 @@ html[data-platform='mac'] ::selection {
     width 0.2s;
 }
 .m-switch[aria-checked='true'] {
-  background: var(--accent);
+  background: var(--ui-accent);
+}
+html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
+  background: var(--on-ui);
 }
 .m-switch[aria-checked='true'] > i {
   translate: 12px 0;
@@ -331,7 +336,7 @@ html[data-platform='mac'] ::selection {
   scale: 0.88;
 }
 .m-bell[aria-pressed='true'] {
-  color: var(--accent);
+  color: var(--ui-accent);
 }
 .m-bell[aria-pressed='true'] svg,
 .m-remind[aria-pressed='true'] svg {
@@ -360,9 +365,6 @@ html[data-platform='mac'] ::selection {
 .m-mark > * {
   width: calc(100% * var(--s));
   height: calc(100% * var(--s));
-}
-.m-mark.clip > * {
-  border-radius: 24%;
 }
 .m-mark.plate {
   border-radius: 27%;
@@ -734,10 +736,8 @@ html[data-platform='mac'] ::selection {
   background: rgb(255 255 255 / 0.05);
 }
 .m-page .m-stats > button[aria-pressed='true'] {
-  background: rgb(255 255 255 / 0.09);
-  box-shadow:
-    inset 0 0.5px 0 rgb(255 255 255 / 0.24),
-    inset 0 0 0 0.5px rgb(255 255 255 / 0.09);
+  background: var(--ui-fill);
+  box-shadow: var(--ui-edge);
 }
 .m-stats > :is(button, div) > span:first-child {
   display: flex;
@@ -1388,7 +1388,7 @@ html[data-platform='mac'] ::selection {
   border-radius: 3px;
   background: linear-gradient(
     90deg,
-    var(--accent) calc(var(--p) * 100%),
+    var(--ui-accent) calc(var(--p) * 100%),
     rgb(255 255 255 / 0.15) calc(var(--p) * 100%)
   );
 }
@@ -1722,7 +1722,7 @@ html[data-platform='mac']
   color: var(--warn);
 }
 
-/* Buttons are capsules of system glass. One of them may be orange. */
+/* Buttons are capsules of system glass. Only primary actions use the chosen accent. */
 html[data-platform='mac']
   :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
   :is(.btn, .primary) {
@@ -1754,13 +1754,14 @@ html[data-platform='mac']
 html[data-platform='mac']
   :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
   .primary {
-  background: linear-gradient(rgb(247 154 92 / 0.92), rgb(222 112 48 / 0.92));
+  color: var(--on-ui);
+  background: var(--ui-accent);
   box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.5);
 }
 html[data-platform='mac']
   :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
   .primary:hover:not(:disabled) {
-  background: linear-gradient(rgb(255 170 110 / 0.96), rgb(233 124 58 / 0.96));
+  background: var(--ui-hover);
 }
 html[data-platform='mac']
   :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
@@ -1863,8 +1864,8 @@ html[data-platform='mac']
   :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
   .tabs
   button[aria-pressed='true'] {
-  background: rgb(255 255 255 / 0.17);
-  box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.4);
+  background: var(--ui-fill);
+  box-shadow: var(--ui-edge);
   color: #fff;
 }
 

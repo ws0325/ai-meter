@@ -1,7 +1,7 @@
 // Build only. Normalize the SVG path syntax before handing the original
 // provider marks to Apple's CoreSVG. Compact arc flags can hide whole paths.
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import svgpath from 'svgpath'
@@ -9,8 +9,10 @@ import svgpath from 'svgpath'
 const dir = process.argv[2]
 const stage = mkdtempSync(join(tmpdir(), 'argus-icons-'))
 try {
+  // Keep the official monochrome artwork vector-sharp at every backing scale.
+  copyFileSync('src/assets/openai-blossom.svg', join(dir, 'openai-blossom.svg'))
   const marks =
-    'claude codex kimi qwen gemini opencode deepseek zhipu openai openrouter minimax doubao grok siliconcloud cursor mistral'
+    'claude kimi qwen gemini opencode deepseek zhipu openrouter minimax doubao grok siliconcloud cursor mistral'
   for (const name of marks.split(' ')) {
     const path = 'node_modules/@lobehub/icons-static-svg/icons/' + name
     const original = readFileSync(path + (existsSync(path + '-color.svg') ? '-color.svg' : '.svg'), 'utf8')

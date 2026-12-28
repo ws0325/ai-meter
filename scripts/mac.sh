@@ -29,7 +29,7 @@ cp LICENSE "$resources/LICENSE.txt"
 cp "$stage/sparkle/LICENSE" "$resources/Sparkle-LICENSE.txt"
 cp mac/CommandLabels.zsh mac/Claude*.command mac/CodexLogin.command mac/GitHubLogin.command docs/THIRD_PARTY.md "$resources/"
 cp mac/CodexIsland-MIT.txt "$resources/"
-cp i18n/catalog.json "$resources/"
+cp i18n/catalog.json shared/accents.json "$resources/"
 cp -R dist "$resources/"
 node scripts/mac-icons.mjs "$resources"
 sips -s format png -z 1024 1024 public/mark.svg --out "$stage/icon.png" >/dev/null

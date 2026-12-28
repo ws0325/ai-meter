@@ -248,6 +248,14 @@ import SwiftUI
     precondition(!view.isAnimating && view.contentCount == 1 && view.viewport == model.bounds)
     print("Motion expansion heights", heights.map { Int($0.rounded()) })
     try save("open")
+    let originalPose = IslandPose(model)
+    let originalContent = view.subviews.map(ObjectIdentifier.init)
+    for choice in ["cobalt", "rose", "amber"] {
+      bar.applyAccent(choice)
+      advance(0.08)
+      precondition(!view.isAnimating && view.contentCount == 1 && originalPose == IslandPose(model))
+      precondition(view.subviews.map(ObjectIdentifier.init) == originalContent)
+    }
     // A mask on any common ancestor makes the sampling surface opaque. This
     // must hold even on CI where no compositor screenshot is requested.
     guard let glass = view.subviews.compactMap({ $0 as? IslandGlass }).first else {
@@ -639,6 +647,7 @@ import SwiftUI
         let center = (x: end - 12 * scale, y: rep.pixelsHigh / 2)
         var ring = (min: Int.max, max: Int.min)
         var reach = 0.0
+        var knotPixels = 0
         for x in (end - 26 * scale)..<(end + 4 * scale) {
           for y in (4 * scale)..<(rep.pixelsHigh - 4 * scale) {
             guard let pixel = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
@@ -648,9 +657,18 @@ import SwiftUI
             ring = (min(ring.min, x), max(ring.max, x))
             let distance = hypot(Double(x - center.x) + 0.5, Double(y - center.y) + 0.5) / Double(scale)
             if distance < 9.5 { reach = max(reach, distance) }
+            if tool == .codex && distance < 7 {
+              let channels = [pixel.redComponent, pixel.greenComponent, pixel.blueComponent]
+              precondition(channels.max()! - channels.min()! < 0.025, "Tinted Codex artwork")
+              knotPixels += 1
+            }
           }
         }
         let label = "\(tool.name) \(state?.rawValue ?? "idle") @\(scale)x"
+        if tool == .codex {
+          precondition(knotPixels >= 30 * scale * scale && knotPixels < 106 * scale * scale,
+            "Missing or solid Blossom mark: \(label) \(knotPixels)")
+        }
         precondition(ring == (end - 24 * scale, end - 1), "The ring moved: \(label) \(ring)")
         precondition(
           reach > 3 && reach <= 6.5, "The mark crowds its ring: \(label) \(reach)")
@@ -846,6 +864,17 @@ import SwiftUI
       server: URL(string: "http://127.0.0.1:1/")!, test: true, displayDefaults: defaults,
       quotaChanged: {}, reveal: { _ in })
     let local = MeterIsland(bar: settingsBar, placement: notch, test: true, clock: { clock })
+    precondition(settingsBar.accent == .amber && DashboardAccent.presets.count == 6)
+    let idleFrame = local.currentFrame
+    let idleCount = local.presentationCount
+    settingsBar.applyAccent("iris")
+    settingsBar.applyAccent("unknown")
+    precondition(defaults.string(forKey: "accentColor") == "iris")
+    let reopened = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, displayDefaults: defaults,
+      quotaChanged: {}, reveal: { _ in })
+    precondition(reopened.accent == DashboardAccent.presets["iris"])
+    precondition(local.currentFrame == idleFrame && local.presentationCount == idleCount)
     precondition(local.model.chart == .steps && settingsBar.mode == 0)
     defaults.set("ring", forKey: "islandChart")
     defaults.set(3, forKey: "barMode")
@@ -878,6 +907,41 @@ import SwiftUI
     try render("smart-idle", bar, model)
     owner.expand()
     try render("smart-quota", bar, model)
+    let opened = owner.presentationCount
+    let pose = IslandPose(model)
+    var fills = Set<String>()
+    for id in DashboardAccent.presets.keys.sorted() {
+      bar.applyAccent(id)
+      precondition(owner.presentationCount == opened && IslandPose(model) == pose)
+      precondition(model.phase == .expanded && model.page == .quota)
+      let rep = bitmap(bar, model, scale: 2)
+      let x = Int(model.placement.inset + 8) * 2
+      let y = Int(model.placement.topBand + IslandMetrics.gap + IslandMetrics.bar / 2) * 2
+      let chip = rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+      fills.insert([chip.redComponent, chip.greenComponent, chip.blueComponent]
+        .map { String(Int($0 * 255)) }.joined(separator: ","))
+      try render("accent-" + id, bar, model)
+    }
+    precondition(fills.count == 6, "An accent is missing from the selected chip")
+    print("Verified six accent fills, persisted selection and stable island geometry")
+    bar.applyAccent("amber")
+    // Sample only the title mark. Other controls can legitimately use the orange accent.
+    for scale in [1, 2] {
+      let image = bitmap(bar, model, scale: scale)
+      let left = Int(model.placement.inset) * scale
+      let middle = Int(model.placement.topBand / 2) * scale
+      var blue = 0
+      var white = 0
+      for x in left..<(left + 16 * scale) {
+        for y in (middle - 8 * scale)..<(middle + 8 * scale) {
+          guard let p = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+          if p.blueComponent > 0.75 && p.redComponent < 0.3 && p.greenComponent < 0.6 { blue += 1 }
+          if min(p.redComponent, p.greenComponent, p.blueComponent) > 0.8 { white += 1 }
+        }
+      }
+      precondition(blue > 60 * scale * scale && white > 8 * scale * scale,
+        "Expected the blue and white Argus mark at \(scale)x, got \(blue) blue and \(white) white pixels")
+    }
     model.page = .live
     try render("smart-empty", bar, model)
     owner.collapse()
@@ -1243,6 +1307,15 @@ import SwiftUI
       let shot = NSBitmapImageRep(
         cgImage: try await SCScreenshotManager.captureImage(
           contentFilter: SCContentFilter(display: screen, including: own), configuration: setup))
+      // Sample the same spot inside the first chip before and after changing the
+      // preset. A model-only update could otherwise pass while the panel stayed amber.
+      if name == "glass" || name == "glass-cobalt" {
+        let x = Int(placement.inset + 8) * 2
+        let y = Int(placement.topBand + IslandMetrics.gap + IslandMetrics.bar / 2) * 2
+        let fill = shot.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+        let warmth = fill.redComponent - fill.blueComponent
+        precondition(name == "glass" ? warmth > 0.06 : warmth < -0.06, "Stale glass chip: " + name)
+      }
       if let path = ProcessInfo.processInfo.environment["AI_METER_ISLAND_RENDERS"] {
         try shot.representation(using: .png, properties: [:])!.write(
           to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
@@ -1264,6 +1337,10 @@ import SwiftUI
       let lens = glass.subviews.compactMap({ $0 as? NSGlassEffectView }).first
     else { fatalError("Missing glass") }
     let clear = try await sharpness("glass")
+    let currentFrame = panel.frame
+    bar.applyAccent("cobalt")
+    _ = try await sharpness("glass-cobalt")
+    precondition(panel.frame == currentFrame && !canvas.isAnimating && canvas.contentCount == 1)
     // The same panel with the frosted variant tells what a blur measures here.
     lens.style = .regular
     let frosted = try await sharpness("glass-frosted")
@@ -1544,7 +1621,10 @@ import SwiftUI
     let iconFolder =
       ProcessInfo.processInfo.environment["ARGUS_TEST_RESOURCES"]
       ?? "release/Argus AI Usage.app/Contents/Resources"
-    for icon in ["claude", "codex", "gemini", "kimi", "qwen", "opencode"] {
+    let appIcon = NSImage(contentsOfFile: "\(iconFolder)/AppIcon.icns")
+      ?? NSImage(contentsOfFile: "public/mark.svg")
+    appIcon?.setName("AppIcon")
+    for icon in ["claude", "gemini", "kimi", "qwen", "opencode"] {
       if let image = NSImage(contentsOfFile: "\(iconFolder)/\(icon).png") {
         image.setName(icon)
       }

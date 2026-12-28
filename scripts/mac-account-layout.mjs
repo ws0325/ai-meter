@@ -29,6 +29,7 @@ try {
     await page.clock.setFixedTime(new Date(now))
     const state = macState(locale)
     const writes = []
+    let rejectColor = false
     await page.route('**/*', (route) => {
       const request = route.request()
       const url = new URL(request.url())
@@ -38,6 +39,10 @@ try {
       if (request.method() === 'POST') {
         const body = request.postDataJSON()
         writes.push([path, body])
+        if (path === '/api/prefs' && body.accentColor) {
+          if (rejectColor) return route.fulfill({ status: 400, json: { error: 'test failure' } })
+          Object.assign(state.prefs, body)
+        }
         if (path === '/api/island-preferences') state.islandPreferences = body
         if (path === '/api/device-configure' && !body.enabled)
           state.deviceSync = { enabled: false, peers: [] }
@@ -51,7 +56,11 @@ try {
       window.webkit = {
         messageHandlers: {
           dashboardReady: noop,
-          nativeDashboard: noop,
+          nativeDashboard: {
+            postMessage(message) {
+              window.snapshot = JSON.parse(message)
+            },
+          },
           dashboardPreferences: {
             async postMessage(request) {
               window.requests ??= []
@@ -75,6 +84,18 @@ try {
     )
     const controls = page.locator('main[data-settings="accounts"] .m-account').first()
     await controls.waitFor()
+    const identity = () =>
+      page.evaluate(() => ({
+        quota: [...document.querySelectorAll('.m-ticks i[data-on]:first-child')].map(
+          (el) => getComputedStyle(el).backgroundColor,
+        ),
+        marks: [...document.querySelectorAll('.m-mark .logo')].map(
+          (el) => el.src || el.querySelector('img').src,
+        ),
+      }))
+    const original = await identity()
+    assert.ok(new Set(original.quota).size === 3 && original.marks.length >= 3)
+    assert.ok(await page.locator('.m-mark .blossom').count())
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height })
       const result = await controls.evaluate((row) => {
@@ -156,6 +177,37 @@ try {
         if (issues.length) failures.push({ locale, destination, width, issues })
       }
     }
+    const swatches = page.locator('input[name=accentColor]')
+    assert.equal(await swatches.count(), 6)
+    const waitForColor = (id) =>
+      page.waitForFunction(
+        (id) =>
+          window.snapshot.accentColor === id &&
+          document.documentElement.dataset.accent === id &&
+          document.querySelector('input[name=accentColor]:checked')?.value === id,
+        id,
+        { timeout: 3000 },
+      )
+    await waitForColor('amber')
+    // Click faster than the first save can complete.
+    const savedColor = page.waitForResponse(
+      (r) => r.url().endsWith('/api/state') && state.prefs.accentColor === 'titanium',
+      { timeout: 3000 },
+    )
+    await swatches.evaluateAll((items) => {
+      for (const item of items.slice(1)) item.click()
+    })
+    await waitForColor('titanium')
+    await savedColor
+    rejectColor = true
+    const failedSave = page.waitForResponse((r) => r.url().endsWith('/api/prefs') && r.status() === 400)
+    await page.locator('input[name=accentColor][value=iris]').evaluate((item) => item.click())
+    await failedSave
+    await waitForColor('titanium')
+    rejectColor = false
+    await visit('accounts')
+    assert.deepEqual(await identity(), original, 'accent must not recolor brand or quota data')
+    await visit('general')
     await page.evaluate(() => window.dispatchEvent(new Event('meter-guide')))
     const next = page.locator('dialog[open] .intro-bottom button:last-child')
     for (let step = 1; step <= 3; step++) {

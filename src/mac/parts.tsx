@@ -199,12 +199,11 @@ export function BellButton({
 
 /** Provider marks carry different amounts of padding. These sizes look equal. */
 export function Mark({ name, size = 24 }: { name: string; size?: number }) {
-  const full = /codex/i.test(name)
   const plate = /kimi|opencode/i.test(name)
-  const scale = full || plate ? 0.84 : /claude/i.test(name) ? 0.92 : 0.98
+  const scale = plate ? 0.84 : /claude/i.test(name) ? 0.92 : 0.98
   return (
     <span
-      className={'m-mark' + (full ? ' clip' : '') + (plate ? ' plate' : '')}
+      className={'m-mark' + (plate ? ' plate' : '')}
       style={{ width: size, height: size, '--s': scale } as CSSProperties}
     >
       <Logo name={name} size={size} />

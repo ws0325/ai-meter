@@ -9,6 +9,7 @@ const geminiIcon =
   readFileSync('node_modules/@lobehub/icons-static-svg/icons/gemini-color.svg', 'base64')
 const bundle = await build({
   bundle: true,
+  loader: { '.svg': 'dataurl' },
   plugins: [
     {
       name: 'dashboard',
@@ -36,8 +37,9 @@ const bundle = await build({
       window.onOneReset = onOneReset
       import { applyLanguage } from './src/i18n'
       window.updateLocale = applyLanguage
-      import { windowLabel } from './src/ui'
+      import { Logo, windowLabel } from './src/ui'
       import { General } from './src/preferences'
+      import { useAccent } from './src/accent'
       const v = {state:{prefs:{theme:'light',zone:'UTC'}, language:'zh-Hans',os:'Windows'}}
       const root = createRoot(document.querySelector('main'))
       const now = Date.now()
@@ -85,7 +87,13 @@ const bundle = await build({
           }
         })}/>)
       }
-      root.render(<><WindowsUpdate /><General v={v}/><WindowsQuit notify={console.error}/></>)
+      function Settings() {
+        const accent = useAccent(v.state.prefs.accentColor, async () => {}, console.error)
+        return <General v={{ ...v, accent }} />
+      }
+      root.render(<><WindowsUpdate /><Settings/><WindowsQuit notify={console.error}/>
+        <div hidden id="brand-check">{['ChatGPT','Codex','OpenAI','gpt-5.4'].map(name=><Logo key={name} name={name}/>)}</div>
+      </>)
     `,
   },
 })
@@ -152,6 +160,19 @@ try {
   const check = (t) => page.getByText(t, { exact: true }).waitFor()
   const next = '1.5.5'
   await page.waitForFunction(() => window.historyOps.length === 1)
+  assert.equal(await page.locator('input[name=accentColor]').count(), 6)
+  const marks = await page.locator('#brand-check .logo.blossom img').evaluateAll((items) =>
+    Promise.all(
+      items.map(async (item) => {
+        await item.decode()
+        if (item.naturalWidth !== 716 || item.naturalHeight !== 716) throw Error('Invalid Blossom artboard')
+        return item.src
+      }),
+    ),
+  )
+  assert.equal(marks.length, 4)
+  assert.equal(new Set(marks).size, 1)
+  assert.match(marks[0], /data:image\/svg\+xml/)
   for (const file of ['style', 'preferences', 'dashboard', 'windows-accounts']) {
     await page.addStyleTag({ content: readFileSync('src/' + file + '.css', 'utf8') })
   }

@@ -1,4 +1,5 @@
 import { quotaProviders } from '../shared/types'
+import { resolveAccent } from '../shared/accents'
 import { resetProviders } from '../shared/resetFeed'
 import { createOneReset } from './resetFeed'
 import { languages, type Language } from '../shared/locale'
@@ -185,7 +186,10 @@ if (!isMainThread) {
   }
   scheduleFeed()
   const language = () => store.get<Language>('language', 'auto')
-  const preferences = () => store.get('prefs', defaults)
+  const preferences = () => {
+    const stored = store.get('prefs', defaults)
+    return { ...stored, accentColor: resolveAccent(stored.accentColor) }
+  }
   type Resolve = (result: ScanResult) => void
   let current: Resolve[] = [],
     queued: Resolve[] = [],
@@ -470,9 +474,16 @@ if (!isMainThread) {
         return { message: syncMessage(config) }
       }
       case 'prefs': {
-        const oldInterval = preferences().interval
-        store.set('prefs', prefs.parse(b))
-        if (preferences().interval !== oldInterval) {
+        // A swatch changes one field only. Never replay a stale copy of the
+        // currency, scan interval or time zone on fast successive clicks.
+        const previous = preferences()
+        const next = prefs.parse(
+          Object.keys(b).length === 1 && 'accentColor' in b
+            ? { ...previous, accentColor: b.accentColor }
+            : { accentColor: previous.accentColor, ...b },
+        )
+        store.set('prefs', next)
+        if (next.interval !== previous.interval) {
           schedule()
           void sync()
         }

@@ -37,7 +37,7 @@ try {
       timeout: hosted ? 105000 : 45000,
       killSignal: 'SIGKILL',
       encoding: 'utf8',
-      env: { ...process.env, HOME: dir, AI_METER_HOME: dir },
+      env: { ...process.env, HOME: dir, AI_METER_HOME: dir, ARGUS_SMOKE_ACCENT: '1' },
     },
   )
   // Limit diagnostics to the launch we own on GitHub's throwaway hosts.
@@ -67,6 +67,7 @@ try {
   if (out.stdout.includes('FAILED:')) throw Error(out.stdout)
   const result = JSON.parse(out.stdout.trim())
   assert.equal(result.theme, 'dark')
+  assert.equal(result.accent, true)
   assert.deepEqual(result.sections, [
     'overview',
     'reset',

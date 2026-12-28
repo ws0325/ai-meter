@@ -194,6 +194,8 @@ export const macState = (language = 'zh-Hans') => {
   const all = { ...accounts, gemini }
   return {
     ...state,
+    // A color chosen in one preview must not become the next locale's default.
+    prefs: { ...state.prefs },
     language,
     systemLanguage: language,
     os: 'Mac',

@@ -35,6 +35,7 @@ export function storageRoot(home = homedir(), platform = process.platform, local
 export const root = process.env.AI_METER_HOME || storageRoot()
 export const defaults: Prefs = {
   theme: 'auto',
+  accentColor: 'amber',
   zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   currency: 'USD',
   interval: 15,

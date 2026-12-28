@@ -138,6 +138,31 @@ try {
   await page.keyboard.press('Meta+8')
   await page.locator('main[data-settings=general] #monitoring').waitFor()
   assert.equal(await page.getByText('外观', { exact: true }).count(), 0)
+  const savedBefore = (await post('state')).prefs
+  assert.equal(savedBefore.accentColor, 'amber')
+  await assert.rejects(post('prefs', { accentColor: '#ff0000' }))
+  const swatches = page.getByRole('radiogroup', { name: '界面强调色' })
+  assert.equal(await swatches.getByRole('radio').count(), 6)
+  const saveColor = page.waitForResponse((r) => r.url() === root + '/api/prefs')
+  await swatches.getByRole('radio', { name: 'Argus 钴蓝' }).check()
+  assert.ok((await saveColor).ok())
+  assert.deepEqual((await post('state')).prefs, { ...savedBefore, accentColor: 'cobalt' })
+  await page.reload()
+  await page.locator('html[data-accent=cobalt] main').waitFor()
+  await nav(7)
+  assert.ok(await swatches.getByRole('radio', { name: 'Argus 钴蓝' }).isChecked())
+  const keyboardSave = page.waitForResponse((r) => r.url() === root + '/api/prefs')
+  await swatches.getByRole('radio', { name: 'Argus 钴蓝' }).press('ArrowRight')
+  assert.ok((await keyboardSave).ok())
+  assert.ok(await swatches.getByRole('radio', { name: '星云鸢尾紫' }).isChecked())
+  // A different settings form or older client can save without the new key.
+  const legacyForm = { ...savedBefore }
+  delete legacyForm.accentColor
+  await post('prefs', legacyForm)
+  assert.deepEqual((await post('state')).prefs, { ...savedBefore, accentColor: 'iris' })
+  console.log(
+    '✓ accent saved across reload, arrow keys and legacy settings writes, other preferences preserved',
+  )
   if (process.platform === 'darwin') {
     await nav('island')
     const mode = (id) => page.locator('.island-modes button[data-mode="' + id + '"]')

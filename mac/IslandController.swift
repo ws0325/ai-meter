@@ -48,6 +48,7 @@ import SwiftUI
   private let clock: () -> Date
   private var localClick: Any?
   private var outsideClick: Any?
+  var isAccentClick: ((NSEvent) async -> Bool)?
   private var lastScroll = -Double.infinity
   private var suppressed = false
   private var shuttingDown = false
@@ -486,7 +487,11 @@ import SwiftUI
     localClick = NSEvent.addLocalMonitorForEvents(matching: types) { [weak self] event in
       // Let the status button decide on mouse-up. Closing on mouse-down would reopen it.
       if let self, event.window !== self.panel, event.window !== self.bar.islandButton?.window {
-        self.collapse()
+        // WebKit receives mouse-down before the swatch change reaches the native bridge.
+        Task { @MainActor [weak self] in
+          guard let self, self.model.phase == .expanded else { return }
+          if await self.isAccentClick?(event) != true { self.collapse() }
+        }
       }
       return event
     }

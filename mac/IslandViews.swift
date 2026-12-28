@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 private enum Ink {
-  static let accent = DashboardTheme.accent
+  static let estimate = DashboardTheme.notice
   static let soft = Color.white.opacity(0.76)
   static let meta = Color.white.opacity(0.58)
   static let line = Color.white.opacity(0.16)
@@ -64,7 +64,8 @@ extension IslandProvider {
   // open shape, so each one is drawn at its own share of the same container.
   var keyline: CGFloat {
     switch self {
-    case .codex, .kimi, .opencode: return 0.82
+    case .kimi, .opencode: return 0.82
+    case .codex: return 0.95
     case .claude, .qwen: return 0.92
     case .gemini, .zcode: return 0.98
     }
@@ -75,14 +76,24 @@ extension IslandProvider {
 struct IslandIcon: View {
   let provider: IslandProvider
   let size: CGFloat
+  private static let blossom: NSImage? = {
+    #if ISLAND_TESTS
+      return NSImage(contentsOfFile: "src/assets/openai-blossom.svg")
+    #else
+      return Bundle.main.url(forResource: "openai-blossom", withExtension: "svg")
+        .flatMap { NSImage(contentsOf: $0) }
+    #endif
+  }()
   var body: some View {
     let side = size * provider.keyline
     let tile = RoundedRectangle(cornerRadius: side * 0.24, style: .continuous)
     Group {
-      if let image = NSImage(named: provider.icon) {
+      if let image = provider == .codex ? Self.blossom : NSImage(named: provider.icon) {
         let mark = Image(nsImage: image).resizable().interpolation(.high)
         switch provider {
-        case .codex: mark.clipShape(tile)
+        case .codex:
+          // The knot occupies half the official SVG artboard on each axis.
+          mark.renderingMode(.original).frame(width: side * 2, height: side * 2)
         case .kimi, .opencode:
           // These marks are black. Draw them white on a dark glass tile.
           mark.renderingMode(.template).foregroundStyle(.white)
@@ -360,6 +371,8 @@ private struct IslandWing: View {
 private struct IslandChipStyle: ButtonStyle {
   var selected = false
   var iconOnly = false
+  @Environment(\.dashboardAccent) private var accent
+  @Environment(\.pixelLength) private var pixel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
@@ -368,12 +381,11 @@ private struct IslandChipStyle: ButtonStyle {
       .foregroundStyle(selected ? Color.white : Ink.soft)
       .padding(.horizontal, iconOnly ? 0 : 10)
       .frame(minWidth: 28).frame(height: IslandMetrics.chip)
-      .background(
-        Capsule().fill(
-          selected
-            ? Ink.accent.opacity(configuration.isPressed ? 0.52 : 0.33)
-            : Color.white.opacity(configuration.isPressed ? 0.18 : 0))
-      ).contentShape(Rectangle())
+      .background(selected ? accent.fill : Color.clear, in: Capsule())
+      .background(.white.opacity(configuration.isPressed ? 0.18 : 0), in: Capsule())
+      .overlay {
+        if selected { Capsule().strokeBorder(accent.rim, lineWidth: pixel) }
+      }.contentShape(Rectangle())
       .scaleEffect(configuration.isPressed && !reduceMotion ? 0.955 : 1)
       .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: configuration.isPressed)
   }
@@ -555,7 +567,7 @@ private struct UsageGrid: View {
         }
         Text(verbatim: price)
       }.font(.islandLabel)
-        .foregroundStyle(missing > 0 ? Ink.warning : entry == nil ? Ink.soft : Ink.accent)
+        .foregroundStyle(missing > 0 ? Ink.warning : entry == nil ? Ink.soft : Ink.estimate)
     }.lineLimit(1).minimumScaleFactor(0.72)
       .frame(maxWidth: .infinity, alignment: .trailing)
       .accessibilityElement(children: .ignore)
@@ -1047,7 +1059,7 @@ private struct IslandControls: View {
       HStack(spacing: 4) {
         Text(tr("今日全部平台  ") + MeterSummary.compact(day.tokens) + " Token")
         Text("·").accessibilityHidden(true)
-        Text(verbatim: summary.money(day.amount)).foregroundStyle(Ink.accent)
+        Text(verbatim: summary.money(day.amount)).foregroundStyle(Ink.estimate)
       }.font(.islandLabel).foregroundStyle(Ink.soft).lineLimit(1).minimumScaleFactor(0.74)
     }
   }
@@ -1256,6 +1268,7 @@ struct IslandView: View {
       }
     }
     .preferredColorScheme(.dark).environment(\.colorScheme, .dark)
+    .environment(\.dashboardAccent, data.accent)
   }
   @ViewBuilder private func surface(now: Date) -> some View {
     let layout = pose.placement
@@ -1343,7 +1356,9 @@ struct IslandView: View {
         data.island?.collapse()
       } label: {
         HStack(spacing: 8) {
-          Image(systemName: "chart.bar.fill").foregroundStyle(Ink.accent)
+          Image(nsImage: NSImage(named: "AppIcon") ?? NSApp.applicationIconImage)
+            .renderingMode(.original).resizable().interpolation(.high)
+            .frame(width: 16, height: 16).accessibilityHidden(true)
           Text("Argus AI Usage").tracking(-0.15)
         }.font(.islandTitle).frame(height: IslandMetrics.chip).contentShape(Rectangle())
       }.buttonStyle(.plain).help(tr("收起灵动岛"))

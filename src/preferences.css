@@ -122,12 +122,12 @@
 .app > aside .nav.selected,
 .nav-hit[aria-selected='true'] {
   background: var(--accent-fill);
-  color: white;
+  color: var(--on-ui);
   font-weight: 660;
 }
 .app > aside .nav.selected svg,
 .nav-hit[aria-selected='true'] small {
-  color: white;
+  color: var(--on-ui);
 }
 .workspace-nav .nav .active-dot {
   width: 7px;
@@ -669,7 +669,7 @@ main[data-page='0'] .panel:not(.kpi) {
 }
 .quota-switch .tabs button[aria-pressed='true'] {
   background: var(--accent-fill);
-  color: white;
+  color: var(--on-ui);
 }
 
 /* Keep the path to filtering visible while secondary controls stay out of the way. */
@@ -937,7 +937,7 @@ body:has(dialog[open]) .update-notice {
   width: 16px;
   height: 16px;
   margin: 0;
-  accent-color: var(--blue);
+  accent-color: var(--ui-accent, var(--blue));
 }
 .windows-update strong {
   font-size: 17px;
@@ -964,4 +964,57 @@ body:has(dialog[open]) .update-notice {
 }
 .windows-detection .link {
   font-size: 13px;
+}
+
+/* Native radio inputs retain arrow-key selection. The ring and check indicate
+   selection independently of color, including on the light titanium swatch. */
+.accent-row {
+  flex-wrap: wrap;
+}
+.accent-row > .pref-label {
+  flex-basis: 118px;
+}
+.accent-swatches {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.accent-swatches label {
+  display: grid;
+  position: relative;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+}
+.accent-swatches label > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.accent-swatches label > span {
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: #07090d;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 20%);
+}
+.accent-swatches label:hover > span {
+  outline: 1px solid rgb(255 255 255 / 45%);
+  outline-offset: 2px;
+}
+.accent-swatches input:checked + span {
+  outline: 1.5px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.accent-swatches input:focus-visible + span {
+  outline: 2px solid white;
+  outline-offset: 3px;
 }

@@ -1,4 +1,5 @@
 import { Card, Button, Switch, Segmented } from './mac/parts'
+import { AccentPicker } from './accent'
 const host = () => (window as any).webkit?.messageHandlers
 const onMac = () => !!host()?.nativeDashboard
 import { useEffect, useState, type ReactNode } from 'react'
@@ -68,6 +69,9 @@ export function General({ v }: Props) {
         <div className="m-title">
           <h1>{tr('通用')}</h1>
         </div>
+        <Card>
+          <AccentPicker accent={v.accent} mac />
+        </Card>
         <Card title={tr('语言与地区')}>
           <LanguagePicker v={v} />
           <div className="m-rule">
@@ -132,6 +136,9 @@ export function General({ v }: Props) {
     )
   return (
     <div className="pref-stack">
+      <Group>
+        <AccentPicker accent={v.accent} />
+      </Group>
       {windowsDesktop && (
         <Group label="">
           <button

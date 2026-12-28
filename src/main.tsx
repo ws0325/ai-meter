@@ -1,4 +1,5 @@
 import { Welcome } from './welcome'
+import { useAccent } from './accent'
 import { OneReset } from './oneReset'
 import { windowsDesktop, onOneReset } from './windows'
 import { WindowsUpdate } from './windowsUpdate'
@@ -123,6 +124,7 @@ function App() {
     if (loading.current) await loading.current
     await refresh()
   }, [refresh])
+  const accent = useAccent(state?.prefs.accentColor, refreshAfterChange, notify)
   useEffect(() => {
     // Native commits arrive over the service pipe. Only schedule the fallback
     // poll while visible and tear down both timers when a draft is parked.
@@ -355,7 +357,9 @@ function App() {
   }
   async function act(op: string, b?: any, message?: string) {
     try {
-      const result = await api(op, b)
+      // General forms may predate a swatch click. Only the swatch writer
+      // changes the accent, even if the user also changes currency immediately.
+      const result = await api(op, op === 'prefs' ? { ...b, accentColor: undefined } : b)
       await refreshAfterChange()
       notify(result.message || message || tr('已保存'))
       return true
@@ -409,6 +413,7 @@ function App() {
     Page = pages[page],
     v: View = {
       state,
+      accent,
       filters: filters.current,
       ctx,
       all: scoped,

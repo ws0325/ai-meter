@@ -767,6 +767,18 @@ tr.click td:last-child {
   object-fit: contain;
   flex: none;
 }
+/* The official 716-unit artboard includes generous space around a 355-unit knot.
+   Scale the whole vector uniformly, keeping the visible mark inside its slot. */
+.logo.blossom {
+  display: inline-block;
+  overflow: hidden;
+}
+.logo.blossom img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: scale(1.9);
+}
 :root[data-theme='dark'] .mono {
   filter: invert(1);
 }
@@ -1353,7 +1365,7 @@ dd {
 }
 .check input {
   min-height: 0;
-  accent-color: var(--blue);
+  accent-color: var(--ui-accent, var(--blue));
   width: 16px;
   height: 16px;
   flex: none;
@@ -2062,14 +2074,14 @@ dialog.welcome {
   overflow-wrap: anywhere;
 }
 .island-modes button[aria-pressed='true'] {
-  background: var(--tint);
-  border-color: var(--accent);
+  background: var(--ui-fill);
+  border-color: var(--ui-rim);
 }
 .island-modes button > svg {
   position: absolute;
   top: 9px;
   right: 9px;
-  color: var(--blue);
+  color: var(--ui-accent);
 }
 .island-modes button > i {
   display: grid;

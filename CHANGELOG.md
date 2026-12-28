@@ -2,6 +2,30 @@
 
 这里记录每次改动的起因、用户能看到的变化，以及验证到哪一步。历史版本根据仓库标签和提交整理。点击版本号可以查看当时的安装包，点击「代码变化」可以查看具体修改。
 
+## [1.8.3](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.3) · 2026-12-28 · 界面强调色与 OpenAI 图标
+
+[Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-macOS-arm64.dmg) · [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe) · [代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.8.2...v1.8.3)
+
+### 一次选色，主窗口和灵动岛一起变
+
+过去，灵动岛左上角的橙色图形容易被误认成 Argus 的品牌标志。现在这里使用蓝色应用图标，交互控件的颜色可以自己选。
+
+- 在 Mac「设置 → 通用 → 界面强调色」或 Windows「数据与设置 → 通用与扫描提醒」点选圆形色卡。提供琥珀暖铜、Argus 钴蓝、星云鸢尾紫、冰川青玉、绯樱玫瑰、钛银石墨，名称支持中、英、日、韩。首次使用和旧配置默认选中琥珀暖铜。
+- 打开灵动岛后点选色卡，可以直接对照侧栏、分段按钮、开关和灵动岛的「额度」「已用」、图表切换及「主窗口 ↗」。换色保留当前页面和面板位置，点击色卡以外的区域仍可收起灵动岛。
+- 选择保存在本机。快速连点以最后一次为准，保存失败时提示并恢复已保存的颜色。更改货币、时区和扫描间隔不会覆盖刚选好的颜色。
+- 额度风险色仍取决于真实已用比例。切换「已用／剩余」或更换强调色都不改变绿、黄、红的含义。品牌标识、会话状态和 API 等效金额各自保留原色。
+
+### Codex、ChatGPT 与 OpenAI 统一使用白色花结
+
+主窗口、Mac 灵动岛和 Windows 实时栏使用同一份 [OpenAI 官方白色 Blossom](https://openai.com/brand/) 图形，移除了原先的蓝紫底块。按图形的实际可见范围与 Claude、Gemini 对齐。修复了部分前端打包方式下，内嵌 SVG 地址中的引号导致图标不显示的问题。
+
+### 本轮验证
+
+- 生产构建和 237 项单元测试通过。端到端测试覆盖方向键选色、快速连点、保存失败回退、重载恢复，以及旧设置表单不会覆盖新选择。
+- Mac 本地 Apple Silicon 安装包通过挂载和启动自检。中英日韩四种语言、三档窗口共生成 248 张预览，自动检查未发现横向溢出或文字裁切。
+- 原生测试核对了 1×／2× 图标和六种胶囊填充。聚焦的透明玻璃面板从暖铜切到钴蓝后，选中色像素改变，窗口坐标、大小和内容视图数量保持不变。
+- Windows 界面在 Chromium 中验证，包含花结图片解码、四语实时栏 128 帧、软件更新和 One Reset。尚未在 Windows 实机验证。
+
 ## [1.8.0](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.0) · 2026-12-27
 
 [Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-macOS-arm64.dmg) · [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-Windows-x64.exe) · [代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.7.0...v1.8.0)

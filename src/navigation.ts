@@ -40,6 +40,8 @@ export const panes = {
     title: '通用与扫描提醒',
     terms: [
       '偏好设置',
+      '界面强调色',
+      'accent',
       'settings',
       'preferences',
       '界面语言',
@@ -91,7 +93,17 @@ export const panes = {
   // The Mac app gives it a page. Elsewhere it opens as a dialog.
   reset: {
     title: 'One Reset',
-    terms: ['重置时间', '下一次重置', '倒计时', '公开重置公告', '提醒', '通知', 'reset', 'reminder', 'countdown'],
+    terms: [
+      '重置时间',
+      '下一次重置',
+      '倒计时',
+      '公开重置公告',
+      '提醒',
+      '通知',
+      'reset',
+      'reminder',
+      'countdown',
+    ],
   },
   sources: {
     title: '数据来源',

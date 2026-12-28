@@ -46,6 +46,7 @@ struct PreviewShot: Decodable {
   /// Saves only the window, without the drawn desktop around it.
   var bare: Bool?
   var updateVersion: String?
+  var accent: String?
 }
 
 @MainActor private final class Bridge: NSObject, WKScriptMessageHandler,
@@ -184,6 +185,21 @@ struct PreviewShot: Decodable {
         _ = try? await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
       }
       try await Task.sleep(for: .milliseconds(650))
+      if let expected = shot.accent {
+        if model.shared.accentColor != expected {
+          problems.append(shot.name + ": selected accent did not reach the native sidebar")
+        }
+        let center = try await web.callAsyncJavaScript(
+          """
+          const box = document.querySelector('input[name=accentColor]:checked').getBoundingClientRect()
+          return [(box.x + box.width/2) / innerWidth, (box.y + box.height/2) / innerHeight]
+          """, arguments: [:], in: nil, contentWorld: .page) as! [Double]
+        let point = NSPoint(x: web.bounds.width * center[0],
+          y: web.bounds.height * (web.isFlipped ? center[1] : 1 - center[1]))
+        let hit = await DashboardContainer.hitsAccentPicker(web, at: web.convert(point, to: nil))
+        let miss = await DashboardContainer.hitsAccentPicker(web, at: web.convert(NSPoint(x: 2, y: 2), to: nil))
+        if !hit || miss { problems.append(shot.name + ": wrong island dismissal target") }
+      }
       if let version = shot.updateVersion, model.visibleOffer?.version != version {
         problems.append(shot.name + ": update reminder hidden or stale")
       }
