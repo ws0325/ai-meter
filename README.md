@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-macOS-arm64.dmg"><img src="docs/images/get-mac-zh-CN.svg" width="151" height="42" alt="Mac · Apple Silicon DMG"></a>&nbsp;
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-Windows-x64.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows · x64 EXE"></a>
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.2/Argus-AI-Usage-1.8.2-macOS-arm64.dmg"><img src="docs/images/get-mac-zh-CN.svg" width="151" height="42" alt="Mac · Apple Silicon DMG"></a>&nbsp;
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.2/Argus-AI-Usage-1.8.2-Windows-x64.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows · x64 EXE"></a>
 </p>
 
-<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.1">v1.8.1 · 更新说明</a></p>
+<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.2">v1.8.2 · 更新说明</a></p>
 
 <p align="center"><a href="#mac"><strong>1.8 新功能 · 全新 Mac 主窗口</strong></a> &nbsp; · &nbsp; <a href="#one-reset">One Reset</a> &nbsp; · &nbsp; <a href="#windows">Windows 实时栏</a> &nbsp; · &nbsp; <a href="#安装与更新">安装与更新</a></p>
 
@@ -83,18 +83,18 @@ Mac 按 **⌘9** 打开「设备同步」，Windows 从「数据与设置」进�
 
 | 下载安装包 | 应用内更新 |
 | --- | --- |
-| [Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-macOS-arm64.dmg) | macOS 14 或更高版本。原通用版也可以从菜单栏直接更新。 |
-| [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-Windows-x64.exe) | Intel 或 AMD x64。点右下角「立即更新」（旧版为「下载更新」），校验完成后点「立即重启」。 |
+| [Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.2/Argus-AI-Usage-1.8.2-macOS-arm64.dmg) | macOS 14 或更高版本。原通用版也可以从菜单栏直接更新。 |
+| [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.2/Argus-AI-Usage-1.8.2-Windows-x64.exe) | Intel 或 AMD x64。点右下角「立即更新」（旧版为「下载更新」），校验完成后点「立即重启」。 |
 
 **1.5.0 或更早版本**　请先退出旧版，手动安装一次新版。之后即可在应用内更新。
 
-**Windows 原来装的是 Universal 或 x86？** 旧更新器会按原来的安装包名称查找新版。若电脑是 x64，请退出 Argus，下载 [x64 安装包](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-Windows-x64.exe)，在原位置覆盖安装一次。无需卸载或删除账本，之后可直接在应用内更新。
+**Windows 原来装的是 Universal 或 x86？** 旧更新器会按原来的安装包名称查找新版。若电脑是 x64，请退出 Argus，下载 [x64 安装包](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.2/Argus-AI-Usage-1.8.2-Windows-x64.exe)，在原位置覆盖安装一次。无需卸载或删除账本，之后可直接在应用内更新。
 
 Intel Mac、Windows ARM64 和 32 位 Windows 请使用 [1.5.6 历史版本](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6)。这些架构不再接收新版。
 
 应用内更新会核验签名。Mac 版采用本地签名，尚未经 Apple 公证。Windows 安装包没有 Authenticode 签名。手动下载时可对照下方的 SHA-256 校验文件。
 
-[SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/SHA256SUMS-1.8.1.txt) · [更新说明](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.1) · [迭代记录](CHANGELOG.md)
+[SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.2/SHA256SUMS-1.8.2.txt) · [更新说明](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.2) · [迭代记录](CHANGELOG.md)
 
 <details>
 <summary><strong>数据留在哪里？云端调用能算进去吗？</strong></summary>
