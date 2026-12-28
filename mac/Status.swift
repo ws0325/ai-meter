@@ -37,6 +37,21 @@ enum QuotaDisplay: String, Decodable, CaseIterable {
 }
 struct MeterSummary: Decodable {
   var quotaDisplay: QuotaDisplay
+  struct PlanValue: Decodable {
+    let multiple: Double
+    let saved: Double
+  }
+  var planValue: PlanValue? = nil
+  // Calendar dates use the ledger's timezone, not the Mac's local timezone.
+  struct UsageActivity: Decodable {
+    struct Tool: Decodable {
+      let platform, lastUsed: String
+      var primaryModel: String? = nil
+    }
+    let since, today: String
+    let tools: [Tool]
+  }
+  var usageActivity: UsageActivity? = nil
   struct Platform: Decodable {
     let platform: String
     let model: String?
@@ -221,6 +236,20 @@ struct MeterSummary: Decodable {
     let unit = currency == "CNY" ? "¥" : currency == "MYR" ? "RM " : "$"
     return unit + String(format: value > 0 && value < 0.01 ? "%.4f" : "%.2f", value)
   }
+  func compactMoney(_ n: Double?) -> String {
+    guard let value = n, abs(value) >= 1000 else { return money(n) }
+    let unit = currency == "CNY" ? "¥" : currency == "MYR" ? "RM " : "$"
+    return unit + value.formatted(
+      .number.locale(Locale(identifier: "en_US")).precision(.fractionLength(0)))
+  }
+  var planCaption: String? {
+    guard let planValue, planValue.multiple.isFinite, planValue.multiple >= 0 else { return nil }
+    if planValue.multiple < 1 {
+      return tr("本月回本进度 {0}", "\(min(99, Int(planValue.multiple * 100)))%")
+    }
+    let ratio = planValue.multiple.formatted(.number.precision(.fractionLength(0...2)))
+    return tr("本月订阅价值 {0}× · 省 {1}", ratio, compactMoney(planValue.saved))
+  }
   func clock(_ ms: Double, date: Bool = false) -> String {
     if ms == 0 { return tr("待同步") }
     let zoneID = TimeZone(identifier: zone) ?? .current
@@ -284,7 +313,6 @@ final class MeterBar: NSObject, ObservableObject {
     }
   }
   @Published private(set) var islandPreferences: IslandPreferences
-  private(set) var unpinnedMode: IslandMode = .smart
   var islandPreferencesChanged: ((IslandPreferences) -> Void)?
   var islandEnabledChanged: ((Bool) -> Void)?
   private var savingPreferences = false
@@ -477,16 +505,6 @@ final class MeterBar: NSObject, ObservableObject {
     }
   }
   func openIslandSettings() { openWindow("island-settings") }
-  func toggleIslandPin() {
-    var next = islandPreferences
-    next.mode = islandEnabled && next.mode == .pinned ? unpinnedMode : .pinned
-    if !islandEnabled { islandEnabled = true }
-    // Lock a live-only selection, but never save a temporary smart takeover as a favorite.
-    if next.mode == .pinned && islandPreferences.mode == .live {
-      next.pinned = (island?.model.active ?? []) + next.pinned
-    }
-    setIslandPreferences(next)
-  }
   func setIslandPreferences(_ value: IslandPreferences) {
     let next = value.normalized()
     guard next != islandPreferences else { return }
@@ -494,13 +512,12 @@ final class MeterBar: NSObject, ObservableObject {
     if !test { sendIslandPreferences() }
   }
   private func applyPreferences(_ value: IslandPreferences) {
-    if islandPreferences.mode != .pinned { unpinnedMode = islandPreferences.mode }
     islandPreferences = value
     if !test { value.save() }
     islandPreferencesChanged?(value)
     island?.preferencesChanged()
   }
-  // Serialize rapid slot and pin edits. A late status response cannot undo a newer selection.
+  // Serialize rapid tool edits. A late status response cannot undo a newer selection.
   private func sendIslandPreferences() {
     guard !stopped, !savingPreferences else { return }
     savingPreferences = true
@@ -547,7 +564,7 @@ final class MeterBar: NSObject, ObservableObject {
     }.resume()
   }
   func showIsland() {
-    if island?.model.phase == .expanded { island?.collapse() } else { openIsland() }
+    if island?.model.phase == .expanded { island?.collapseUnlessPinned() } else { openIsland() }
   }
   private func openIsland() {
     guard let island else {
@@ -560,7 +577,7 @@ final class MeterBar: NSObject, ObservableObject {
     let event = NSApp.currentEvent
     if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
       guard let button else { return }
-      island?.collapse()
+      island?.collapseUnlessPinned()
       let point = NSPoint(
         x: button.bounds.minX, y: button.isFlipped ? button.bounds.maxY : button.bounds.minY)
       makeMenu().popUp(positioning: nil, at: point, in: button)
@@ -666,7 +683,7 @@ final class MeterBar: NSObject, ObservableObject {
   @objc private func toggleMenuOnly() { menuOnly.toggle() }
 
   func openWindow(_ target: String = "") {
-    island?.collapse()
+    island?.collapseUnlessPinned()
     reveal(target)
   }
   func refreshForIsland() {

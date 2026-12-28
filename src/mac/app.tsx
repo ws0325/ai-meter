@@ -5,10 +5,9 @@ import type { monthlyBudgets } from '../../shared/budgets'
 import type { Expense, WindowInfo } from '../../shared/types'
 import { type Row, type View, compact, dayAdd, money, monday, pct, sum } from '../core'
 import { quotaView, systemText, tr } from '../i18n'
-import { groups, isPane, navigationTerms, type Route } from '../navigation'
+import { groups, isPane, macDetailsPage, navigationTerms, type Route } from '../navigation'
 import type { useNavigation } from '../sidebar'
 import { windowLabel } from '../ui'
-import { Usage } from './usage'
 import { Bills, Budgets, Reconciliation } from './billing'
 import { Live } from './live'
 import { Overview } from './overview'
@@ -51,7 +50,7 @@ type Input = {
   children: ReactNode
 }
 
-const starts: Record<string, string> = { overview: '0', live: '5', usage: '6', billing: '4' }
+const starts: Record<string, string> = { overview: '0', live: '5', usage: '2', billing: '4' }
 const target = (route: Route) => route.pane ?? String(route.page)
 
 // Nothing to show yet. Keep the native window informed instead of blank.
@@ -99,10 +98,30 @@ export function MacApp(p: Input) {
       if (typeof key !== 'string' || typeof value !== 'string') return
       // A menu action may already be in flight when a form opens.
       if (
-        ['goto', 'back', 'forward', 'guide', 'claude'].includes(key) &&
+        ['goto', 'focusDetails', 'focusActivity', 'back', 'forward', 'guide', 'claude'].includes(key) &&
         document.querySelector('dialog[open]')
       )
         return
+      if (key === 'focusActivity') {
+        const share = document.querySelector<HTMLButtonElement>('main .m-rhythm header button')
+        share?.focus({ preventScroll: true })
+        share?.closest('.m-rhythm')?.scrollIntoView({ block: 'center' })
+        return
+      }
+      // A search result requests the named grouping even if a nested filter
+      // (e.g. vendor under model) was previously selected in that same view.
+      const id = Number(value)
+      if ((key === 'goto' || key === 'focusDetails') && macDetailsPage(id)) {
+        const saved = v.filters.overview
+        if (saved && nav.route.page !== 0 && !macDetailsPage(nav.route.page)) {
+          v.filters.overview = { ...saved, by: { ...saved.by, [id]: '' }, allRows: false }
+        } else window.dispatchEvent(new CustomEvent('argus-focus-details', { detail: id }))
+        if (key === 'focusDetails') {
+          const section = document.querySelector<HTMLElement>('main .m-detail')
+          if (section) window.scrollTo(0, section.offsetTop - parseFloat(getComputedStyle(section).scrollMarginTop))
+          return
+        }
+      }
       if (key === 'goto') visit(value)
       else if (key === 'back' || key === 'forward') nav.visit(key)
       else p.action(key, value)
@@ -119,7 +138,7 @@ export function MacApp(p: Input) {
       本月: v.today.slice(0, 8) + '01',
       '最近 7 天': dayAdd(v.today, -6),
     }
-    const totals = number === 0 || number === 6
+    const totals = number === 0 || macDetailsPage(number)
     const now = Date.now()
     const sessions = liveSessions(v, now)
     const next = publicReset(state.oneReset?.feeds.codex, now)
@@ -131,19 +150,31 @@ export function MacApp(p: Input) {
       theme: 'dark',
       accentColor: v.accent.id,
       modal,
+      tour: modal && !!document.querySelector('dialog.m-tour[open]'),
       busy: state.busy,
       sync: p.sync,
       issue: p.syncIssue,
       issueRoute: p.issueRoute,
       toast: systemText(p.toast),
-      nextReset: next.phase === 'countdown' ? remaining(next.due - now) : '',
+      nextReset: next.phase === 'countdown' ? remaining(next.due - now, true) : '',
       unread: !!state.oneReset?.unread,
       running: sessions.filter((s) => sessionRunning(s.state)).length,
       awaiting: sessions.filter((s) => s.state === 'awaiting').length,
       terms: Object.fromEntries(
         [...groups.flatMap((g) => g.items), 'reset' as const].map((id) => [
           String(id),
-          id === 'sources' ? [...navigationTerms(id), ...navigationTerms('gateway')] : navigationTerms(id),
+          id === 0
+            ? [
+                ...navigationTerms(id),
+                '使用记录',
+                tr('使用记录'),
+                '生成分享卡',
+                tr('生成分享卡'),
+                'Share Card',
+              ]
+            : id === 'sources'
+              ? [...navigationTerms(id), ...navigationTerms('gateway')]
+              : navigationTerms(id),
         ]),
       ),
       period: {
@@ -194,15 +225,20 @@ export function MacApp(p: Input) {
   })
   const { page: number, pane } = nav.route
   const route = target(nav.route)
+  const overview = number === 0 || macDetailsPage(number)
   return (
     <>
-      <main className="m-page" key={route} data-page={number} data-settings={pane}>
-        {number === 0 ? (
-          <Overview {...page} />
+      <main
+        className="m-page"
+        key={overview ? 'overview' : route}
+        data-overview={overview || undefined}
+        data-page={number}
+        data-settings={pane}
+      >
+        {overview ? (
+          <Overview {...page} page={number} />
         ) : number === 5 ? (
           <Live {...page} />
-        ) : [1, 2, 3, 6].includes(number) ? (
-          <Usage {...page} page={number} />
         ) : number === 4 ? (
           <Bills {...page} />
         ) : pane === 'budgets' ? (

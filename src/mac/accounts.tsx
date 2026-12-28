@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { type QuotaProvider } from '../../shared/types'
+import { geminiPlans, type QuotaProvider } from '../../shared/types'
 import { type View } from '../core'
 import { tr } from '../i18n'
 import { QuotaForm } from '../accounts'
@@ -45,6 +45,10 @@ export function Accounts({ v }: { v: View }) {
       {providers.map((a) => {
         const tool = readings.find((t) => t.id === a.id)!
         const checking = a.checking || busy === a.id
+        const lastPlan =
+          a.id === 'gemini' && a.linked
+            ? v.state.accounts?.gemini?.windows.find((w) => w.plan)?.plan
+            : undefined
         return (
           <Card
             key={a.id}
@@ -52,7 +56,25 @@ export function Accounts({ v }: { v: View }) {
             title={
               <span className="m-tools">
                 <Mark name={a.name} size={32} />
-                {a.name} <small>{tool.plan || a.plan}</small>
+                {a.name}
+                {a.id === 'gemini' && a.linked && !lastPlan ? (
+                  <select
+                    className="m-gemini-plan"
+                    aria-label={tr('选择套餐')}
+                    title={tr('手动选择仅显示在账号页。自动识别后会更新，不会添加账单。')}
+                    disabled={checking || !!busy}
+                    value={v.state.accounts?.gemini?.manualPlan ?? ''}
+                    onChange={(e) => void v.act('gemini-plan', { plan: e.currentTarget.value })}
+                  >
+                    {geminiPlans.map((plan) => (
+                      <option value={plan} key={plan}>
+                        {plan ? tr('{0} · 手动', plan) : tr('选择套餐')}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <small>{tool.plan || (lastPlan ? tr('{0} · 上次核实', lastPlan) : a.plan)}</small>
+                )}
               </span>
             }
             tools={

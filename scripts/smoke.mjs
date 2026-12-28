@@ -5,6 +5,8 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import assert from 'node:assert/strict'
+const checkWindow = process.argv.includes('--window')
+if (checkWindow) assert.ok(process.argv.includes('--fixture'), 'Visible window tests require a fixture')
 const dir = mkdtempSync(join(tmpdir(), 'argus-ai-usage-smoke-'))
 try {
   if (!process.argv.includes('--fixture')) {
@@ -37,7 +39,10 @@ try {
       timeout: hosted ? 105000 : 45000,
       killSignal: 'SIGKILL',
       encoding: 'utf8',
-      env: { ...process.env, HOME: dir, AI_METER_HOME: dir, ARGUS_SMOKE_ACCENT: '1' },
+      env: {
+        ...process.env, HOME: dir, AI_METER_HOME: dir, ARGUS_SMOKE_ACCENT: '1',
+        ARGUS_SMOKE_WINDOW: checkWindow ? '1' : '0',
+      },
     },
   )
   // Limit diagnostics to the launch we own on GitHub's throwaway hosts.
@@ -66,31 +71,26 @@ try {
   })
   if (out.stdout.includes('FAILED:')) throw Error(out.stdout)
   const result = JSON.parse(out.stdout.trim())
+  if (checkWindow) assert.deepEqual(result.window, ['moved', '760x560', '1024x740', 'restored'])
   assert.equal(result.theme, 'dark')
   assert.equal(result.accent, true)
   assert.deepEqual(result.sections, [
     'overview',
     'reset',
     'live',
-    'usage',
     'billing',
-    'prices',
     'accounts',
     'sources',
-    'sync',
-    'backup',
-    'island',
     'general',
-    'privacy',
   ])
   assert.deepEqual(result.pages, [
     '0',
+    '2',
+    '1',
+    '3',
+    '6',
     'reset',
     '5',
-    '6',
-    '1',
-    '2',
-    '3',
     '4',
     'budgets',
     'api',
@@ -100,8 +100,8 @@ try {
     'sources',
     'sync',
     'backup',
-    'island',
     'general',
+    'island',
     'privacy',
   ])
   assert.equal(result.search, true)

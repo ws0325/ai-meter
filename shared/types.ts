@@ -330,7 +330,10 @@ export const quotaPlatforms = {
 } as const
 export const quotaProviders = Object.keys(quotaPlatforms) as (keyof typeof quotaPlatforms)[]
 export type QuotaProvider = keyof typeof quotaPlatforms
+export const geminiPlans = ['', 'Free', 'AI Plus', 'AI Pro', 'AI Ultra'] as const
 export type AccountReading = {
+  /** An optional local label shown only on the Mac account card. */
+  manualPlan?: string
   checked: number
   message: string
   windows: WindowInfo[]

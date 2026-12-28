@@ -1,9 +1,13 @@
 import { sessionLabels } from '../../shared/types'
-import { useMemo, useState } from 'react'
-import { ArrowUpRight, ChevronRight, CircleAlert, Plus, TriangleAlert } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { ArrowUpRight, ChevronRight, CircleAlert, Plus, TriangleAlert, X } from 'lucide-react'
 import type { QuotaDisplay } from '../../shared/types'
 import type { View } from '../core'
 import { locale, quotaView, tr } from '../i18n'
+import { detailsScope, filterLabel, initialDetails } from '../macDetails'
+import { deviceName } from '../devices'
+import { Usage } from './usage'
+import { Rhythm } from './rhythm'
 import { macOverview } from '../macOverview'
 import {
   Amount,
@@ -72,6 +76,7 @@ export function DisplaySwitch({ v }: { v: View }) {
 
 export function Gauge({ v, w, now }: { v: View; w: Quota; now: number }) {
   const q = quotaView(w.percent, v.state.quotaDisplay)
+  const reset = tr('{0}后重置', remaining(w.reset - now))
   return (
     <div className="m-gauge" title={moment(v, w.reset) + ' · ' + q.alternate}>
       <Ticks value={q.value} used={w.percent} label={tr('{0} · {1} 额度', w.name + ' ' + w.label, q.label)} />
@@ -83,7 +88,10 @@ export function Gauge({ v, w, now }: { v: View; w: Quota; now: number }) {
         {w.label}
         {w.percent >= 85 && <CircleAlert aria-label={tr('用量偏高')} />}
       </span>
-      <time>{tr('{0}后重置', remaining(w.reset - now))}</time>
+      <time aria-label={reset}>
+        <span>{reset}</span>
+        <span>{remaining(w.reset - now, true)}</span>
+      </time>
     </div>
   )
 }
@@ -93,7 +101,11 @@ function Tools({ v, list, open }: { v: View; list: Tool[]; open: MacPage['open']
   const linked = list.filter((t) => t.linked)
   const spare = list.filter((t) => !t.linked)
   return (
-    <Card title={tr('额度')} tools={<DisplaySwitch v={v} />} className="m-quotas">
+    <section className="m-quotas">
+      <header>
+        <h2>{tr('额度')}</h2>
+        <DisplaySwitch v={v} />
+      </header>
       {linked.map((t) => (
         <button key={t.id} type="button" className="m-tool" onClick={() => open('accounts')}>
           <span className="who">
@@ -138,7 +150,7 @@ function Tools({ v, list, open }: { v: View; list: Tool[]; open: MacPage['open']
           ))}
         </div>
       )}
-    </Card>
+    </section>
   )
 }
 
@@ -148,7 +160,7 @@ function NextReset({ v, open }: { v: View; open: MacPage['open'] }) {
   const counting = reset.phase === 'countdown'
   const done = reset.phase === 'confirmed' || reset.phase === 'elapsed'
   return (
-    <button type="button" className="m-card m-next" onClick={() => open('reset')}>
+    <button type="button" className="m-next" onClick={() => open('reset')}>
       <span className="top">
         <b>One Reset</b>
         <ArrowUpRight aria-hidden="true" />
@@ -184,17 +196,42 @@ function NextReset({ v, open }: { v: View; open: MacPage['open'] }) {
   )
 }
 
-const sides = ['platform', 'model', 'project'] as const
-export function Overview({ v, all, scope, open }: MacPage) {
-  // Quotas belong to the account, whatever the usage filters say.
+export function Overview({ v, all, scope, open, page = 0 }: MacPage & { page?: number }) {
+  // Quotas, the announcement and activity are independent of the detail controls.
   const list = tools({ ...v, all })
+  const [view, set] = useState(v.filters.overview ?? initialDetails)
+  useEffect(() => {
+    v.filters.overview = view
+  }, [view, v.filters])
+  useEffect(() => {
+    // A direct link from search or a menu requests the primary grouping;
+    // Back and Forward instead restore the previous sub-group on that page.
+    const focusDetails = (event: Event) => {
+      const target = Number((event as CustomEvent).detail) || 2
+      set((current) => ({ ...current, by: { ...current.by, [target]: '' }, allRows: false }))
+    }
+    window.addEventListener('argus-focus-details', focusDetails)
+    return () => window.removeEventListener('argus-focus-details', focusDetails)
+  }, [])
+  const selected = useMemo(() => detailsScope(v, view), [v.rows, v.expenses, view.query, view.values])
+  // The overview starts with models. Keep the previous subgroup on route 2
+  // intact so that going back still returns to a vendor or client.
+  const details = useMemo(() => !page && view.by[2]
+    ? { ...view, by: { ...view.by, 2: '' } }
+    : view, [page, view])
   const data = useMemo(
-    () => macOverview(v, scope.platform, scope.available, scope.device, scope.devices),
-    [v.rows, v.expenses, v.all, v.state, v.from, v.to, scope.platform, scope.device],
+    () => macOverview(v, scope.platform, selected),
+    [selected, v.all, v.ctx, v.state, v.from, v.to, v.today, scope.platform],
   )
+  const match = [
+    view.query.trim(),
+    ...Object.entries(view.values).map(([id, value]) =>
+      id === 'device' && value ? deviceName(v.state, value) : filterLabel(id, value),
+    ),
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const [metric, choose] = useState<Metric>(0)
-  const [side, look] = useState<(typeof sides)[number]>('model')
-  const shares = { platform: data.platformShares, model: data.modelShares, project: data.projectShares }[side]
   const money = (n: number) => v.ctx.fmt(n)
   const formats: ((n: number) => string)[] = [tokens, count, money]
   // Tokens, cost, requests and money actually paid. The last has no daily curve.
@@ -216,6 +253,18 @@ export function Overview({ v, all, scope, open }: MacPage) {
       </div>
 
       <Card className="m-usage">
+        {selected.filtered && (
+          <Button
+            small
+            className="m-filter-chip"
+            title={tr('清除筛选')}
+            aria-label={tr('清除筛选') + ' · ' + match}
+            onClick={() => set({ ...view, query: '', values: {} })}
+          >
+            {tr('只看：{0}', match)}
+            <X aria-hidden="true" />
+          </Button>
+        )}
         <div className="m-stats" role="group" aria-label={tr('用量统计')}>
           {stats.map(({ metric: m, i }) => {
             const x = data.metrics[i]
@@ -233,7 +282,7 @@ export function Overview({ v, all, scope, open }: MacPage) {
                 </span>
                 <Amount text={x.value} />
                 {m == null ? (
-                  <small>
+                  <small className={data.planNote ? 'm-value-note' : undefined}>
                     {x.note}
                     <ChevronRight />
                   </small>
@@ -254,86 +303,25 @@ export function Overview({ v, all, scope, open }: MacPage) {
             <Legend names={data.series.map((s) => s.name)} />
           </>
         ) : (
-          <Blank title={tr('所选时段暂无记录')}>{data.notice}</Blank>
+          <Blank title={selected.rows.length ? tr('仅有按日汇总的记录') : tr('所选时段暂无记录')}>
+            {data.notice}
+          </Blank>
         )}
       </Card>
 
-      <div className="m-pair">
-        <Card
-          title={tr('用在哪里')}
-          tools={
-            <Segmented
-              label={tr('用在哪里')}
-              items={[
-                { id: 'model', label: tr('模型') },
-                { id: 'platform', label: tr('平台') },
-                { id: 'project', label: tr('项目') },
-              ]}
-              value={side}
-              set={look}
-            />
-          }
-        >
-          <div className="m-shares" key={side}>
-            {shares.map((x, i) => (
-              <button
-                key={x.name}
-                type="button"
-                onClick={() => open('usage', side === 'platform' ? '1' : side === 'model' ? '2' : '3')}
-                style={{ '--i': i } as React.CSSProperties}
-              >
-                {side === 'project' ? <span className="m-dot" /> : <Mark name={x.name} size={20} />}
-                <b>{x.name}</b>
-                <span className="amount">
-                  {x.label} · {x.equiv}
-                </span>
-                <strong>{x.share}</strong>
-                <span className="bar">
-                  <i style={{ width: x.share }} />
-                </span>
-              </button>
-            ))}
-            {!shares.length && <Blank title={tr('所选时段暂无记录')} />}
-          </div>
-        </Card>
-        <Card
-          title={tr('最近记录')}
-          tools={
-            <Button small onClick={() => open('live')}>
-              {tr('全部')}
-            </Button>
-          }
-        >
-          <div className="m-recent">
-            {v.rows.slice(0, 6).map((r, i) => (
-              <button key={r.id} type="button" onClick={() => v.detail(r)}>
-                <Mark name={r.platform} size={20} />
-                <span>
-                  <b>{r.model || tr('未知型号')}</b>
-                  <small>
-                    {data.recent[i].time} · {r.projectName}
-                  </small>
-                </span>
-                <span>
-                  <b>{data.recent[i].tokens}</b>
-                  <small>{data.recent[i].equiv}</small>
-                </span>
-              </button>
-            ))}
-            {!v.rows.length && <Blank title={tr('所选时段暂无记录')} />}
-          </div>
-        </Card>
-      </div>
-      {data.gaps && (
-        <button type="button" className="m-hint" onClick={() => open('prices')}>
-          <TriangleAlert />
-          <span>{data.gaps}</span>
-          <b>
-            {tr('补充价格')}
-            <ChevronRight />
-          </b>
-        </button>
-      )}
+      <Usage v={v} page={page || 2} view={details} set={set} scope={selected}>
+        {data.gaps && (
+          <button type="button" className="m-hint" onClick={() => open('prices')}>
+            <TriangleAlert />
+            <span>{data.gaps}</span>
+            <b>
+              {tr('补充价格')}
+              <ChevronRight />
+            </b>
+          </button>
+        )}
+      </Usage>
+      <Rhythm v={v} plan={data.planValue} />
     </>
   )
 }

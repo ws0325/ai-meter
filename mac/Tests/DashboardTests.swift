@@ -1,13 +1,18 @@
-import Foundation
+import AppKit
 
 // Synthetic data only. No notification center, running service, profile or network.
 @main @MainActor struct DashboardTests {
   static func main() {
+    testDestinations()
+    testShare()
     testUpdates()
     let model = DashboardModel()
     var destinations: [String] = []
     model.deliver = { if $0 == "goto" { destinations.append($1) } }
     model.update(#"{"route":"0"}"#)
+    model.sidebarVisible = false
+    model.search()
+    precondition(model.sidebarVisible && model.searching == 1 && destinations.isEmpty)
     precondition(model.shared.accent == .amber)
     for (key, palette) in DashboardAccent.presets {
       model.update(#"{"route":"0","accentColor":"\#(key)"}"#)
@@ -43,6 +48,132 @@ import Foundation
     precondition(DashboardPage.expectedRoutes.count == 19)
     print("Dashboard navigation, pending destination and search OK")
     testPlan()
+  }
+
+  static func testDestinations() {
+    let pages: [DashboardPage] = [.overview, .reset, .live, .billing, .accounts, .sources, .general]
+    guard DashboardPage.allCases == pages, DashboardPage.shortcuts == Array(pages.prefix(6)) else {
+      print("FAILED: expected seven sidebar destinations with six numbered shortcuts")
+      exit(1)
+    }
+    precondition(pages.map(\.title) == ["总览", "One Reset", "实时会话", "花费", "账号", "数据", "设置"])
+    precondition(DashboardPage.overview.tabs.isEmpty)
+    precondition(DashboardPage.billing.tabs.map(\.label) == ["账单", "项目预算", "API 对账", "价格"])
+    precondition(DashboardPage.sources.tabs.map(\.label) == ["来源", "同步", "备份"])
+    precondition(DashboardPage.general.tabs.map(\.label) == ["通用", "灵动岛", "隐私"])
+    let routes: [(DashboardPage, [String])] = [
+      (.overview, ["0", "1", "2", "3", "6"]), (.reset, ["reset"]), (.live, ["5"]),
+      (.billing, ["4", "budgets", "api", "prices", "rates"]), (.accounts, ["accounts"]),
+      (.sources, ["sources", "sync", "backup"]), (.general, ["general", "island", "privacy"]),
+    ]
+    let expected = routes.flatMap { $0.1 }
+    precondition(DashboardPage.expectedRoutes == Set(expected))
+    for (page, keys) in routes {
+      for key in keys {
+        let place = DashboardPage.resolve(key)
+        precondition(place?.page == page && place?.route == key, "Broken dashboard route: \(key)")
+      }
+    }
+    for (alias, key) in [
+      "models": "2", "usage": "2", "billing": "4", "overview": "0", "live": "5",
+      "island-settings": "island", "settings": "general", "monitoring": "general",
+      "one-reset": "reset", "gateway": "sources", "claude": "accounts",
+    ] {
+      precondition(DashboardPage.resolve(alias)?.route == key, "Lost alias: \(alias)")
+    }
+    precondition(DashboardPage.resolve("no-such-page") == nil)
+    let rates = DashboardSearch.find("汇率", terms: ["prices": ["汇率"]]).first
+    precondition(rates?.place.route == "rates" && rates?.title == "汇率" && rates?.detail == "花费")
+    let share = DashboardSearch.find("生成分享卡", terms: ["0": ["生成分享卡"]]).first
+    guard share?.title == "生成分享卡", share?.detail == "总览", share?.place.route == "0" else {
+      print("FAILED: an alias match should show its name and the owning sidebar entry")
+      exit(1)
+    }
+    precondition(rates?.place.toolbarTab == "prices" && rates?.place.dated == false)
+    precondition(DashboardPage.resolve("prices")?.dated == false)
+    precondition(DashboardPage.resolve("budgets")?.dated == true)
+    for (query, key) in [
+      "模型价格": "prices", "用量分析": "2", "项目预算": "budgets", "账单与预算": "4",
+      "设备同步": "sync", "导入与备份": "backup", "API 网关": "sources",
+      "灵动岛与菜单栏": "island", "隐私": "privacy", "界面强调色": "general",
+    ] {
+      let results = DashboardSearch.find(query, terms: [:])
+      precondition(results.first?.place.route == key, "Could not search for \(query)")
+    }
+    let model = DashboardModel()
+    var events: [String] = []
+    model.deliver = { key, target in events.append(key + target) }
+    model.update(#"{"route":"0"}"#)
+    model.openSearchResult(share!)
+    guard events == ["focusActivity"] else {
+      print("FAILED: searching for the share card on Overview should reveal it")
+      exit(1)
+    }
+    events.removeAll()
+    model.open(rates!.place)
+    model.update(#"{"route":"rates","back":true}"#)
+    model.back()
+    model.update(#"{"route":"0","forward":true}"#)
+    precondition(model.page == .overview)
+    model.forward()
+    model.update(#"{"route":"rates","back":true}"#)
+    precondition(model.place == rates?.place && events == ["gotorates", "back", "forward"])
+    events.removeAll()
+    model.openSearchResult(share!)
+    precondition(events == ["goto0"])
+    model.update(#"{"route":"0","back":true}"#)
+    precondition(events == ["goto0", "focusActivity"])
+    for (language, spending, data) in [
+      ("en", "Spending", "Data"), ("ja", "支出", "データ"), ("ko", "지출", "데이터"),
+    ] {
+      _ = AppLanguage.select(language)
+      precondition(DashboardPage.billing.title == spending && DashboardPage.sources.title == data)
+      precondition(DashboardSearch.find(tr("账单与预算"), terms: [:]).first?.place.route == "4")
+      let result = DashboardSearch.find(tr("汇率"), terms: [:]).first
+      precondition(result?.place.route == "rates" && result?.detail == spending)
+      precondition(DashboardSearch.find(tr("灵动岛"), terms: [:]).first?.place.route == "island")
+    }
+    _ = AppLanguage.select("zh-Hans")
+    // An already selected grouping may have scrolled out of sight when
+    // reopened from the island or sidebar. It must not add a history entry.
+    for key in ["1", "2", "3", "6"] {
+      let detail = DashboardPage.resolve(key)!
+      model.open(detail)
+      model.update(#"{"route":"\#(key)","back":true}"#)
+      events.removeAll()
+      model.open(detail)
+      guard events == ["focusDetails" + key] else {
+        print("FAILED: repeating a detail route should reveal its table without navigation")
+        exit(1)
+      }
+      model.update(#"{"route":"reset","back":true}"#)
+      precondition(model.page == .reset)
+      model.open(.overview)
+      precondition(model.place.route == "0")
+      model.update(#"{"route":"0","back":true}"#)
+    }
+    print("Sidebar shortcuts, nineteen routes, search, redirects and history OK")
+  }
+
+  static func testShare() {
+    func fixture(_ width: Int, _ height: Int, _ type: NSBitmapImageRep.FileType) -> Data {
+      let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+        bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+      return bitmap.representation(using: type, properties: [:])!
+    }
+    precondition(DashboardShareImage.png("not a png") == nil)
+    precondition(DashboardShareImage.png(fixture(12, 12, .png).base64EncodedString()) == nil)
+    precondition(DashboardShareImage.png(fixture(2400, 1350, .jpeg).base64EncodedString()) == nil)
+    let png = fixture(2400, 1350, .png)
+    precondition(DashboardShareImage.png(png.base64EncodedString()) == png)
+    precondition(DashboardShareImage.png(png.prefix(32).base64EncodedString()) == nil)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    precondition(DashboardShareImage.copy(png, to: board))
+    precondition(board.data(forType: .png) == png)
+    precondition(board.string(forType: .string) == nil)
+    print("Verified share image bounds and isolated PNG pasteboard round trip")
   }
 
   static func testUpdates() {

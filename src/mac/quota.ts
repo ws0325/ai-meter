@@ -73,9 +73,12 @@ export function tools(v: View, now = v.now): Tool[] {
       id,
       name: short[id],
       platform: quotaPlatforms[id],
-      plan: planName(
-        windows.find((w) => w.plan)?.plan || auth || recordedPlan(v.state.expenses, id, v.today),
-      ),
+      plan:
+        id === 'gemini'
+          ? windows.find((w) => w.plan)?.plan || ''
+          : planName(
+              windows.find((w) => w.plan)?.plan || auth || recordedPlan(v.state.expenses, id, v.today),
+            ),
       linked: !!a?.linked,
       checking: !!v.state.checking?.includes(id),
       checked: a?.checked ?? 0,
@@ -109,12 +112,15 @@ export const elapsed = (w: Quota, now: number) =>
 export const tone = (used: number) => (used >= 85 ? 'bad' : used >= 65 ? 'warn' : 'good')
 
 /** Two units at most: "2时16分", "3天4时". */
-export function remaining(ms: number) {
+export function remaining(ms: number, compact = false) {
   const m = Math.max(0, Math.ceil(ms / 60000))
-  if (m < 60) return tr('{0}分', m)
-  if (m < 1440) return tr('{0}时', Math.floor(m / 60)) + (m % 60 ? tr('{0}分', m % 60) : '')
+  const minutes = (n: number) => (compact ? n + 'm' : tr('{0}分', n))
+  const hours = (n: number) => (compact ? n + 'h' : tr('{0}时', n))
+  if (m < 60) return minutes(m)
+  if (m < 1440) return hours(Math.floor(m / 60)) + (m % 60 ? minutes(m % 60) : '')
   const h = Math.floor(m / 60) % 24
-  return tr('{0}天', Math.floor(m / 1440)) + (h ? tr('{0}时', h) : '')
+  const d = Math.floor(m / 1440)
+  return (compact ? d + 'd' : tr('{0}天', d)) + (h ? hours(h) : '')
 }
 
 /** "今天", "明天" or a weekday, in the time zone the user chose. */

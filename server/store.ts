@@ -18,7 +18,7 @@ import {
   type Data,
   type WindowInfo,
 } from '../shared/types'
-import { builtPrices, builtFX } from '../shared/pricing'
+import { builtPrices, builtFX, withBuiltPrices } from '../shared/pricing'
 // Existing installations keep their ledger and Claude's trusted Quota directory in place.
 export function storageRoot(home = homedir(), platform = process.platform, local = process.env.LOCALAPPDATA) {
   const base =
@@ -200,7 +200,7 @@ export function openStore(dir = root) {
   const data = (after = 0, combined = false): Data => ({
     events: combined ? Array.from(visible(after)) : all(after),
     budgets: get('budgets', []),
-    prices: get('prices', builtPrices),
+    prices: withBuiltPrices(get('prices', builtPrices)),
     fx: get('fx', builtFX),
     expenses: get('expenses', []),
     cloud: get('cloud', []),

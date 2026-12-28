@@ -39,19 +39,22 @@ try {
       throw Error('Signature mismatch for ' + path)
     return signature
   }
-  const installer = join('release', prefix + 'Windows-x64.exe')
-  const size = statSync(installer).size
-  if (size < 1e6 || size > 256 * 1024 * 1024) throw Error('Invalid installer: ' + installer)
-  const files = { x64: { size, sha256: digest(installer) } }
-  const data = Buffer.from(JSON.stringify({ product: 'ws0325/argus-ai-usage/windows/v1', version, files }))
-  const manifest = join(dir, 'windows.dat')
-  writeFileSync(manifest, data)
-  const signature = sign(manifest)
-  writeFileSync(
-    'release/windows.json',
-    JSON.stringify({ payload: data.toString('base64'), signature }) + '\n',
-  )
-  console.log('Signed Windows x64 update metadata')
+  // A Mac-only release carries forward the existing Windows feed unchanged.
+  if (!process.argv.includes('--mac-only')) {
+    const installer = join('release', prefix + 'Windows-x64.exe')
+    const size = statSync(installer).size
+    if (size < 1e6 || size > 256 * 1024 * 1024) throw Error('Invalid installer: ' + installer)
+    const files = { x64: { size, sha256: digest(installer) } }
+    const data = Buffer.from(JSON.stringify({ product: 'ws0325/argus-ai-usage/windows/v1', version, files }))
+    const manifest = join(dir, 'windows.dat')
+    writeFileSync(manifest, data)
+    const signature = sign(manifest)
+    writeFileSync(
+      'release/windows.json',
+      JSON.stringify({ payload: data.toString('base64'), signature }) + '\n',
+    )
+    console.log('Signed Windows x64 update metadata')
+  }
   const archive = prefix + 'macOS-arm64.dmg'
   const file = join('release', archive)
   const mount = join(dir, 'disk')

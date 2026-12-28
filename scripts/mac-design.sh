@@ -28,9 +28,23 @@ swiftc -warnings-as-errors -swift-version 5 -parse-as-library -target "$(uname -
  mac/Dashboard{Theme,Window,Data,Model,Pages}.swift mac/Dashboard.swift mac/Localization.swift \
  mac/Tests/DashboardPreview.swift -o "$app/MacOS/Preview"
 failed=0
+jobs=()
 for locale in zh-Hans en ja ko; do
-  dest="$PWD/.build/mac-design"
+  dest="${ARGUS_DESIGN_OUTPUT:-$PWD/.build/mac-design}"
   if [[ "$locale" != "zh-Hans" ]]; then dest="$dest/$locale"; fi
-  node scripts/mac-preview.mjs "$app/MacOS/Preview" "$dest" --language="$locale" || failed=1
+  mkdir -p "$stage/$locale"
+  (
+    export TMPDIR="$stage/$locale/"
+    node scripts/mac-preview.mjs "$app/MacOS/Preview" "$dest" --language="$locale" --scanning
+    node scripts/mac-preview.mjs "$app/MacOS/Preview" "$dest" --language="$locale" --glass-matrix
+  ) >"$stage/$locale.log" 2>&1 &
+  jobs+=("$!")
+done
+for job in "${jobs[@]}"; do
+  wait "$job" || failed=1
+done
+for locale in zh-Hans en ja ko; do
+  echo "$locale"
+  cat "$stage/$locale.log"
 done
 exit "$failed"

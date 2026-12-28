@@ -131,4 +131,4 @@ Node.js 24.24에서 `npm ci`, `npm run check`, `npm test`를 차례로 실행합
 
 [전체 사용 가이드(중국어)](docs/GUIDE.zh-CN.md) · [지원 도구와 파일 형식(중국어)](docs/PLATFORMS.md) · [문제 신고 및 기능 제안](https://github.com/ws0325/argus-ai-usage/issues)
 
-[MIT 라이선스](LICENSE) © 2026 ws0325 · [노치 상호작용 참고 자료](mac/CodexIsland-MIT.txt) · [서드 파티 고지](docs/THIRD_PARTY.md)
+[GNU AGPL v3 (AGPL-3.0-only)](LICENSE) © 2026 ws0325 · [노치 상호작용 참고 자료](mac/CodexIsland-MIT.txt) · [서드 파티 고지](docs/THIRD_PARTY.md)

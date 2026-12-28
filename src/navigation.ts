@@ -187,6 +187,8 @@ export const panes = {
 }
 export type Pane = keyof typeof panes
 export type Route = { page: number; pane?: Pane }
+// Only the Mac window unifies these legacy route IDs in one scrolling view.
+export const macDetailsPage = (page: number) => [1, 2, 3, 6].includes(page)
 export type Destination = 0 | 1 | 2 | 3 | 4 | 5 | 6 | Pane
 
 // Each page is owned by one section. Stable section IDs keep history and

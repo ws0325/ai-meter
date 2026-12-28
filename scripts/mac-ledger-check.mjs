@@ -24,6 +24,11 @@ export async function checkLedger(page, locale, sizes) {
     await visit(route)
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height })
+      // The heatmap and the selected pill follow their ResizeObservers. Check
+      // the first settled layout, not the previous width before paint.
+      await page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+      )
       const issues = await page.evaluate(() => {
         const nodes = [
           ...document.querySelectorAll(
@@ -53,8 +58,10 @@ export async function checkLedger(page, locale, sizes) {
             }),
         )
         assert.ok(ok, route + ' chart must stack upwards from zero')
-        assert.equal(await el('.m-stats button').count(), 3)
-        assert.equal(await el('.m-actions .m-seg button').count(), { 1: 0, 2: 4, 3: 2, 6: 3 }[route])
+        assert.equal(await el('.m-stats button[aria-pressed]').count(), 3)
+        assert.equal(await el('.m-stats button').count(), 4)
+        assert.equal(await el('.m-detail header .m-seg button').count(), 4)
+        assert.equal(await el('.m-calendar button').count(), route === '6' ? 3 : 0)
         const left = await el('.m-name button:first-of-type b').evaluateAll((names) =>
           names.map((n) => Math.round(n.getBoundingClientRect().left)),
         )
@@ -79,21 +86,23 @@ export async function checkLedger(page, locale, sizes) {
   await el('.m-card header select').last().selectOption('Codex')
   assert.equal(await el('.m-recent button').count(), 12)
   await visit('2')
-  await el('.m-stats button').last().click()
-  assert.equal(await el('.m-stats button').last().getAttribute('aria-pressed'), 'true')
+  await el('.m-stats button[aria-pressed]').last().click()
+  assert.equal(await el('.m-stats button[aria-pressed]').last().getAttribute('aria-pressed'), 'true')
   await el('input[type=search]').fill('sonnet')
   assert.equal(await el('.m-entry').count(), 1)
-  await el('.m-actions button[aria-expanded]').click()
+  await el('.m-detail header button[aria-expanded]').click()
   await el('#usage-filters select').first().selectOption('Claude Code')
-  await el('.m-actions button').last().click()
+  await el('.m-detail header button').last().click()
   await el('dialog .m-tools button').last().click()
   const exported = await page.evaluate(() => window.report)
   assert.ok(exported.filename.endsWith('.json'))
   const result = JSON.parse(exported.body)
   assert.equal(result.length, 1)
   assert.match(result[0].group, /sonnet/)
-  await el('#usage-filters button').click()
-  await el('.m-actions .m-seg button').last().click()
+  await el('#usage-filters .m-btn').click()
+  const extra = el('#usage-filters .m-other .m-seg button')
+  assert.equal(await extra.count(), 4)
+  await extra.nth(2).click()
   assert.equal(await el('.m-entry').count(), 2)
   await el('.m-entry').first().click()
   await close()
@@ -102,7 +111,8 @@ export async function checkLedger(page, locale, sizes) {
   await el('.m-name .m-edit').first().click()
   await el('dialog input[name=name]').waitFor({ timeout: 4000 })
   await close()
-  await el('.m-actions .m-seg button').last().click()
+  await extra.last().click()
+  await el('.m-detail header button[aria-expanded]').click()
   assert.equal(await el('.m-entry').count(), 6)
   await visit('4')
   assert.equal(await el('.m-stats button').count(), 0)

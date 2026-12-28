@@ -2,11 +2,14 @@ import { syncState } from './deviceSync'
 import { visibleWindows } from './accounts'
 import type { Store } from './store'
 import { defaults } from './store'
+import { planAccumulator } from '../shared/planValue'
 import { recordedPlan } from '../shared/plans'
-import { builtPrices, builtFX, pricing } from '../shared/pricing'
+import { builtPrices, builtFX, pricing, withBuiltPrices } from '../shared/pricing'
 import {
+  adapters,
   quotaPlatforms,
   quotaProviders,
+  vendorOf,
   type AccountLinks,
   type Expense,
   type Usage,
@@ -31,6 +34,53 @@ function add(v: Value, u: Usage, amount: number | undefined) {
   }
 }
 const blank = (platform: string): Value => ({ platform, tokens: 0, rows: 0, priced: 0 })
+
+// The island gets only known tool and model-family labels. Imported model IDs,
+// vendor aliases and unknown families never become text in the usage list.
+const nativeFamily = new Map<string, string>([
+  [adapters.claude.name, 'Claude'],
+  [adapters.codex.name, 'GPT'],
+  [adapters.gemini.name, 'Gemini'],
+  [adapters.qwen.name, 'Qwen'],
+  [adapters.kimi.name, 'Kimi'],
+  [adapters.zcode.name, ''],
+  [adapters.opencode.name, ''],
+])
+const modelFamilies: Record<string, string> = {
+  OpenAI: 'GPT',
+  Anthropic: 'Claude',
+  Google: 'Gemini',
+  DeepSeek: 'DeepSeek',
+  智谱: 'GLM',
+  阿里云: 'Qwen',
+  月之暗面: 'Kimi',
+  xAI: 'Grok',
+  Mistral: 'Mistral',
+  小米: 'MiMo',
+  MiniMax: 'MiniMax',
+  火山引擎: 'Doubao',
+  腾讯: 'Hunyuan',
+}
+type ToolActivity = { lastUsed: string; total: number; families: Map<string, number> }
+function addActivity(tools: Map<string, ToolActivity>, u: Usage, day: string, month: string) {
+  const platform = u.platform === quotaPlatforms.gemini ? adapters.gemini.name : u.platform
+  if (u.total <= 0 || !nativeFamily.has(platform)) return
+  let tool = tools.get(platform)
+  // At a month boundary, use the preceding days only until this tool has
+  // current-month records. Imports and corrections can arrive out of order.
+  if (!tool || (tool.lastUsed < month && day >= month)) {
+    tool = { lastUsed: day, total: 0, families: new Map() }
+    tools.set(platform, tool)
+  }
+  if (day < month && tool.lastUsed >= month) return
+  if (tool.lastUsed < day) tool.lastUsed = day
+  tool.total += u.total
+  const vendor = vendorOf(u.model)
+  const name = vendor && modelFamilies[vendor]
+  if (name && name !== nativeFamily.get(platform))
+    tool.families.set(name, (tool.families.get(name) ?? 0) + u.total)
+}
+
 // A restored window may carry origin "账号" even on a disconnected device.
 // Only the current verified client can supply a live reading. The compact
 // surface has no model labels, so prefer the account-wide bucket per period.
@@ -51,14 +101,17 @@ function liveLimits(links: AccountLinks, platform: string, now: number) {
 }
 
 // Only aggregate new rows while in the menu bar. Invalidate when the pricing inputs or calendar change.
-export function statusProvider(store: Store) {
+export function statusProvider(store: Store, includeIsland = process.platform === 'darwin') {
   let formatter: Intl.DateTimeFormat | undefined
   let zone = ''
   let previousPrices: string | undefined, previousFx: string | undefined
+  let previousExpenses: string | undefined
+  let subscriptions: ReturnType<typeof planAccumulator>
   let fingerprint = '',
     rev = 0,
     periods: Rollup[] = []
   const history = new Map<string, { tokens: number[]; rows: number[] }>()
+  const activity = new Map<string, ToolActivity>()
   return (now = Date.now(), active?: { platform: string; until: number }[]) => {
     store.db.exec('BEGIN')
     try {
@@ -77,12 +130,16 @@ export function statusProvider(store: Store) {
       const dow = (new Date(today).getUTCDay() + 6) % 7
       const week = new Date(Date.parse(today) - dow * 864e5).toISOString().slice(0, 10)
       const month = today.slice(0, 8) + '01'
+      const island = includeIsland && active === undefined
+      const firstDay = Date.parse(today) - 6 * 864e5
+      const since = new Date(firstDay).toISOString().slice(0, 10)
       const version = store.version()
       // Compare the stored strings directly. An idle poll needs neither a full
       // dashboard payload nor a decode/encode cycle for all historical rates.
       const windows = store.get<WindowInfo[]>('windows', [])
       const priceData = store.rawValue('prices')
       const fxData = store.rawValue('fx')
+      const expenseData = store.rawValue('expenses')
       const stamp = JSON.stringify([
         store.viewEpoch(),
         prefs.zone,
@@ -91,9 +148,14 @@ export function statusProvider(store: Store) {
         active !== undefined,
       ])
       const reset =
-        fingerprint !== stamp || version < rev || priceData !== previousPrices || fxData !== previousFx
+        fingerprint !== stamp ||
+        version < rev ||
+        priceData !== previousPrices ||
+        fxData !== previousFx ||
+        expenseData !== previousExpenses
       if (reset) {
         history.clear()
+        activity.clear()
         rev = 0
         periods = [today, week, month].map((from, i) => ({
           name: ['今日', '本周', '本月'][i],
@@ -104,16 +166,27 @@ export function statusProvider(store: Store) {
         }))
         previousPrices = priceData
         previousFx = fxData
+        previousExpenses = expenseData
         fingerprint = stamp
       }
       if (reset || version > rev) {
         const cost = pricing(
-          priceData ? JSON.parse(priceData) : builtPrices,
+          priceData ? withBuiltPrices(JSON.parse(priceData)) : builtPrices,
           fxData ? JSON.parse(fxData) : builtFX,
           prefs.currency,
         )
-        const firstDay = Date.parse(today) - 6 * 864e5
-        const cutoff = Math.min(Date.parse(month), Date.parse(week), active ? firstDay : Infinity) - 864e5
+        if (reset) {
+          subscriptions = planAccumulator(expenseData ? JSON.parse(expenseData) : [], today, (x) =>
+            cost.convert(x.amount, x.currency, x.day),
+          )
+        }
+        const cutoff =
+          Math.min(
+            Date.parse(month),
+            Date.parse(week),
+            Date.parse(subscriptions?.from ?? today),
+            island || active ? firstDay : Infinity,
+          ) - 864e5
         for (const u of store.visible(rev, cutoff)) {
           const day = u.recordedDay || fmt.format(u.timestamp)
           if (day > today) continue
@@ -128,8 +201,11 @@ export function statusProvider(store: Store) {
               series.tokens[index] += u.total
               series.rows[index]++
             }
+          } else if (island && (day >= month || day >= since)) {
+            addActivity(activity, u, day, month)
           }
           const amount = cost.quote(u)?.value
+          subscriptions?.add(u, day, amount)
           const key = JSON.stringify([u.platform, u.model])
           for (const p of periods)
             if (day >= p.from) {
@@ -169,6 +245,18 @@ export function statusProvider(store: Store) {
         })
       return {
         live: tools?.length ? { tools, today, zone: prefs.zone, display: store.quotaDisplay() } : undefined,
+        usageActivity: !island
+          ? undefined
+          : {
+              since,
+              today,
+              tools: [...activity].map(([platform, { lastUsed, total, families }]) => ({
+                platform,
+                lastUsed,
+                primaryModel: [...families].find(([, tokens]) => tokens > total / 2)?.[0],
+              })),
+            },
+        planValue: subscriptions?.value(),
         deviceCount: syncState(store).peers.length + 1,
         quotaDisplay: store.quotaDisplay(),
         accounts: quotaProviders.map((p) => {
@@ -180,7 +268,7 @@ export function statusProvider(store: Store) {
             verified: !!a?.verified,
             message: a?.verified ? undefined : a?.message,
             plan:
-              a?.linked && !a.windows.some((w) => w.plan)
+              a?.linked && !(includeIsland && p === 'gemini') && !a.windows.some((w) => w.plan)
                 ? recordedPlan(store.get<Expense[]>('expenses', []), p, today)
                 : undefined,
           }

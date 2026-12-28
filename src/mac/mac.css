@@ -3,10 +3,11 @@
 html[data-platform='mac'] {
   --bg: transparent;
   --ink: rgb(255 255 255 / 0.96);
-  --ink-2: rgb(255 255 255 / 0.72);
-  --ink-3: rgb(255 255 255 / 0.56);
+  --ink-2: rgb(255 255 255 / 0.82);
+  --ink-3: rgb(255 255 255 / 0.68);
   --line: rgb(255 255 255 / 0.09);
-  --shade: rgb(8 9 13 / 0.34);
+  --shade: rgb(0 0 0 / 0.60);
+  --m-pixel: 1px;
   --lift: rgb(255 255 255 / 0.07);
   --accent: #f0894a;
   --good: #3ad07e;
@@ -27,6 +28,11 @@ html[data-platform='mac'] {
     BlinkMacSystemFont,
     sans-serif;
   scrollbar-width: none;
+}
+@media (min-resolution: 2dppx) {
+  html[data-platform='mac'] {
+    --m-pixel: 0.5px;
+  }
 }
 html[data-platform='mac'] body {
   background: transparent;
@@ -105,7 +111,7 @@ html[data-platform='mac'] ::selection {
 }
 
 /* Surfaces */
-.m-card {
+:where(html[data-platform='mac']) .m-card {
   position: relative;
   display: block;
   width: 100%;
@@ -113,11 +119,29 @@ html[data-platform='mac'] ::selection {
   padding: 18px 20px 20px;
   border-radius: 24px;
   background: var(--shade);
-  box-shadow:
-    inset 0 0 0 0.5px rgb(255 255 255 / 0.1),
-    inset 0 0.5px 0 rgb(255 255 255 / 0.2);
 }
-.m-card > header {
+/* Keep the center clear in WebKit as well as browsers using the standard mask operators. */
+html[data-platform='mac'] .m-card::before,
+html[data-platform='mac']
+  .m-page:where(:not([data-overview], [data-settings='reset']))
+  :is(.panel, .pref-list, .quota-account, .quota-controls, .claude-tools)::before {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: var(--m-pixel);
+  background: linear-gradient(rgb(255 255 255 / 0.24), rgb(255 255 255 / 0.04) 60%, rgb(190 215 255 / 0.12));
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+:where(html[data-platform='mac']) :is(.m-card, .m-quotas) > header {
   position: static;
   display: flex;
   align-items: flex-start;
@@ -130,7 +154,7 @@ html[data-platform='mac'] ::selection {
   border: 0;
   background: none;
 }
-.m-card > header h2 {
+:where(html[data-platform='mac']) :is(.m-card, .m-quotas) > header h2 {
   font-size: 16px;
   line-height: 28px;
   font-weight: 650;
@@ -159,24 +183,12 @@ html[data-platform='mac'] ::selection {
   gap: 16px;
 }
 
-/* Glass. WebKit draws the system material when the app allows it. */
-.m-glass {
+/* The window already samples the desktop. Controls need only a tint and a keyline. */
+:where(html[data-platform='mac']) .m-glass {
   background: rgb(255 255 255 / 0.1);
-  -webkit-backdrop-filter: blur(16px) saturate(1.7);
-  backdrop-filter: blur(16px) saturate(1.7);
   box-shadow:
     inset 0 0.5px 0 rgb(255 255 255 / 0.42),
-    inset 0 0 0 0.5px rgb(255 255 255 / 0.16),
-    0 2px 8px rgb(0 0 0 / 0.18);
-}
-@supports (-apple-visual-effect: -apple-system-glass-material) {
-  .m-glass {
-    -apple-visual-effect: -apple-system-glass-material;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    background: transparent;
-    box-shadow: none;
-  }
+    inset 0 0 0 0.5px rgb(255 255 255 / 0.16);
 }
 .m-btn {
   position: relative;
@@ -244,16 +256,14 @@ html[data-platform='mac'] ::selection {
   background: rgb(255 255 255 / 0.07);
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.08);
 }
-.m-seg > i {
+html[data-platform='mac'] .m-seg > i {
   position: absolute;
   left: 0;
   top: 2px;
   height: 24px;
   border-radius: 12px;
   background: var(--ui-fill);
-  box-shadow:
-    var(--ui-edge),
-    0 1px 4px rgb(0 0 0 / 0.24);
+  box-shadow: var(--ui-edge);
   transition:
     transform 0.36s var(--spring),
     width 0.3s var(--ease);
@@ -293,7 +303,6 @@ html[data-platform='mac'] ::selection {
   height: 20px;
   border-radius: 10px;
   background: #fff;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
   transition:
     translate 0.32s var(--spring),
     width 0.2s;
@@ -434,8 +443,10 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
 }
 
 /* Quotas, one row for a tool. The same reading order as the island. */
-.m-quotas {
-  padding-bottom: 8px;
+html[data-platform='mac'] .m-quotas {
+  min-width: 0;
+  position: relative;
+  padding: 18px 4px 8px;
 }
 .m-page .m-tool {
   display: grid;
@@ -593,6 +604,9 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
 .m-gauge > time {
   grid-column: 2;
 }
+html[data-platform='mac'] .m-gauge > time span + span {
+  display: none;
+}
 .m-spare {
   display: flex;
   gap: 8px;
@@ -600,17 +614,17 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
 }
 
 /* The clock */
-.m-page .m-next {
+:where(html[data-platform='mac']) .m-page .m-next {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
   padding: 16px 16px 15px;
   overflow: hidden;
-  transition: background-color 0.2s;
-}
-.m-page button.m-next:hover {
-  background: rgb(30 22 18 / 0.4);
 }
 .m-next .top {
   display: flex;
@@ -662,7 +676,6 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
 .m-dial .face line[data-head] {
   stroke: #ffc49c;
   stroke-width: 3.4;
-  filter: drop-shadow(0 0 5px rgb(255 150 84 / 0.9));
 }
 @keyframes m-face {
   from {
@@ -720,7 +733,7 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
 }
-.m-page .m-stats > :is(button, div) {
+:where(html[data-platform='mac']) .m-page .m-stats > :is(button, div) {
   align-content: start;
   display: grid;
   justify-content: start;
@@ -728,16 +741,24 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
   gap: 3px;
   padding: 11px 14px 12px;
   border-radius: 16px;
-  transition:
-    background-color 0.18s,
-    box-shadow 0.18s;
+  transition: background-color 0.18s;
 }
 .m-page .m-stats > button:hover {
   background: rgb(255 255 255 / 0.05);
 }
-.m-page .m-stats > button[aria-pressed='true'] {
-  background: var(--ui-fill);
-  box-shadow: var(--ui-edge);
+html[data-platform='mac'] .m-page .m-stats > button[aria-pressed='true'] {
+  position: relative;
+  background: rgb(255 255 255 / 0.08);
+  box-shadow: inset 0 var(--m-pixel) 0 rgb(255 255 255 / 0.24);
+}
+html[data-platform='mac'] .m-stats > button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  left: 14px;
+  bottom: 0;
+  width: 32px;
+  height: 2px;
+  background: var(--ui-accent);
 }
 .m-stats > :is(button, div) > span:first-child {
   display: flex;
@@ -831,11 +852,11 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
   border-radius: 8px;
   outline: none;
 }
-.m-chart .m-stack {
+html[data-platform='mac'] .m-chart .m-stack {
   display: flex;
   flex-direction: column-reverse;
   gap: 2px;
-  width: min(24px, 64%);
+  width: min(14px, 64%);
   height: 100%;
   transform-origin: bottom;
   animation: m-grow 0.5s var(--ease) backwards;
@@ -848,14 +869,18 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
     opacity: 0;
   }
 }
-.m-chart .m-stack i {
+html[data-platform='mac'] .m-chart .m-stack i {
+  mask-image: linear-gradient(#000, rgb(0 0 0 / 0.7));
   width: 100%;
   min-height: 2px;
   border-radius: 0;
   transition: height 0.42s var(--ease);
 }
-.m-chart .m-stack i:last-child {
-  border-radius: 4px 4px 0 0;
+html[data-platform='mac'] .m-chart .m-stack i:last-child {
+  border-radius: 3px 3px 0 0;
+}
+html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
+  mask-image: none;
 }
 .m-chart .cols[data-active] .m-stack {
   opacity: 0.38;
@@ -899,8 +924,7 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
   backdrop-filter: blur(22px) saturate(1.6);
   box-shadow:
     inset 0 0.5px 0 rgb(255 255 255 / 0.32),
-    inset 0 0 0 0.5px rgb(255 255 255 / 0.14),
-    0 10px 30px rgb(0 0 0 / 0.36);
+    inset 0 0 0 0.5px rgb(255 255 255 / 0.14);
   pointer-events: none;
   font-size: 12px;
   transition: left 0.16s var(--ease);
@@ -1398,7 +1422,6 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
   margin-top: -6px;
   border-radius: 9px;
   background: #fff;
-  box-shadow: 0 1px 5px rgb(0 0 0 / 0.4);
   -webkit-appearance: none;
   transition: scale 0.24s var(--spring);
 }
@@ -1495,26 +1518,141 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
 }
 
 /* Narrow windows */
+/* Keep both unboxed instruments in the dark part of the same pane. */
+html[data-platform='mac'] .m-page[data-overview] :is(.m-usage, .m-pair) {
+  --ink-3: var(--ink-2);
+  --ink-2: var(--ink);
+}
+/* At the lower edge of the window a white track stacks with Titanium's
+   selection. Use the same dark track as the activity card below it. */
+html[data-platform='mac'] .m-page[data-overview] :is(.m-detail > header, .m-rhythm) :is(.m-seg, .m-btn, .search) {
+  background: rgb(0 0 0 / 0.22);
+}
+html[data-platform='mac'] .m-snapshot .m-tools .m-btn {
+  background: rgb(0 0 0 / 0.22);
+}
+@media (max-height: 810px) {
+  html[data-platform='mac'] .m-page .m-top {
+    margin-top: 4px;
+  }
+  html[data-platform='mac'] .m-top :is(.m-quotas, .m-next) {
+    padding-block: 0;
+    --ink-2: var(--ink);
+  }
+  html[data-platform='mac'] .m-quotas .m-tool {
+    padding-block: 8px;
+  }
+}
+@container page (max-width: 900px) {
+  html[data-platform='mac'] .m-top {
+    grid-template-columns: minmax(0, 1fr) 194px;
+  }
+  html[data-platform='mac'] .m-top .m-next {
+    padding-inline: 4px;
+  }
+  html[data-platform='mac'] .m-quotas .m-tool {
+    grid-template-columns: 140px minmax(0, 1fr) 14px;
+    gap: 8px;
+  }
+  html[data-platform='mac'] .m-quotas .gauges {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  html[data-platform='mac'] .m-quotas .gauges > :only-child {
+    grid-column: 1 / -1;
+  }
+  html[data-platform='mac'] .m-quotas .m-gauge {
+    column-gap: 4px;
+  }
+}
+@container page (max-width: 740px) {
+  html[data-platform='mac'] .m-top {
+    grid-template-columns: minmax(0, 1fr) 148px;
+    margin-top: 8px;
+    gap: 12px;
+  }
+  html[data-platform='mac'] .m-top :is(.m-quotas, .m-next) {
+    padding-block: 0;
+  }
+  html[data-platform='mac'] .m-quotas > header {
+    margin-bottom: 4px;
+  }
+  html[data-platform='mac'] .m-top .m-dial {
+    width: 140px;
+  }
+  html[data-platform='mac'] .m-top .when {
+    color: #fff;
+  }
+  html[data-platform='mac'] .m-top .m-countdown {
+    font-size: 24px;
+    line-height: 28px;
+  }
+  html[data-platform='mac'] .m-quotas .m-tool {
+    grid-template-columns: 116px minmax(0, 1fr);
+    padding-block: 6px;
+    gap: 6px;
+  }
+  html[data-platform='mac'] .m-quotas .who .m-mark {
+    width: 20px !important;
+    height: 20px !important;
+  }
+  html[data-platform='mac'] .m-quotas .who .m-mark > * {
+    width: calc(100% * var(--s)) !important;
+    height: calc(100% * var(--s)) !important;
+  }
+  html[data-platform='mac'] .m-quotas .who {
+    gap: 6px;
+  }
+  html[data-platform='mac'] .m-quotas .go {
+    display: none;
+  }
+  html[data-platform='mac'] .m-quotas .gauges {
+    gap: 10px;
+  }
+  html[data-platform='mac'] .m-quotas .m-gauge {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 2px;
+  }
+  html[data-platform='mac'] .m-quotas .m-gauge > strong {
+    min-width: 0;
+    font-size: 16px;
+  }
+  html[data-platform='mac'] .m-quotas .m-ticks {
+    gap: 1px;
+    height: 16px;
+  }
+  html[data-platform='mac'] .m-quotas .m-gauge > time {
+    justify-self: end;
+  }
+  html[data-platform='mac'] .m-quotas .m-gauge > time span:first-child {
+    display: none;
+  }
+  html[data-platform='mac'] .m-quotas .m-gauge > time span + span {
+    display: inline;
+  }
+  html[data-platform='mac'] .m-top .m-next {
+    justify-content: flex-start;
+    gap: 0;
+    text-align: center;
+  }
+}
+@media (max-height: 660px) {
+  html[data-platform='mac'] .m-page[data-overview] {
+    padding-inline: 20px;
+  }
+  html[data-platform='mac'] .m-page[data-overview] .m-title {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+  html[data-platform='mac'] .m-page[data-overview] .m-title h1 {
+    flex-shrink: 0;
+  }
+  html[data-platform='mac'] .m-quotas .m-tool {
+    padding-block: 4px;
+  }
+}
 @container page (max-width: 780px) {
-  .m-top {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .m-page .m-next {
-    display: grid;
-    grid-template-columns: 186px minmax(0, 1fr);
-    column-gap: 20px;
-    justify-items: start;
-  }
-  .m-next .m-dial {
-    grid-row: 1 / 3;
-  }
-  .m-next .top {
-    align-self: end;
-  }
-  .m-next .when {
-    align-self: start;
-    padding-left: 4px;
-  }
   .m-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1562,12 +1700,20 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
   .m-notice > button {
     grid-column: 3;
   }
-  .m-page .m-tool {
-    grid-template-columns: minmax(0, 1fr) 14px;
-  }
-  .m-tool .gauges {
-    grid-row: 2;
-    grid-column: 1 / -1;
+}
+/* At the minimum window height, keep the announcement next to the dial,
+   above the clear lower edge of the glass. */
+@media (max-height: 740px) {
+  @container page (460px <= width <= 560px) {
+    html[data-platform='mac'] .m-hero[data-phase] {
+      grid-template-columns: 208px minmax(0, 1fr);
+      gap: 16px;
+      justify-items: stretch;
+      padding-inline: 0;
+    }
+    html[data-platform='mac'] .m-hero[data-phase] .m-announcement {
+      flex-wrap: wrap;
+    }
   }
 }
 
@@ -1583,12 +1729,12 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
     --ink-2: rgb(255 255 255 / 0.9);
     --ink-3: rgb(255 255 255 / 0.8);
     --line: rgb(255 255 255 / 0.3);
-    --shade: rgb(8 9 13 / 0.72);
+    --shade: rgb(0 0 0 / 0.72);
   }
 }
 @media (prefers-reduced-transparency: reduce) {
   html[data-platform='mac'] {
-    --shade: rgb(8 9 13 / 0.82);
+    --shade: rgb(0 0 0 / 0.82);
   }
 }
 
@@ -1612,45 +1758,44 @@ html[data-platform='mac'] {
 
 /* Surfaces: one level of cards, nothing boxed inside them. */
 html[data-platform='mac']
-  .m-page:where(:not([data-page='0'], [data-settings='reset']))
+  .m-page:where(:not([data-overview], [data-settings='reset']))
   :is(.panel, .pref-list, .quota-account, .quota-controls, .claude-tools) {
+  position: relative;
   border: 0;
   border-radius: 24px;
   background: var(--shade);
-  box-shadow:
-    inset 0 0 0 0.5px rgb(255 255 255 / 0.1),
-    inset 0 0.5px 0 rgb(255 255 255 / 0.2);
+  box-shadow: none;
 }
 html[data-platform='mac']
-  .m-page:where(:not([data-page='0'], [data-settings='reset']))
+  .m-page:where(:not([data-overview], [data-settings='reset']))
   :is(.stack, .pref-stack) {
   display: grid;
   gap: 16px;
 }
-html[data-platform='mac'] .m-page:where(:not([data-page='0'], [data-settings='reset'])) .panel .panelhead {
+html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='reset'])) .panel .panelhead {
   min-height: 28px;
   padding: 18px 20px 0;
   border: 0;
   background: none;
 }
-html[data-platform='mac'] .m-page:where(:not([data-page='0'], [data-settings='reset'])) .panel .panelhead h2 {
+html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='reset'])) .panel .panelhead h2 {
   font-size: 16px;
   line-height: 28px;
   font-weight: 650;
   letter-spacing: -0.012em;
   color: var(--ink);
 }
-html[data-platform='mac'] .m-page:where(:not([data-page='0'], [data-settings='reset'])) .panel > .pad {
+html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='reset'])) .panel > .pad {
   padding: 12px 20px 20px;
 }
 html[data-platform='mac']
-  .m-page:where(:not([data-page='0'], [data-settings='reset']))
+  .m-page:where(:not([data-overview], [data-settings='reset']))
   :is(p, .sub, .explain, .pref-note) {
   font-size: 12px;
   line-height: 17px;
   color: var(--ink-2);
 }
-html[data-platform='mac'] .m-page:where(:not([data-page='0'], [data-settings='reset'])) .pref-section > h2 {
+html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='reset'])) .pref-section > h2 {
   margin: 0;
   padding: 0 4px 8px;
   font-size: 13px;
@@ -1673,58 +1818,58 @@ html[data-platform='mac'] .m-page[data-settings='accounts'] .quota-controls > :i
     justify-content: space-between;
   }
 }
-html[data-platform='mac'] .m-page:where(:not([data-page='0'], [data-settings='reset'])) .pref-row {
+html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='reset'])) .pref-row {
   min-height: 54px;
   padding: 8px 20px;
   border: 0;
   background: none;
   transition: background-color 0.14s;
 }
-html[data-platform='mac'] .m-page:where(:not([data-page='0'], [data-settings='reset'])) .pref-list > * + * {
+html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='reset'])) .pref-list > * + * {
   border: 0;
   box-shadow: inset 0 0.5px 0 var(--line);
 }
 html[data-platform='mac']
-  .m-page:where(:not([data-page='0'], [data-settings='reset']))
+  .m-page:where(:not([data-overview], [data-settings='reset']))
   button.pref-row:hover {
   background: var(--lift);
 }
 html[data-platform='mac']
-  .m-page:where(:not([data-page='0'], [data-settings='reset']))
+  .m-page:where(:not([data-overview], [data-settings='reset']))
   .pref-list
   > :first-child {
   border-radius: 24px 24px 0 0;
 }
 html[data-platform='mac']
-  .m-page:where(:not([data-page='0'], [data-settings='reset']))
+  .m-page:where(:not([data-overview], [data-settings='reset']))
   .pref-list
   > :last-child {
   border-radius: 0 0 24px 24px;
 }
 html[data-platform='mac']
-  .m-page:where(:not([data-page='0'], [data-settings='reset']))
+  .m-page:where(:not([data-overview], [data-settings='reset']))
   .pref-list
   > :only-child {
   border-radius: 24px;
 }
-html[data-platform='mac'] .m-page:where(:not([data-page='0'], [data-settings='reset'])) .pref-label strong {
+html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='reset'])) .pref-label strong {
   font-size: 13.5px;
   font-weight: 600;
 }
-html[data-platform='mac'] .m-page:where(:not([data-page='0'], [data-settings='reset'])) .source-state {
+html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='reset'])) .source-state {
   font-size: 12px;
   font-weight: 500;
   color: var(--ink-2);
 }
 html[data-platform='mac']
-  .m-page:where(:not([data-page='0'], [data-settings='reset']))
+  .m-page:where(:not([data-overview], [data-settings='reset']))
   .source-state.attention {
   color: var(--warn);
 }
 
 /* Buttons are capsules of system glass. Only primary actions use the chosen accent. */
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   :is(.btn, .primary) {
   position: relative;
   isolation: isolate;
@@ -1747,51 +1892,51 @@ html[data-platform='mac']
     background-color 0.16s;
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   .btn:hover:not(:disabled) {
   background: rgb(255 255 255 / 0.18);
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   .primary {
   color: var(--on-ui);
   background: var(--ui-accent);
   box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.5);
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   .primary:hover:not(:disabled) {
   background: var(--ui-hover);
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   :is(.btn, .primary):active:not(:disabled) {
   scale: 0.955;
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   :is(.btn, .primary)
   svg {
   width: 15px;
   height: 15px;
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   .btn.danger {
   color: var(--bad);
 }
-html[data-platform='mac'] :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog) .link {
+html[data-platform='mac'] :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog) .link {
   color: var(--ink-2);
   font-size: 12px;
   font-weight: 600;
   text-decoration: none;
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   .link:hover {
   color: var(--ink);
 }
-html[data-platform='mac'] :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog) .icon {
+html[data-platform='mac'] :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog) .icon {
   width: 30px;
   height: 30px;
   border: 0;
@@ -1800,7 +1945,7 @@ html[data-platform='mac'] :is(.m-page:where(:not([data-page='0'], [data-settings
   color: var(--ink-3);
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   .icon:hover:not(:disabled) {
   background: rgb(255 255 255 / 0.12);
   color: var(--ink);
@@ -1808,7 +1953,7 @@ html[data-platform='mac']
 
 /* Fields */
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   :is(
     input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], .m-range),
     select,
@@ -1823,23 +1968,23 @@ html[data-platform='mac']
   font-size: 13px;
   font-weight: 500;
 }
-html[data-platform='mac'] :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog) .search {
+html[data-platform='mac'] :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog) .search {
   border: 0;
   background: none;
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   input[type='search'] {
   border-radius: 17px;
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   :is(.field, label) {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-2);
 }
-html[data-platform='mac'] :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog) .tabs {
+html[data-platform='mac'] :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog) .tabs {
   height: 28px;
   padding: 2px;
   border: 0;
@@ -1847,7 +1992,7 @@ html[data-platform='mac'] :is(.m-page:where(:not([data-page='0'], [data-settings
   background: rgb(255 255 255 / 0.07);
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   .tabs
   button {
   height: 24px;
@@ -1861,7 +2006,7 @@ html[data-platform='mac']
   font-weight: 600;
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   .tabs
   button[aria-pressed='true'] {
   background: var(--ui-fill);
@@ -1869,8 +2014,152 @@ html[data-platform='mac']
   color: #fff;
 }
 
+html[data-platform='mac'] .m-page .m-gemini-plan {
+  width: auto;
+  height: 28px;
+  padding-block: 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+html[data-platform='mac'] .m-price-tabs {
+  padding-inline: 4px;
+}
+html[data-platform='mac'] .m-price-note {
+  display: block;
+  padding-top: 14px;
+  border-top: var(--m-pixel) solid var(--line);
+  line-height: 1.5;
+}
+html[data-platform='mac'] .m-detail .m-hint {
+  margin-top: 12px;
+}
+html[data-platform='mac'] .m-page[data-settings='prices'] table {
+  table-layout: fixed;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-platform='mac'] .m-page[data-settings='prices'] table :is(th, td) {
+  padding: 8px 5px;
+  vertical-align: middle;
+}
+html[data-platform='mac'] .m-page[data-settings='prices'] th:nth-child(2) { width: 94px }
+html[data-platform='mac'] .m-page[data-settings='prices'] th:nth-child(3) { width: 9% }
+html[data-platform='mac'] .m-page[data-settings='prices'] th:nth-child(4) { width: 8% }
+html[data-platform='mac'] .m-page[data-settings='prices'] th:nth-child(5) { width: 10% }
+html[data-platform='mac'] .m-page[data-settings='prices'] th:nth-child(6) { width: 13% }
+html[data-platform='mac'] .m-page[data-settings='prices'] th:nth-child(7) { width: 8% }
+html[data-platform='mac'] .m-page[data-settings='prices'] th:nth-child(8) { width: 10% }
+html[data-platform='mac'] .m-page[data-settings='prices'] th:last-child { width: 72px }
+html[data-platform='mac'] .m-page[data-settings='prices'] :is(.ell, .brand) {
+  max-width: 100%;
+  min-width: 0;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-platform='mac'] .m-page[data-settings='prices'] td small {
+  display: block;
+  margin-top: 2px;
+}
+html[data-platform='mac'] .m-page[data-settings='prices'] td:last-child:not(:first-child) {
+  text-align: left;
+  white-space: nowrap;
+}
+html[data-platform='mac'] .m-page[data-settings='prices'] td:last-child[colspan='2'] {
+  text-align: right;
+}
+html[data-platform='mac'] .m-page[data-settings='prices'] .m-price-disclosure {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  max-width: 100%;
+  text-align: left;
+  color: var(--ink-2);
+  padding-block: 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+html[data-platform='mac'] .m-page[data-settings='prices'] .m-unused-prices .m-price-disclosure {
+  font-size: 13px;
+  width: 100%;
+}
+html[data-platform='mac'] .m-price-disclosure:hover:not(:disabled) {
+  color: var(--ink);
+}
+html[data-platform='mac'] .m-price-disclosure[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+html[data-platform='mac'] .m-page[data-settings='prices'] .m-prior-price td:first-child {
+  padding-left: 20px;
+}
+/* In the compact Spending pane keep the actions and all four rates in view.
+   Preserve the column headers for assistive technology. */
+@container page (width < 780px) {
+  html[data-platform='mac'] .m-page[data-settings='prices'] :is(table, tbody) {
+    display: block;
+    white-space: normal;
+  }
+  html[data-platform='mac'] .m-page[data-settings='prices'] thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  html[data-platform='mac'] .m-page[data-settings='prices'] tbody tr {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 1.6fr minmax(70px, 1fr);
+    gap: 6px 10px;
+    align-items: center;
+    padding: 12px 0;
+    border-bottom: var(--m-pixel) solid var(--line);
+  }
+  html[data-platform='mac'] .m-page[data-settings='prices'] table tbody td {
+    min-width: 0;
+    height: auto;
+    padding: 0;
+    overflow-wrap: anywhere;
+    box-shadow: none;
+  }
+  html[data-platform='mac'] .m-page[data-settings='prices'] td:first-child {
+    grid-column: 1 / 4;
+  }
+  html[data-platform='mac'] .m-page[data-settings='prices'] table tr td:last-child:not(:first-child) {
+    grid-area: 1 / 4;
+    width: 66px;
+    justify-self: end;
+  }
+  html[data-platform='mac'] .m-page[data-settings='prices'] td:nth-child(2) {
+    grid-column: span 2;
+  }
+  html[data-platform='mac'] .m-page[data-settings='prices'] tr.m-price-gap {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  html[data-platform='mac'] .m-page[data-settings='prices'] table tr.m-price-gap td,
+  html[data-platform='mac'] .m-page[data-settings='prices'] table tr.m-price-gap td:last-child:not(:first-child) {
+    grid-area: auto;
+    width: auto;
+  }
+  html[data-platform='mac'] .m-page[data-settings='prices'] table tr.m-price-gap td:last-child[colspan='1'] {
+    width: 66px;
+  }
+  html[data-platform='mac'] .m-page[data-settings='prices'] table tr.m-unused-prices td {
+    grid-column: 1 / -1;
+  }
+  html[data-platform='mac'] .m-page[data-settings='prices'] td[data-price] {
+    grid-row: 3;
+    align-self: end;
+  }
+  html[data-platform='mac'] .m-page[data-settings='prices'] td[data-price]::before {
+    content: attr(data-price);
+    display: block;
+    color: var(--ink-2);
+    font-size: 11.5px;
+  }
+}
+
 /* Tables: no box, no stripes, a thin line between rows. */
-html[data-platform='mac'] :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog) th {
+html[data-platform='mac'] :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog) th {
   height: 28px;
   padding: 0 10px;
   border: 0;
@@ -1879,7 +2168,7 @@ html[data-platform='mac'] :is(.m-page:where(:not([data-page='0'], [data-settings
   font-size: 11.5px;
   font-weight: 500;
 }
-html[data-platform='mac'] :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog) td {
+html[data-platform='mac'] :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog) td {
   height: 46px;
   padding: 0 10px;
   border: 0;
@@ -1889,22 +2178,22 @@ html[data-platform='mac'] :is(.m-page:where(:not([data-page='0'], [data-settings
   font-variant-numeric: tabular-nums;
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   :is(th, td):first-child {
   padding-left: 20px;
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   :is(th, td):last-child {
   padding-right: 20px;
 }
 html[data-platform='mac']
-  :is(.m-page:where(:not([data-page='0'], [data-settings='reset'])), dialog)
+  :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   tbody
   tr:hover {
   background: var(--lift);
 }
-html[data-platform='mac'] .m-page:where(:not([data-page='0'], [data-settings='reset'])) .meter {
+html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='reset'])) .meter {
   height: 4px;
   border-radius: 2px;
   background: rgb(255 255 255 / 0.1);
@@ -2043,27 +2332,134 @@ html[data-platform='mac'] .m-page .m-tools .select select {
 }
 
 /* Analysis and ledger pages */
-.m-actions {
-  justify-content: space-between;
+html[data-platform='mac'] .m-detail {
+  scroll-margin-top: 62px;
 }
-.m-actions .search {
-  width: 260px;
-  flex: 1 1 160px;
-}
-.m-actions .search input {
-  width: 100%;
-  min-width: 0;
-}
-.m-actions .search svg {
+html[data-platform='mac'] .m-detail .search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 150px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 14px;
+  background: var(--lift);
   color: var(--ink-2);
-  top: 10px;
 }
-.m-actions > .m-tools:first-child {
-  flex: 1 1 340px;
-  max-width: 360px;
+html[data-platform='mac'] .m-detail .search svg {
+  position: static;
+  flex: none;
+  color: inherit;
 }
-.m-actions > .m-tools:last-child {
-  margin-left: auto;
+html[data-platform='mac'] .m-detail .search input {
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 13px;
+  color: var(--ink);
+}
+html[data-platform='mac'] .m-detail .search input::placeholder {
+  color: var(--ink-2);
+}
+html[data-platform='mac'] .m-detail .search:focus-within {
+  box-shadow: var(--ui-edge);
+}
+html[data-platform='mac'] .m-detail .search input:focus-visible {
+  outline: 0;
+}
+html[data-platform='mac'] .m-detail .m-name .bar,
+html[data-platform='mac'] .m-detail .m-name .bar i {
+  height: 2px;
+}
+html[data-platform='mac'] .m-detail :is(.m-calendar, #usage-filters) {
+  margin-bottom: 12px;
+}
+html[data-platform='mac'] .m-detail .m-calendar {
+  justify-content: flex-end;
+}
+html[data-platform='mac'] .m-detail .m-other {
+  margin-top: 8px;
+}
+html[data-platform='mac'] .m-detail :is(.m-show-all, .m-breakdown) {
+  width: 100%;
+  min-height: 28px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+html[data-platform='mac'] .m-detail :is(.m-show-all, .m-breakdown):hover {
+  color: var(--ink);
+}
+html[data-platform='mac'] .m-detail :is(.m-show-all, .m-breakdown)[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+html[data-platform='mac'] .m-detail .m-breakdown {
+  justify-content: flex-start;
+  border-top: var(--m-pixel) solid var(--line);
+  margin-top: 8px;
+  padding-top: 12px;
+}
+html[data-platform='mac'] .m-detail .m-costs {
+  margin-top: 12px;
+}
+html[data-platform='mac'] .m-detail .m-platform-short {
+  display: none;
+}
+html[data-platform='mac'] .m-usage .m-filter-chip {
+  margin: 4px 14px 8px;
+  max-width: calc(100% - 28px);
+  min-height: 28px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-platform='mac'] .m-usage .m-filter-chip span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+html[data-platform='mac'] .m-usage .m-stats small {
+  white-space: normal;
+  text-align: left;
+}
+@container page (width < 660px) {
+  html[data-platform='mac'] .m-detail > header {
+    gap: 8px;
+  }
+  html[data-platform='mac'] .m-detail > header > .m-tools {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+  html[data-platform='mac'] .m-detail .m-seg button,
+  html[data-platform='mac'] .m-detail > header .m-btn {
+    padding-inline: 8px;
+  }
+}
+@container page (width < 460px) {
+  html[data-platform='mac'] .m-detail .m-seg button {
+    padding-inline: 6px;
+  }
+  html[data-platform='mac'] .m-detail .m-cost-part {
+    flex-wrap: wrap;
+  }
+}
+@container page (width < 570px) {
+  html[data-platform='mac'] .m-detail .m-platform-full {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  html[data-platform='mac'] .m-detail .m-platform-short {
+    display: inline;
+  }
+  html[data-platform='mac']:lang(ja) .m-detail > header .m-seg button {
+    padding-inline: 6px;
+  }
 }
 html[data-platform='mac'] #usage-filters select {
   border-radius: 17px;
@@ -2388,29 +2784,6 @@ html[data-platform='mac'] .m-page[data-settings='backup'] .m-hint {
   padding: 0;
   margin: 0 0 12px;
 }
-html[data-platform='mac'] dialog.welcome {
-  height: auto;
-  min-height: 0;
-}
-html[data-platform='mac'] dialog.welcome .intro-body {
-  scrollbar-width: none;
-}
-html[data-platform='mac'] dialog.welcome h2 {
-  font-size: 17px;
-  font-weight: 650;
-  line-height: 24px;
-}
-html[data-platform='mac'] dialog.welcome .intro-desktop {
-  height: 76px !important;
-  border-radius: 16px;
-}
-html[data-platform='mac'] dialog.welcome .intro-sync {
-  background: none;
-  color: var(--ink-2);
-}
-html[data-platform='mac'] dialog.welcome .intro-menu {
-  visibility: hidden;
-}
 html[data-platform='mac'] dialog .m-rule {
   flex-wrap: wrap;
   gap: 8px;
@@ -2504,23 +2877,6 @@ html[data-platform='mac'] dialog .panel .panelhead {
   display: none;
 }
 
-html[data-platform='mac'] dialog.welcome[open] {
-  height: fit-content;
-  inset-block-end: 18px;
-}
-html[data-platform='mac'] dialog.welcome .intro-body {
-  align-content: start;
-}
-html[data-platform='mac'] dialog.welcome #welcome-title:focus {
-  outline: none;
-  box-shadow: none;
-}
-html[data-platform='mac'] dialog.welcome .intro-tools {
-  background: none;
-}
-html[data-platform='mac'] dialog.welcome .intro-sync svg {
-  color: var(--ink-2);
-}
 @container page (max-width:720px) {
   .m-page[data-settings='island'] .m-rule {
     flex-wrap: wrap;
@@ -2531,4 +2887,230 @@ html[data-platform='mac'] dialog.welcome .intro-sync svg {
   .m-page[data-settings='island'] .m-rule > :last-child {
     margin-left: auto;
   }
+}
+
+/* Subscription guidance, activity and sharing belong to the Mac dashboard. */
+html[data-platform='mac'] .m-stats small.m-value-note {
+  color: var(--ui-accent);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+html[data-platform='mac'] .m-value-note svg {
+  flex-shrink: 0;
+}
+html[data-platform='mac'] .m-suggestion {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 0;
+}
+html[data-platform='mac'] .m-suggestion:not(:last-child) {
+  border-bottom: var(--m-pixel) solid var(--line);
+}
+html[data-platform='mac'] .m-suggestion > div {
+  flex: 1 1 180px;
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+html[data-platform='mac'] .m-rhythm {
+  container: rhythm / inline-size;
+}
+html[data-platform='mac'] .m-rhythm-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+html[data-platform='mac'] .m-rhythm figure {
+  position: relative;
+  display: grid;
+  grid-template-columns: 22px max-content;
+  grid-template-rows: 14px auto auto;
+  gap: 4px 6px;
+  margin: 0;
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 14px;
+}
+html[data-platform='mac'] :is(.m-year-months, .m-heatmap) {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: repeat(var(--weeks), var(--cell));
+  gap: 3px;
+}
+html[data-platform='mac'] .m-year-months span {
+  justify-self: start;
+  white-space: nowrap;
+}
+html[data-platform='mac'] .m-year-months span[data-last] {
+  justify-self: end;
+}
+html[data-platform='mac'] .m-year-weekdays {
+  display: grid;
+  grid-row: 2;
+  grid-template-rows: repeat(7, var(--cell));
+  row-gap: 3px;
+  font-size: 10px;
+  line-height: var(--cell);
+}
+html[data-platform='mac'] .m-year-weekdays span:nth-child(2) {
+  grid-row: 3;
+}
+html[data-platform='mac'] .m-year-weekdays span:nth-child(3) {
+  grid-row: 5;
+}
+html[data-platform='mac'] .m-heatmap {
+  grid-row: 2;
+  grid-template-rows: repeat(7, var(--cell));
+  grid-auto-flow: column;
+}
+html[data-platform='mac'] .m-year-key {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 6px;
+}
+html[data-platform='mac'] .m-year-key i:first-of-type {
+  margin-left: 4px;
+}
+html[data-platform='mac'] .m-year-key i:last-of-type {
+  margin-right: 4px;
+}
+html[data-platform='mac'] :is(.m-heatmap span, .m-year-key i) {
+  width: var(--cell);
+  height: var(--cell);
+  border-radius: 2.5px;
+  background: color-mix(in srgb, var(--ui-accent) calc(var(--density) * 100%), transparent);
+  scroll-margin-top: 110px;
+}
+html[data-platform='mac'] .m-rhythm [data-level='0'] {
+  background: var(--lift);
+}
+html[data-platform='mac'] .m-heatmap span[data-active] {
+  outline: 1px solid var(--ink-2);
+  outline-offset: 1px;
+}
+html[data-platform='mac'] .m-rhythm .m-tip {
+  grid-area: 2 / 2;
+  top: auto;
+  width: max-content;
+  max-width: 100%;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  line-height: 17px;
+  transition: none;
+}
+html[data-platform='mac'] .m-rhythm :is(dl, dt, dd) {
+  margin: 0;
+}
+html[data-platform='mac'] .m-rhythm dl {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  line-height: 20px;
+}
+html[data-platform='mac'] .m-rhythm dl > div {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  border: none;
+  padding: 0;
+}
+html[data-platform='mac'] .m-rhythm dt {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+html[data-platform='mac'] .m-rhythm dd {
+  display: flex;
+  justify-content: end;
+  align-items: baseline;
+  font-size: 15px;
+  white-space: nowrap;
+}
+@container rhythm (min-width: 1000px) {
+  html[data-platform='mac'] .m-rhythm-body {
+    grid-template-columns: minmax(0, 1fr) 232px;
+    gap: 32px;
+  }
+  html[data-platform='mac'] .m-rhythm dl {
+    display: block;
+  }
+  html[data-platform='mac'] .m-rhythm dl > div {
+    padding: 9px 0;
+  }
+  html[data-platform='mac'] .m-rhythm dd {
+    flex-wrap: wrap;
+  }
+  html[data-platform='mac'] .m-rhythm dl > div + div {
+    border-top: var(--m-pixel) solid var(--line);
+  }
+}
+/* At compact widths keep three independent rows with no wrapped values. */
+html[data-platform='mac'] .m-rhythm.stacked {
+  padding-block: 12px 10px;
+}
+html[data-platform='mac'] .m-rhythm.stacked > header {
+  margin-bottom: 6px;
+}
+html[data-platform='mac'] .m-rhythm.stacked .m-rhythm-body {
+  gap: 6px;
+}
+html[data-platform='mac'] .m-rhythm.stacked figure {
+  row-gap: 2px;
+}
+html[data-platform='mac'] .m-rhythm.stacked .m-year-key {
+  margin-top: 0;
+}
+html[data-platform='mac'] .m-rhythm.stacked dl {
+  display: block;
+  line-height: 18px;
+}
+html[data-platform='mac'] .m-share {
+  position: relative;
+  display: grid;
+  gap: 16px;
+  padding: 16px 20px 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-platform='mac'] .m-share canvas {
+  width: 100%;
+  aspect-ratio: 16/9;
+  min-width: 0;
+  border-radius: 14px;
+}
+html[data-platform='mac'] :is(.m-share-options, .m-share-actions, .m-share-options > span) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+html[data-platform='mac'] .m-share-options {
+  justify-content: space-between;
+}
+html[data-platform='mac'] .m-share-actions {
+  justify-content: flex-end;
+}
+html[data-platform='mac'] .m-share-actions small {
+  margin-right: auto;
+  color: var(--ink-2);
+}
+html[data-platform='mac'] .m-share-toast {
+  position: absolute;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 16px;
+  color: var(--ink);
+  background: rgb(0 0 0 / 0.88);
+  pointer-events: none;
 }

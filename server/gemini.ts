@@ -1,5 +1,5 @@
 // Antigravity owns sign-in and quota retrieval. No prompts, package imports
-// or credential files. Only the two documented Gemini windows leave here.
+// or credential files. Only Gemini windows and their optional tier leave here.
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
 import { access, mkdtemp, rm, stat } from 'node:fs/promises'
@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { quotaPlatforms, type WindowInfo } from '../shared/types'
 import { cliEnv } from './desktop'
 import { hash } from './parse'
+import { probeGeminiPlan } from './geminiPlan'
 
 export const geminiErrors = {
   missing: '未找到 Antigravity CLI，请安装并登录后重试',
@@ -98,11 +99,19 @@ function diagnostic(text: string, fallback: string) {
   return fallback
 }
 
-let supported: string | undefined
+export type PlanCheck = { checked: number; version: string }
+export type PlanRequest = {
+  previous?: PlanCheck
+  manual: boolean
+  signal: AbortSignal
+  remember: (stamp: PlanCheck) => void
+}
+let supported: { identity: string; plan: boolean } | undefined
 export async function readGemini(
   client?: Client,
   timeout = 20000,
   env: NodeJS.ProcessEnv = cliEnv,
+  request?: PlanRequest,
 ): Promise<WindowInfo[]> {
   const tool = client ?? (await findGemini(env))
   const cwd = await mkdtemp(join(tmpdir(), 'argus-agy-'))
@@ -161,15 +170,17 @@ export async function readGemini(
       return JSON.stringify([tool.file, tool.args, s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs])
     }
     const identity = await fingerprint()
-    if (supported !== identity || tool.args?.length) {
+    if (supported?.identity !== identity || tool.args?.length) {
       const { out, err } = await run(true)
-      if (
-        !/^[ \t]*usage[ \t]+Show account quota usage\b/im.test(out + '\n' + err) ||
-        (await fingerprint()) !== identity
-      )
+      const help = out + '\n' + err
+      if (!/^[ \t]*usage[ \t]+Show account quota usage\b/im.test(help) || (await fingerprint()) !== identity)
         throw Error(geminiErrors.version)
-      supported = identity
+      supported = {
+        identity,
+        plan: /^[ \t]*--settings(?:\s|=|$)/m.test(help) && /^[ \t]*--no-server(?:\s|$)/m.test(help),
+      }
     }
+    const capabilities = supported
     const { out, err } = await run(false)
     let value: unknown
     try {
@@ -181,6 +192,29 @@ export async function readGemini(
     if (!windows.length) {
       if (response.safeParse(value).success) throw Error(geminiErrors.empty)
       throw Error(diagnostic(err || out, geminiErrors.format))
+    }
+    if (process.platform === 'darwin' && capabilities.plan && request && !request.signal.aborted) {
+      // Key by the same binary fingerprint as the help gate. No executable
+      // path is written to the ledger, and no extra CLI is run per refresh.
+      const version = hash(identity)
+      const last = request.previous
+      const now = Date.now()
+      if (
+        request.manual ||
+        last?.version !== version ||
+        now < last.checked ||
+        now - last.checked > 86400_000
+      ) {
+        try {
+          if ((await fingerprint()) !== identity) return windows
+          const plan = await probeGeminiPlan(tool, isolated, request.signal)
+          if (plan) for (const window of windows) window.plan = plan
+        } catch {
+          // Unavailable PTY, unsupported app or missed status callbacks must
+          // never invalidate the verified Gemini limits.
+        }
+        if (!request.signal.aborted) request.remember({ version, checked: Date.now() })
+      }
     }
     return windows
   } finally {

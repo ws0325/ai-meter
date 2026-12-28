@@ -28,7 +28,7 @@ import {
 import { adapters, readIssue, sessionRunning, sessionTiming, type State, type Usage } from '../shared/types'
 import { Detail, Select, Modal, Field, form, windowLabel } from './ui'
 import { AccountOverview, AccountSlot, QuotaSwitch } from './accounts'
-import { groups, groupOf, routeOf, isPane, type Pane } from './navigation'
+import { groups, groupOf, routeOf, isPane, macDetailsPage, type Pane } from './navigation'
 import { NavigationControls, PageSwitcher, Sidebar, useNavigation } from './sidebar'
 import { ClaudeConnect } from './claude'
 import { Overview } from './dashboard'
@@ -216,7 +216,14 @@ function App() {
         go(target.page, target.pane)
       }
     }
-    const openGuide = () => showGuide(true)
+    const openGuide = () => {
+      if (macDesktop) {
+        if (document.querySelector('dialog[open]')) return
+        go(0)
+        window.scrollTo(0, 0)
+      }
+      showGuide(true)
+    }
     window.addEventListener('meter-guide', openGuide)
     const claude = () => {
       if (!macDesktop || !document.querySelector('dialog[open]')) showMenu('claude')
@@ -315,7 +322,8 @@ function App() {
     preset === '全部历史'
       ? [[all.at(-1)?.day ?? today, ...(state?.expenses.map((x) => x.day) ?? [])].sort()[0], today]
       : dateRange(preset, today, custom[0], custom[1])
-  const platform = page === 0 ? scope : '全部平台'
+  const overview = page === 0 || (macDesktop && macDetailsPage(page))
+  const platform = overview ? scope : '全部平台'
   const deviceIds = useMemo(
     () =>
       state?.deviceSync?.enabled
@@ -329,7 +337,7 @@ function App() {
         : [],
     [state?.deviceSync, all],
   )
-  const selected = page === 0 && deviceIds.includes(device) ? device : ''
+  const selected = overview && deviceIds.includes(device) ? device : ''
   const scoped = useMemo(
     () =>
       !selected && platform === '全部平台'
@@ -361,7 +369,22 @@ function App() {
       // changes the accent, even if the user also changes currency immediately.
       const result = await api(op, op === 'prefs' ? { ...b, accentColor: undefined } : b)
       await refreshAfterChange()
-      notify(result.message || message || tr('已保存'))
+      if (op === 'update-prices' && Array.isArray(result.failed)) {
+        const failed = result.failed.join(' / ')
+        if (result.updated) {
+          notify(
+            failed
+              ? tr('已更新 {0} 条价格，未能获取 {1} 的价格，已保留原价。', result.updated, failed)
+              : tr('已更新 {0} 条价格。', result.updated),
+          )
+        } else {
+          const checked = result.checked || 0
+          const unchanged = checked || !failed ? tr('已核对 {0} 个型号，价格没有变化。', checked) : ''
+          notify(
+            [unchanged, failed && tr('未能获取 {0} 的价格，已保留原价。', failed)].filter(Boolean).join(' '),
+          )
+        }
+      } else notify(result.message || message || tr('已保存'))
       return true
     } catch (e) {
       notify((e as Error).message)
@@ -506,7 +529,7 @@ function App() {
               setPreset('自定义')
             } else if (key === 'platform') filter(value)
             else if (key === 'device') chooseDevice(value)
-            else if (key === 'guide') showGuide(true)
+            else if (key === 'guide') window.dispatchEvent(new Event('meter-guide'))
             else if (key === 'claude') showMenu('claude')
             else if (key === 'toast') notify('')
             else if (key === 'sync') void act('sync')

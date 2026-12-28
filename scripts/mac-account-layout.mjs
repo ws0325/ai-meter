@@ -1,5 +1,9 @@
 // node scripts/mac-account-layout.mjs
 // Synthetic WebKit bridge and accounts. No app profile or service is opened.
+import { checkPricesAndPlans, checkSpendingReview } from './mac-price-check.mjs'
+import { checkShare } from './mac-share-check.mjs'
+import { checkMacNavigation } from './mac-navigation-check.mjs'
+import { checkDetails } from './mac-details-check.mjs'
 import { checkLedger } from './mac-ledger-check.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -29,6 +33,7 @@ try {
     await page.clock.setFixedTime(new Date(now))
     const state = macState(locale)
     const writes = []
+    let fetched = false
     let rejectColor = false
     await page.route('**/*', (route) => {
       const request = route.request()
@@ -43,6 +48,14 @@ try {
           if (rejectColor) return route.fulfill({ status: 400, json: { error: 'test failure' } })
           Object.assign(state.prefs, body)
         }
+        if (path === '/api/gemini-plan') state.accounts.gemini.manualPlan = body.plan
+        if (path === '/api/update-prices') {
+          assert.deepEqual(body, {})
+          const updated = fetched ? 0 : 5
+          fetched = true
+          return route.fulfill({ json: { checked: 52, updated, failed: ['DeepSeek', 'OpenCode'] } })
+        }
+        if (path === '/api/expense') state.expenses.push({ ...body, id: 'demo-confirmed' })
         if (path === '/api/island-preferences') state.islandPreferences = body
         if (path === '/api/device-configure' && !body.enabled)
           state.deviceSync = { enabled: false, peers: [] }
@@ -79,6 +92,7 @@ try {
     })
     await page.goto(origin + '/#' + 'a'.repeat(64))
     await page.locator('main.m-page').waitFor()
+    await checkMacNavigation(page, locale)
     await page.evaluate(() =>
       window.dispatchEvent(new CustomEvent('argus-native', { detail: { key: 'goto', value: 'accounts' } })),
     )
@@ -148,7 +162,8 @@ try {
     assert.equal(await page.locator('.m-windows > div').count(), 6)
     await page.locator('.m-reset-title button').first().click()
     await hero.waitFor()
-    failures.push(...(await checkLedger(page, locale, sizes.slice(0, 3))))
+    await checkDetails(page, state, locale, [...sizes, [1020, 900]])
+    failures.push(...(await checkLedger(page, locale, [...sizes.slice(0, 3), [1020, 900]])))
     const visit = async (value) => {
       await page.evaluate(
         (value) => window.dispatchEvent(new CustomEvent('argus-native', { detail: { key: 'goto', value } })),
@@ -209,9 +224,9 @@ try {
     assert.deepEqual(await identity(), original, 'accent must not recolor brand or quota data')
     await visit('general')
     await page.evaluate(() => window.dispatchEvent(new Event('meter-guide')))
-    const next = page.locator('dialog[open] .intro-bottom button:last-child')
+    const next = page.locator('dialog.m-tour[open] .m-tour-footer button:last-child')
     for (let step = 1; step <= 3; step++) {
-      assert.equal(await page.locator('dialog .intro-top span').innerText(), step + ' / 3')
+      assert.equal(await page.locator('dialog.m-tour').getAttribute('data-step'), String(step))
       const box = await next.boundingBox()
       assert.ok(box && box.y + box.height <= 560 && box.y >= 52)
       if (step < 3) await next.click()
@@ -281,12 +296,15 @@ try {
     }
     await go('0')
     await page.locator('main[data-page="0"] .m-tool [data-state="awaiting"]').waitFor({ timeout: 4000 })
+    await checkShare(page, state, writes, locale, sizes.slice(0, 3))
+    await checkSpendingReview(page, state, locale)
+    await checkPricesAndPlans(page, state, visit, locale)
     assert.deepEqual(errors, [])
     await page.close()
   }
   assert.deepEqual(failures, [])
   console.log(
-    'Four languages passed. Ledger and live sessions covered three pane sizes, accounts and One Reset covered four.',
+    'Four languages passed. Share card, subscription value, ledger and live sessions covered three pane sizes, accounts and One Reset covered four.',
   )
 } finally {
   await browser.close()

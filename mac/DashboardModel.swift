@@ -10,6 +10,7 @@ import WebKit
   @Published private(set) var connected = false
   @Published private(set) var toast: Toast?
   @Published private(set) var searching = 0
+  @Published var sidebarVisible = true
   struct UpdateOffer: Equatable, Codable {
     let version, build: String
   }
@@ -31,6 +32,7 @@ import WebKit
   var deliver: (String, String) -> Void = { _, _ in }
   var retry: () -> Void = {}
   private var asked: String?
+  private var revealActivity = false
   private var restoreAfterModal: String?
   private var tabs: [DashboardPage: String] = [:]
   private var latest = ""
@@ -66,20 +68,41 @@ import WebKit
   func open(_ page: DashboardPage, tab: String? = nil) {
     open(DashboardPlace(page: page, tab: tab ?? tabs[page]))
   }
+  func openSearchResult(_ result: DashboardSearch.Result) {
+    open(result.place)
+    guard connected, result.place.route == "0",
+      [tr("使用记录"), tr("生成分享卡"), "使用记录", "生成分享卡", "Share Card"].contains(result.title) else { return }
+    // Wait for WebKit to accept the navigation (an unsaved form can cancel it).
+    if asked != nil { revealActivity = true }
+    else if !shared.modal { deliver("focusActivity", "") }
+  }
   func open(_ next: DashboardPlace) {
+    revealActivity = false
     // The sidebar answers at once. The page confirms, or refuses with a question.
     place = next
-    if let tab = next.tab { tabs[next.page] = tab }
+    // Remember toolbar tabs only. Selecting Overview always opens the top,
+    // even after a search took us directly to the models or date table.
+    if !next.page.tabs.isEmpty { tabs[next.page] = next.tab }
     guard connected, !next.route.isEmpty else { return }
     // React doesn't post a second snapshot for an unchanged route. Waiting
     // for one would swallow the next navigation originating inside the page.
-    if next.route == shared.route && asked == nil { return }
+    if next.route == shared.route && asked == nil {
+      // Reopening the current grouping from search or the island must still
+      // reveal the in-page table, without creating another history entry.
+      if next.page == .overview && next.route != "0" && !shared.modal {
+        deliver("focusDetails", next.route)
+      }
+      return
+    }
     asked = next.route
     deliver("goto", next.route)
   }
   func back() { if shared.back { deliver("back", "") } }
   func forward() { if shared.forward { deliver("forward", "") } }
-  func search() { searching += 1 }
+  func search() {
+    sidebarVisible = true
+    searching += 1
+  }
 
   // MARK: Messages from the pages
 
@@ -112,9 +135,13 @@ import WebKit
     // Ignore a message that was already on its way when the user clicked.
     if let asked, next.route != asked, !next.modal { return }
     asked = nil
-    if let confirmed = DashboardPage.resolve(next.route), confirmed != place {
+    if revealActivity {
+      revealActivity = false
+      if next.route == "0", !next.modal { deliver("focusActivity", "") }
+    }
+    if next.route != place.route, let confirmed = DashboardPage.resolve(next.route) {
       place = confirmed
-      if let tab = confirmed.tab { tabs[confirmed.page] = tab }
+      if !confirmed.page.tabs.isEmpty { tabs[confirmed.page] = confirmed.tab }
     }
   }
 

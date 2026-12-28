@@ -13,6 +13,7 @@ import { Amount, Blank, Button, Card, Mark, Ticks } from './parts'
 
 export function Bills({ v, period }: MacPage) {
   const [editing, edit] = useState<Partial<Expense>>()
+  const [confirming, confirmPlan] = useState(false)
   const [removing, remove] = useState<Expense>()
   const data = useMemo(() => macBilling(v, 4)!, [v.state, v.rows, v.expenses, v.from, v.to, v.today])
   const bills = new Map(v.state.expenses.map((x) => [x.id, x]))
@@ -21,7 +22,7 @@ export function Bills({ v, period }: MacPage) {
     <>
       <div className="m-title m-reset-title">
         <div>
-          <h1>{tr('账单与预算')}</h1>
+          <h1>{tr('账单')}</h1>
           <p>
             {data.missing
               ? tr('部分记录缺少汇率，实际支出可能不完整。')
@@ -49,6 +50,41 @@ export function Bills({ v, period }: MacPage) {
         </div>
       </Card>
       <Card title={tr('订阅值不值')}>
+        {data.suggestions.map((x) => (
+          <div className="m-entry m-suggestion" key={x.platform}>
+            <Mark name={x.platform} />
+            <div>
+              <b>
+                {x.platform} · {x.plan}
+              </b>
+              <small>
+                {x.amount
+                  ? tr('标准月费 US${0} · 从 {1} 起算', x.amount, x.day)
+                  : tr('已识别套餐，请确认实付金额与周期')}
+              </small>
+            </div>
+            {x.amount && (
+              <Button
+                small
+                disabled={confirming}
+                onClick={async () => {
+                  if (confirming) return
+                  confirmPlan(true)
+                  try {
+                    await v.act('expense', x, tr('账单已保存'))
+                  } finally {
+                    confirmPlan(false)
+                  }
+                }}
+              >
+                {tr('确认登记')}
+              </Button>
+            )}
+            <Button small disabled={confirming} onClick={() => edit(x)}>
+              {x.amount ? tr('自定义') : tr('填写实付')}
+            </Button>
+          </div>
+        ))}
         {data.plans.map((x) => {
           const original = bills.get(x.id)!
           const scale = Math.max(x.actualAmount ?? 0, x.estimatedAmount ?? 0)
@@ -93,7 +129,7 @@ export function Bills({ v, period }: MacPage) {
             </div>
           )
         })}
-        {!data.plans.length && (
+        {!data.plans.length && !data.suggestions.length && (
           <Blank title={tr('暂无订阅记录')}>{tr('添加订阅付款后，可对比实付和 API 等效费用。')}</Blank>
         )}
       </Card>

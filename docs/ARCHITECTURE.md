@@ -24,7 +24,7 @@
 
 ## Dashboard 导航与布局
 
-[Mac 主窗口](../mac/Dashboard.swift) 的分栏、搜索、前进后退和工具栏由 SwiftUI 与 AppKit 负责。[页面映射](../mac/DashboardPages.swift) 定义四组、十三个入口和十九个页面目标。[窗口宿主](../mac/DashboardWindow.swift) 在系统玻璃上放置透明的非持久 WKWebView。[页面入口](../src/mac/app.tsx) 使用同一份账本和导航状态渲染总览、One Reset、会话、分析、账单及设置。Windows 不注册 Mac 消息通道。
+[Mac 主窗口](../mac/Dashboard.swift) 的分栏、搜索、前进后退和工具栏由 SwiftUI 与 AppKit 负责。[页面映射](../mac/DashboardPages.swift) 将十九个页面目标归入七个侧栏入口，总览中的明细分组与花费中的汇率仍可直接打开。[窗口宿主](../mac/DashboardWindow.swift) 在系统玻璃上放置透明的非持久 WKWebView。[页面入口](../src/mac/app.tsx) 使用同一份账本和导航状态渲染总览、One Reset、会话、分析、账单及设置。Windows 不注册 Mac 消息通道。
 
 [窗口模型](../mac/DashboardModel.swift) 只接收导航与工具栏所需摘要，按需向页面发送动作。关闭窗口前检查草稿，释放网页后保留待打开的目标。[本机提醒](../mac/DashboardReminders.swift) 对相同窗口去重，在测试中隔离通知中心。预览只使用 [模拟数据](../scripts/fixture.mjs)，由 [独立宿主](../mac/Tests/DashboardPreview.swift) 采集本进程的窗口与绘制桌面。
 
@@ -79,7 +79,7 @@
 
 [claude.ts](../server/claude.ts) 参考了 [CodexBar 的 CLI 数据来源说明](https://github.com/steipete/CodexBar/blob/main/docs/claude.md) 和 [ClaudeStatusProbe](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBarCore/Providers/Claude/ClaudeStatusProbe.swift) 的隔离目录思路，独立实现非交互查询。先以系统用户身份运行官方认证检查，仅对 Claude 订阅执行内置命令。查询在应用数据下的私有 Quota 目录运行，关闭项目设置、会话持久化、用户钩子、工具和 MCP，限定环境、输出上限和超时。解析额度行中的日期、时间和时区，兼容 Windows 客户端仍返回本地时区的情况。忽略会话费用、插件和建议等其余文字。程序不操作终端信任提示，不访问浏览器 Cookie 或钥匙串。登录由客户端处理。
 
-[gemini.ts](../server/gemini.ts) 查找 Google 的 Antigravity CLI，核对客户端支持的命令，在临时目录调用 `agy usage --json`。只接收 `gemini-5h` 和 `gemini-weekly` 的有效剩余比例和未来重置时间。Google 登录交给官方客户端。旧版 Gemini CLI 的本地日志走独立扫描流程，重复写入同一请求时按标识修正。
+[gemini.ts](../server/gemini.ts) 查找 Google 的 Antigravity CLI，核对客户端支持的命令，在临时目录调用 `agy usage --json`。只接收 `gemini-5h` 和 `gemini-weekly` 的有效剩余比例和未来重置时间。Google 登录交给官方客户端。Mac 首连、手动核实、可执行文件变化或上次尝试超过 24 小时后，在核对命令行参数且额度读取成功的前提下，通过 [geminiPlan.ts](../server/geminiPlan.ts) 在临时空目录调用系统 Expect。一次性设置的状态栏命令仅通过本机私有套接字回传套餐名。8 秒内未返回时终止本次进程组，必要时再等 2 秒强停。没有终端支持、回调失败或超时都不影响已核实的额度。旧版 Gemini CLI 的本地日志走独立扫描流程，重复写入同一请求时按标识修正。
 
 macOS 状态栏和 React 共用账号结果。已连接时本机日志和旧版账户窗口不参与该账号的额度展示。本地 Token 的折算仍使用独立的价格引擎。CodexBar 的 MIT 许可项目仅作开发参考，发行包未嵌入其可执行文件。
 

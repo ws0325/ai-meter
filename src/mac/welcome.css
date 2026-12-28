@@ -1,0 +1,278 @@
+/* WKWebView spans the detail pane. Leave the native toolbar and sidebar
+   visible but inactive. Keep the stage and actions outside the scroller. */
+html[data-platform='mac'] dialog.m-tour[open] {
+  display: grid;
+  grid-template-rows: 196px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  inset: 0;
+  margin: auto;
+  width: 640px;
+  height: 520px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  border: 0;
+  padding: 0;
+  border-radius: 28px;
+  overflow: hidden;
+  background: rgb(14 15 18 / 0.94);
+  box-shadow: 0 30px 80px rgb(0 0 0 / 0.55);
+  color: var(--ink);
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(
+      rgb(255 255 255 / 0.26),
+      rgb(255 255 255 / 0.05) 60%,
+      rgb(190 215 255 / 0.14)
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    pointer-events: none;
+    z-index: 3;
+  }
+  &::backdrop {
+    background: rgb(0 0 0 / 0.22);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  & .m-tour-content {
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 0 40px;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    scrollbar-width: thin;
+  }
+  & .m-tour-copy {
+    position: relative;
+    text-align: center;
+    padding-top: 20px;
+  }
+  & .m-tour-copy :is(h2, .m-tour-out > div) {
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 30px;
+    letter-spacing: -0.02em;
+    margin: 0;
+    outline: none;
+    box-shadow: none;
+    color: var(--ink);
+  }
+  & .m-tour-copy p {
+    margin: 6px 0 0;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--ink-2);
+  }
+  & .m-tour-out {
+    position: absolute;
+    inset: 20px 0 auto;
+    animation: m-tour-leave 0.12s var(--ease) both;
+    pointer-events: none;
+  }
+  & .m-tour-in {
+    animation: m-tour-enter 0.22s var(--ease) backwards;
+  }
+  & .m-tour-out + .m-tour-in {
+    animation-delay: 0.12s;
+  }
+  & .m-tour-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    padding-block: 8px;
+  }
+  & .m-tour-sides {
+    display: flex;
+    justify-content: center;
+    align-items: end;
+    gap: 12px;
+  }
+  & .m-tour-sides label {
+    min-width: 0;
+    display: grid;
+    gap: 6px;
+    flex: 0 1 180px;
+  }
+  & .m-tour-sides small {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  & .m-tour-sides label > span {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 44px;
+    padding: 0 14px;
+    border-radius: 14px;
+    background: var(--lift);
+    font-size: 14px;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--ink);
+  }
+  & .m-tour-sides label > span > svg:last-of-type {
+    margin-left: auto;
+    color: var(--ink-2);
+  }
+  & [data-tool='qwen'] > :is(.tour-mark, .logo) {
+    background: rgb(255 255 255 / 0.18);
+    border-radius: 5px;
+  }
+  & .m-tour-sides select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  & .m-tour-sides label:focus-within > span {
+    outline: 2px solid var(--ui-accent);
+  }
+  & .m-tour-sides button {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    margin-bottom: 6px;
+    border-radius: 16px;
+    border: 0;
+    background: none;
+    color: var(--ink-2);
+    display: grid;
+    place-items: center;
+  }
+  & .m-tour-footer {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 0 24px 22px;
+  }
+  & .m-tour-footer button {
+    height: 36px;
+    border: 0;
+    border-radius: 18px;
+    padding: 0 12px;
+    color: var(--ink-2);
+    font-size: 14px;
+    background: none;
+    white-space: nowrap;
+    margin-left: auto;
+  }
+  & .m-tour-footer button:last-child {
+    margin-left: 0;
+    width: 104px;
+    background: var(--ui-accent);
+    color: #0b0b0d;
+    font-weight: 650;
+  }
+  & .m-tour-footer button:not(:last-child):hover,
+  & .m-tour-sides button:hover {
+    background: var(--lift);
+  }
+  & .m-tour-footer button:last-child:hover {
+    opacity: 0.94;
+  }
+  & .m-tour-dots {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  & .m-tour-dots i {
+    width: 6px;
+    height: 6px;
+    border-radius: 3px;
+    background: rgb(255 255 255 / 0.22);
+  }
+  & .m-tour-dots i[data-on='true'] {
+    width: 18px;
+    background: var(--ink);
+  }
+  & .m-tour-footer .language-picker {
+    padding: 0;
+    min-height: 0;
+    gap: 0;
+    min-width: 0;
+  }
+  & .language-picker > span {
+    display: none;
+  }
+  & .language-picker select {
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    height: 28px;
+    border: 0;
+    font-size: 12px;
+    color: var(--ink-2);
+    background-color: transparent;
+  }
+  &[data-paused='true'] :is(.m-tour-copy > div, .spin svg) {
+    animation-play-state: paused;
+  }
+  @media (max-width: 610px) {
+    & .m-tour-content {
+      padding-inline: 16px;
+    }
+    & .m-tour-footer {
+      padding-inline: 16px;
+      gap: 6px;
+    }
+    & .m-tour-sides {
+      gap: 6px;
+    }
+  }
+  @media (max-width: 430px) {
+    & .m-tour-sides {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    & .m-tour-sides label {
+      flex: auto;
+    }
+    & .m-tour-sides button {
+      margin: auto;
+    }
+    & .m-tour-dots {
+      gap: 3px;
+    }
+    & .m-tour-footer {
+      padding-inline: 10px;
+    }
+    & .m-tour-footer button {
+      padding: 0 6px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & .m-tour-out {
+      display: none;
+    }
+    & .m-tour-copy .m-tour-in,
+    & .m-tour-body > :not([hidden]) {
+      animation: m-tour-fade 0.15s var(--ease) backwards !important;
+    }
+  }
+}
+@keyframes m-tour-leave {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes m-tour-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes m-tour-fade {
+  from {
+    opacity: 0;
+  }
+}

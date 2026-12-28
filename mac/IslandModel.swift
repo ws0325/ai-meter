@@ -135,6 +135,11 @@ enum IslandProvider: String, CaseIterable {
   /// An unknown plan stays blank, because a guess would look like a fact.
   func plan(_ data: MeterSummary?, at time: Date) -> String? {
     guard let link = account(data), link.linked else { return nil }
+    // Gemini's status line supplies the display name. A ledger entry may
+    // describe another account, and an unfamiliar tier must keep its spelling.
+    if self == .gemini {
+      return limits(data, at: time).compactMap(\.plan).first { !$0.isEmpty }
+    }
     let official = limits(data, at: time).lazy.compactMap { Self.planName($0.plan) }.first
     return official ?? Self.planName(link.plan)
   }
@@ -152,6 +157,10 @@ enum IslandProvider: String, CaseIterable {
   func group(_ period: MeterSummary.Period?) -> MeterSummary.Platform? {
     period?.groups.first { $0.platform == rawValue || $0.platform == displayName }
   }
+  fileprivate func usageTool(_ data: MeterSummary) -> MeterSummary.UsageActivity.Tool? {
+    data.usageActivity?.tools.first { $0.platform == rawValue || $0.platform == displayName }
+  }
+  func usageModel(_ data: MeterSummary) -> String? { usageTool(data)?.primaryModel }
   func limits(_ data: MeterSummary?, at time: Date) -> [MeterSummary.Limit] {
     guard let data, let link = account(data), link.linked, link.verified else { return [] }
     let now = time.timeIntervalSince1970 * 1000
@@ -262,7 +271,7 @@ struct IslandPlacement: Equatable {
     {
       self.center = (left.maxX + right.minX) / 2
       self.cutout = (right.minX - left.maxX).rounded(.up)
-      self.topBand = max(28, inset.rounded(.up))
+      self.topBand = inset
       self.anchor = nil
     } else {
       self.center = anchor?.midX ?? frame.midX
@@ -278,7 +287,7 @@ struct IslandPlacement: Equatable {
     switch phase {
     case .idle:
       width = hasNotch ? cutout + (count == 1 ? 128 : 240) : (count == 1 ? 128 : 248)
-      height = topBand + 4
+      height = hasNotch ? topBand : topBand + 4
     case .preview:
       width = hasNotch ? cutout + 368 : 368
       height = topBand + 8
@@ -297,8 +306,64 @@ struct IslandPlacement: Equatable {
   }
 }
 
+struct IslandUsageRanking {
+  let recent, older: [IslandProvider]
+  let olderTokens: Double
+
+  var olderCaption: String? {
+    guard !older.isEmpty else { return nil }
+    var amount = MeterSummary.compact(olderTokens)
+    if AppLanguage.language == "zh-Hans",
+      let unit = AppLanguage.tokenUnits.reversed().first(where: { !$0.isEmpty && amount.hasSuffix($0) })
+    {
+      amount = String(amount.dropLast(unit.count)) + " " + unit
+    }
+    return older.count == 1
+      ? tr("另外 1 个工具 · 本月 {0}", amount)
+      : tr("另外 {0} 个工具 · 本月 {1}", older.count, amount)
+  }
+
+  init(_ data: MeterSummary, keeping held: Self? = nil) {
+    let month = data.periods.dropFirst(2).first
+    func tokens(_ tool: IslandProvider) -> Double { tool.group(month)?.tokens ?? 0 }
+    if let held {
+      recent = held.recent
+      older = held.older
+    } else {
+      let ranked = IslandProvider.allCases.sorted {
+        let a = tokens($0), b = tokens($1)
+        return a == b ? $0.rawValue < $1.rawValue : a > b
+      }
+      if let dates = data.usageActivity {
+        recent = ranked.filter {
+          guard let day = $0.usageTool(data)?.lastUsed else { return false }
+          return dates.since <= day && day <= dates.today
+        }
+        let visible = recent
+        older = ranked.filter { tokens($0) > 0 && !visible.contains($0) }
+      } else {
+        // Older services do not report dates. Keep their usable rows visible.
+        recent = ranked.filter { tool in
+          data.periods.prefix(3).contains { (tool.group($0)?.tokens ?? 0) > 0 }
+        }
+        older = []
+      }
+    }
+    olderTokens = older.reduce(0) { $0 + tokens($1) }
+  }
+}
+
 @MainActor final class IslandModel: ObservableObject {
-  @Published var phase: IslandPhase = .idle
+  @Published var phase: IslandPhase = .idle {
+    didSet {
+      if oldValue == .expanded && phase != .expanded {
+        heldUsageOrder = nil
+        showOlderUsage = false
+      }
+    }
+  }
+  // Transient panel state, independent of the user's permanent tool slots.
+  @Published var panelPinned = false
   @Published var active: [IslandProvider] = []
   @Published var sessions: [MeterSummary.LiveSession] = []
   @Published var preferencesConfig = IslandPreferences()
@@ -323,17 +388,20 @@ struct IslandPlacement: Equatable {
     let list = (preferencesConfig.pinned + others).filter(\.supportsQuota).unique
     return list.isEmpty ? providers : list
   }
-  func usageProviders(_ summary: MeterSummary) -> [IslandProvider] {
-    let periods = summary.periods.prefix(3)
-    let used = IslandProvider.allCases.filter { tool in periods.contains { tool.group($0) != nil } }
-    let month = { (tool: IslandProvider) in tool.group(periods.last)?.tokens ?? 0 }
-    return (preferencesConfig.pinned + used.sorted { month($0) > month($1) } + active).unique
+  // Hold the two groups from panel-open until collapse. Values still refresh.
+  private var heldUsageOrder: IslandUsageRanking?
+  func holdUsageOrder(_ summary: MeterSummary) {
+    if heldUsageOrder == nil { heldUsageOrder = IslandUsageRanking(summary) }
+  }
+  func usageRanking(_ summary: MeterSummary) -> IslandUsageRanking {
+    IslandUsageRanking(summary, keeping: heldUsageOrder)
   }
   var rows: Int { max(2, quotaProviders.count) }
   var running: MeterSummary.LiveSession? { sessions.first { $0.state.running } }
   var bounds: CGRect { placement.rect(phase, count: providers.count, rows: rows) }
   var hasCompactPanel: Bool { !active.isEmpty }
   @Published var page: IslandPage = .quota
+  @Published var showOlderUsage = false
   @Published var placement: IslandPlacement
   @Published var chart: IslandChart {
     didSet { preferences?.set(chart.rawValue, forKey: "islandChart") }

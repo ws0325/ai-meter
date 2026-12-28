@@ -17,27 +17,21 @@ import {
 } from './core'
 import { deviceName } from './devices'
 import { tr } from './i18n'
-import { observations } from './report'
-
-// Native tables stay bounded. A longer list is still complete in the export.
-const limit = 200
-
-export type UsageView = { by: string; query: string; values: Record<string, string> }
-export const emptyUsage: UsageView = { by: '', query: '', values: {} }
+import {
+  detailKeys,
+  entryLimit,
+  filterLabel,
+  filterValue,
+  sessionTitle,
+  type DetailScope,
+  type Details,
+} from './macDetails'
 
 export const usageKeys: Record<string, (r: Row) => string> = {
   day: (r) => r.day,
   week: (r) => monday(r.day),
   month: (r) => r.day.slice(0, 7),
-  platform: (r) => r.platform,
-  model: (r) => r.model || tr('未知型号'),
-  vendor: (r) => r.vendor || tr('未知厂商'),
-  provider: (r) => r.provider || tr('未知服务商'),
-  client: (r) => r.client,
-  project: (r) => r.projectName,
-  session: (r) => r.session || tr('未标明会话'),
-  device: (r) => r.device,
-  account: (r) => r.account ?? tr('未标明账户'),
+  ...detailKeys,
 }
 const filterNames: [string, string][] = [
   ['platform', '平台'],
@@ -50,32 +44,21 @@ const filterNames: [string, string][] = [
   ['account', '账户'],
 ]
 
-export function usageRows(rows: Row[], view: UsageView) {
-  const active = Object.entries(view.values).filter(([, value]) => value)
-  const needle = view.query.trim().toLowerCase()
-  if (!active.length && !needle) return rows
-  return rows.filter(
-    (r) =>
-      active.every(([id, value]) => usageKeys[id]?.(r) === value) &&
-      (!needle ||
-        [r.platform, r.model, r.projectName, r.session, r.client, r.provider, r.vendor].some((x) =>
-          x?.toLowerCase().includes(needle),
-        )),
-  )
-}
-
 // Opened on demand. Options cover the whole ledger, so a filter does not
 // disappear because the selected dates happen to be empty.
-export function usageFilters(v: View, view: UsageView) {
+export function usageFilters(v: View, view: Details) {
   return filterNames.flatMap(([id, label]) => {
-    const options = unique(v.all.map(usageKeys[id]))
+    const options = unique(v.all.map((r) => filterValue(id, r, v.state.names)))
     if (options.length < 2 && !view.values[id]) return []
     return [
       {
         id,
         label: tr(label),
         value: view.values[id] ?? '',
-        options: options.map((x) => ({ id: x, label: id === 'device' ? deviceName(v.state, x) : x })),
+        options: options.map((x) => ({
+          id: x,
+          label: id === 'device' ? deviceName(v.state, x) : filterLabel(id, x),
+        })),
       },
     ]
   })
@@ -127,7 +110,7 @@ export function trends(v: View, rows: Row[], key: (r: Row) => string, top = 5) {
 }
 
 const defaults: Record<number, string> = { 1: 'platform', 2: 'model', 3: 'project', 6: 'day' }
-const choices: Record<number, [string, string][]> = {
+export const choices: Record<number, [string, string][]> = {
   2: [
     ['model', '模型'],
     ['vendor', '厂商'],
@@ -145,8 +128,8 @@ const choices: Record<number, [string, string][]> = {
   ],
 }
 
-export function usageDimension(page: number, view: UsageView) {
-  return choices[page]?.some(([id]) => id === view.by) ? view.by : defaults[page]
+export function usageDimension(page: number, view: Details) {
+  return choices[page]?.some(([id]) => id === view.by[page]) ? view.by[page] : defaults[page]
 }
 
 function renameKeys(v: View, items: Row[], session: boolean) {
@@ -156,38 +139,24 @@ function renameKeys(v: View, items: Row[], session: boolean) {
   )
 }
 
-export function macUsage(v: View, page: number, view: UsageView) {
-  if (![1, 2, 3, 6].includes(page)) return undefined
+export function macUsage(v: View, page: number, view: Details, scope: DetailScope) {
   const by = usageDimension(page, view)
-  const key = usageKeys[by]
-  const rows = usageRows(v.rows, view)
-  const filtered = rows !== v.rows
+  const { rows, expenses } = scope
   const calendar = page === 6
-  const s = summarize(rows)
-  const last = dayAdd(v.from, -Math.max(1, (Date.parse(v.to) - Date.parse(v.from)) / 864e5 + 1))
-  const prior = summarize(
-    usageRows(
-      v.all.filter((r) => r.day >= last && r.day < v.from),
-      view,
-    ),
-  )
-  const delta = (now?: number, before?: number) => (now == null || !before ? undefined : now / before - 1)
-  // Payments carry no model, project or session. They only join the totals of
-  // an unfiltered calendar or platform table, never a filtered one.
-  const bills = filtered ? [] : v.expenses.filter(costKind)
-  const ledger = sum(bills, (x) => paidValue(x, v.ctx))
-  const actual = ledger == null ? s.paid : ledger + (s.paid ?? 0)
-  const groups = ranked(rows, key)
-  const total = s.total ?? 0
+  const bills = calendar ? expenses.filter(costKind) : []
+  const groups = ranked(rows, usageKeys[by])
+  const total = sum(rows, (r) => r.total) ?? 0
   const known = new Map(groups.map((g) => [g.name, g]))
   const period = (day: string) => (by === 'week' ? monday(day) : by === 'month' ? day.slice(0, 7) : day)
   const names = calendar
     ? unique([...groups.map((g) => g.name), ...bills.map((x) => period(x.day))]).reverse()
     : groups.map((g) => g.name)
-  const entries = names.slice(0, limit).map((name) => {
+  // Formatting amounts is much more expensive than ranking. Defer it until
+  // the corresponding rows enter the viewport, keeping all groups exportable.
+  const entry = (name: string) => {
     const g = known.get(name) ?? { name, items: [] as Row[], ...summarize([]) }
     const paid = sum(
-      bills.filter((x) => (calendar ? period(x.day) === name : by === 'platform' && x.platform === name)),
+      bills.filter((x) => period(x.day) === name),
       (x) => paidValue(x, v.ctx),
     )
     const reads = g.items.filter((r) => r.read != null && r.input != null)
@@ -198,62 +167,30 @@ export function macUsage(v: View, page: number, view: UsageView) {
     const session = by === 'session'
     return {
       id: name,
-      name: session && latest ? latest.projectName + ' · ' + name.slice(0, 8) : name,
-      detail:
-        by === 'platform'
-          ? latest
-            ? tr('最近记录') +
-              ' ' +
-              (latest.recordedDay || v.ctx.when(latest.timestamp).slice(5, 16)).replaceAll('-', '/')
-            : ''
-          : page === 3
-            ? tools.slice(0, 3).join(' · ')
-            : by === 'model'
-              ? (latest?.vendor ?? '')
-              : '',
-      total: g.total ?? 0,
+      name: session && latest ? sessionTitle(latest) : name,
+      detail: tools.slice(0, 3).join(' · '),
       tokens: compact(g.total),
       exact: full(g.total),
       share: total ? (g.total ?? 0) / total : 0,
-      cost: g.equiv,
       equiv: v.ctx.fmt(g.equiv),
-      requests: g.count ?? 0,
       count: full(g.count),
       input: compact(g.input),
       output: compact(g.output),
       cache: base ? pct(sum(reads, (r) => r.read)! / base) : '—',
-      each: g.total && g.count && g.items.every((r) => r.requests != null) ? compact(g.total / g.count) : '—',
       speed: timed.length ? (sum(timed, (r) => r.duration)! / timed.length / 1000).toFixed(1) + ' s' : '—',
       sessions: g.sessions ? full(g.sessions) : '—',
       paid: v.ctx.fmt(paid == null ? g.paid : paid + (g.paid ?? 0)),
       coverage: g.coverage == null ? '—' : pct(g.coverage),
       keys: page === 3 ? renameKeys(v, g.items, session) : [],
     }
-  })
-  const metric = (title: string, value: string, hint = '') => ({ title: tr(title), value, hint })
+  }
   return {
     by,
-    choices: (choices[page] ?? []).map(([id, label]) => ({ id, label: tr(label) })),
-    filters: Object.values(view.values).filter(Boolean).length,
-    query: view.query,
     rows,
-    changes: [delta(s.total, prior.total), delta(s.count, prior.count), delta(s.equiv, prior.equiv)],
-    count: full(rows.length),
     total: names.length,
-    metrics: [
-      metric('Token 总量', compact(s.total), full(s.total) + ' Token'),
-      metric('请求次数', full(s.count)),
-      metric('API 等效费用', v.ctx.fmt(s.equiv)),
-      page === 3
-        ? metric('会话数', rows.length ? full(s.sessions) : '—')
-        : (page === 6 || page === 1) && !filtered
-          ? metric('实际支出', v.ctx.fmt(actual))
-          : metric('计价覆盖率', s.coverage == null ? '—' : pct(s.coverage, 2)),
-    ],
-    entries,
-    ...trends(v, rows, calendar ? usageKeys.platform : key),
-    notes: page === 6 && !filtered ? observations(v) : [],
-    parts: page === 2 ? tokenParts(v, rows) : [],
+    names: entryLimit(names, view.allRows),
+    entry,
+    parts: by === 'model' && view.breakdown ? tokenParts(v, rows) : [],
   }
 }
 

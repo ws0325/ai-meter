@@ -202,8 +202,74 @@ function liveStore(t: TestContext) {
       ...extra,
     })
   }
-  return { store, prefs, add, status: statusProvider(store) }
+  return { store, prefs, add, status: statusProvider(store, true) }
 }
+
+test('灵动岛按统计时区保留最近七个自然日，周一跨月不漏上月工具，旧日期回填不盖过最新日期', (t) => {
+  const { store, add, status } = liveStore(t)
+  const midnight = liveAt - 10 * 60000
+  const first = midnight - 6 * 86400000
+  add('recent', 'Qwen Code', 60, first, { model: 'deepseek-v4.1-flash' })
+  add('too-old', 'Codex', 100, first - 1)
+  add('daily', 'Kimi Code', 50, first - 1, { recordedDay: '2027-01-26' })
+  add('zero', 'ZCode', 0)
+  add('unknown', 'private-alias', 300)
+  add('future', 'Gemini CLI', 100, midnight + 86400000)
+  const activity = status(liveAt).usageActivity
+  assert.ok(activity)
+  assert.equal(activity.today, '2027-02-01')
+  assert.equal(activity.since, '2027-01-26')
+  assert.deepEqual(activity.tools.map((x) => x.platform).sort(), ['Kimi Code', 'Qwen Code'])
+  assert.ok(activity.tools.every((x) => x.lastUsed === '2027-01-26'))
+  assert.equal(activity.tools.find((x) => x.platform === 'Qwen Code')?.primaryModel, 'DeepSeek')
+  assert.doesNotMatch(JSON.stringify(activity), /private-|deepseek-v4/)
+  assert.equal(status(liveAt, []).usageActivity, undefined)
+  // A Windows desktop with its live bar disabled supplies no active list either.
+  assert.equal(statusProvider(store, false)(liveAt).usageActivity, undefined)
+  assert.deepEqual(status(liveAt).usageActivity, activity)
+  add('today', 'Qwen Code', 3, liveAt, { model: 'qwen3.7-plus' })
+  add('late-arrival', 'Qwen Code', 800, first + 86400000, { model: 'deepseek-v4-flash' })
+  const qwen = status(liveAt).usageActivity!.tools.find((x) => x.platform === 'Qwen Code')!
+  assert.equal(qwen.lastUsed, '2027-02-01')
+  assert.equal(qwen.primaryModel, undefined)
+  assert.equal(activity.tools.find((x) => x.platform === 'Qwen Code')?.lastUsed, '2027-01-26')
+  store.set('prefs', { ...defaults, zone: 'UTC' })
+  const utc = status(liveAt).usageActivity!
+  assert.equal(utc.today, '2027-01-31')
+  assert.equal(utc.since, '2027-01-25')
+  assert.equal(utc.tools.find((x) => x.platform === 'Qwen Code')?.primaryModel, 'DeepSeek')
+})
+
+test('灵动岛只标注本月占比严格过半的外部模型品牌，合并同厂型号并计入未知模型', (t) => {
+  const { add, status } = liveStore(t)
+  const now = liveAt + 15 * 86400000
+  const read = () => status(now).usageActivity!.tools
+  add('flash', 'Qwen Code', 32, liveAt, { model: 'test/deepseek-v4.1-flash' })
+  add('pro', 'Qwen Code', 18, liveAt, { model: 'deepseek-v4.1-pro' })
+  add('own', 'Qwen Code', 30, liveAt, { model: 'qwen3.7-plus' })
+  add('unknown', 'Qwen Code', 20, liveAt, { vendor: 'private-alias' })
+  assert.equal(read()[0].lastUsed, '2027-02-01')
+  assert.equal(read()[0].primaryModel, undefined)
+  add('extra', 'Qwen Code', 1, liveAt, { model: 'deepseek-v4-flash' })
+  add('open', 'OpenCode', 20, now, { model: 'anthropic/claude-sonnet-5-6' })
+  add('z', 'ZCode', 10, now, { model: 'glm-5.3-flashx' })
+  add('claude', 'Claude Code', 50, now, { model: 'claude-opus-5-5' })
+  add('gemini', 'Gemini CLI', 20, now, { model: 'gemini-3-pro' })
+  add('codex', 'Codex', 25, now, { model: 'gpt-5.4' })
+  add('kimi', 'Kimi Code', 10, now, { model: 'kimi-k2' })
+  const tools = read()
+  assert.deepEqual(Object.fromEntries(tools.map((x) => [x.platform, x.primaryModel])), {
+    'Qwen Code': 'DeepSeek',
+    OpenCode: 'Claude',
+    ZCode: 'GLM',
+    'Claude Code': undefined,
+    'Gemini CLI': undefined,
+    Codex: undefined,
+    'Kimi Code': undefined,
+  })
+  assert.doesNotMatch(JSON.stringify(tools), /private-|anthropic\/|glm-|deepseek-/)
+  assert.deepEqual(read(), tools)
+})
 
 test('桌面实时栏只按今日 Token 选活跃工具前二，合并多个会话并忽略结束及超时工具', (t) => {
   const { add, status } = liveStore(t)
@@ -335,7 +401,7 @@ test('桌面实时栏仅使用当前已核实账号的未过期额度，备份�
   assert.equal(status(liveAt).windows.filter((w) => w.origin === '账号').length, 3)
 })
 
-test('A tool that reports no plan shows only the running subscription the user recorded', (t) => {
+test('Gemini on Mac requires a detected plan, Windows retains its recorded subscription', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'argus-plan-'))
   const store = openStore(join(dir, 'db'))
   t.after(() => {
@@ -376,7 +442,8 @@ test('A tool that reports no plan shows only the running subscription the user r
     codex: account([window]),
     gemini: account([{ ...window, id: 'g', name: gemini, platform: gemini, plan: undefined }]),
   })
-  const plans = () => Object.fromEntries(statusProvider(store)().accounts.map((a) => [a.platform, a.plan]))
+  const plans = (mac = true) =>
+    Object.fromEntries(statusProvider(store, mac)().accounts.map((a) => [a.platform, a.plan]))
   // Nothing recorded, nothing shown. An official plan needs no second source.
   assert.deepEqual(plans(), { 'Claude Code': undefined, Codex: undefined, [gemini]: undefined })
   store.set('expenses', [
@@ -389,7 +456,17 @@ test('A tool that reports no plan shows only the running subscription the user r
     bill('codex', 'ChatGPT', day(-3), 'Private note'),
     bill('claude', 'Claude', day(-3), 'Max'),
   ])
-  assert.deepEqual(plans(), { 'Claude Code': undefined, Codex: undefined, [gemini]: 'AI Pro' })
+  assert.deepEqual(plans(false), { 'Claude Code': undefined, Codex: undefined, [gemini]: 'AI Pro' })
+  assert.equal(plans()[gemini], undefined)
+  store.set('accounts', {
+    gemini: {
+      ...account([{ ...window, name: gemini, platform: gemini, plan: undefined }]),
+      manualPlan: 'AI Ultra',
+    },
+  })
+  assert.equal(plans()[gemini], undefined)
+  store.set('accounts', { gemini: account([{ ...window, name: gemini, platform: gemini, plan: 'AI Plus' }]) })
+  assert.equal(statusProvider(store, true)().windows.find((w) => w.platform === gemini)?.plan, 'AI Plus')
   store.set('accounts', { gemini: account([], false) })
   assert.equal(plans()[gemini], undefined)
 })

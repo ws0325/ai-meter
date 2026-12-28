@@ -1,5 +1,5 @@
 import manifest from '../package.json' with { type: 'json' }
-import { readGemini, geminiErrors } from './gemini'
+import { readGemini, geminiErrors, type PlanCheck, type PlanRequest } from './gemini'
 import { quotaPlatforms, quotaProviders } from '../shared/types'
 import { setTimeout as wait } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
@@ -266,9 +266,10 @@ export function nextCheck(a: AccountReading | undefined, interval: number, now =
 export function due(a: AccountReading | undefined, interval: number, now = Date.now()) {
   return nextCheck(a, interval, now) <= now
 }
-type Reader = (provider: QuotaProvider) => Promise<WindowInfo[]>
+type Reader = (provider: QuotaProvider, plan?: PlanRequest) => Promise<WindowInfo[]>
 export function accountManager(store: Store, reader?: Reader) {
   const active = new Map<QuotaProvider, Promise<AccountReading>>()
+  let geminiProbe: AbortController | undefined
   const links = () => store.get<AccountLinks>('accounts', {})
   const interval = () => store.get<number>('quotaMinutes', 5)
   function set(provider: QuotaProvider, item?: AccountReading) {
@@ -276,24 +277,49 @@ export function accountManager(store: Store, reader?: Reader) {
   }
   function disconnect(provider: QuotaProvider) {
     active.delete(provider)
+    if (provider === 'gemini') {
+      geminiProbe?.abort()
+      geminiProbe = undefined
+      store.set('geminiPlanCheck', null)
+    }
     set(provider)
   }
-  async function read(provider: QuotaProvider, current: () => boolean) {
-    if (reader) return reader(provider)
+  function setManualPlan(plan: string) {
+    const account = links().gemini
+    if (!account?.linked || account.windows.some((w) => w.plan)) return false
+    set('gemini', { ...account, manualPlan: plan.trim() || undefined })
+    return true
+  }
+  async function read(provider: QuotaProvider, current: () => boolean, plan?: PlanRequest) {
+    if (reader) return reader(provider, plan)
     if (provider === 'codex') return readCodex()
-    if (provider === 'gemini') return readGemini()
+    if (provider === 'gemini') return readGemini(undefined, undefined, cliEnv, plan)
     const auth = await checkClaude(store.sources().find((s) => s.key === 'claude')!.dir)
     if (!current()) return []
     store.set('claudeAuth', auth)
     return readClaude(auth, store.dir)
   }
-  function check(provider: QuotaProvider, afterLogin = false) {
+  function check(provider: QuotaProvider, afterLogin = false, manual = true) {
     const current = active.get(provider)
     // A refresh started before login may still belong to the previous account.
     // Supersede it, without letting late results overwrite the new reading.
     const signingIn = afterLogin
     if (current && !signingIn) return current
     const old = links()[provider]
+    let plan: PlanRequest | undefined
+    let stamp: PlanCheck | undefined
+    if (provider === 'gemini' && process.platform === 'darwin') {
+      geminiProbe?.abort()
+      geminiProbe = new AbortController()
+      plan = {
+        previous: store.get<PlanCheck | undefined>('geminiPlanCheck', undefined),
+        manual: manual || !old?.linked,
+        signal: geminiProbe.signal,
+        remember: (value) => {
+          stamp = value
+        },
+      }
+    }
     let task!: Promise<AccountReading>
     task = (async () => {
       let windows: WindowInfo[] = [],
@@ -304,7 +330,7 @@ export function accountManager(store: Store, reader?: Reader) {
         for (let attempt = 0; ; attempt++) {
           const retry = signingIn && attempt < 2 && Date.now() - started < 8000
           try {
-            windows = await read(provider, () => active.get(provider) === task)
+            windows = await read(provider, () => active.get(provider) === task, plan)
             if (windows.length || !retry) break
           } catch (e) {
             if (
@@ -341,7 +367,7 @@ export function accountManager(store: Store, reader?: Reader) {
             ? e.message
             : '无法核实账号额度，请检查登录及网络'
       }
-      const item = {
+      const item: AccountReading = {
         checked: Date.now(),
         message,
         windows: verified ? windows : signingIn ? [] : (old?.windows ?? []),
@@ -349,6 +375,16 @@ export function accountManager(store: Store, reader?: Reader) {
         linked: true,
       }
       if (active.get(provider) === task) {
+        if (provider === 'gemini') {
+          const previous = links().gemini
+          const lastPlan = !signingIn && previous?.windows.find((w) => w.plan)?.plan
+          if (lastPlan && !item.windows.some((w) => w.plan)) {
+            item.windows = item.windows.map((w) => ({ ...w, plan: lastPlan }))
+          }
+          if (previous?.manualPlan && !item.windows.some((w) => w.plan)) item.manualPlan = previous.manualPlan
+          if (stamp) store.set('geminiPlanCheck', stamp)
+          geminiProbe = undefined
+        }
         set(provider, item)
         active.delete(provider)
       }
@@ -362,10 +398,10 @@ export function accountManager(store: Store, reader?: Reader) {
     return Promise.all(
       quotaProviders
         .filter((p) => (ifStale ? due(snapshots[p], interval()) : snapshots[p]?.linked))
-        .map((provider) => check(provider)),
+        .map((provider) => check(provider, false, !ifStale)),
     )
   }
-  return { links, check, disconnect, refresh, interval, busy: () => Array.from(active.keys()) }
+  return { links, check, disconnect, setManualPlan, refresh, interval, busy: () => Array.from(active.keys()) }
 }
 
 // Keep account results separate from local logs. Never show a rejected account's

@@ -1,7 +1,7 @@
 import SwiftUI
 
 // One set of colors, type sizes and surfaces for the island and the main
-// window. The window is a pane of frosted glass, the island a clear one.
+// window. Each uses a single clear pane with its own fixed gradient.
 enum DashboardTheme {
   fileprivate static func rgb(_ hex: UInt32) -> Color {
     Color(
@@ -15,8 +15,8 @@ enum DashboardTheme {
   static let warning = rgb(0xF59E0B)
   static let critical = rgb(0xEF4444)
   static let soft = Color.white.opacity(0.80)
-  static let secondary = Color.white.opacity(0.68)
-  static let faint = Color.white.opacity(0.56)
+  static let secondary = Color.white.opacity(0.82)
+  static let faint = Color.white.opacity(0.68)
 
   static func health(usedPercent: Double) -> Color {
     guard usedPercent.isFinite else { return secondary }
@@ -69,21 +69,13 @@ extension EnvironmentValues {
 }
 
 extension View {
-  /// Floating controls are pieces of real glass above the window.
-  @ViewBuilder func dashboardGlass<S: InsettableShape>(_ shape: S) -> some View {
-    if #available(macOS 26.0, *) {
-      glassEffect(.regular, in: shape)
-    } else {
-      background(.regularMaterial, in: shape)
-        .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
-    }
+  /// Transient messages can cover text, but mustn't install a second lens.
+  func dashboardGlass<S: InsettableShape>(_ shape: S) -> some View {
+    background(.black.opacity(0.82), in: shape)
+      .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
   }
 
   @ViewBuilder func dashboardButton(prominent: Bool = false) -> some View {
-    if #available(macOS 26.0, *) {
-      if prominent { buttonStyle(.glassProminent) } else { buttonStyle(.glass) }
-    } else {
-      if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
-    }
+    if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
   }
 }

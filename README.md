@@ -131,4 +131,4 @@ Intel Mac、Windows ARM64 和 32 位 Windows 请使用 [1.5.6 历史版本](http
 
 [完整指南](docs/GUIDE.zh-CN.md) · [支持的工具与文件格式](docs/PLATFORMS.md) · [反馈问题或建议](https://github.com/ws0325/argus-ai-usage/issues)
 
-[MIT 许可证](LICENSE) © 2026 ws0325 · [刘海交互致谢](mac/CodexIsland-MIT.txt) · [第三方声明](docs/THIRD_PARTY.md)
+[GNU AGPL v3 (AGPL-3.0-only)](LICENSE) © 2026 ws0325 · [刘海交互致谢](mac/CodexIsland-MIT.txt) · [第三方声明](docs/THIRD_PARTY.md)

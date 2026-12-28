@@ -349,6 +349,20 @@
     "height": 560
   },
   {
+    "name": "rhythm",
+    "route": "0",
+    "width": 1380,
+    "height": 992,
+    "script": "document.querySelector('.m-rhythm').scrollIntoView({block:'center'})"
+  },
+  {
+    "name": "share",
+    "route": "0",
+    "width": 1024,
+    "height": 740,
+    "script": "document.querySelector('.m-rhythm button').click()"
+  },
+  {
     "name": "accent-cobalt",
     "route": "general",
     "width": 1024,
@@ -358,23 +372,23 @@
   },
   {
     "name": "welcome",
-    "route": "general",
+    "route": "0",
     "width": 1024,
     "height": 740,
-    "script": "window.dispatchEvent(new Event('meter-guide'))"
+    "tourStep": 1
+  },
+  {
+    "name": "welcome-accounts",
+    "route": "0",
+    "width": 1024,
+    "height": 740,
+    "tourStep": 2
   },
   {
     "name": "welcome-island",
-    "route": "general",
+    "route": "0",
     "width": 1024,
     "height": 740,
-    "script": "document.querySelector('.intro-bottom button:last-child').click()"
-  },
-  {
-    "name": "welcome-sync",
-    "route": "general",
-    "width": 1024,
-    "height": 740,
-    "script": "document.querySelector('.intro-bottom button:last-child').click()"
+    "tourStep": 3
   }
 ]

@@ -8,6 +8,7 @@ enum AppLanguage {
     #if ISLAND_TESTS
       return ProcessInfo.processInfo.environment["ARGUS_TEST_LANG"] ?? "zh-Hans"
     #else
+      if CommandLine.arguments.contains("--smoke-test") { return "auto" }
       return UserDefaults.standard.string(forKey: "displayLanguage") ?? "auto"
     #endif
   }
@@ -23,7 +24,9 @@ enum AppLanguage {
   static func select(_ choice: String?) -> Bool {
     guard let choice, ["auto", "zh-Hans", "en", "ja", "ko"].contains(choice) else { return false }
     #if !ISLAND_TESTS
-      if choice != savedChoice { UserDefaults.standard.set(choice, forKey: "displayLanguage") }
+      if !CommandLine.arguments.contains("--smoke-test"), choice != savedChoice {
+        UserDefaults.standard.set(choice, forKey: "displayLanguage")
+      }
     #endif
     let next = resolve(choice)
     guard next != language else { return false }

@@ -359,7 +359,11 @@ export function Detail({ row: r, v, close }: { row: Row; v: View; close: () => v
                 ],
               ]}
             />
-            {q.approx && <p>{tr('缓存细分或高峰日历不完整，采用近似计价。')}</p>}
+            {q.estimatedFrom ? (
+              <p>{tr('按 {0} 估算', q.estimatedFrom)}</p>
+            ) : (
+              q.approx && <p>{tr('缓存细分或高峰日历不完整，采用近似计价。')}</p>
+            )}
           </>
         ) : (
           <p>{tr('缺少匹配价格或可靠的 Token 拆分，未计入等效费用。')}</p>

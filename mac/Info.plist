@@ -6,8 +6,8 @@
 <key>CFBundleIdentifier</key><string>local.aimeter.desktop</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>ja</string><string>ko</string></array>
-<key>CFBundleVersion</key><string>25</string>
-<key>CFBundleShortVersionString</key><string>1.8.3</string>
+<key>CFBundleVersion</key><string>26</string>
+<key>CFBundleShortVersionString</key><string>1.9.0</string>
 <key>CFBundleExecutable</key><string>Argus AI Usage</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -22,6 +22,7 @@
 <key>SUAllowsKeyRotationBeforeExtraction</key><false/>
 <key>SUAllowsAutomaticUpdates</key><false/>
 <key>SUSendProfileInfo</key><false/>
+<key>NSHumanReadableCopyright</key><string>© 2026 ws0325 · AGPL-3.0-only</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

@@ -1,3 +1,4 @@
+import { MacWelcome } from './mac/welcome'
 import { Card, Segmented } from './mac/parts'
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import {
@@ -349,6 +350,8 @@ export function IslandIntro({
   )
 }
 export function Welcome(props: TourProps) {
+  if (document.documentElement.dataset.platform === 'mac')
+    return <MacWelcome v={props.v} language={<LanguagePicker v={props.v} />} close={() => props.close('overview')} />
   return <WebWelcome {...props} />
 }
 function WebWelcome({ v, close }: TourProps) {

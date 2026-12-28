@@ -20,6 +20,8 @@
 
 ## 发布前
 
+从采用 AGPL-3.0-only 的版本开始，核对发布标签与构建源码一致、用户能从发布页获取对应版本的完整源码和构建脚本。对照两端的 LICENSE.txt 与该标签的 LICENSE，并保留第三方组件各自的声明。旧标签和旧安装包按发布当时的许可保留。
+
 1. 将 `package.json`、`package-lock.json`、`mac/Info.plist` 和账号客户端中的产品版本同步到新的三段式版本号，并严格递增 Mac 的 `CFBundleVersion`。Windows 比较三段数字，Mac 比较构建号。
 2. 在同一个提交上运行 `npm ci`、`npm test`、`npm run test:ui`、`bash scripts/island-test.sh` 和 `cd windows && go test ./...`。确认两套桌面工作流通过安装验证。
 3. 在发布机上用 `npm run windows` 和 `npm run mac` 生成安装包，或使用相同提交已验证的工作流产物。在 `release/` 中只选择新版本的 Windows x64 EXE 和 macOS arm64 DMG。

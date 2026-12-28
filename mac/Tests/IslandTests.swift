@@ -35,7 +35,8 @@ import SwiftUI
 
   static func fixture(
     _ sample: Int = 7, verified: Bool = true, linked: Bool = true,
-    resetShift: Double = 0, offset: Double = 0, missing: Bool = false, gemini: Bool = false
+    resetShift: Double = 0, offset: Double = 0, missing: Bool = false, gemini: Bool = false,
+    geminiPlan: String? = "AI Pro"
   ) -> MeterSummary {
     let values: [[Double]] = [
       [12, 15, 19, 22, 28, 31, 39, 46], [31, 32, 33, 34, 36, 37, 40, 42],
@@ -63,7 +64,7 @@ import SwiftUI
       for minutes in [300, 10080] {
         windows.append(
           .init(
-            name: name, plan: "Pro", platform: name, minutes: minutes,
+            name: name, plan: geminiPlan, platform: name, minutes: minutes,
             percent: minutes == 300 ? 26 : 54, origin: "账号",
             reset: ms + Double(minutes * 45_000), at: at))
       }
@@ -953,11 +954,15 @@ import SwiftUI
     precondition(model.active == [.claude, .gemini] && model.session(for: .gemini) == guest)
     precondition(bar.islandPreferences == smart && owner.nextExpiry == ms + 3_500)
     try render("smart-takeover", bar, model)
-    bar.toggleIslandPin()
-    precondition(model.active == smart.pinned && model.sessions.isEmpty)
+    owner.expand()
+    owner.togglePin()
+    precondition(model.panelPinned && bar.islandPreferences == smart,
+      "Pinning the panel must not change the tool mode")
+    precondition(model.active == [.claude, .gemini] && model.sessions == [guest])
     precondition(owner.liveActivity.sessions == [guest])
-    bar.toggleIslandPin()
-    precondition(bar.islandPreferences == smart && model.active == [.claude, .gemini])
+    owner.togglePin()
+    precondition(!model.panelPinned && bar.islandPreferences == smart && model.active == [.claude, .gemini])
+    owner.collapse()
     // A running session never takes the place of the gauges. It has its own
     // tab, and the panel always opens on quota, wherever it was closed.
     owner.expand()
@@ -1160,7 +1165,12 @@ import SwiftUI
     }
     precondition(silent(recorded) == nil)
     recorded.plan = "AI Pro"
-    precondition(silent(recorded) == "AI Pro")
+    precondition(silent(recorded) == nil) // an old ledger fallback is not a verified plan
+    for tier in ["AI Pro", "AI Ultra", "campus beta"] {
+      let sample = fixture(gemini: true, geminiPlan: tier)
+      precondition(IslandProvider.gemini.plan(sample, at: clock) == tier)
+    }
+    precondition(IslandProvider.gemini.plan(fixture(verified: false, gemini: true), at: clock) == nil)
     // A working tool without an account appears with a way to connect it.
     var guest = fixture()
     guest.liveSessions = working([.gemini])
@@ -1169,12 +1179,11 @@ import SwiftUI
     precondition(model.quotaProviders == [.claude, .codex, .gemini])
     try render("list-unlinked", bar, model)
     owner.collapse()
-    // The usage table lists every tool on record, favorites first and then by
-    // this month's tokens.
+    // Monthly totals decide usage order independently of pinned tools.
     let extra: [(IslandProvider, Double)] = [
       (.kimi, 4_000_000), (.opencode, 88_000_000), (.gemini, 31_000_000), (.zcode, 1_200_000),
     ]
-    func usage(_ count: Int) -> MeterSummary {
+    func usage(_ count: Int, openTokens: Double = 88_000_000) -> MeterSummary {
       let base = fixture(gemini: true)
       let periods = base.periods.enumerated().map { index, period in
         MeterSummary.Period(
@@ -1184,7 +1193,8 @@ import SwiftUI
             + extra.prefix(count).filter { index > 0 || $0.0 != .kimi }.map {
               MeterSummary.Platform(
                 platform: $0.0.rawValue, model: nil, rows: 10, priced: $0.0 == .opencode ? 0 : 10,
-                tokens: $0.1, amount: $0.0 == .opencode ? nil : $0.1 / 1_000_000)
+                tokens: $0.0 == .opencode ? openTokens : $0.1,
+                amount: $0.0 == .opencode ? nil : $0.1 / 1_000_000)
             })
       }
       return MeterSummary(
@@ -1194,9 +1204,43 @@ import SwiftUI
         accounts: base.accounts, activeTools: [])
     }
     model.active = [.claude, .codex]
-    precondition(model.usageProviders(usage(0)) == [.claude, .codex])
+    precondition(model.usageRanking(usage(0)).recent == [.codex, .claude])
     precondition(
-      model.usageProviders(usage(4)) == [.claude, .codex, .opencode, .gemini, .kimi, .zcode])
+      model.usageRanking(usage(4)).recent == [.codex, .claude, .opencode, .gemini, .kimi, .zcode])
+    precondition(model.usageRanking(usage(4)).older.isEmpty)
+    var sample = usage(4)
+    sample.usageActivity = .init(since: "2027-02-09", today: "2027-02-15", tools: [
+      .init(platform: "Codex", lastUsed: "2027-02-09"),
+      .init(platform: "Claude Code", lastUsed: "2027-02-15"),
+      .init(platform: "OpenCode", lastUsed: "2027-02-08", primaryModel: "DeepSeek"),
+      .init(platform: "Gemini CLI", lastUsed: "2027-02-11"),
+      .init(platform: "Kimi Code", lastUsed: "2027-02-10"),
+      .init(platform: "ZCode", lastUsed: "2027-02-02", primaryModel: "GLM"),
+    ])
+    let rank = model.usageRanking(sample)
+    precondition(rank.recent == [.codex, .claude, .gemini, .kimi])
+    precondition(rank.older == [.opencode, .zcode] && rank.olderTokens == 89_200_000)
+    precondition(IslandProvider.opencode.usageModel(sample) == "DeepSeek")
+    precondition(IslandProvider.claude.usageModel(sample) == nil)
+    // Freeze when the panel opens, even before the user switches to usage.
+    bar.summary = sample
+    owner.expand(manual: true)
+    var newer = usage(4, openTokens: 13_000_000_000)
+    newer.usageActivity = .init(since: "2027-02-09", today: "2027-02-15", tools:
+      sample.usageActivity!.tools.filter { $0.platform != "OpenCode" }
+        + [.init(platform: "OpenCode", lastUsed: "2027-02-15", primaryModel: "DeepSeek")])
+    bar.summary = newer
+    model.page = .usage
+    let held = model.usageRanking(newer)
+    precondition(held.recent == rank.recent && held.older == rank.older)
+    precondition(held.olderTokens == 13_001_200_000)
+    model.showOlderUsage = true
+    owner.collapse()
+    owner.expand(manual: true)
+    let refreshed = model.usageRanking(newer)
+    precondition(!model.showOlderUsage && refreshed.older == [.zcode])
+    precondition(refreshed.recent == [.opencode, .codex, .claude, .gemini, .kimi])
+    owner.collapse()
     for count in [0, 1, 2, 3, 4] {
       bar.summary = usage(count)
       owner.expand()
@@ -1207,6 +1251,184 @@ import SwiftUI
     now = clock.addingTimeInterval(1)
     print(
       "Verified the complete account list, fixed rows, panel height and one or two closed tools")
+  }
+
+  static func usageDisclosureTests() throws {
+    let sample = fixture(gemini: true)
+    let periods = sample.periods.enumerated().map { index, period in
+      let today = MeterSummary.Platform(platform: "Qwen Code", model: nil, rows: 2,
+        priced: 2, tokens: 14_000_000_000, amount: 11792.16)
+      let earlier = ["OpenCode", "ZCode"].map {
+        MeterSummary.Platform(platform: $0, model: nil, rows: 1, priced: 1,
+          tokens: 160_000_000, amount: 32)
+      }
+      let groups = period.groups + [today] + (index == 2 ? earlier : [])
+      return MeterSummary.Period(name: period.name,
+        amount: groups.reduce(0) { $0 + ($1.amount ?? 0) },
+        tokens: groups.reduce(0) { $0 + $1.tokens }, rows: groups.reduce(0) { $0 + $1.rows },
+        priced: groups.reduce(0) { $0 + $1.priced }, groups: groups)
+    }
+    var data = MeterSummary(quotaDisplay: .used, deviceCount: 1, busy: false, failed: false,
+      currency: "CNY", zone: sample.zone, at: ms, lastClaude: nil, claudeEnabled: true,
+      threshold: 80, periods: periods, windows: sample.windows, checking: false,
+      accounts: sample.accounts)
+    data.usageActivity = .init(since: "2026-12-21", today: "2026-12-27", tools: [
+      .init(platform: "Codex", lastUsed: "2026-12-25"),
+      .init(platform: "Claude Code", lastUsed: "2026-12-26"),
+      .init(platform: "Qwen Code", lastUsed: "2026-12-27", primaryModel: "DeepSeek"),
+      .init(platform: "OpenCode", lastUsed: "2026-12-10", primaryModel: "GPT"),
+      .init(platform: "ZCode", lastUsed: "2026-12-01", primaryModel: "GLM"),
+    ])
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    bar.summary = data
+    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { clock })
+    owner.expand(manual: true)
+    let model = owner.model
+    model.page = .usage
+    let order = model.usageRanking(data)
+    precondition(order.recent == [.qwen, .codex, .claude] && order.older == [.opencode, .zcode])
+    precondition(order.olderCaption?.contains("{") == false)
+    if AppLanguage.language == "zh-Hans" {
+      precondition(order.olderCaption == "另外 2 个工具 · 本月 3.2 亿")
+    }
+    precondition(IslandUsageRanking(sample).olderCaption == nil)
+    let bounds = model.bounds
+    try render("usage-recent", bar, model)
+    model.showOlderUsage = true
+    try render("usage-older", bar, model)
+    precondition(model.bounds == bounds)
+    owner.collapse()
+    precondition(!model.showOlderUsage)
+  }
+
+  static func panelPinTests() throws {
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    let fixed = IslandPreferences(slotCount: 1, mode: .pinned, pinned: [.codex])
+    bar.setIslandPreferences(fixed)
+    var edits = 0
+    bar.islandPreferencesChanged = { _ in edits += 1 }
+    bar.summary = fixture()
+    var escapeDown = false
+    var reads = 0
+    var location = NSPoint.zero
+    let owner = MeterIsland(
+      bar: bar, placement: notch, test: true, clock: { clock },
+      readEscape: { reads += 1; return escapeDown }, pointerLocation: { location })
+    let model = owner.model
+    func pin() {
+      owner.expand(manual: true)
+      precondition(!model.panelPinned && owner.testPanel.canBecomeKey)
+      owner.togglePin()
+      precondition(model.panelPinned && model.phase == .expanded && !owner.monitoringClicks)
+      precondition(!owner.testPanel.canBecomeKey && !owner.testPanel.canBecomeMain)
+    }
+    owner.togglePin()
+    precondition(!model.panelPinned)
+    pin()
+    model.page = .usage
+    let frame = owner.currentFrame
+    owner.collapseUnlessPinned()
+    owner.workspaceChanged(Notification(name: NSWorkspace.activeSpaceDidChangeNotification))
+    bar.showIsland()
+    bar.openWindow("accounts")
+    bar.summary = fixture(6)
+    precondition(model.panelPinned && model.phase == .expanded && model.page == .usage)
+    precondition(owner.currentFrame == frame && model.active == [.codex])
+    try render("panel-pinned", bar, model)
+    owner.togglePin()
+    precondition(!model.panelPinned && !owner.watchingEscape)
+    precondition(model.phase == .expanded && model.page == .usage)
+    owner.collapseUnlessPinned()
+    precondition(model.phase == .idle)
+    func pointer(_ inside: Bool) {
+      location = inside ? NSPoint(x: owner.currentFrame.midX, y: owner.currentFrame.midY) : .zero
+      let e = NSEvent.enterExitEvent(with: inside ? .mouseEntered : .mouseExited,
+        location: inside ? CGPoint(x: 24, y: 24) : CGPoint(x: -5, y: -5),
+        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: owner.testPanel.windowNumber, context: nil, eventNumber: 1,
+        trackingNumber: 0, userData: nil)!
+      if inside { owner.mouseEntered(with: e) } else { owner.mouseExited(with: e) }
+    }
+    func tick() { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    pin()
+    precondition(!owner.watchingEscape && reads == 0)
+    pointer(true)
+    precondition(owner.watchingEscape)
+    pointer(false)
+    precondition(!owner.watchingEscape)
+    let count = reads
+    escapeDown = true // The editor, not Argus, has the keyboard.
+    tick()
+    precondition(model.panelPinned && !owner.watchingEscape && reads == count,
+      "Escape outside should not be checked and must leave the panel pinned")
+    precondition(!owner.handle(key(53)) && model.panelPinned)
+    pointer(true)
+    tick()
+    precondition(owner.watchingEscape && model.panelPinned, "Ignore Escape held across entry")
+    precondition(!owner.handle(key(53)) && model.panelPinned)
+    escapeDown = false
+    tick()
+    escapeDown = true
+    let timeout = Date().addingTimeInterval(1)
+    while model.panelPinned && Date() < timeout {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+    precondition(model.phase == .idle && !model.panelPinned && !owner.watchingEscape)
+    escapeDown = false
+    pin()
+    precondition(owner.watchingEscape)
+    // Simulate a delayed mouseExited event. Check position before sampling.
+    let beforeExit = reads
+    location = .zero
+    tick()
+    precondition(!owner.watchingEscape && model.panelPinned && reads == beforeExit)
+    pointer(true)
+    precondition(owner.handle(key(53)) && model.phase == .idle && !model.panelPinned)
+    pin()
+    owner.collapse() // Both the title and the up arrow use this path.
+    precondition(model.phase == .idle && !model.panelPinned)
+    pin()
+    owner.displayChanged(disconnected: false)
+    precondition(model.panelPinned && model.phase == .expanded)
+    owner.displayChanged(disconnected: true)
+    precondition(model.phase == .idle && !model.panelPinned)
+    for (hide, show) in [
+      (NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification),
+      (NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification),
+      (NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification),
+      (Notification.Name("com.apple.screenIsLocked"), Notification.Name("com.apple.screenIsUnlocked")),
+    ] {
+      pin()
+      owner.workspaceChanged(Notification(name: hide))
+      owner.relocate() // A display change while asleep must not revive the panel.
+      owner.expand(manual: true)
+      precondition(!model.panelPinned && !owner.watchingEscape)
+      precondition(model.phase == .idle && !owner.hasAttachedContent)
+      owner.workspaceChanged(Notification(name: show))
+      precondition(!model.panelPinned && model.phase == .idle)
+    }
+    pin()
+    owner.workspaceChanged(Notification(name: NSWorkspace.willSleepNotification))
+    owner.workspaceChanged(Notification(name: Notification.Name("com.apple.screenIsLocked")))
+    owner.workspaceChanged(Notification(name: NSWorkspace.didWakeNotification))
+    precondition(!owner.hasAttachedContent)
+    owner.workspaceChanged(Notification(name: Notification.Name("com.apple.screenIsUnlocked")))
+    precondition(owner.hasAttachedContent && model.phase == .idle && !model.panelPinned)
+    bar.islandEnabled = false
+    pin() // The menu can open a panel without enabling the wings.
+    precondition(!bar.islandEnabled && !owner.monitoringClicks)
+    owner.collapse()
+    bar.islandEnabled = true
+    precondition(edits == 0 && bar.islandPreferences == fixed)
+    pin()
+    owner.stop()
+    precondition(!owner.watchingEscape)
+    let reopened = MeterIsland(bar: bar, placement: notch, test: true, clock: { clock })
+    precondition(!reopened.model.panelPinned && !model.panelPinned && reopened.model.preferencesConfig == fixed)
+    reopened.stop()
+    print("Verified panel pin, outside click, app/space changes, pointer-scoped Escape, sleep, lock and display removal")
   }
 
   /// Reports focus to its views without ever taking the keyboard.
@@ -1287,7 +1509,7 @@ import SwiftUI
     let gap =
       placement.topBand + IslandMetrics.gap + IslandMetrics.bar + IslandMetrics.group
       + IslandMetrics.card
-    func sharpness(_ name: String) async throws -> Double {
+    func sharpness(_ name: String, on panel: NSPanel) async throws -> Double {
       try await Task.sleep(for: .milliseconds(400))
       let content = try await SCShareableContent.currentProcess
       let own = content.windows.filter {
@@ -1320,9 +1542,21 @@ import SwiftUI
         try shot.representation(using: .png, properties: [:])!.write(
           to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
       }
+      if name == "glass-idle" {
+        let center = shot.pixelsWide / 2
+        precondition(shot.pixelsHigh == Int(placement.topBand * 2))
+        for y in [0, shot.pixelsHigh / 2, shot.pixelsHigh - 1] {
+          let pixel = shot.colorAt(x: center, y: y)!.usingColorSpace(.sRGB)!
+          precondition(max(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) < 0.015,
+            "Folded island must not leave a bright bottom edge")
+        }
+        return 0
+      }
       var edges = [Double]()
       for y in Int((gap + 2) * 2)..<Int((gap + IslandMetrics.group - 2) * 2) {
-        let line = (80..<(Int(panel.frame.width) - 40) * 2).compactMap { x in
+        // Use the same unprinted strip between the provider and the first
+        // numeric column, once with bare glass and once with the usage well.
+        let line = (320..<448).compactMap { x in
           shot.colorAt(x: x, y: y).map {
             0.2126 * $0.redComponent + 0.7152 * $0.greenComponent + 0.0722 * $0.blueComponent
           }
@@ -1336,16 +1570,43 @@ import SwiftUI
       let glass = canvas.subviews.compactMap({ $0 as? IslandGlass }).first,
       let lens = glass.subviews.compactMap({ $0 as? NSGlassEffectView }).first
     else { fatalError("Missing glass") }
-    let clear = try await sharpness("glass")
+    let clear = try await sharpness("glass", on: panel)
     let currentFrame = panel.frame
     bar.applyAccent("cobalt")
-    _ = try await sharpness("glass-cobalt")
+    _ = try await sharpness("glass-cobalt", on: panel)
     precondition(panel.frame == currentFrame && !canvas.isAnimating && canvas.contentCount == 1)
+    let unmodified = bar.summary
+    bar.summary?.planValue = .init(multiple: 5.3, saved: 11792.16)
+    model.page = .usage
+    let shielded = try await sharpness("glass-usage", on: panel)
+    precondition(shielded < clear * 0.72, "The usage well lets the page through")
+    print("Foreground stripe contrast through usage well", shielded, "vs bare glass", clear)
+    bar.summary = unmodified
+    model.page = .quota
     // The same panel with the frosted variant tells what a blur measures here.
     lens.style = .regular
-    let frosted = try await sharpness("glass-frosted")
+    let frosted = try await sharpness("glass-frosted", on: panel)
     precondition(clear > 3 * frosted, "The page behind is a blur: \(clear), frosted \(frosted)")
     print("Verified clear glass in a focused panel", clear, "against frosted", frosted)
+    lens.style = .clear
+    model.phase = .idle
+    canvas.present(IslandPose(model), panel: panel, data: bar, model: model, animate: false) {}
+    _ = try await sharpness("glass-idle", on: panel)
+    panel.orderOut(nil)
+    // The pinned panel must use its production NSPanel subclass, with real
+    // focus state, not the simulated foreground window used for the baseline.
+    let owner = MeterIsland(bar: bar, placement: placement, test: true)
+    defer { owner.stop() }
+    owner.expand(manual: true)
+    let pinned = owner.testPanel
+    pinned.ignoresMouseEvents = true
+    pinned.level = panel.level
+    pinned.orderBack(nil)
+    owner.togglePin()
+    let pinnedClear = try await sharpness("glass-pinned", on: pinned)
+    precondition(!pinned.isKeyWindow && !pinned.canBecomeKey && !pinned.isMainWindow)
+    precondition(pinnedClear >= clear * 0.90, "Pinned glass turned gray without focus: \(pinnedClear)")
+    print("Verified pinned glass without keyboard focus", pinnedClear)
   }
 
   static func liveTests() throws {
@@ -1400,19 +1661,18 @@ import SwiftUI
     try render("live-quota", bar, model)
     model.page = .live
     try render("live-sessions", bar, model)
-    bar.toggleIslandPin()
-    precondition(
-      model.preferencesConfig.pinned == [.claude, .gemini]
-        && model.preferencesConfig.mode == .pinned)
+    owner.togglePin()
+    precondition(model.panelPinned && model.preferencesConfig == IslandPreferences(mode: .live))
+    precondition(model.page == .live && model.sessions.count == 4)
     model.page = .quota
-    precondition(model.quotaProviders == [.claude, .gemini, .codex])
+    precondition(model.quotaProviders == [.claude, .codex, .gemini])
     try render("gemini-quota", bar, model)
     var idle = data
     idle.liveSessions = []
     bar.summary = idle
-    precondition(model.active == [.claude, .gemini])
-    bar.toggleIslandPin()
-    precondition(model.phase == .expanded && model.active.isEmpty)
+    precondition(model.panelPinned && model.phase == .expanded && model.active.isEmpty)
+    owner.togglePin()
+    precondition(!model.panelPinned && model.phase == .expanded && model.active.isEmpty)
     bar.openIslandSettings()
     precondition(target == "island-settings" && !owner.hasAttachedContent)
     bar.setIslandPreferences(single)
@@ -1613,10 +1873,242 @@ import SwiftUI
       "Verified One Reset menu, three feeds, date precision, expiry, stale reads and source links")
   }
 
+  private static func findScroll(in view: NSView) -> NSScrollView? {
+    if let scroll = view as? NSScrollView { return scroll }
+    for child in view.subviews {
+      if let found = findScroll(in: child) { return found }
+    }
+    return nil
+  }
+
+  private static func columns(_ view: NSView) -> [IslandColumnProbe.Marker] {
+    if let marker = view as? IslandColumnProbe.Marker { return [marker] }
+    return view.subviews.flatMap { columns($0) }
+  }
+
+  // Drive the actual SwiftUI disclosure with local mouse events. Assigning the
+  // binding before mounting the host misses the first-click transition from
+  // a fixed stack to a newly created scroll view.
+  static func usageExpansionTests() {
+    var issues = [String]()
+    for accounts in 2...3 {
+      for recent in 1...3 {
+        for older in [false, true] {
+          let all = IslandProvider.allCases
+          let tools = older ? all : Array(all.prefix(recent))
+          let sample = fixture(gemini: accounts == 3)
+          let groups = tools.map {
+            MeterSummary.Platform(platform: $0.rawValue, model: nil, rows: 1, priced: 1, tokens: 32, amount: 1)
+          }
+          let periods = sample.periods.map {
+            MeterSummary.Period(name: $0.name, amount: Double(tools.count), tokens: Double(tools.count * 32),
+              rows: tools.count, priced: tools.count, groups: groups)
+          }
+          var data = MeterSummary(
+            quotaDisplay: .used, deviceCount: 1, busy: false, failed: false, currency: "USD",
+            zone: "UTC", at: ms, lastClaude: nil, claudeEnabled: nil, threshold: 80, periods: periods,
+            windows: sample.windows, checking: false, accounts: sample.accounts)
+          data.usageActivity = .init(since: "2026-12-21", today: "2026-12-27", tools:
+            tools.enumerated().map { i, tool in
+              .init(platform: tool.rawValue, lastUsed: i < recent ? "2026-12-27" : "2026-12-10")
+            })
+          let bar = MeterBar(
+            server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+          bar.summary = data
+          let model = IslandModel(placement: notch, preferences: nil)
+          model.linked = accounts == 3 ? [.claude, .codex, .gemini] : [.claude, .codex]
+          model.phase = .expanded
+          model.page = .usage
+          precondition(model.rows == accounts && model.usageRanking(data).recent.count == recent)
+          let rect = CGRect(origin: .zero, size: model.bounds.size)
+          let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+          let host = NSHostingView(rootView: IslandView(data: bar, model: model, testTime: clock))
+          host.sizingOptions = []
+          window.contentView = host
+          host.frame = rect
+          window.setFrameOrigin(CGPoint(x: -20000, y: -20000))
+          window.orderBack(nil)
+          defer { window.orderOut(nil); window.contentView = nil }
+          func settle() {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+            host.layoutSubtreeIfNeeded()
+          }
+          func cells() -> [IslandColumnProbe.Marker] {
+            columns(host).filter { $0.period == periods[0].name }
+          }
+          settle()
+          let tag = "\(accounts) accounts, \(recent) recent, older=\(older)"
+          let header = cells().first { $0.header }!
+          let headerY = header.convert(header.bounds, to: host).midY
+          let top = notch.topBand + IslandMetrics.gap + IslandMetrics.bar + IslandMetrics.group
+          if abs(headerY - top - 12) > 0.5 { issues.append("Header at \(headerY) instead of \(top + 12): \(tag)") }
+          guard older else { continue }
+          // With many recent tools scroll to the button first, like the user.
+          if let scroll = findScroll(in: host), let document = scroll.documentView {
+            document.scrollToVisible(CGRect(x: 0, y: document.bounds.maxY - 1, width: 1, height: 1))
+            settle()
+          }
+          let lastY = cells().filter { !$0.header }.map { $0.convert($0.bounds, to: host).midY }.max()!
+          let point = host.convert(CGPoint(x: rect.midX, y: lastY + 42), to: nil)
+          for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+          }
+          settle()
+          guard model.showOlderUsage, let scroll = findScroll(in: host) else {
+            issues.append("Disclosure failed to open: \(tag), lastY \(lastY), point \(point)")
+            continue
+          }
+          let rows = cells().filter { !$0.header }
+            .map { $0.convert($0.bounds, to: host).midY }.sorted()
+          guard rows.count == tools.count else { issues.append("Missing rows: \(tag)"); continue }
+          let visible = scroll.contentView.convert(scroll.contentView.bounds, to: host)
+          // Each row is 42 pt. The last 12 pt of the viewport fade out.
+          let center = rows[recent]
+          if center - 21 < visible.minY - 0.5 || center + 21 > visible.maxY - 12 + 0.5 {
+            issues.append("First older row at \(center) clipped in \(visible) after first click: \(tag)")
+          }
+        }
+      }
+    }
+    precondition(issues.isEmpty, issues.joined(separator: "\n"))
+    print("Verified stable usage header and first disclosure click in six live panel configurations")
+  }
+
+  static func scrollLayoutTests() {
+    if ProcessInfo.processInfo.environment["ARGUS_EXPECT_LEGACY"] == "1" {
+      precondition(NSScroller.preferredScrollerStyle == .legacy,
+        "Expected macOS to use legacy scrollers with Show scroll bars set to Always")
+      print("Verified macOS prefers legacy scrollers before applying list overrides")
+    }
+    // Test the two real tabs rather than a blank SwiftUI ScrollView. Using
+    // AppKit's legacy style here needs no global preference change on CI.
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    let model = IslandModel(placement: notch, preferences: nil)
+    let tools = IslandProvider.allCases.map {
+      MeterSummary.Platform(platform: $0.rawValue, model: nil, rows: 1, priced: 1, tokens: 32, amount: 1)
+    }
+    let periods = fixture().periods.map {
+      MeterSummary.Period(name: $0.name, amount: 7, tokens: 224, rows: 7, priced: 7, groups: tools)
+    }
+    bar.summary = MeterSummary(
+      quotaDisplay: .used, deviceCount: 1, busy: false, failed: false, currency: "USD", zone: "UTC",
+      at: ms, lastClaude: nil, claudeEnabled: nil, threshold: 80, periods: periods,
+      windows: [], checking: false, accounts: [])
+    model.phase = .expanded
+    model.sessions = liveFixture().liveSessions!
+    let rect = CGRect(origin: .zero, size: model.bounds.size)
+    let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+    for page in [IslandPage.usage, .live] {
+      model.page = page
+      let host = NSHostingView(rootView: IslandView(data: bar, model: model, testTime: clock))
+      host.sizingOptions = []
+      window.contentView = host
+      host.frame = rect
+      host.layoutSubtreeIfNeeded()
+      guard let scroll = findScroll(in: host), let document = scroll.documentView else {
+        preconditionFailure("The long \(page) list did not mount")
+      }
+      scroll.scrollerStyle = .legacy
+      scroll.tile()
+      host.layoutSubtreeIfNeeded()
+      let expected = rect.width - 2 * (notch.inset + (page == .usage ? 12 : 0))
+      let loss = expected - scroll.contentSize.width
+      precondition(abs(loss) <= 0.5, "\(page) system scrollbar took \(loss) pt from the rows")
+      precondition(!scroll.hasVerticalScroller, "System indicator is still enabled on \(page)")
+      precondition(abs(document.frame.width - expected) <= 0.5 && document.frame.height > scroll.contentSize.height)
+      if page == .usage {
+        let cells = columns(host)
+        for period in periods {
+          let column = cells.filter { $0.period == period.name }
+          let rightEdges = column.map { $0.convert($0.bounds, to: host).maxX }
+          precondition(column.contains { $0.header } && column.contains { !$0.header })
+          precondition(rightEdges.max()! - rightEdges.min()! <= 0.5,
+            "Header and row misaligned for \(period.name): \(rightEdges)")
+        }
+      }
+      let viewport = scroll.contentSize
+      let usage = page == .usage
+      func thumb(_ y: CGFloat) -> CGRect? {
+        let bounds = CGRect(x: 0, y: y, width: expected, height: viewport.height * 20)
+        return IslandScrollIndicator.thumb(in: viewport, bounds: bounds, usage: usage)
+      }
+      let first = thumb(0)!
+      let last = thumb(-19 * viewport.height)!
+      precondition(first.width == 3 && first.height == 24)
+      precondition(first.maxX == expected + (usage ? 12 : 0) - 3)
+      precondition(first.midY < last.midY && first.minY == viewport.height - last.maxY)
+      precondition(thumb(3) == first && thumb(-20 * viewport.height) == last)
+      precondition(IslandScrollIndicator.thumb(in: viewport, bounds: .zero, usage: usage) == nil)
+      window.contentView = nil
+    }
+    print("Verified 3 pt overlay indicators, legacy scroller widths and all usage column edges")
+  }
+
   static func main() throws {
+    for inset: CGFloat in [24, 27.5, 32, 37.25] {
+      let fullScreen = IslandPlacement(frame: screen, visible: screen, inset: inset,
+        left: CGRect(x: 0, y: 0, width: 771.5, height: inset),
+        right: CGRect(x: 956.5, y: 0, width: 771.5, height: inset), anchor: nil)
+      for count in [1, 2] {
+        let idle = fullScreen.rect(.idle, count: count)
+        precondition(idle.height == inset && idle.minY == screen.maxY - inset,
+          "Folded panel protrudes below the hardware band")
+      }
+    }
+    precondition(notch.rect(.idle).height == 32 && external.rect(.idle).height == 36)
     dashboardLifecycle()
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.accessory)
+    scrollLayoutTests()
+    usageExpansionTests()
+    let glassModel = IslandModel(placement: notch, preferences: nil)
+    let glassView = IslandGlass(frame: .zero)
+    let closed = glassView.appearance(for: IslandPose(glassModel))
+    precondition(closed.hidden && closed.rim == 0 && closed.black == 1)
+    glassModel.phase = .preview
+    let hover = glassView.appearance(for: IslandPose(glassModel))
+    precondition(!hover.hidden && hover.rim > 0 && hover.rim < 1)
+    glassModel.phase = .expanded
+    let open = glassView.appearance(for: IslandPose(glassModel))
+    precondition(!open.hidden && open.rim == 1 && (0.52...0.58).contains(open.floor))
+    let oldSummary = #"""
+      {"quotaDisplay":"used","busy":false,"failed":false,"currency":"CNY","zone":"UTC","at":1,
+       "threshold":80,"periods":[],"windows":[],"checking":false,"accounts":[]}
+      """#
+    let old = try JSONDecoder().decode(MeterSummary.self, from: Data(oldSummary.utf8))
+    precondition(old.planValue == nil && old.planCaption == nil)
+    let updated = oldSummary.replacingOccurrences(of: #""accounts":[]"#,
+      with: #""accounts":[], "planValue":{"multiple":2,"saved":11792.16}"#)
+    var valueSample = try JSONDecoder().decode(MeterSummary.self, from: Data(updated.utf8))
+    precondition(valueSample.planCaption?.contains("¥11,792") == true)
+    precondition(valueSample.compactMoney(11792.16).hasSuffix("11,792"))
+    precondition(valueSample.compactMoney(-1000.45).hasSuffix("-1,000"))
+    precondition(valueSample.compactMoney(12.34).hasSuffix("12.34"))
+    valueSample.planValue = .init(multiple: 0.5, saved: 0)
+    precondition(valueSample.planCaption?.contains("50%") == true)
+    valueSample.planValue = .init(multiple: 2, saved: 3200)
+    precondition(valueSample.planCaption?.contains("3,200") == true)
+    glassModel.active = [.qwen]
+    glassModel.preferencesConfig = .init(mode: .live, pinned: [.qwen])
+    precondition(!glassModel.usageRanking(valueSample).recent.contains(.qwen))
+    glassModel.preferencesConfig = .init(slotCount: 1, mode: .smart, pinned: [.qwen])
+    precondition(glassModel.usageRanking(valueSample).recent.isEmpty)
+    // On Monday the first of the month, last week's tools have no period
+    // totals. The activity dates, in the ledger's timezone, still include them.
+    let monthStartJSON = oldSummary.replacingOccurrences(of: #""accounts":[]"#, with: #"""
+      "accounts":[], "usageActivity":{"since":"2027-01-26","today":"2027-02-01","tools":[
+        {"platform":"Qwen Code","lastUsed":"2027-01-26","primaryModel":"DeepSeek"},
+        {"platform":"Kimi Code","lastUsed":"2027-01-25"},
+        {"platform":"Gemini CLI","lastUsed":"2027-02-02"}]}
+      """#)
+    let monthStart = try JSONDecoder().decode(MeterSummary.self, from: Data(monthStartJSON.utf8))
+    precondition(glassModel.usageRanking(monthStart).recent == [.qwen])
+    precondition(glassModel.usageRanking(monthStart).older.isEmpty)
+    precondition(IslandProvider.qwen.usageModel(monthStart) == "DeepSeek")
     try resetMenu()
     let iconFolder =
       ProcessInfo.processInfo.environment["ARGUS_TEST_RESOURCES"]
@@ -1629,6 +2121,8 @@ import SwiftUI
         image.setName(icon)
       }
     }
+    try usageDisclosureTests()
+    try panelPinTests()
     heartbeatTests()
     try turnTests()
     try silentStates()

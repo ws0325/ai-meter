@@ -1,3 +1,4 @@
+import { covers, cycleEnd, planAccumulator, suggestedPlan } from '../shared/planValue'
 import type { Expense, QuotaProvider, WindowInfo } from '../shared/types'
 import { quotaPlatforms, quotaProviders, readIssue } from '../shared/types'
 import { type View, compact, costKind, full, money, paidValue, pct, sum, summarize } from './core'
@@ -119,24 +120,33 @@ export function macAccounts(v: View, pane: string) {
   }
 }
 
-function nextMonth(day: string) {
-  const first = new Date(day)
-  first.setUTCDate(1)
-  first.setUTCMonth(first.getUTCMonth() + 1)
-  return first.toISOString().slice(0, 10)
+export function planSuggestions(v: View) {
+  return quotaProviders.flatMap((id) => {
+    if (!v.state.accounts?.[id]?.linked) return []
+    const auth =
+      id === 'claude' && v.state.claudeAuth?.state === 'signedIn' && v.state.claudeAuth.method === 'claude.ai'
+        ? v.state.claudeAuth.plan
+        : undefined
+    const raw = currentWindows(v, id).find((w) => w.plan)?.plan ?? auth
+    const suggestion = suggestedPlan(quotaPlatforms[id], raw, v.today, v.state.expenses)
+    return suggestion ? [suggestion] : []
+  })
+}
+
+export function currentPlanValue(v: View, platform: string) {
+  const payments =
+    platform === '全部平台'
+      ? v.state.expenses
+      : v.state.expenses.filter((x) => (x.client || x.platform) === platform)
+  const value = planAccumulator(payments, v.today, (x) => paidValue(x, v.ctx))
+  if (!value) return
+  for (const row of v.all) value.add(row, row.day, row.equiv)
+  return value.value()
 }
 
 function subscription(v: View, x: Expense) {
-  const end = x.end || x.renew || nextMonth(x.day)
-  const data = summarize(
-    v.all.filter(
-      (r) =>
-        r.day >= x.day &&
-        r.day < end &&
-        (x.client ? r.client === x.client : r.platform === x.platform) &&
-        (!x.account || r.account === x.account),
-    ),
-  )
+  const end = cycleEnd(x)
+  const data = summarize(v.all.filter((r) => covers(x, r, r.day, end)))
   const paid = paidValue(x, v.ctx)
   const multiple = paid && data.equiv != null ? data.equiv / paid : undefined
   return {
@@ -235,6 +245,7 @@ export function macBilling(v: View, page: number) {
       data.paid == null
         ? ''
         : tr('另有用量明细中的实际费用') + ' ' + ctx.fmt(data.paid) + ' ' + tr('已纳入总支出。'),
+    suggestions: planSuggestions(v),
     plans: plans.map((x) => subscription(v, x)),
     rows: sorted.map((x) => ({
       id: x.id,

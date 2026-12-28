@@ -67,7 +67,7 @@ export function Card({
   )
 }
 
-/** Real system glass where WebKit offers it, see mac.css for the fallback. */
+/** The button adds a tint over the window's single native glass surface. */
 export function Button({
   children,
   icon,

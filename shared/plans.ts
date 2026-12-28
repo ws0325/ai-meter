@@ -1,7 +1,7 @@
 import { quotaPlatforms, type Expense, type QuotaProvider } from './types'
 
-// Antigravity reports quotas without the plan they belong to. The only other
-// honest source is a subscription that the user recorded and that still runs.
+// Used where a ledger fallback is supported. Gemini on Mac only shows
+// confirmed status-line readings in Overview and the island.
 const recorded: Record<QuotaProvider, string[]> = {
   claude: ['Claude Code', 'Claude'],
   codex: ['Codex', 'ChatGPT'],

@@ -5,6 +5,42 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
+/// A visible smoke window uses the installed application, but never the
+/// installed profile. Validate the disposable profile before AppKit starts.
+private enum SmokeProfile {
+  static let enabled = CommandLine.arguments.contains("--smoke-test")
+  static let interactive = CommandLine.arguments.contains("--interactive")
+
+  static func check(_ env: [String: String], interactive: Bool) -> Bool {
+    guard let dir = env["AI_METER_HOME"], dir.hasPrefix("/"), env["HOME"] == dir else { return false }
+    let files = FileManager.default
+    let url = URL(fileURLWithPath: dir, isDirectory: true)
+    let temporary = files.temporaryDirectory.resolvingSymlinksInPath().path
+    let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().path
+    guard parent == URL(fileURLWithPath: "/private/tmp").resolvingSymlinksInPath().path || parent == temporary,
+      let info = try? files.attributesOfItem(atPath: dir),
+      info[.type] as? FileAttributeType == .typeDirectory,
+      info[.ownerAccountID] as? UInt32 == geteuid(), info[.posixPermissions] as? Int == 0o700
+    else { return false }
+    if !interactive { return url.lastPathComponent.hasPrefix("argus-ai-usage-smoke-") }
+    guard dir.range(of: #"^/private/tmp/argus-ai-usage-interactive-[A-Za-z0-9]{6}$"#,
+      options: .regularExpression) != nil,
+      let entries = try? files.contentsOfDirectory(atPath: dir),
+      entries.sorted() == [".argus-ui-fixture", "usage.sqlite"]
+    else { return false }
+    for name in entries {
+      guard let item = try? files.attributesOfItem(atPath: dir + "/" + name),
+        item[.type] as? FileAttributeType == .typeRegular, item[.referenceCount] as? Int == 1,
+        item[.ownerAccountID] as? UInt32 == geteuid()
+      else { return false }
+    }
+    // Claim once. Never reopen a profile changed during a previous UI test.
+    guard (try? String(contentsOf: url.appendingPathComponent(".argus-ui-fixture"), encoding: .utf8))
+      == url.lastPathComponent else { return false }
+    return (try? files.createDirectory(atPath: dir + "/in-use", withIntermediateDirectories: false)) != nil
+  }
+}
+
 @MainActor
 final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate,
   WKScriptMessageHandler, WKScriptMessageHandlerWithReply, NSWindowDelegate, NSMenuItemValidation
@@ -21,12 +57,12 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   private var reminderQueue: Task<Void, Never>?
   private var ready = false
   private var dashboard = DashboardLifecycle()
-  private var pendingTarget = ""
+  private var pendingTarget = CommandLine.arguments.contains("--show-welcome") ? "guide" : ""
   private var syncPreview: String?
   private var channel = Data()
   private var service: Process?
   private var address: URL?
-  private let smoke = CommandLine.arguments.contains("--smoke-test")
+  private let smoke = SmokeProfile.enabled
   private var closing = false
   private var verifiedDownload = false
 
@@ -76,7 +112,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       return updater?.canCheckForUpdates == true
     }
     switch item.action {
-    case #selector(dashboardShortcut(_:)), #selector(searchDashboard), #selector(openSettings):
+    case #selector(dashboardShortcut(_:)), #selector(searchDashboard), #selector(openSettings),
+      #selector(toggleDashboardSidebar):
       return !model.shared.modal
     case #selector(previousPage):
       return model.connected && !model.shared.modal && model.shared.back
@@ -98,11 +135,15 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     model.search()
   }
   @objc private func previousPage() { model.back() }
+  @objc private func toggleDashboardSidebar() {
+    if !window.isKeyWindow { reopen() }
+    model.sidebarVisible.toggle()
+  }
   @objc private func nextPage() { model.forward() }
   @objc private func syncDashboard() { model.act("sync") }
   @objc private func checkUpdates() {
     guard updater?.canCheckForUpdates == true else { return }
-    island?.collapse()
+    island?.collapseUnlessPinned()
     updater?.checkForUpdates()
   }
   @objc private func toggleUpdates(_ item: NSMenuItem) {
@@ -142,8 +183,9 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     main.addItem(withTitle: edit.title, action: nil, keyEquivalent: "").submenu = edit
     let view = NSMenu(title: tr("显示"))
     let sidebar = view.addItem(
-      withTitle: tr("切换侧边栏"), action: #selector(NSSplitViewController.toggleSidebar(_:)),
+      withTitle: tr("切换侧边栏"), action: #selector(toggleDashboardSidebar),
       keyEquivalent: "s")
+    sidebar.target = self
     sidebar.keyEquivalentModifierMask = [.command, .control]
     view.addItem(.separator())
     view.addItem(withTitle: tr("放大"), action: #selector(larger), keyEquivalent: "=").target = self
@@ -199,11 +241,10 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   }
   private func setupWindow() {
     let bounds = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 960)
-    window = NSWindow(
+    window = DashboardWindow.make(
       contentRect: NSRect(
         x: 0, y: 0, width: min(1440, bounds.width * 0.93), height: min(980, bounds.height * 0.91)),
-      styleMask: [.closable, .miniaturizable, .titled, .resizable, .fullSizeContentView],
-      backing: .buffered, defer: false
+      styleMask: [.closable, .miniaturizable, .titled, .resizable, .fullSizeContentView]
     )
     window.title = "Argus AI Usage"
     DashboardContainer.prepare(window)
@@ -212,7 +253,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     window.minSize = NSSize(width: 760, height: 560)
     window.center()
     if !smoke { window.setFrameAutosaveName("AI Meter main") }
-    if !smoke && !UserDefaults.standard.bool(forKey: "menuOnly") { reopen() }
+    if SmokeProfile.interactive || (!smoke && !UserDefaults.standard.bool(forKey: "menuOnly")) { reopen() }
     start()
   }
   private var zoomPercent: Int {
@@ -232,10 +273,22 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     guard web == nil, service != nil, let url = address else { return }
     ready = false
     let config = WKWebViewConfiguration()
-    DashboardContainer.prepare(config)
-    // The probe never shows a window. Only its private web view must keep running offscreen.
-    if smoke { config.preferences.inactiveSchedulingPolicy = .none }
-    for name in ["icloudStatus", "reminders", "dashboardPreferences"] {
+    if smoke && !SmokeProfile.interactive { config.preferences.inactiveSchedulingPolicy = .none }
+    if SmokeProfile.interactive {
+      // The visible fixture is read-only. In particular, a click cannot
+      // connect an account, scan a custom folder or start a device exchange.
+      config.userContentController.addUserScript(WKUserScript(source: """
+        (() => {
+          const read = window.fetch.bind(window)
+          window.fetch = (path, options) => path === '/api/state'
+            ? read(path, options) : Promise.resolve(new Response('', {status: 403}))
+        })()
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+    config.userContentController.addUserScript(WKUserScript(
+      source: "document.documentElement.dataset.hasNotch = '\(hasNotch)'",
+      injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    for name in ["icloudStatus", "reminders", "dashboardPreferences", "shareImage", "tourFolder"] {
       config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: name)
     }
     config.userContentController.add(self, name: "dashboardReady")
@@ -258,6 +311,12 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     web.load(URLRequest(url: url))
   }
   private func deliverTarget() {
+    if pendingTarget == "guide" {
+      guard ready, model.connected else { return }
+      pendingTarget = ""
+      if !model.shared.modal { model.act("guide") }
+      return
+    }
     if pendingTarget == "claude" {
       // An island click opens the existing login sheet on top of the current page.
       guard model.connected, !model.shared.modal else { return }
@@ -290,7 +349,25 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     else { return }
     web.evaluateJavaScript("window.dispatchEvent(new Event('meter-data'))")
   }
+  private var hasNotch: Bool {
+    NSScreen.screens.contains {
+      $0.safeAreaInsets.top > 0 && $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil
+    }
+  }
+  private func updateTourEnvironment() {
+    guard ready, let web else { return }
+    let visible = window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+    web.evaluateJavaScript("""
+      document.documentElement.dataset.hasNotch = '\(hasNotch)'
+      document.documentElement.dataset.windowVisible = '\(visible)'
+      window.dispatchEvent(new Event('argus-tour-environment'))
+      """)
+  }
+  func windowDidChangeScreen(_ notification: Notification) {
+    updateTourEnvironment()
+  }
   func windowDidChangeOcclusionState(_ notification: Notification) {
+    updateTourEnvironment()
     flushDashboardChanges()
   }
   private func releaseDashboard() {
@@ -364,7 +441,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       return
     }
     dashboard.opened()
-    island?.collapse()
+    island?.collapseUnlessPinned()
     NSApp.setActivationPolicy(.regular)
     bar?.poll()
     loadDashboard()
@@ -379,7 +456,9 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     reopen()
     return true
   }
-  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    SmokeProfile.interactive
+  }
   func applicationWillTerminate(_ notification: Notification) {
     closing = true
     summaryObserver = nil
@@ -495,11 +574,15 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         })
       self.bar?.addUpdateItems = { [weak self] menu in self?.addUpdateItems(menu) }
       self.bar?.languageChanged = { [weak self] in self?.configureMenu() }
-      if !self.smoke, let meter = self.bar, let placement = MeterIsland.placement(for: meter) {
+      // The interactive fixture uses the real panel and an isolated MeterBar.
+      // The unattended navigation smoke test never puts an island on screen.
+      if !self.smoke || SmokeProfile.interactive,
+        let meter = self.bar, let placement = MeterIsland.placement(for: meter)
+      {
         self.island = MeterIsland(bar: meter, placement: placement)
         self.island?.isAccentClick = { [weak self] event in
           guard let self, event.type == .leftMouseDown, event.window === self.window,
-            self.model.page == .general, !self.model.shared.modal, let web = self.web
+            self.model.place.route == "general", !self.model.shared.modal, let web = self.web
           else { return false }
           return await DashboardContainer.hitsAccentPicker(web, at: event.locationInWindow)
         }
@@ -510,7 +593,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
           self?.enqueueReminder { reminders in await reminders.update(summary) }
         }
       }
-      if self.smoke || self.window.isVisible { self.loadDashboard() }
+      if self.pendingTarget == "guide" { self.reopen() }
+      else if self.smoke || self.window.isVisible { self.loadDashboard() }
     }
   }
   private func local(_ url: URL?) -> Bool {
@@ -526,7 +610,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       decisionHandler(.allow)
       return
     }
-    if action.navigationType == .linkActivated, let u = u, u.scheme == "https" {
+    if !smoke, action.navigationType == .linkActivated, let u = u, u.scheme == "https" {
       NSWorkspace.shared.open(u)
     }
     decisionHandler(.cancel)
@@ -546,7 +630,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void
   ) {
-    guard local(frame.request.url) else {
+    guard !smoke, local(frame.request.url) else {
       completionHandler(nil)
       return
     }
@@ -651,6 +735,58 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       replyHandler(nil, "Unavailable")
       return
     }
+    if message.name == "tourFolder" {
+      guard !smoke, model.shared.modal, message.body as? String == "choose",
+        window.attachedSheet == nil else {
+        replyHandler(nil, "Unavailable")
+        return
+      }
+      let panel = NSOpenPanel()
+      panel.canChooseFiles = false
+      panel.canChooseDirectories = true
+      panel.allowsMultipleSelection = false
+      panel.beginSheetModal(for: window) { result in
+        if result == .OK, let url = panel.url, url.isFileURL {
+          replyHandler(url.path, nil)
+        } else {
+          replyHandler(NSNull(), nil)
+        }
+      }
+      return
+    }
+    if message.name == "shareImage" {
+      guard !smoke, let request = message.body as? [String: String],
+        let op = request["op"], op == "copy" || op == "save",
+        let base64 = request["png"], let data = DashboardShareImage.png(base64)
+      else {
+        replyHandler(nil, "Invalid share image")
+        return
+      }
+      if op == "copy" {
+        if DashboardShareImage.copy(data, to: .general) {
+          replyHandler(true, nil)
+        } else {
+          replyHandler(nil, "Copy failed")
+        }
+        return
+      }
+      let save = NSSavePanel()
+      save.nameFieldStringValue = "Argus-AI-Usage.png"
+      save.allowedContentTypes = [.png]
+      save.beginSheetModal(for: window) { result in
+        guard result == .OK, let url = save.url else {
+          replyHandler(false, nil)
+          return
+        }
+        do {
+          try data.write(to: url, options: .atomic)
+          replyHandler(true, nil)
+        } catch {
+          replyHandler(nil, "Save failed")
+        }
+      }
+      return
+    }
     if message.name == "dashboardPreferences", let request = message.body as? [String: Any],
       let operation = request["op"] as? String, let bar
     {
@@ -707,6 +843,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     }
     if message.name == "dashboardReady" {
       ready = true
+      updateTourEnvironment()
       deliverTarget()
       flushDashboardChanges()
       return
@@ -720,26 +857,24 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       return
     }
     if message.name == "claudeCLI" {
-      guard !smoke, let op = message.body as? String,
-        ["login", "teleport", "codex-login", "github-login"].contains(op)
-      else {
-        return
-      }
-      let task =
-        op == "github-login"
-        ? "GitHubLogin"
-        : op == "codex-login" ? "CodexLogin" : op == "login" ? "ClaudeLogin" : "ClaudeTeleport"
+      let tasks = [
+        "login": "ClaudeLogin", "teleport": "ClaudeTeleport", "codex-login": "CodexLogin",
+        "github-login": "GitHubLogin", "gemini-login": "GeminiLogin",
+      ]
+      guard !smoke, let op = message.body as? String, let task = tasks[op] else { return }
       guard let command = Bundle.main.url(forResource: task, withExtension: "command"),
         let terminal = NSWorkspace.shared.urlForApplication(
           withBundleIdentifier: "com.apple.Terminal")
       else {
-        error(tr("未找到终端或登录脚本。"))
+        loginFailed(op, message: tr("未找到终端或登录脚本。"))
         return
       }
       NSWorkspace.shared.open(
         [command], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()
       ) { _, err in
-        if err != nil { DispatchQueue.main.async { self.error(tr("未能打开终端，请检查客户端安装。")) } }
+        if err != nil {
+          DispatchQueue.main.async { self.loginFailed(op, message: tr("未能打开终端，请检查客户端安装。")) }
+        }
       }
       return
     }
@@ -774,16 +909,57 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       }
     }
   }
+  private func loginFailed(_ op: String, message: String) {
+    guard !closing else { return }
+    guard model.shared.tour, let web else { error(message); return }
+    web.callAsyncJavaScript(
+      "window.dispatchEvent(new CustomEvent('argus-login-failed', {detail: op}))",
+      arguments: ["op": op], in: nil, in: .page, completionHandler: nil)
+  }
+
   private func smokeTrace(_ stage: String) {
     FileHandle.standardError.write(Data("[smoke] \(stage)\n".utf8))
   }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    guard smoke else { return }
+    guard smoke, !SmokeProfile.interactive else { return }
     smokeTrace("Web view loaded")
     Task {
       do { try await verifyDashboard(webView) }
       catch { self.error("WebKit navigation failed") }
     }
+  }
+
+  // Optional on-device smoke check. A drag event alone does not prove that
+  // the window moved or that the embedded page resized with its native view.
+  private func verifyWindowLayout(_ web: WKWebView) async throws -> [String] {
+    guard smoke, window.styleMask.contains(.resizable) else { return [] }
+    let initial = window.frame
+    window.makeKeyAndOrderFront(nil)
+    defer { window.setFrame(initial, display: true) }
+    var verified = [String]()
+    for (label, target) in [
+      ("moved", initial.offsetBy(dx: 16, dy: -12)),
+      ("760x560", NSRect(origin: initial.origin, size: NSSize(width: 760, height: 560))),
+      ("1024x740", NSRect(origin: initial.origin, size: NSSize(width: 1024, height: 740))),
+      ("restored", initial),
+    ] {
+      window.setFrame(target, display: true)
+      for _ in 0..<50 {
+        try await Task.sleep(for: .milliseconds(30))
+        guard window.isVisible, window.frame == target, web.window === window,
+          abs(web.bounds.width - (target.width - 220)) < 1 else { continue }
+        let ok = try await web.callAsyncJavaScript("""
+          const page = document.querySelector('main.m-page')
+          return page?.dataset.page === '0' && Math.abs(innerWidth - width) < 1 &&
+            Math.abs(innerHeight - height) < 1 && page.scrollWidth <= page.clientWidth + 1 &&
+            document.documentElement.scrollWidth <= innerWidth + 1
+          """, arguments: ["width": web.bounds.width, "height": web.bounds.height],
+          in: nil, contentWorld: .page)
+        if ok as? Bool == true { verified.append(label); break }
+      }
+      guard verified.last == label else { break }
+    }
+    return verified
   }
 
   private func verifyDashboard(_ web: WKWebView) async throws {
@@ -817,7 +993,10 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       error("The native dashboard bridge did not respond")
       return
     }
-    let sections = DashboardPage.Group.allCases.flatMap(\.pages)
+    let sections = DashboardPage.allCases
+    if ProcessInfo.processInfo.environment["ARGUS_SMOKE_WINDOW"] == "1" {
+      result["window"] = try await verifyWindowLayout(web)
+    }
     result["sections"] = sections.map(\.id)
     result["search"] = DashboardSearch.find("reset", terms: model.shared.terms).contains {
       $0.place.page == .reset
@@ -826,12 +1005,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     // Exercise real sidebar and toolbar destinations. A native selection alone doesn't
     // prove React actually mounted the requested page.
     for section in sections {
-      let tabs = section.tabs
-      let places =
-        tabs.isEmpty
-        ? [DashboardPlace(page: section)]
-        : tabs.map { DashboardPlace(page: section, tab: $0.id) }
-      for place in places {
+      for tab in section.destinations {
+        let place = DashboardPlace(page: section, tab: tab.id)
         model.open(place)
         for _ in 0..<200 where model.shared.route != place.route {
           try await Task.sleep(for: .milliseconds(20))
@@ -889,6 +1064,13 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
 }
 @main struct Entry {
   @MainActor static func main() {
+    if SmokeProfile.enabled || SmokeProfile.interactive {
+      guard SmokeProfile.enabled, SmokeProfile.check(ProcessInfo.processInfo.environment,
+        interactive: SmokeProfile.interactive) else {
+        print("FAILED: isolated temporary smoke profile required")
+        exit(1)
+      }
+    }
     UserDefaults.standard.register(defaults: ["menuOnly": true])
     let app = NSApplication.shared
     app.appearance = NSAppearance(named: .darkAqua)

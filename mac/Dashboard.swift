@@ -4,15 +4,15 @@ import WebKit
 
 private typealias Local<Value> = SwiftUI.State<Value>
 
-// The window is native: its glass, sidebar, toolbar, menus and messages. The
-// pages are web content on a transparent background. They scroll under the
-// glass controls, so both layers read as one window.
+// The columns share the window's clear surface. A system split view would
+// install a second sampling surface behind the sidebar.
 struct DashboardView: View {
   @ObservedObject var model: DashboardModel
   let web: WKWebView?
-  @Local private var columns = NavigationSplitViewVisibility.all
+  @Local private var sidebarWidth: CGFloat = 220
+  @Local private var dragStart: CGFloat?
   @Local private var search = ""
-  @Local private var searching = false
+  @FocusState private var searching: Bool
   @Environment(\.accessibilityReduceMotion) private var still
 
   init(model: DashboardModel, web: WKWebView?) {
@@ -21,31 +21,43 @@ struct DashboardView: View {
   }
 
   var body: some View {
-    NavigationSplitView(columnVisibility: $columns) {
-      DashboardSidebar(model: model, search: $search) { place in
-        search = ""
-        searching = false
-        model.open(place)
-      }
-      .searchable(
-        text: $search, isPresented: $searching, placement: .sidebar, prompt: Text(tr("搜索功能"))
-      )
-      .navigationSplitViewColumnWidth(min: 208, ideal: 220, max: 264)
-    } detail: {
-      ZStack {
-        if let web {
-          DashboardPane(web: web).ignoresSafeArea(edges: .vertical)
-            .opacity(model.connected ? 1 : 0)
+    GeometryReader { geometry in
+      let limit = max(208, min(264, geometry.size.width - 540))
+      let width = min(sidebarWidth, limit)
+      HStack(spacing: 0) {
+        if model.sidebarVisible {
+          DashboardSidebar(model: model, search: $search, searching: $searching) { result in
+            search = ""
+            searching = false
+            model.openSearchResult(result)
+          }
+          .padding(.top, 64)
+          .frame(width: width).frame(maxHeight: .infinity)
+          .background(LinearGradient(colors: [0.12, 0.28, 0.52].map { Color.black.opacity($0) },
+            startPoint: .top, endPoint: .bottom))
+          .overlay(alignment: .trailing) { resizeHandle(width: width, limit: limit) }
         }
-        if !model.connected { waiting }
+        ZStack {
+          if let web {
+            DashboardPane(web: web).opacity(model.connected ? 1 : 0)
+          }
+          if !model.connected { waiting }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
       .navigationTitle(model.page.title)
-      .toolbar { toolbar }
+      .toolbar {
+        // Only a 20 pt margin remains above the tour in a 560 pt window.
+        // Native toolbar items sit above the WebKit dialog and would cover the demo.
+        if !model.shared.tour || geometry.size.height >= 632 {
+          toolbar(width: width, available: geometry.size.width - (model.sidebarVisible ? width : 110))
+        }
+      }
     }
+    .ignoresSafeArea(.container, edges: .vertical)
     .onChange(of: model.searching) { _, _ in
-      columns = .all
-      searching = true
+      // The field can be mounted in this same update when the sidebar was hidden.
+      DispatchQueue.main.async { searching = true }
     }
     .environment(\.dashboardAccent, model.shared.accent)
     .tint(model.shared.accent.primary)
@@ -102,9 +114,65 @@ struct DashboardView: View {
     }
   }
 
+  private func resizeHandle(width: CGFloat, limit: CGFloat) -> some View {
+    func resize(_ value: CGFloat) { sidebarWidth = min(limit, max(208, value)) }
+    return Color.white.opacity(0.10).frame(width: 0.5)
+      .frame(width: 8, alignment: .trailing).contentShape(Rectangle())
+      .onHover { inside in
+        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+      }
+      .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+        .onChanged { value in
+          if dragStart == nil { dragStart = width }
+          resize((dragStart ?? width) + value.translation.width)
+        }
+        .onEnded { _ in dragStart = nil })
+      .focusable()
+      .onMoveCommand { direction in
+        if direction == .left { resize(width - 8) }
+        if direction == .right { resize(width + 8) }
+      }
+      .accessibilityElement()
+      .accessibilityLabel(tr("调整侧边栏宽度"))
+      .accessibilityValue(String(Int(width)))
+      .accessibilityAdjustableAction { action in resize(width + (action == .increment ? 8 : -8)) }
+  }
+
   // MARK: Toolbar
 
-  @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+  private var tabs: some View {
+    Picker(model.page.title, selection: Binding(
+      get: { model.place.toolbarTab }, set: { model.open(model.page, tab: $0) })
+    ) {
+      ForEach(model.page.tabs) { Text($0.label).tag($0.id) }
+    }
+  }
+
+  // Native segmented controls give every segment the width of the longest
+  // label. Reserve room for history, dates, sync and notifications as well.
+  private func fitsTabs(_ width: CGFloat) -> Bool {
+    let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+    let labels = model.page.tabs.map { ($0.label as NSString).size(withAttributes: [.font: font]).width }
+    let controls: CGFloat = model.place.dated ? 390 : 260
+    return width >= ceil((labels.max() ?? 0) + 32) * CGFloat(labels.count) + controls
+  }
+
+  @ToolbarContentBuilder private func toolbar(width: CGFloat, available: CGFloat) -> some ToolbarContent {
+    if #available(macOS 26.0, *), model.sidebarVisible {
+      ToolbarItem(placement: .navigation) {
+        Color.clear.frame(width: width - 144, height: 1).accessibilityHidden(true)
+      }.sharedBackgroundVisibility(.hidden)
+    }
+    ToolbarItem(placement: .navigation) {
+      Button { model.sidebarVisible.toggle() } label: {
+        Label(tr("切换侧边栏"), systemImage: "sidebar.left")
+      }.disabled(model.shared.modal).help(tr("切换侧边栏"))
+    }
+    if #available(macOS 26.0, *) {
+      ToolbarItem(placement: .navigation) {
+        Color.clear.frame(width: 8, height: 1).accessibilityHidden(true)
+      }.sharedBackgroundVisibility(.hidden)
+    }
     ToolbarItemGroup(placement: .navigation) {
       Button {
         model.back()
@@ -119,14 +187,10 @@ struct DashboardView: View {
     }
     if !model.page.tabs.isEmpty {
       ToolbarItem(placement: .principal) {
-        Picker(
-          model.page.title,
-          selection: Binding(
-            get: { model.place.tab ?? "" }, set: { model.open(model.page, tab: $0) })
-        ) {
-          ForEach(model.page.tabs) { Text($0.label).tag($0.id) }
-        }
-        .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(model.shared.modal)
+        // Keep the date, sync and alerts visible even with longer translated tabs.
+        Group {
+          if fitsTabs(available) { tabs.pickerStyle(.segmented) } else { tabs.pickerStyle(.menu) }
+        }.labelsHidden().fixedSize().disabled(model.shared.modal)
       }
     }
     if #available(macOS 26.0, *) {
@@ -134,7 +198,7 @@ struct DashboardView: View {
     } else {
       ToolbarItem(placement: .primaryAction) { Spacer() }
     }
-    if model.page.dated, let period = model.shared.period {
+    if model.place.dated, let period = model.shared.period {
       ToolbarItem(placement: .primaryAction) {
         DashboardPeriodMenu(model: model, period: period).disabled(model.shared.modal)
       }
@@ -195,7 +259,8 @@ struct DashboardPane: NSViewRepresentable {
 private struct DashboardSidebar: View {
   @ObservedObject var model: DashboardModel
   @Binding var search: String
-  let choose: (DashboardPlace) -> Void
+  @FocusState.Binding var searching: Bool
+  let choose: (DashboardSearch.Result) -> Void
   @Namespace private var space
   @Environment(\.accessibilityReduceMotion) private var still
 
@@ -203,44 +268,62 @@ private struct DashboardSidebar: View {
     DashboardSearch.find(search, terms: model.shared.terms)
   }
   var body: some View {
-    // A translucent safe-area inset still lets scrolling labels show through.
-    // Reserve the footer's own height even when the window is at its minimum.
+    // All seven entries fit at the minimum height. Only search results scroll.
     VStack(spacing: 0) {
-      ScrollViewReader { proxy in
+      HStack(spacing: 6) {
+        Image(systemName: "magnifyingglass").accessibilityHidden(true)
+        TextField(tr("搜索功能"), text: $search,
+          prompt: Text(tr("搜索功能")).foregroundColor(DashboardTheme.secondary))
+          .textFieldStyle(.plain).focused($searching).foregroundStyle(.white)
+          .onSubmit { if let first = results.first { choose(first) } }
+          .onExitCommand {
+            if search.isEmpty { searching = false } else { search = "" }
+          }
+        if !search.isEmpty {
+          Button { search = ""; searching = true } label: {
+            Image(systemName: "xmark.circle.fill")
+          }.buttonStyle(.plain).accessibilityLabel(tr("清除搜索"))
+        }
+      }
+      .font(.system(size: 13)).foregroundStyle(DashboardTheme.secondary)
+      .padding(.horizontal, 10).frame(height: 30)
+      .background(.white.opacity(0.10), in: Capsule())
+      .overlay { Capsule().strokeBorder(searching ? model.shared.accent.rim : .white.opacity(0.10),
+        lineWidth: searching ? 1 : 0.5) }
+      .padding(.horizontal, 10).padding(.bottom, 8)
+      if DashboardSearch.fold(search).isEmpty {
+        VStack(spacing: 2) {
+          ForEach(DashboardPage.shortcuts) { page in
+            row(page).padding(.top, page == .accounts ? 12 : 0)
+          }
+          Spacer(minLength: 0)
+          row(.general)
+        }
+        .padding(.horizontal, 10)
+        .animation(still ? nil : .snappy(duration: 0.3, extraBounce: 0.05), value: model.page)
+      } else {
         ScrollView {
           VStack(alignment: .leading, spacing: 2) {
-            if DashboardSearch.fold(search).isEmpty {
-              ForEach(DashboardPage.Group.allCases, id: \.self) { group in
-                heading(group.title)
-                ForEach(group.pages) { page in row(page).id(page) }
-              }
-            } else {
-              heading(tr("搜索结果"))
-              ForEach(results) { item in
-                Button {
-                  choose(item.place)
-                } label: {
-                  DashboardRow(symbol: item.place.page.symbol, title: item.title, detail: item.detail)
-                }.buttonStyle(DashboardRowStyle())
-              }
-              if results.isEmpty {
-                Text(tr("没有找到相关功能")).font(.system(size: 12))
-                  .foregroundStyle(DashboardTheme.secondary).padding(.horizontal, 10)
-              }
+            heading(tr("搜索结果"))
+            ForEach(results) { item in
+              Button {
+                choose(item)
+              } label: {
+                DashboardRow(symbol: item.place.page.symbol, title: item.title, detail: item.detail)
+              }.buttonStyle(DashboardRowStyle())
+            }
+            if results.isEmpty {
+              Text(tr("没有找到相关功能")).font(.system(size: 12))
+                .foregroundStyle(DashboardTheme.secondary).padding(.horizontal, 10)
             }
           }
           .padding(.horizontal, 10).padding(.bottom, 12)
-          .animation(still ? nil : .snappy(duration: 0.3, extraBounce: 0.05), value: model.page)
         }
         .scrollIndicators(.never)
         .clipped()
-        .onChange(of: model.page) { _, page in
-          if search.isEmpty { proxy.scrollTo(page) }
-        }
       }
       status.fixedSize(horizontal: false, vertical: true)
     }
-    .onSubmit(of: .search) { if let first = results.first { choose(first.place) } }
     .opacity(model.shared.modal ? 0.4 : 1).disabled(model.shared.modal)
     .animation(.easeOut(duration: 0.18), value: model.shared.modal)
   }
@@ -256,7 +339,7 @@ private struct DashboardSidebar: View {
     return Button {
       model.open(page)
     } label: {
-      DashboardRow(symbol: page.symbol, title: page.title, selected: selected) {
+      DashboardRow(symbol: page.symbol, title: page.title, selected: selected, atBottom: page == .general) {
         switch page {
         case .reset:
           if model.shared.unread {
@@ -288,7 +371,7 @@ private struct DashboardSidebar: View {
     .buttonStyle(DashboardRowStyle(selected: selected))
     .background {
       if selected {
-        DashboardHighlight().matchedGeometryEffect(id: "selection", in: space)
+        DashboardHighlight(atBottom: page == .general).matchedGeometryEffect(id: "selection", in: space)
       }
     }
     .accessibilityAddTraits(selected ? .isSelected : [])
@@ -329,26 +412,30 @@ private struct DashboardRow<Badge: View>: View {
   let symbol, title: String
   var detail = ""
   var selected = false
+  var atBottom = false
   @ViewBuilder var badge: () -> Badge
   var body: some View {
     HStack(spacing: 9) {
       Image(systemName: symbol).font(.system(size: 14, weight: .regular))
         .foregroundStyle(selected ? accent.primary : DashboardTheme.soft)
+        // At the clear end of the glass the darker accents also need a lift.
+        .brightness(selected && atBottom ? 0.10 : 0)
         .frame(width: 20)
-      VStack(alignment: .leading, spacing: 0) {
-        Text(title).font(.system(size: 13, weight: selected ? .semibold : .medium))
-          .foregroundStyle(.white.opacity(selected ? 1 : 0.88))
-          .minimumScaleFactor(0.84)
-        if !detail.isEmpty {
-          Text(detail).font(.system(size: 11)).foregroundStyle(DashboardTheme.secondary)
-        }
-      }
+      Text(title).font(.system(size: 13, weight: selected ? .semibold : .medium))
+        .foregroundStyle(.white.opacity(selected ? 1 : 0.88))
+        .minimumScaleFactor(0.84)
+        .lineLimit(detail.isEmpty ? 1 : nil)
+        .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 4)
-      HStack(spacing: 5) { badge() }
-        .font(.system(size: 11, weight: .medium)).monospacedDigit()
-        .foregroundStyle(DashboardTheme.secondary).fixedSize()
+      if detail.isEmpty {
+        HStack(spacing: 5) { badge() }
+          .font(.system(size: 11, weight: .medium)).monospacedDigit()
+          .foregroundStyle(DashboardTheme.secondary).fixedSize()
+      } else {
+        Text(detail).font(.system(size: 11)).foregroundStyle(DashboardTheme.secondary).fixedSize()
+      }
     }
-    .lineLimit(1).padding(.horizontal, 10).frame(height: detail.isEmpty ? 32 : 42)
+    .padding(.horizontal, 10).frame(minHeight: detail.isEmpty ? 32 : 42)
   }
 }
 extension DashboardRow where Badge == EmptyView {
@@ -374,11 +461,12 @@ private struct DashboardRowStyle: ButtonStyle {
 }
 
 private struct DashboardHighlight: View {
+  let atBottom: Bool
   @Environment(\.dashboardAccent) private var accent
   @Environment(\.pixelLength) private var pixel
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-    shape.fill(accent.fill).overlay {
+    shape.fill(accent.fill).background(.black.opacity(atBottom ? 0.45 : 0), in: shape).overlay {
       shape.strokeBorder(accent.rim, lineWidth: pixel)
     }
   }

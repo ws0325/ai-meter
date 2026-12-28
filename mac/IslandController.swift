@@ -1,9 +1,12 @@
 import AppKit
 import SwiftUI
 
-@MainActor private final class IslandPanel: NSPanel {
+@MainActor private class IslandPanel: NSPanel {
   weak var owner: MeterIsland?
-  override var canBecomeKey: Bool { owner?.model.phase == .expanded }
+  override var canBecomeKey: Bool {
+    guard let model = owner?.model else { return false }
+    return model.phase == .expanded && !model.panelPinned
+  }
   override var canBecomeMain: Bool { false }
   override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
     frameRect
@@ -12,6 +15,24 @@ import SwiftUI
     if owner?.handle(event) == true { return }
     super.sendEvent(event)
   }
+
+  static func make(_ rect: CGRect) -> IslandPanel {
+    let mask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
+    // As in DashboardWindow, use only the appearance hook, never pretend
+    // to have input focus. Fall back if AppKit changes the private getter.
+    if #available(macOS 26.0, *),
+      let getter = class_getInstanceMethod(NSPanel.self, NSSelectorFromString("_hasActiveAppearance")),
+      method_getNumberOfArguments(getter) == 2, let type = method_getTypeEncoding(getter),
+      type.pointee == CChar(UInt8(ascii: "B")) || type.pointee == CChar(UInt8(ascii: "c"))
+    {
+      return ClearIslandPanel(contentRect: rect, styleMask: mask, backing: .buffered, defer: false)
+    }
+    return IslandPanel(contentRect: rect, styleMask: mask, backing: .buffered, defer: false)
+  }
+}
+
+@MainActor private final class ClearIslandPanel: IslandPanel {
+  @objc(_hasActiveAppearance) private func activeGlassAppearance() -> Bool { true }
 }
 
 // Shares the island's deadline timer. The dashboard must not inherit the
@@ -35,6 +56,8 @@ import SwiftUI
   private(set) var nextExpiry: Double?
   #if ISLAND_TESTS
     private(set) var presentationCount = 0
+    var testPanel: NSPanel { panel }
+    var watchingEscape: Bool { escapeCheck != nil }
   #endif
   private typealias Session = MeterSummary.LiveSession
   private struct Occupancy {
@@ -45,9 +68,16 @@ import SwiftUI
   private var dismissed: [String: (workEnd: Double, leaseEnd: Double)] = [:]
   private var manuallyOpened = false
   private var suspended = false
+  private var waitingFor = Set<Notification.Name>()
+  private var displays = Set<NSNumber>()
   private let clock: () -> Date
+  private let readEscape: (() -> Bool)?
+  private let pointerLocation: () -> NSPoint
+  private var pointerInside: Bool { panel.frame.contains(pointerLocation()) }
+  private var escapeWasDown = false
   private var localClick: Any?
   private var outsideClick: Any?
+  private var escapeCheck: DispatchSourceTimer?
   var isAccentClick: ((NSEvent) async -> Bool)?
   private var lastScroll = -Double.infinity
   private var suppressed = false
@@ -80,18 +110,18 @@ import SwiftUI
 
   init(
     bar: MeterBar, placement: IslandPlacement, test: Bool = false,
-    clock: @escaping () -> Date = Date.init
+    clock: @escaping () -> Date = Date.init, readEscape: (() -> Bool)? = nil,
+    pointerLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation }
   ) {
     self.clock = clock
+    self.pointerLocation = pointerLocation
+    self.readEscape = test ? readEscape : { CGEventSource.keyState(.combinedSessionState, key: 53) }
     self.bar = bar
     self.test = test
     let state = IslandModel(placement: placement, preferences: bar.displayDefaults)
     state.preferencesConfig = bar.islandPreferences
     model = state
-    panel = IslandPanel(
-      contentRect: placement.rect(.idle),
-      styleMask: [.borderless, .nonactivatingPanel],
-      backing: .buffered, defer: false)
+    panel = IslandPanel.make(placement.rect(.idle))
     super.init()
     model.onDismiss = { [weak self] in self?.dismiss($0) }
     panel.owner = self
@@ -113,20 +143,53 @@ import SwiftUI
       preferencesChanged()
       return
     }
+    displays = Self.displayNumbers
     NotificationCenter.default.addObserver(
-      self, selector: #selector(relocate),
+      self, selector: #selector(screenParametersChanged),
       name: NSApplication.didChangeScreenParametersNotification, object: nil)
-    for name in [
-      NSWorkspace.didWakeNotification, NSWorkspace.activeSpaceDidChangeNotification,
-      NSWorkspace.sessionDidBecomeActiveNotification,
-    ] {
-      NSWorkspace.shared.notificationCenter.addObserver(
-        self, selector: #selector(relocate), name: name, object: nil)
-    }
     NSWorkspace.shared.notificationCenter.addObserver(
-      self, selector: #selector(orderOut),
-      name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+      self, selector: #selector(workspaceChanged(_:)),
+      name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+    for (pause, resume) in Self.sessionEvents {
+      let center = pause == Self.screenLocked
+        ? DistributedNotificationCenter.default() : NSWorkspace.shared.notificationCenter
+      for name in [pause, resume] {
+        center.addObserver(self, selector: #selector(workspaceChanged(_:)), name: name, object: nil)
+      }
+    }
     relocate()
+  }
+
+  private static let screenLocked = Notification.Name("com.apple.screenIsLocked")
+  private static let sessionEvents: [Notification.Name: Notification.Name] = [
+    screenLocked: Notification.Name("com.apple.screenIsUnlocked"),
+    NSWorkspace.willSleepNotification: NSWorkspace.didWakeNotification,
+    NSWorkspace.screensDidSleepNotification: NSWorkspace.screensDidWakeNotification,
+    NSWorkspace.sessionDidResignActiveNotification: NSWorkspace.sessionDidBecomeActiveNotification,
+  ]
+  @objc func workspaceChanged(_ note: Notification) {
+    if let wake = Self.sessionEvents[note.name] {
+      waitingFor.insert(wake)
+      orderOut()
+    } else if note.name == NSWorkspace.activeSpaceDidChangeNotification {
+      if !model.panelPinned { relocate() }
+    } else if waitingFor.remove(note.name) != nil {
+      relocate()
+    }
+  }
+
+  private static var displayNumbers: Set<NSNumber> {
+    Set(NSScreen.screens.compactMap { $0.deviceDescription[.init("NSScreenNumber")] as? NSNumber })
+  }
+  @objc private func screenParametersChanged() {
+    let next = Self.displayNumbers
+    let disconnected = !displays.isSubset(of: next)
+    displays = next
+    displayChanged(disconnected: disconnected)
+  }
+  func displayChanged(disconnected: Bool) {
+    // Switching into a full-screen app can also change the visible frame.
+    if disconnected || !model.panelPinned { relocate() }
   }
 
   // Don't retain a SwiftUI view tree while the island is hidden. Menu-bar-only
@@ -159,6 +222,7 @@ import SwiftUI
     shuttingDown = true
     orderOut()
     if let buttonEdge { bar.islandButton?.removeTrackingArea(buttonEdge) }
+    DistributedNotificationCenter.default().removeObserver(self)
     NSWorkspace.shared.notificationCenter.removeObserver(self)
     NotificationCenter.default.removeObserver(self)
     panel.owner = nil
@@ -167,6 +231,7 @@ import SwiftUI
   }
   @objc func orderOut() {
     hoverTask?.cancel()
+    clearPin()
     scheduleExpiry(at: nil)
     suspended = true
     manuallyOpened = false
@@ -181,7 +246,7 @@ import SwiftUI
     releaseContent()
   }
   @objc func relocate() {
-    guard !shuttingDown else { return }
+    guard !shuttingDown, waitingFor.isEmpty else { return }
     if let buttonEdge {
       bar.islandButton?.removeTrackingArea(buttonEdge)
       self.buttonEdge = nil
@@ -226,6 +291,7 @@ import SwiftUI
 
   func receive(_ value: MeterSummary) {
     guard !shuttingDown else { return }
+    if model.phase == .expanded { model.holdUsageOrder(value) }
     // The menu can open the panel even while the island itself is turned off.
     guard bar.islandEnabled, !suspended else { return list(value) }
     let title = tr("Argus AI Usage 灵动岛")
@@ -323,7 +389,7 @@ import SwiftUI
     if tools != model.active {
       let wasEmpty = model.active.isEmpty
       model.active = tools
-      if !wasEmpty && tools.isEmpty && !manuallyOpened {
+      if !wasEmpty && tools.isEmpty && !manuallyOpened && !model.panelPinned {
         collapseToHidden()
       } else if model.phase != .expanded {
         // Expanded content observes the model directly. Replacing its view
@@ -377,6 +443,7 @@ import SwiftUI
 
   override func mouseEntered(with event: NSEvent) {
     hoverTask?.cancel()
+    if model.panelPinned { watchEscape() }
     guard !suppressed, !model.active.isEmpty, bar.islandEnabled,
       model.phase == .idle
     else { return }
@@ -385,6 +452,7 @@ import SwiftUI
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.075, execute: task)
   }
   override func mouseExited(with event: NSEvent) {
+    if escapeCheck != nil, event.window === panel || !pointerInside { stopWatchingEscape() }
     suppressed = false
     hoverTask?.cancel()
     guard model.phase == .preview else { return }
@@ -421,6 +489,50 @@ import SwiftUI
     transition(.expanded)
     if !test { bar.refreshForIsland() }
   }
+  func togglePin() {
+    guard !shuttingDown, !suspended, model.phase == .expanded else { return }
+    if model.panelPinned {
+      clearPin()
+      if !test {
+        panel.makeKey()
+        monitorOutsideClicks()
+      }
+    } else {
+      model.panelPinned = true
+      removeMonitors()
+      if panel.isKeyWindow { panel.resignKey() }
+      watchEscape()
+    }
+  }
+  private func clearPin() {
+    stopWatchingEscape()
+    if model.panelPinned { model.panelPinned = false }
+  }
+  private func stopWatchingEscape() {
+    escapeCheck?.cancel()
+    escapeCheck = nil
+  }
+  // The editor retains keyboard focus. Arm only over the panel, and only
+  // for a fresh press: Escape may already be held when the pointer arrives.
+  private func watchEscape() {
+    guard escapeCheck == nil, pointerInside, let readEscape else { return }
+    escapeWasDown = readEscape()
+    let timer = DispatchSource.makeTimerSource(queue: .main)
+    timer.setEventHandler { [weak self] in
+      guard let self, self.model.panelPinned, self.model.phase == .expanded else { return }
+      // A pending exit notification must not leak even one key check.
+      guard self.pointerInside else { return self.stopWatchingEscape() }
+      let down = readEscape()
+      if down && !self.escapeWasDown { self.collapse() }
+      self.escapeWasDown = down
+    }
+    timer.schedule(deadline: .now() + .milliseconds(32), repeating: .milliseconds(32), leeway: .milliseconds(5))
+    escapeCheck = timer
+    timer.activate()
+  }
+  func collapseUnlessPinned() {
+    if !model.panelPinned { collapse() }
+  }
   func collapse() {
     guard !shuttingDown else { return }
     hoverTask?.cancel()
@@ -443,9 +555,11 @@ import SwiftUI
     let animated = animate && !reduceMotion
     if phase != .expanded {
       manuallyOpened = false
+      clearPin()
       removeMonitors()
     }
     if !test, phase != .idle { model.reloadDisplayPreferences() }
+    if phase == .expanded, let value = bar.summary { model.holdUsageOrder(value) }
     if model.phase != phase { model.phase = phase }
     let hidden = phase == .idle && !model.hasCompactPanel
     if hidden && (host == nil || !animated) {
@@ -471,7 +585,7 @@ import SwiftUI
     if hidden { return }
     guard !test else { return }
     panel.orderFrontRegardless()
-    if phase == .expanded {
+    if phase == .expanded && !model.panelPinned {
       panel.makeKey()
       monitorOutsideClicks()
     } else if panel.isKeyWindow {
@@ -482,7 +596,7 @@ import SwiftUI
     guard outsideClick == nil else { return }
     let types: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
     outsideClick = NSEvent.addGlobalMonitorForEvents(matching: types) { [weak self] _ in
-      self?.collapse()
+      self?.collapseUnlessPinned()
     }
     localClick = NSEvent.addLocalMonitorForEvents(matching: types) { [weak self] event in
       // Let the status button decide on mouse-up. Closing on mouse-down would reopen it.
@@ -490,7 +604,7 @@ import SwiftUI
         // WebKit receives mouse-down before the swatch change reaches the native bridge.
         Task { @MainActor [weak self] in
           guard let self, self.model.phase == .expanded else { return }
-          if await self.isAccentClick?(event) != true { self.collapse() }
+          if await self.isAccentClick?(event) != true { self.collapseUnlessPinned() }
         }
       }
       return event
@@ -526,6 +640,9 @@ import SwiftUI
     if event.type == .keyDown {
       switch event.keyCode {
       case 53:
+        if model.panelPinned && (escapeCheck == nil || !pointerInside || escapeWasDown || event.isARepeat) {
+          return false
+        }
         collapse()
         return true
       case 123:

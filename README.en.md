@@ -131,4 +131,4 @@ Use Node.js 24.24. Run `npm ci`, `npm run check`, then `npm test`. On Mac, insta
 
 [Full guide in Chinese](docs/GUIDE.zh-CN.md) · [Supported tools and formats](docs/PLATFORMS.md) · [Report an issue or suggest a feature](https://github.com/ws0325/argus-ai-usage/issues)
 
-[MIT License](LICENSE) © 2026 ws0325 · [Notch interaction credit](mac/CodexIsland-MIT.txt) · [Third-party notices](docs/THIRD_PARTY.md)
+[GNU AGPL v3 (AGPL-3.0-only)](LICENSE) © 2026 ws0325 · [Notch interaction credit](mac/CodexIsland-MIT.txt) · [Third-party notices](docs/THIRD_PARTY.md)

@@ -1,27 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { CalendarDays, ChevronDown, Download, Folder, Pencil, Search, SlidersHorizontal } from 'lucide-react'
 import { Paging, ProjectName } from '../analysis'
-import { pct } from '../core'
-import { tr } from '../i18n'
-import { emptyUsage, macUsage, usageFilters, usageKeys } from '../macUsage'
-import { exportReport, reportModes, reportRows } from '../report'
+import { full, pct, type View } from '../core'
+import { locale, tr } from '../i18n'
+import { choices, macUsage, usageFilters, usageKeys } from '../macUsage'
+import type { Details, DetailScope } from '../macDetails'
+import { exportReport, observations, reportModes, reportRows } from '../report'
 import { Modal, Select } from '../ui'
-import type { MacPage } from './app'
-import {
-  Amount,
-  Blank,
-  Button,
-  Card,
-  Change,
-  Columns,
-  Legend,
-  Mark,
-  Segmented,
-  count,
-  seriesColors,
-  tokens,
-  type Metric,
-} from './parts'
+import { Blank, Button, Card, Mark, Segmented, seriesColors } from './parts'
 
 const modes: Record<string, string> = {
   day: '每日',
@@ -36,40 +22,146 @@ const modes: Record<string, string> = {
   session: '会话',
 }
 
-export function Usage({ v, period, page }: MacPage & { page: number }) {
-  const key = page === 2 ? 'models' : page === 3 ? 'projects' : undefined
-  const saved = key && v.filters[key]
-  const [view, set] = useState(
-    saved ? { ...emptyUsage, values: saved.values, query: saved.query } : emptyUsage,
+const primary = [
+  ['2', '模型'],
+  ['1', '平台'],
+  ['3', '项目'],
+  ['6', '日期'],
+]
+const extras = [...choices[2].slice(1), ...choices[3].slice(1)]
+
+// Keep the two action buttons on the same line as the Japanese grouping control.
+// This grouping lists the tools (Claude Code, Codex…), not their model vendors.
+function groupingLabel(label: string) {
+  if (locale !== 'ja' || label !== '平台') return tr(label)
+  return (
+    <>
+      <span className="m-platform-full">{tr(label)}</span>
+      <span className="m-platform-short" title={tr(label)} aria-hidden="true">
+        {tr('工具')}
+      </span>
+    </>
   )
-  const [expanded, expand] = useState(saved?.expanded ?? false)
-  useEffect(() => {
-    if (key) v.filters[key] = { values: view.values, query: view.query, expanded }
-  }, [v.filters, key, view, expanded])
-  const [metric, choose] = useState<Metric>(0)
+}
+
+type Ledger = ReturnType<typeof macUsage>
+type RenderEntry = (entry: ReturnType<Ledger['entry']>, index: number) => ReactNode
+const batch = 32
+
+// Keep the regular document scrollbar and variable-height names. Each distant
+// block reserves its last measured height, starting at the 52pt row minimum.
+function EntryBlock({
+  data,
+  start,
+  columns,
+  children,
+}: {
+  data: Ledger
+  start: number
+  columns: number
+  children: RenderEntry
+}) {
+  const block = useRef<HTMLElement>(null)
+  const focus = useRef<'first' | 'last' | null>(null)
+  const [visible, show] = useState(!start)
+  const height = useRef<number | undefined>(undefined)
+  const size = Math.min(batch, data.names.length - start)
+  const rows = useMemo(
+    () => (visible ? data.names.slice(start, start + batch).map(data.entry) : []),
+    [visible, data, start],
+  )
+  useLayoutEffect(() => {
+    const node = block.current!
+    if (!window.IntersectionObserver) return show(true)
+    const observer = new IntersectionObserver(
+      ([hit]) => {
+        if (hit.isIntersecting) show(true)
+        else if (!node.contains(document.activeElement)) {
+          height.current = hit.boundingClientRect.height
+          show(false)
+        }
+      },
+      { rootMargin: '800px 0px' },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  useLayoutEffect(() => {
+    if (!visible || !focus.current) return
+    const buttons = block.current!.querySelectorAll('button')
+    buttons[focus.current === 'last' ? buttons.length - 1 : 0]?.focus()
+    focus.current = null
+  }, [visible])
+  return (
+    <section ref={block} role="presentation" className="m-ledger m-analysis" data-columns={columns}>
+      {visible ? (
+        rows.map((row, i) => children(row, start + i))
+      ) : (
+        <button
+          type="button"
+          style={{ display: 'block', height: height.current ?? size * 52, width: '100%' }}
+          aria-label={tr('显示更多') + ' ' + (start + 1) + '–' + (start + size)}
+          onFocus={(e) => {
+            const previous = e.relatedTarget
+            focus.current =
+              previous instanceof Node &&
+              e.currentTarget.compareDocumentPosition(previous) & Node.DOCUMENT_POSITION_FOLLOWING
+                ? 'last'
+                : 'first'
+            show(true)
+          }}
+          onClick={() => show(true)}
+        />
+      )}
+    </section>
+  )
+}
+
+function Entries({ data, columns, children }: { data: Ledger; columns: number; children: RenderEntry }) {
+  const small = useMemo(() => (data.names.length <= 256 ? data.names.map(data.entry) : null), [data])
+  if (small) return small.map(children)
+  return Array.from({ length: Math.ceil(data.names.length / batch) }, (_, i) => (
+    <EntryBlock key={i} data={data} start={i * batch} columns={columns}>
+      {children}
+    </EntryBlock>
+  ))
+}
+
+export function Usage({
+  v,
+  page,
+  view,
+  set,
+  scope,
+  children,
+}: {
+  v: View
+  page: number
+  view: Details
+  set: (value: Details) => void
+  scope: DetailScope
+  children?: ReactNode
+}) {
   const [exporting, save] = useState('')
   const [focus, inspect] = useState('')
   const [editing, edit] = useState<{ id: string; name: string }>()
   const data = useMemo(
-    () => macUsage(v, page, view)!,
-    [v.rows, v.all, v.expenses, v.ctx, v.from, v.to, page, view],
+    () => macUsage(v, page, view, scope),
+    [scope, v.ctx, v.state.names, page, view.by, view.allRows, view.breakdown],
   )
-  const filters = useMemo(() => (expanded ? usageFilters(v, view) : []), [expanded, v.all, view.values])
-  const change = data.changes[0]
-  const total = data.metrics[0].value
-  const delta = pct(Math.abs(change ?? 0), 0)
-  const description = !data.rows.length
-    ? tr('所选时段暂无记录')
-    : change == null || delta === '0%'
-      ? tr('{0}使用了 {1} Token。', period, total)
-      : change > 0
-        ? tr('{0}使用了 {1} Token，比上期多 {2}。', period, total, delta)
-        : tr('{0}使用了 {1} Token，比上期少 {2}。', period, total, delta)
+  const filters = useMemo(
+    () => (view.filtersOpen ? usageFilters(v, view) : []),
+    [view.filtersOpen, v.all, v.state.deviceSync, view.values],
+  )
+  const changeGroup = (route: number, by = '') => {
+    set({ ...view, by: { ...view.by, [route]: by }, allRows: false })
+    v.go(route)
+  }
   const mode = modes[data.by]
   const extra = !reportModes.some((x) => x === mode)
-  const filtered = data.rows !== v.rows
+  const { filtered } = scope
   const download = (format: string) => {
-    const scoped = { ...v, rows: data.rows, expenses: filtered ? [] : v.expenses }
+    const scoped = { ...v, rows: scope.rows, expenses: scope.expenses }
     const sent = exportReport(scoped, exporting, format, (source, by) =>
       reportRows(source, by, extra && by === mode ? usageKeys[data.by] : undefined),
     )
@@ -83,220 +175,239 @@ export function Usage({ v, period, page }: MacPage & { page: number }) {
       : page === 3
         ? [tr('会话数'), tr('工具')]
         : [tr('请求次数'), page === 6 ? tr('实际支出') : tr('计价覆盖率')]
-  const target = focus && data.entries.find((x) => x.id === focus)
+  const target = focus && data.names.includes(focus) && data.entry(focus)
   const partCost = data.parts.reduce((a, x) => a + (x.cost ?? 0), 0)
   const colors = seriesColors(data.parts.map((x) => x.name))
   return (
     <>
-      <div className="m-title">
-        <h1>{tr('用量分析')}</h1>
-        <p>{description}</p>
-      </div>
-      <div className="m-tools m-actions">
-        <div className="m-tools">
-          <label className="search">
-            <Search size={15} />
-            <input
-              type="search"
-              value={view.query}
-              aria-label={tr('搜索模型、项目或会话')}
-              placeholder={tr('搜索模型、项目或会话')}
-              onChange={(e) => set({ ...view, query: e.target.value })}
-            />
-          </label>
-          <Button
-            aria-expanded={expanded}
-            aria-controls="usage-filters"
-            icon={<SlidersHorizontal />}
-            onClick={() => expand(!expanded)}
-          >
-            {tr('筛选') + (data.filters ? ' · ' + data.filters : '')}
-          </Button>
-        </div>
-        <div className="m-tools">
-          {data.choices.length > 0 && (
-            <Segmented
-              items={data.choices}
-              label={tr('分组')}
-              value={data.by}
-              set={(by) => set({ ...view, by })}
-            />
-          )}
-          <Button icon={<Download />} onClick={() => save(mode)}>
-            {tr('导出')}
-          </Button>
-        </div>
-      </div>
-      {expanded && (
-        <div className="m-tools" id="usage-filters">
-          {filters.map((f) => (
-            <label className="m-select" key={f.id}>
-              <select
-                aria-label={f.label}
-                value={f.value}
-                onChange={(e) => set({ ...view, values: { ...view.values, [f.id]: e.target.value } })}
-              >
-                <option value="">{f.label}</option>
-                {f.options.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown />
-            </label>
-          ))}
-          {filtered && (
-            <Button small onClick={() => set({ ...emptyUsage, by: data.by })}>
-              {tr('清除筛选')}
-            </Button>
-          )}
-          {!filters.length && !filtered && <small>{tr('暂无筛选条件')}</small>}
-        </div>
-      )}
-      <Card className="m-usage">
-        <div className="m-stats" role="group" aria-label={tr('用量统计')}>
-          {data.metrics.map((x, i) =>
-            i === 3 ? (
-              <div key={i}>
-                <span>{x.title}</span>
-                <Amount text={x.value} />
-              </div>
-            ) : (
-              <button
-                key={i}
-                type="button"
-                title={x.hint}
-                aria-pressed={metric === i}
-                onClick={() => choose(i as Metric)}
-              >
-                <span>
-                  {x.title}
-                  {i === 2 && <em>{tr('估算')}</em>}
-                </span>
-                <Amount text={x.value} />
-                <small>
-                  {data.changes[i] == null ? (
-                    tr('没有上期可比')
-                  ) : (
-                    <>
-                      {tr('较上期')} <Change value={data.changes[i]} />
-                    </>
-                  )}
-                </small>
-              </button>
-            ),
-          )}
-        </div>
-        {data.series.length ? (
-          <>
-            <Columns
-              ticks={data.ticks}
-              series={data.series}
-              metric={metric}
-              format={[tokens, count, v.ctx.fmt][metric]}
-            />
-            <Legend names={data.series.map((s) => s.name)} />
-          </>
-        ) : (
-          <Blank title={data.rows.length ? tr('仅有按日汇总的记录') : tr('所选时段暂无记录')} />
-        )}
-      </Card>
       <Card
         title={tr('用量明细')}
-        note={
-          data.entries.length < data.total
-            ? tr('显示前 {0} 项，导出可查看全部。', data.entries.length)
-            : undefined
+        className="m-detail"
+        tools={
+          <>
+            <label className="search">
+              <Search size={14} aria-hidden="true" />
+              <input
+                type="search"
+                value={view.query}
+                aria-label={tr('搜索模型、项目或会话')}
+                placeholder={tr('搜索')}
+                onChange={(e) => set({ ...view, query: e.target.value })}
+              />
+            </label>
+            <Segmented
+              label={tr('分组')}
+              items={primary.map(([id, label]) => ({ id, label: groupingLabel(label) }))}
+              value={extras.some(([id]) => id === data.by) ? '' : String(page)}
+              set={(id) => changeGroup(+id)}
+            />
+            <Button
+              small
+              aria-expanded={view.filtersOpen}
+              aria-controls="usage-filters"
+              aria-label={tr('筛选')}
+              title={tr('筛选')}
+              icon={<SlidersHorizontal />}
+              onClick={() => set({ ...view, filtersOpen: !view.filtersOpen })}
+            />
+            <Button
+              small
+              aria-label={tr('导出')}
+              title={tr('导出')}
+              icon={<Download />}
+              onClick={() => save(mode)}
+            />
+          </>
         }
       >
-        <div className="m-ledger m-analysis" data-columns={labels.length + 3}>
+        {page === 6 && (
+          <div className="m-tools m-calendar">
+            <Segmented
+              label={tr('日期')}
+              items={choices[6].map(([id, label]) => ({ id, label: tr(label) }))}
+              value={data.by}
+              set={(by) => changeGroup(page, by)}
+            />
+          </div>
+        )}
+        {view.filtersOpen && (
+          <div id="usage-filters">
+            <div className="m-tools">
+              {filters.map((f) => (
+                <label className="m-select" key={f.id}>
+                  <select
+                    aria-label={f.label}
+                    value={f.value}
+                    onChange={(e) => set({ ...view, values: { ...view.values, [f.id]: e.target.value } })}
+                  >
+                    <option value="">{f.label}</option>
+                    {f.options.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown />
+                </label>
+              ))}
+              {filtered && (
+                <Button small onClick={() => set({ ...view, query: '', values: {} })}>
+                  {tr('清除筛选')}
+                </Button>
+              )}
+              {!filters.length && !filtered && <small>{tr('暂无筛选条件')}</small>}
+            </div>
+            <div className="m-tools m-other">
+              <small>{tr('其他分组')}</small>
+              <Segmented
+                label={tr('其他分组')}
+                items={extras.map(([id, label]) => ({ id, label: tr(label) }))}
+                value={data.by}
+                set={(by) => changeGroup(by === 'session' ? 3 : 2, by)}
+              />
+            </div>
+          </div>
+        )}
+        <div
+          className="m-ledger m-analysis"
+          data-columns={labels.length + 3}
+          role="list"
+          aria-label={tr('用量明细')}
+        >
           <div className="m-head">
             {[first, 'Token', tr('API 等效'), ...labels].map((x) => (
               <span key={x}>{x}</span>
             ))}
           </div>
-          {data.entries.map((x) => {
-            const open = () => (page === 1 ? v.showPlatform(x.name) : inspect(x.id))
-            const rename = () => (x.keys.length === 1 ? edit({ id: x.keys[0], name: x.name }) : inspect(x.id))
-            const values =
-              page === 2
-                ? [x.input + ' / ' + x.output, x.cache, x.speed]
-                : page === 3
-                  ? [x.sessions, x.detail]
-                  : [x.count, page === 6 ? x.paid : x.coverage]
-            return (
-              <div className="m-entry" key={x.id} onClick={open}>
-                <div className="m-name">
-                  {page === 3 ? <Folder /> : page === 6 ? <CalendarDays /> : <Mark name={x.name} size={20} />}
-                  <button
-                    type="button"
-                    title={x.name + ' · ' + pct(x.share)}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      open()
-                    }}
-                  >
-                    <b>{x.name}</b>
-                    <span className="bar">
-                      <i style={{ width: x.share * 100 + '%' }} />
-                    </span>
-                  </button>
-                  {x.keys.length > 0 && (
+          <Entries data={data} columns={labels.length + 3}>
+            {(x, index) => {
+              const open = () => {
+                if (page !== 1 || view.values.platform === x.name) return inspect(x.id)
+                set({ ...view, values: { ...view.values, platform: x.name } })
+              }
+              const rename = () =>
+                x.keys.length === 1 ? edit({ id: x.keys[0], name: x.name }) : inspect(x.id)
+              const values =
+                page === 2
+                  ? [x.input + ' / ' + x.output, x.cache, x.speed]
+                  : page === 3
+                    ? [x.sessions, x.detail]
+                    : [x.count, page === 6 ? x.paid : x.coverage]
+              return (
+                <div
+                  className="m-entry"
+                  role="listitem"
+                  aria-posinset={index + 1}
+                  aria-setsize={data.total}
+                  key={x.id}
+                  onClick={open}
+                >
+                  <div className="m-name">
+                    {page === 3 ? (
+                      <Folder />
+                    ) : page === 6 ? (
+                      <CalendarDays />
+                    ) : (
+                      <Mark name={x.name} size={20} />
+                    )}
                     <button
-                      className="icon m-edit"
                       type="button"
-                      aria-label={tr('重新归类') + ' · ' + x.name}
+                      title={x.name + ' · ' + pct(x.share)}
                       onClick={(e) => {
                         e.stopPropagation()
-                        rename()
+                        open()
                       }}
                     >
-                      <Pencil />
+                      <b>{x.name}</b>
+                      <span className="bar">
+                        <i style={{ width: x.share * 100 + '%' }} />
+                      </span>
                     </button>
-                  )}
+                    {x.keys.length > 0 && (
+                      <button
+                        className="icon m-edit"
+                        type="button"
+                        aria-label={tr('重新归类') + ' · ' + x.name}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          rename()
+                        }}
+                      >
+                        <Pencil />
+                      </button>
+                    )}
+                  </div>
+                  <b title={x.exact}>{x.tokens}</b>
+                  <b>{x.equiv}</b>
+                  {values.map((value, i) => (
+                    <span key={i}>{value}</span>
+                  ))}
                 </div>
-                <b title={x.exact}>{x.tokens}</b>
-                <b>{x.equiv}</b>
-                {values.map((value, i) => (
-                  <span key={i}>{value}</span>
+              )
+            }}
+          </Entries>
+        </div>
+        {!data.names.length && <Blank title={tr('所选时段暂无记录')} />}
+        {data.total > 8 && (
+          <button
+            className="m-show-all"
+            type="button"
+            aria-expanded={view.allRows}
+            onClick={(e) => {
+              if (!view.allRows && !e.detail) {
+                const list = e.currentTarget.previousElementSibling
+                requestAnimationFrame(() =>
+                  list?.querySelectorAll<HTMLButtonElement>('.m-name button:first-of-type')[8]?.focus(),
+                )
+              }
+              set({ ...view, allRows: !view.allRows })
+            }}
+          >
+            {view.allRows ? tr('收起') : tr('显示全部 {0} 项', full(data.total))}
+            <ChevronDown size={14} />
+          </button>
+        )}
+        {data.by === 'model' && !!data.rows.length && (
+          <button
+            className="m-breakdown"
+            type="button"
+            aria-expanded={view.breakdown}
+            onClick={() => set({ ...view, breakdown: !view.breakdown })}
+          >
+            {tr('费用构成')}
+            <ChevronDown size={14} />
+          </button>
+        )}
+        {!!data.parts.length && (
+          <>
+            {partCost > 0 && (
+              <div className="m-costs">
+                {data.parts.map((x) => (
+                  <i
+                    key={x.name}
+                    style={{ background: colors.get(x.name), width: ((x.cost ?? 0) / partCost) * 100 + '%' }}
+                  />
                 ))}
               </div>
-            )
-          })}
-        </div>
-        {!data.entries.length && <Blank title={tr('所选时段暂无记录')} />}
+            )}
+            {data.parts.map((x) => (
+              <div key={x.name} className="m-rule m-cost-part">
+                <i className="m-dot" style={{ background: colors.get(x.name) }} />
+                <span>
+                  <b>{x.name}</b>
+                </span>
+                <small>{x.label} Token</small>
+                <strong>{x.equiv}</strong>
+              </div>
+            ))}
+          </>
+        )}
+        {children}
       </Card>
-      {page === 2 && !!data.rows.length && (
-        <Card title={tr('费用构成')}>
-          {partCost > 0 && (
-            <div className="m-costs">
-              {data.parts.map((x) => (
-                <i
-                  key={x.name}
-                  style={{ background: colors.get(x.name), width: ((x.cost ?? 0) / partCost) * 100 + '%' }}
-                />
-              ))}
-            </div>
-          )}
-          {data.parts.map((x) => (
-            <div key={x.name} className="m-rule m-cost-part">
-              <i className="m-dot" style={{ background: colors.get(x.name) }} />
-              <span>
-                <b>{x.name}</b>
-              </span>
-              <small>{x.label} Token</small>
-              <strong>{x.equiv}</strong>
-            </div>
-          ))}
-        </Card>
-      )}
       {exporting && (
         <Modal title={tr('导出')} close={() => save('')}>
           <div className="pad stack">
-            {data.notes.map((note) => (
-              <p key={note}>{note}</p>
-            ))}
+            {page === 6 && !filtered && observations(v).map((note) => <p key={note}>{note}</p>)}
             <Select
               label={tr('报告维度')}
               value={exporting}

@@ -201,7 +201,7 @@ export type View = {
   // Only in this Dashboard instance. Never persist searches or form contents.
   filters: Partial<
     Record<'models' | 'projects', { values: Record<string, string>; query: string; expanded: boolean }>
-  >
+  > & { overview?: import('./macDetails').Details }
   ctx: ReturnType<typeof context>
   all: Row[]
   rows: Row[]

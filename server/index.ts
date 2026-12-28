@@ -1,4 +1,5 @@
-import { quotaProviders } from '../shared/types'
+import { geminiPlans, quotaProviders } from '../shared/types'
+import { mergePrices } from './priceUpdates'
 import { resolveAccent } from '../shared/accents'
 import { resetProviders } from '../shared/resetFeed'
 import { createOneReset } from './resetFeed'
@@ -599,6 +600,12 @@ if (!isMainThread) {
         process.stdout.write('login ' + JSON.stringify({ ...tool, provider }) + '\n')
         return { message: '请在官方页面完成登录，然后点击「连接并核实」或「刷新额度」' }
       }
+      case 'gemini-plan': {
+        if (!macDesktop) throw Error('macOS only')
+        const plan = z.enum(geminiPlans).parse(b.plan)
+        if (!accounts.setManualPlan(plan)) return { message: '账号状态已变化，请重新核实' }
+        return { message: '已保存' }
+      }
       case 'account-check': {
         const provider = z.enum(quotaProviders).parse(b.provider)
         if (b.disconnect === true) {
@@ -725,13 +732,11 @@ if (!isMainThread) {
         return { message: '汇率日期 ' + entry.day }
       }
       case 'update-prices': {
-        const fresh = await official(),
-          old = store.data(store.version()).prices
-        const next = fresh.filter(
-          (p) => !old.some((o) => o.model.toLowerCase() === p.model && o.from === p.from),
-        )
-        store.set('prices', [...next, ...old])
-        return { message: '核验 ' + fresh.length + ' 个型号，新增 ' + next.length + ' 条报价' }
+        const fresh = await official()
+        // Take the snapshot after the fetch so an intervening edit wins.
+        const { prices, updated, checked } = mergePrices(store.data(store.version()).prices, fresh.prices)
+        if (updated) store.set('prices', prices)
+        return { checked, updated, failed: fresh.failed }
       }
       case 'remove': {
         const k = z.enum(['expenses', 'windows', 'prices', 'cloud', 'fx', 'budgets']).parse(b.kind)

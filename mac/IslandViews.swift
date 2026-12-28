@@ -398,7 +398,7 @@ private struct IslandWell<S: InsettableShape>: ViewModifier {
   var focused = false
   @Environment(\.pixelLength) private var pixel
   func body(content: Content) -> some View {
-    content.background(.black.opacity(0.42), in: shape).overlay {
+    content.background(.black.opacity(0.52), in: shape).overlay {
       if focused {
         shape.strokeBorder(
           Color(red: 0.68, green: 0.78, blue: 1).opacity(0.55), lineWidth: pixel
@@ -537,97 +537,114 @@ private struct QuotaCell: View {
   }
 }
 
-// One column per period. Keep the token count and its API equivalent together
-// so a price can never be mistaken for another agent or another day. A long
-// list puts both on one line before it starts to scroll.
+// Keep a stable two-line baseline even when the list scrolls.
 private struct UsageGrid: View {
   let summary: MeterSummary
-  let providers: [IslandProvider]
+  let ranking: IslandUsageRanking
+  @Binding var showOlder: Bool
   let reveal: (IslandProvider) -> Void
+  private let nameWidth: CGFloat = 156
   @Environment(\.pixelLength) private var pixel
-
+  private typealias Local<Value> = SwiftUI.State<Value>
+  @Local private var hovered: IslandProvider?
   private var periods: [MeterSummary.Period] { Array(summary.periods.prefix(3)) }
 
-  private func cell(_ provider: IslandProvider, _ period: MeterSummary.Period, dense: Bool)
+  @ViewBuilder private func cell(_ provider: IslandProvider, _ period: MeterSummary.Period)
     -> some View
   {
-    let entry = provider.group(period)
-    let tokens = entry.map { MeterSummary.compact($0.tokens) } ?? "—"
-    let missing = (entry?.rows ?? 0) - (entry?.priced ?? 0)
-    let price = missing > 0 && entry?.amount == nil ? tr("缺少价格") : summary.money(entry?.amount)
-    let stack =
-      dense
-      ? AnyLayout(HStackLayout(spacing: 6))
-      : AnyLayout(VStackLayout(alignment: .trailing, spacing: 0))
-    return stack {
-      Text(verbatim: tokens).font(.islandNumber)
-      HStack(spacing: 4) {
-        if missing > 0 {
-          Image(systemName: "exclamationmark.triangle.fill").font(.islandMeta)
-        }
-        Text(verbatim: price)
-      }.font(.islandLabel)
-        .foregroundStyle(missing > 0 ? Ink.warning : entry == nil ? Ink.soft : Ink.estimate)
-    }.lineLimit(1).minimumScaleFactor(0.72)
-      .frame(maxWidth: .infinity, alignment: .trailing)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(tr(period.name) + " " + tokens + " Token · " + tr("API 等效") + " " + price)
-      .help(missing > 0 ? tr("{0} 条缺价", missing) : tr("{0} 条记录", entry?.rows ?? 0))
+    if let entry = provider.group(period), entry.rows > 0 {
+      let tokens = MeterSummary.compact(entry.tokens)
+      let missing = entry.rows - entry.priced
+      let price = missing > 0 && entry.amount == nil ? tr("未计价") : summary.compactMoney(entry.amount)
+      VStack(alignment: .trailing, spacing: 1) {
+        Text(verbatim: tokens).font(.islandNumber).foregroundStyle(.white)
+        Text(verbatim: price).font(.islandMeta).foregroundStyle(Ink.meta)
+      }.accessibilityElement(children: .ignore)
+        .accessibilityLabel(tr(period.name) + " " + tokens + " Token · " + tr("API 等效") + " " + price)
+        .help(missing > 0 ? tr("{0} 条缺价", missing) : tr("{0} 条记录", entry.rows))
+    } else {
+      Text("—").font(.islandMeta).foregroundStyle(Ink.meta)
+    }
   }
 
   private var header: some View {
     HStack(spacing: 8) {
-      Text("Token · " + tr("API 等效")).frame(width: 120, alignment: .leading)
+      Text("Token · " + tr("API 等效")).frame(width: nameWidth, alignment: .leading)
       ForEach(periods, id: \.name) { period in
         Text(tr(period.name)).frame(maxWidth: .infinity, alignment: .trailing)
+          .islandColumnProbe(period.name, header: true)
       }
     }.font(.islandMeta).foregroundStyle(Ink.meta).frame(height: 24)
   }
-  private func rows(dense: Bool, height: CGFloat) -> some View {
-    VStack(spacing: 0) {
-      ForEach(providers, id: \.self) { provider in
+
+  private func row(_ provider: IslandProvider) -> some View {
+    Button {
+      reveal(provider)
+    } label: {
+      HStack(spacing: 8) {
         HStack(spacing: 8) {
-          Button {
-            reveal(provider)
-          } label: {
-            HStack(spacing: 8) {
-              IslandIcon(provider: provider, size: IslandMetrics.icon)
-              Text(verbatim: provider.name).font(.islandTitle).tracking(-0.15)
-              IslandChevron()
-            }.contentShape(Rectangle())
-          }.buttonStyle(.plain).help(tr("打开 Argus AI Usage 主窗口"))
-            .frame(width: 120, alignment: .leading)
-          ForEach(periods, id: \.name) { period in cell(provider, period, dense: dense) }
-        }.frame(height: height).overlay(alignment: .top) {
-          Rectangle().fill(Ink.line).frame(height: pixel)
+          IslandIcon(provider: provider, size: IslandMetrics.icon)
+            .background(.white.opacity(provider == .qwen ? 0.18 : 0),
+              in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+          VStack(alignment: .leading, spacing: 1) {
+            Text(verbatim: provider.rawValue).font(.islandTitle).tracking(-0.15)
+            if let model = provider.usageModel(summary) {
+              Text(tr("主要用 {0}", model)).font(.islandMeta).foregroundStyle(Ink.meta)
+            }
+          }
+        }.frame(width: nameWidth, alignment: .leading)
+        ForEach(periods, id: \.name) { period in
+          cell(provider, period).frame(maxWidth: .infinity, alignment: .trailing)
+            .islandColumnProbe(period.name, header: false)
         }
+      }.frame(height: 42).contentShape(Rectangle())
+        .background(.white.opacity(hovered == provider ? 0.06 : 0))
+        .overlay(alignment: .top) { Rectangle().fill(Ink.line).frame(height: pixel) }
+    }.buttonStyle(.plain).onHover { inside in
+      if inside { hovered = provider } else if hovered == provider { hovered = nil }
+    }
+  }
+
+  private var rows: some View {
+    VStack(spacing: 0) {
+      ForEach(ranking.recent, id: \.self, content: row)
+      if let caption = ranking.olderCaption {
+        Button { showOlder.toggle() } label: {
+          HStack(spacing: 8) {
+            Text(verbatim: caption)
+            Image(systemName: showOlder ? "chevron.up" : "chevron.down")
+              .imageScale(.small).accessibilityHidden(true)
+          }.font(.islandLabel).foregroundStyle(Ink.soft)
+            .frame(maxWidth: .infinity).frame(height: 42).contentShape(Rectangle())
+            .overlay(alignment: .top) { Rectangle().fill(Ink.line).frame(height: pixel) }
+        }.buttonStyle(.plain).accessibilityHint(tr(showOlder ? "收起" : "展开"))
+          .id("older-tools")
+        if showOlder { ForEach(ranking.older, id: \.self, content: row) }
       }
     }
   }
 
   var body: some View {
-    ViewThatFits(in: .vertical) {
+    if ranking.recent.isEmpty && ranking.older.isEmpty {
+      Text(tr("这段时间没有用量记录")).foregroundStyle(Ink.meta)
+        .frame(maxWidth: .infinity)
+    } else {
       VStack(spacing: 0) {
         header
-        rows(dense: false, height: 40)
-      }.padding(.bottom, 8)
-      VStack(spacing: 0) {
-        header
-        rows(dense: true, height: 32)
-      }
-      // Taller rows leave half a row at the edge, which shows that more follow.
-      VStack(spacing: 0) {
-        header
-        ScrollView { rows(dense: true, height: 36) }.scrollIndicatorsFlash(onAppear: true)
-          .mask {
-            VStack(spacing: 0) {
-              Color.white
-              LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: 12)
-            }
+        ViewThatFits(in: .vertical) {
+          rows.fixedSize(horizontal: false, vertical: true)
+          ScrollViewReader { proxy in
+            IslandScroll(.usage) { rows.padding(.bottom, 12) }
+              // The first expansion can create this scroll view after the
+              // binding changed. Reveal the disclosure on that first mount too.
+              .onChange(of: showOlder, initial: true) { _, expanded in
+                if expanded { proxy.scrollTo("older-tools", anchor: .top) }
+              }
           }
-      }
-    }.lineLimit(1).minimumScaleFactor(0.82)
+        }
+      }.lineLimit(1).minimumScaleFactor(0.82)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
   }
 }
 
@@ -959,18 +976,9 @@ private struct SessionList: View {
       cards.frame(maxHeight: .infinity, alignment: .top)
     } else {
       // Fade inside the gaps around the list, never across a resting card.
-      ScrollView {
+      IslandScroll(.live) {
         cards.padding(.vertical, IslandMetrics.group)
-      }.scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
-        .mask {
-          VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
-              .frame(height: IslandMetrics.group)
-            Color.white
-            LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .bottom)
-              .frame(height: IslandMetrics.group)
-          }
-        }.padding(.vertical, -IslandMetrics.group)
+      }.padding(.vertical, -IslandMetrics.group)
     }
   }
 }
@@ -1139,7 +1147,7 @@ private struct IslandBottom: View {
             .foregroundStyle(Ink.meta)
         }.islandBar(trailing: 10)
       case .usage:
-        Text(tr("按 API 单价折算 · 仅计已定价用量")).minimumScaleFactor(0.78)
+        Text(summary.planCaption ?? tr("按 API 单价折算 · 仅计已定价用量")).minimumScaleFactor(0.78)
           .foregroundStyle(Ink.meta).islandBar(leading: 10, trailing: 10)
       case .live:
         if let text = model.sessionSummary {
@@ -1215,7 +1223,8 @@ private struct IslandDetails: View {
         switch model.page {
         case .quota: quota
         case .usage:
-          UsageGrid(summary: summary, providers: model.usageProviders(summary)) { _ in
+          UsageGrid(summary: summary, ranking: model.usageRanking(summary),
+            showOlder: $model.showOlderUsage) { _ in
             data.openWindow("models")
           }.padding(.horizontal, 12).frame(maxHeight: .infinity).islandCard()
         case .live:
@@ -1363,11 +1372,10 @@ struct IslandView: View {
         }.font(.islandTitle).frame(height: IslandMetrics.chip).contentShape(Rectangle())
       }.buttonStyle(.plain).help(tr("收起灵动岛"))
       Spacer(minLength: 0)
-      let pinned = model.preferencesConfig.mode == .pinned
-      let resume = data.unpinnedMode == .smart ? tr("切换到智能混合") : tr("切换到实时模式")
-      let pinLabel = pinned ? resume : tr("切换到固定模式")
+      let pinned = model.panelPinned
+      let pinLabel = pinned ? tr("取消钉住") : tr("钉住，点别处也不收起")
       Button {
-        data.toggleIslandPin()
+        data.island?.togglePin()
       } label: {
         Image(systemName: pinned ? "pin.fill" : "pin")
       }.buttonStyle(IslandChipStyle(selected: pinned, iconOnly: true))

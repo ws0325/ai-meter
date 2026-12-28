@@ -2,21 +2,43 @@ import AppKit
 import SwiftUI
 import WebKit
 
-/// The pane of glass that the whole window is made of. It lies below the
-/// SwiftUI tree, so the sidebar, toolbar and cards share a single surface.
+/// Only the dashboard opts into the active glass material. Keyboard focus,
+/// main-window status, editing and the traffic lights still belong to AppKit.
+@MainActor final class DashboardWindow: NSWindow {
+  static func make(contentRect: NSRect, styleMask: NSWindow.StyleMask) -> NSWindow {
+    // This appearance hook is private. Do not instantiate the subclass if
+    // AppKit no longer exposes the expected zero-argument BOOL getter.
+    if #available(macOS 26.0, *),
+      let getter = class_getInstanceMethod(NSWindow.self, NSSelectorFromString("_hasActiveAppearance")),
+      method_getNumberOfArguments(getter) == 2, let type = method_getTypeEncoding(getter),
+      type.pointee == CChar(UInt8(ascii: "B")) || type.pointee == CChar(UInt8(ascii: "c"))
+    {
+      return DashboardWindow(contentRect: contentRect, styleMask: styleMask, backing: .buffered, defer: false)
+    }
+    return NSWindow(contentRect: contentRect, styleMask: styleMask, backing: .buffered, defer: false)
+  }
+
+  @objc(_hasActiveAppearance) private func activeGlassAppearance() -> Bool { true }
+}
+
+/// A single clear sampling surface behind both columns. Only the highlight
+/// has a mask. A mask on the pane or any ancestor would break sampling.
 @MainActor final class DashboardBackdrop: NSView {
-  static let preference = "dashboardClearGlass"
   private let pane: NSView
-  private let wash = CAGradientLayer()
   private let ink = NSView()
+  private let wash = CAGradientLayer()
+  private let highlight = CAGradientLayer()
+  private let rim = CAShapeLayer()
 
   override init(frame: NSRect) {
     if #available(macOS 26.0, *) {
-      pane = NSGlassEffectView()
+      let lens = NSGlassEffectView()
+      lens.style = .clear
+      pane = lens
     } else {
       let effect = NSVisualEffectView()
       effect.blendingMode = .behindWindow
-      effect.material = .underWindowBackground
+      effect.material = .popover
       effect.state = .active
       pane = effect
     }
@@ -25,37 +47,69 @@ import WebKit
     pane.autoresizingMask = [.width, .height]
     ink.autoresizingMask = [.width, .height]
     ink.wantsLayer = true
-    // Darkest under the toolbar and lighter towards the bottom, like the island.
-    wash.startPoint = CGPoint(x: 0.5, y: 1)
-    wash.endPoint = CGPoint(x: 0.5, y: 0)
-    ink.layer?.addSublayer(wash)
     addSubview(pane)
     addSubview(ink)
+    for gradient in [wash, highlight] {
+      gradient.startPoint = CGPoint(x: 0.5, y: 1)
+      gradient.endPoint = CGPoint(x: 0.5, y: 0)
+      ink.layer?.addSublayer(gradient)
+    }
+    wash.colors = [0.92, 0.86, 0.70, 0.32].map { NSColor(white: 0, alpha: $0).cgColor }
+    wash.locations = [0, 0.44, 0.76, 1]
+    highlight.colors = [
+      NSColor(white: 1, alpha: 0), NSColor(white: 1, alpha: 0.22),
+      NSColor(srgbRed: 0.68, green: 0.84, blue: 1, alpha: 0.12),
+      NSColor(white: 1, alpha: 0.22),
+    ].map(\.cgColor)
+    highlight.locations = [0, 0.46, 0.95, 1]
+    rim.fillColor = nil
+    rim.strokeColor = NSColor.white.cgColor
+    highlight.mask = rim
     setAccessibilityElement(false)
-    clear = UserDefaults.standard.bool(forKey: Self.preference)
-    refresh()
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(refreshAccessibility),
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    refreshAccessibility()
   }
-  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-  var clear = false {
-    didSet { if clear != oldValue { refresh() } }
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  @objc private func refreshAccessibility() {
+    applyReducedTransparency(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
   }
-  private func refresh() {
-    if #available(macOS 26.0, *), let lens = pane as? NSGlassEffectView {
-      lens.style = clear ? .clear : .regular
-    }
-    // See-through glass shows sharp shapes, so it needs a little more shade.
-    wash.colors = (clear ? [0.66, 0.56, 0.48] : [0.46, 0.36, 0.28]).map {
-      NSColor(white: 0, alpha: $0).cgColor
-    }
-  }
-  override func layout() {
-    super.layout()
-    pane.frame = bounds
-    ink.frame = bounds
+
+  func applyReducedTransparency(_ reduced: Bool) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    pane.isHidden = reduced
+    ink.layer?.backgroundColor = reduced
+      ? NSColor(srgbRed: 8 / 255, green: 9 / 255, blue: 13 / 255, alpha: 1).cgColor : nil
+    wash.isHidden = reduced
+    CATransaction.commit()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    pane.frame = bounds
+    ink.frame = bounds
     wash.frame = bounds
+    highlight.frame = bounds
+    rim.frame = bounds
+    let scale = window?.backingScaleFactor ?? 2
+    rim.contentsScale = scale
+    rim.lineWidth = 1 / scale
+    let inset = rim.lineWidth / 2
+    let radius: CGFloat = window?.styleMask.contains(.fullScreen) == true ? 0 : 18
+    rim.path = CGPath(roundedRect: bounds.insetBy(dx: inset, dy: inset),
+      cornerWidth: radius, cornerHeight: radius, transform: nil)
     CATransaction.commit()
   }
 }
@@ -105,15 +159,7 @@ import WebKit
     window.toolbarStyle = .unified
   }
 
-  /// Pages draw on the window's glass, and their buttons may use the system's
-  /// own glass. Both switches are missing from the public interface, so an
-  /// older WebKit simply keeps its plain look.
-  static func prepare(_ config: WKWebViewConfiguration) {
-    let preferences = config.preferences
-    if preferences.responds(to: Selector(("_setUseSystemAppearance:"))) {
-      preferences.setValue(true, forKey: "useSystemAppearance")
-    }
-  }
+  /// The page draws directly over the window's backdrop.
   static func prepare(_ web: WKWebView) {
     web.appearance = NSAppearance(named: .darkAqua)
     web.underPageBackgroundColor = .clear

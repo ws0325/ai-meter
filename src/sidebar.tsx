@@ -40,6 +40,7 @@ import {
   type Destination,
   searchNavigation,
   sameRoute,
+  macDetailsPage,
   type Pane,
   type Route,
 } from './navigation'
@@ -108,7 +109,7 @@ export function useNavigation(native = false) {
   }, [])
   const [search, query] = useState('')
   const [searchFocus, focus] = useState(0)
-  const moved = useRef(false)
+  const moved = useRef<'restore' | 'details' | undefined>(undefined)
   const [pending, confirmNavigation] = useState<Move>()
   const visit = useCallback((next: Move, discard = false) => {
     const items = stack.current
@@ -144,9 +145,11 @@ export function useNavigation(native = false) {
     const target = items[cursor.current]
     const section = groupOf(target)
     remembered.current.set(section.id, destination(target) as Destination)
-    moved.current = true
+    moved.current = native && typeof next !== 'string' && macDetailsPage(target.page)
+      ? 'details'
+      : 'restore'
     setRoute({ page: target.page, pane: target.pane })
-  }, [])
+  }, [native])
   const go = useCallback(
     (page: number, pane?: Pane) => {
       if (page === 7) visit({ page, pane: pane ?? 'general' })
@@ -167,8 +170,15 @@ export function useNavigation(native = false) {
   }, [])
   useLayoutEffect(() => {
     if (!moved.current) return
-    moved.current = false
-    pageScroller()?.scrollTo(0, stack.current[cursor.current]?.top || 0)
+    // An old analysis link targets its grouping below the chart. In-place
+    // grouping clicks keep the header still. History always wins, even at 0.
+    const details = moved.current === 'details' && document.querySelector<HTMLElement>('main .m-detail')
+    moved.current = undefined
+    if (details) {
+      const margin = parseFloat(getComputedStyle(details).scrollMarginTop) || 0
+      const y = details.offsetTop - scrollY
+      if (y < margin || y + 100 > innerHeight) window.scrollTo(0, details.offsetTop - margin)
+    } else pageScroller()?.scrollTo(0, stack.current[cursor.current]?.top || 0)
     if (!document.activeElement?.matches('.page-choice[aria-pressed=true]'))
       document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
     document.querySelector('aside [aria-current="page"]')?.scrollIntoView({ block: 'nearest' })

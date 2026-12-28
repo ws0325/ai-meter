@@ -28,7 +28,8 @@ struct IslandPose: Equatable {
 
   fileprivate func outline(hidden: Bool = false) -> IslandOutline {
     IslandOutline(
-      rect: hidden ? hiddenFrame : frame, expansion: !hidden && phase == .expanded ? 1 : 0)
+      rect: hidden ? hiddenFrame : frame,
+      expansion: hidden ? 0 : phase == .expanded ? 1 : phase == .preview && placement.hasNotch ? 0.12 : 0)
   }
 }
 
@@ -137,7 +138,7 @@ private struct IslandOutline {
       gradient.endPoint = CGPoint(x: 0.5, y: 0)
       overlay.layer?.addSublayer(gradient)
     }
-    wash.colors = [1.0, 0.62, 0.24, 0.14].map { NSColor(white: 0, alpha: $0).cgColor }
+    wash.colors = [1.0, 0.70, 0.58, 0.54].map { NSColor(white: 0, alpha: $0).cgColor }
     highlight.colors = [
       NSColor(white: 1, alpha: 0), NSColor(white: 1, alpha: 0.22),
       NSColor(srgbRed: 0.68, green: 0.84, blue: 1, alpha: 0.12),
@@ -162,6 +163,14 @@ private struct IslandOutline {
     rim.lineWidth = 2 / scale
   }
 
+  #if ISLAND_TESTS
+    func appearance(for pose: IslandPose) -> (hidden: Bool, rim: Float, black: CGFloat, floor: CGFloat) {
+      frame.size = pose.frame.size
+      _ = fit(pose.outline(), in: pose.frame, placement: pose.placement)
+      return (backdrop.isHidden, highlight.opacity, wash.backgroundColor?.alpha ?? 0,
+        (wash.colors!.last! as! CGColor).alpha)
+    }
+  #endif
   @discardableResult
   fileprivate func fit(_ outline: IslandOutline, in canvas: CGRect, placement: IslandPlacement)
     -> CGPath
@@ -208,7 +217,13 @@ private struct IslandOutline {
     }
     // A compact wing has only a few exposed pixels. Keep it neutral even
     // above a saturated wallpaper, and reveal the clear lens on expansion.
-    wash.backgroundColor = NSColor(white: 0, alpha: 0.78 * (1 - outline.expansion)).cgColor
+    let expansion = min(1, max(0, outline.expansion))
+    let folded = placement.hasNotch && expansion == 0
+    backdrop.isHidden = folded
+    wash.backgroundColor = NSColor(
+      white: 0, alpha: (placement.hasNotch ? 1 : 0.78) * (1 - expansion)).cgColor
+    // The rim is the highlight's mask. Fade both without changing the contour.
+    highlight.opacity = placement.hasNotch ? Float(min(1, expansion / 0.24)) : 1
     wash.locations = [stop(0), stop(0.36), stop(0.78), stop(1)]
     highlight.locations = [stop(0), stop(0.46), stop(0.95), stop(1)]
     return path
