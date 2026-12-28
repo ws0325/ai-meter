@@ -99,8 +99,28 @@ struct MeterSummary: Decodable {
   var language: String? = nil
   var activeTools: [ActiveTool]? = nil
   enum SessionState: String, Decodable, Equatable {
-    case thinking, streaming, completed, waiting, stopped
-    var running: Bool { self == .thinking || self == .streaming }
+    case thinking, planning, executing, streaming, compacting, awaiting, completed, waiting, stopped
+
+    init(from decoder: Decoder) throws {
+      let box = try decoder.singleValueContainer()
+      self = (try? box.decode(String.self)).flatMap(Self.init(rawValue:)) ?? .thinking
+    }
+    var running: Bool {
+      switch self {
+      case .thinking, .planning, .executing, .streaming, .compacting: return true
+      case .awaiting, .completed, .waiting, .stopped: return false
+      }
+    }
+    var priority: Int { running || self == .awaiting ? 2 : 1 }
+    var showsRate: Bool { self == .streaming || self == .completed || self == .waiting || self == .stopped }
+    var breath: Double? {
+      switch self {
+      case .streaming: return 0.92
+      case .executing: return 1.25
+      case .thinking, .planning, .compacting: return 1.65
+      case .awaiting, .completed, .waiting, .stopped: return nil
+      }
+    }
   }
   struct LiveSession: Decodable, Equatable {
     let provider, model: String
@@ -120,6 +140,11 @@ struct MeterSummary: Decodable {
     private static let notice: Double = 8_000
     private static let processExit: Double = 12_000
     private var quietAt: Double { updatedAt + Self.writes }
+    private var softEnd: Double? {
+      if state == .streaming { return quietAt }
+      if state == .compacting && tool == .codex { return updatedAt + 4_000 }
+      return nil
+    }
     // Only a stream of writes is over once it goes quiet. The service gives an
     // answer that was logged whole a longer window, since its turn is still open.
     private var endsOnSilence: Bool {
@@ -131,7 +156,13 @@ struct MeterSummary: Decodable {
     var workEnd: Double {
       guard state.running else { return activeUntil ?? updatedAt }
       if let activeUntil { return activeUntil }
-      let limit = state == .streaming ? quietAt : updatedAt + Self.reasoning
+      let limit: Double
+      switch state {
+      case .streaming: limit = quietAt
+      case .executing: limit = updatedAt + 600_000
+      case .compacting where tool != .codex: limit = updatedAt + 45_000
+      default: limit = updatedAt + Self.reasoning
+      }
       return min(until ?? limit, limit)
     }
     var exited: Bool {
@@ -145,15 +176,15 @@ struct MeterSummary: Decodable {
     }
     // The next visual boundary, not the end of the whole session.
     var deadline: Double {
-      if state == .streaming { return min(quietAt, workEnd, leaseEnd) }
+      if let softEnd { return min(softEnd, workEnd, leaseEnd) }
       if state.running { return min(workEnd, leaseEnd) }
       if state == .completed { return min(workEnd + Self.notice, leaseEnd) }
       return leaseEnd
     }
     func islandState(at ms: Double) -> Self {
       let end = workEnd
-      if state == .streaming, ms >= quietAt, ms < end {
-        // The text is out and the turn is still open: the next step has begun.
+      if let softEnd, ms >= softEnd, ms < end {
+        // A whole answer or Codex compaction was logged inside an open turn.
         return .init(
           provider: provider, model: model, state: .thinking, tokensPerSecond: tokensPerSecond,
           sessionTokens: sessionTokens, elapsedSeconds: elapsedSeconds, updatedAt: updatedAt,
@@ -261,6 +292,7 @@ final class MeterBar: NSObject, ObservableObject {
       }
       islandEnabledChanged?(islandEnabled)
       island?.relocate()
+      render()
     }
   }
   @Published var failed = false
@@ -300,6 +332,8 @@ final class MeterBar: NSObject, ObservableObject {
   var resetAvailable: Bool { !stopped && summary?.oneReset != nil }
   #if ISLAND_TESTS
     var resetProbe: ((URLRequest) -> Void)?
+    var testMenuTitle: String { isolatedButton.attributedTitle.string }
+    var testMenuHint: String { isolatedButton.toolTip ?? "" }
   #endif
   @Published private(set) var savingDisplay = false
   private let quotaChanged: () -> Void
@@ -727,7 +761,7 @@ final class MeterBar: NSObject, ObservableObject {
       }
     }.resume()
   }
-  func render() {
+  func render(at now: Date = Date()) {
     guard let b = self.button else { return }
     var label = ""
     b.toolTip = nil
@@ -746,11 +780,24 @@ final class MeterBar: NSObject, ObservableObject {
       default: break
       }
       let alert = s.windows.contains { $0.percent >= s.threshold }
-      if alert && mode < 3 { label += " •" }
+      let sessions = islandEnabled ? (s.liveSessions ?? []).compactMap { raw -> MeterSummary.LiveSession? in
+        let item = raw.islandState(at: now.timeIntervalSince1970 * 1000)
+        return item.state.priority == 2 && item.visible(at: now) ? item : nil
+      } : []
+      let awaiting = sessions.contains { $0.state == .awaiting }
+      if (alert || awaiting) && mode < 3 { label += " •" }
       b.toolTip =
         tr("Argus AI Usage · 今日 API 等效 ") + s.money(day.amount) + " · "
         + (day.rows > 0 ? MeterSummary.compact(day.tokens) : "—") + " Token"
         + (alert ? tr(" · 额度提醒") : "")
+      if awaiting {
+        var seen = Set<String>()
+        let lines = sessions.compactMap { item -> String? in
+          let label = item.provider + " " + item.statusText
+          return seen.insert(label).inserted ? label : nil
+        }
+        b.toolTip = (b.toolTip ?? "") + "\n" + lines.joined(separator: " · ")
+      }
       for w in s.windows.filter({ $0.origin == "账号" }).prefix(4) {
         b.toolTip =
           (b.toolTip ?? "") + "\n" + w.platform + " · " + w.label + " "

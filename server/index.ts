@@ -59,7 +59,7 @@ if (!isMainThread) {
       exchange: boolean
     }) => {
       try {
-        const activity = since ? new LocalActivity(since, process.platform === 'darwin') : undefined
+        const activity = since ? new LocalActivity(since) : undefined
         const publish = () => {
           const edges = activity?.drain()
           if (edges?.length) parentPort!.postMessage({ edges })
@@ -67,7 +67,7 @@ if (!isMainThread) {
         const result = keys?.size === 0 ? [] : scanAll(store, verify, keys, activity, hot, publish)
         // Do not hold a local running/finished transition behind a slow network sync.
         const edges = activity?.events()
-        if (exchange && edges?.length && process.platform === 'darwin') {
+        if (exchange && edges?.length) {
           parentPort!.postMessage({ edges })
           await exchangeDesktop(store, verify)
           parentPort!.postMessage({ result })
@@ -97,18 +97,19 @@ if (!isMainThread) {
     process.env.ARGUS_DESKTOP_PIPE === '1' &&
     process.env.AIMETER_DESKTOP === '1'
   const islandChanged = () => {
-    if (host && process.env.AIMETER_PARENT && macDesktop) process.stdout.write('island-changed\n')
+    if (windowsDesktop) process.stdout.write('changed\n')
+    else if (host && process.env.AIMETER_PARENT && macDesktop) process.stdout.write('island-changed\n')
   }
   let activity =
     (macDesktop && process.env.AIMETER_ISLAND === '1') || (windowsDesktop && store.get('windowsLive', true))
-      ? new LocalActivity(Date.now(), macDesktop, macDesktop ? islandChanged : undefined)
+      ? new LocalActivity(Date.now(), true, macDesktop ? islandChanged : undefined)
       : undefined
   const enabled = (key: Adapter) => store.get('src:' + key, { enabled: false }).enabled
   const fresh = process.env.AIMETER_DESKTOP === '1' && firstScan(store)
   // Antigravity is independent of the legacy CLI's .gemini/tmp log source.
   // Respect explicit opt-out even when only the newer client is installed.
   const observeGemini = () =>
-    macDesktop && store.get<{ enabled?: boolean }>('src:gemini', {}).enabled !== false
+    (macDesktop || windowsDesktop) && store.get<{ enabled?: boolean }>('src:gemini', {}).enabled !== false
   const liveEnabled = (key: Adapter) => (key === 'gemini' && observeGemini()) || enabled(key)
   let islandPreferences =
     process.platform === 'darwin'
@@ -497,7 +498,8 @@ if (!isMainThread) {
         if (!windowsDesktop) throw Error('Windows only')
         const on = z.boolean().parse(b.enabled)
         store.set('windowsLive', on)
-        activity = on ? (activity ?? new LocalActivity(Date.now(), macDesktop)) : undefined
+        if (!on) activity?.stop()
+        activity = on ? (activity ?? new LocalActivity(Date.now())) : undefined
         schedule()
         return { ok: true }
       }

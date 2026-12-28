@@ -487,16 +487,37 @@ html[data-platform='mac'] ::selection {
   white-space: nowrap;
 }
 .m-tool em[data-state] {
-  color: #cdbdff;
+  color: #ccc4ff;
+}
+.m-tool em[data-state='planning'] {
+  color: #8fdbf5;
+}
+.m-tool em[data-state='executing'] {
+  color: #85c2ff;
+}
+.m-tool em[data-state='compacting'] {
+  color: #bdadfa;
+}
+.m-tool em[data-state='awaiting'] {
+  color: #ffc959;
 }
 .m-tool em[data-state='streaming'] {
-  color: #9fe6c0;
+  color: #b0d6ff;
 }
 .m-tool em i {
   width: 6px;
   height: 6px;
   background: currentColor;
-  animation: m-breathe 1.8s ease-in-out infinite;
+  animation: m-breathe 1.65s ease-in-out infinite;
+}
+.m-tool em[data-state='awaiting'] i {
+  animation: none;
+}
+.m-tool em[data-state='executing'] i {
+  animation-duration: 1.25s;
+}
+.m-tool em[data-state='streaming'] i {
+  animation-duration: 0.92s;
 }
 @keyframes m-breathe {
   50% {

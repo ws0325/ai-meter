@@ -1,3 +1,4 @@
+import { sessionLabels } from '../../shared/types'
 import { useMemo, useState } from 'react'
 import { ArrowUpRight, ChevronRight, CircleAlert, Plus, TriangleAlert } from 'lucide-react'
 import type { QuotaDisplay } from '../../shared/types'
@@ -105,7 +106,7 @@ function Tools({ v, list, open }: { v: View; list: Tool[]; open: MacPage['open']
               {t.state ? (
                 <em data-state={t.state}>
                   <i />
-                  {t.state === 'thinking' ? tr('思考中') : tr('生成中')}
+                  {tr(sessionLabels[t.state])}
                 </em>
               ) : (
                 <em>

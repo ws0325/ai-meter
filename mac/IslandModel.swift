@@ -102,7 +102,7 @@ enum IslandProvider: String, CaseIterable {
       for raw in sessions {
         let item = raw.islandState(at: ms)
         guard item.visible(at: time), let provider = item.tool else { continue }
-        priority[provider] = max(priority[provider] ?? 0, item.state.running ? 2 : 1)
+        priority[provider] = max(priority[provider] ?? 0, item.state.priority)
       }
     } else {
       for old in data.activeTools ?? [] where old.until > time.timeIntervalSince1970 * 1000 {
@@ -308,7 +308,9 @@ struct IslandPlacement: Equatable {
     onDismiss?(session)
   }
   func session(for provider: IslandProvider) -> MeterSummary.LiveSession? {
-    sessions.first { $0.tool == provider }
+    sessions.first { $0.tool == provider && $0.state == .awaiting }
+      ?? sessions.first { $0.tool == provider && $0.state.running }
+      ?? sessions.first { $0.tool == provider }
   }
   var providers: [IslandProvider] { active.isEmpty ? preferencesConfig.pinned : active }
   let pages = IslandPage.allCases

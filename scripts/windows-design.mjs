@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
-import { now, state } from './fixture.mjs'
+import { now, state, sessionStates } from './fixture.mjs'
 
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version
 if (process.argv.includes('--mac-snapshots')) {
@@ -73,7 +73,7 @@ async function windowsPreviews(browser) {
             },
           }
         },
-        { state, version },
+        { state: { ...state, liveSessions: sessionStates }, version },
       )
       async function capture(name) {
         await page.evaluate(async () => {
@@ -96,6 +96,29 @@ async function windowsPreviews(browser) {
       await page.emulateMedia({ colorScheme: 'dark' })
       await capture('dark')
       await page.emulateMedia({ colorScheme: 'light' })
+      await page.locator('aside [aria-keyshortcuts="Control+2"]').click()
+      await page.locator('main[data-page="5"] .live-cards').waitFor()
+      for (const { state } of sessionStates) {
+        const row = page.locator('.live-cards [data-state="' + state + '"]')
+        assert.equal(
+          (await row.innerText()).includes('tok/s'),
+          ['streaming', 'completed', 'waiting', 'stopped'].includes(state),
+        )
+        if (state === 'awaiting') {
+          assert.match(await row.innerText(), /待确认/)
+          assert.match(await row.innerText(), /0:05/)
+        }
+      }
+      await capture('live-sessions')
+      const dot = (state) =>
+        page
+          .locator('.live-cards [data-state="' + state + '"] b')
+          .evaluate((el) => getComputedStyle(el, '::before').animationName)
+      assert.equal(await dot('streaming'), 'none')
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
+      assert.equal(await dot('streaming'), 'session-breathe')
+      assert.equal(await dot('awaiting'), 'none')
+      await page.emulateMedia({ reducedMotion: 'reduce' })
       for (const pane of ['accounts', 'general', 'island', 'budgets']) {
         await page.evaluate(
           (pane) => window.dispatchEvent(new CustomEvent('meter-restore', { detail: { pane } })),

@@ -752,11 +752,49 @@ main > header h1[tabindex='-1']:focus {
   color: var(--dim);
   font-size: 12px;
 }
+.live-cards :is([data-running='true'], [data-state='awaiting']) b::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  vertical-align: 0.12em;
+  background: currentColor;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .live-cards [data-running='true'] b::before {
+    animation: session-breathe 1.65s ease-in-out infinite;
+  }
+  .live-cards [data-state='executing'] b::before {
+    animation-duration: 1.25s;
+  }
+  .live-cards [data-state='streaming'] b::before {
+    animation-duration: 0.92s;
+  }
+}
+@keyframes session-breathe {
+  50% {
+    opacity: 0.46;
+  }
+}
 .live-cards [data-state='thinking'] b {
-  color: #caa8ff;
+  color: #ccc4ff;
+}
+.live-cards [data-state='planning'] b {
+  color: #8fdbf5;
+}
+.live-cards [data-state='executing'] b {
+  color: #85c2ff;
+}
+.live-cards [data-state='compacting'] b {
+  color: #bdadfa;
+}
+.live-cards [data-state='awaiting'] b {
+  color: #ffc959;
 }
 .live-cards [data-state='streaming'] b {
-  color: #80b4ff;
+  color: #b0d6ff;
 }
 .live-cards [data-state='completed'] b {
   color: var(--green);

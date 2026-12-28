@@ -157,6 +157,38 @@ const session = (sessionKey, provider, model, kind, more) => ({
   updatedAt: now,
   ...more,
 })
+// Leave a deliberately stale rate on every sample. Waiting has already
+// exceeded the normal eight-second completion notice and must stay frozen.
+export const sessionStates = [
+  'awaiting',
+  'planning',
+  'executing',
+  'compacting',
+  'thinking',
+  'streaming',
+  'completed',
+  'waiting',
+  'stopped',
+].map((state, i) => {
+  const active = !['awaiting', 'completed', 'waiting', 'stopped'].includes(state)
+  const updatedAt =
+    now - (state === 'streaming' || state === 'compacting' || state === 'completed' ? 500 : 10000)
+  return session(
+    'phase-' + i,
+    i % 2 ? 'Codex' : 'Claude Code',
+    i % 2 ? 'gpt-5.4' : 'claude-opus-4-6',
+    state,
+    {
+      updatedAt,
+      activeUntil: active ? now + 15000 : updatedAt,
+      leaseUntil: now + 350000,
+      until: now + 350000,
+      elapsedSeconds: 5,
+      sessionTokens: 1280,
+      tokensPerSecond: 57,
+    },
+  )
+})
 export const macState = (language = 'zh-Hans') => {
   const gemini = account('Gemini · Antigravity', undefined, 12, 41, 214, 7830)
   const all = { ...accounts, gemini }

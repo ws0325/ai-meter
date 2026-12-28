@@ -20,6 +20,7 @@ export type Cursor = {
   project?: string
   total?: number
   account?: string
+  plan?: boolean
 }
 export type Result = { row?: Usage; windows?: WindowInfo[]; invalid?: boolean }
 export function normalize(key: Adapter, d: any, s: Cursor, device: string): Result {
@@ -54,6 +55,7 @@ export function normalize(key: Adapter, d: any, s: Cursor, device: string): Resu
         return {}
       }
       if (d.type === 'turn_context' && p) {
+        if (typeof p.collaboration_mode?.mode === 'string') s.plan = p.collaboration_mode.mode === 'plan'
         s.model = label(p.model || p.collaboration_mode?.settings?.model) ?? s.model
         s.project = anon(p.cwd) ?? s.project
         return {}
@@ -166,6 +168,7 @@ export function normalize(key: Adapter, d: any, s: Cursor, device: string): Resu
       duration = num(d.durationMs)
       const completed = stamp(d.completedAt)
       at = stamp(d.startedAt) ?? (completed && completed - (duration ?? 0))
+      if (duration == null && completed && at && completed > at) duration = num(completed - at)
       input = num(u.inputTokens)
       output = num(u.outputTokens)
       read = num(u.cacheReadTokens)
@@ -179,7 +182,7 @@ export function normalize(key: Adapter, d: any, s: Cursor, device: string): Resu
     }
     case 'opencode': {
       const u = d.tokens
-      if (!u || d.role !== 'assistant') return {}
+      if (!u || !stamp(d.completed) || d.role !== 'assistant') return {}
       model = label(d.modelID)
       provider = label(d.providerID)
       project = anon(d.directory)

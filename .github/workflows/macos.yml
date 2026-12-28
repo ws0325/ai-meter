@@ -16,6 +16,10 @@ jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 15
+    # Xcode 26 can exhaust the default solver budget on IslandControls.quotaChips.
+    # Allow more type-checking work for the DMG and the island tests only.
+    env:
+      ADDITIONAL_SWIFT_DRIVER_FLAGS: -Xfrontend -solver-scope-threshold=4000000 -Xfrontend -solver-memory-threshold=1073741824
     steps:
       - uses: actions/checkout@v6
         with:

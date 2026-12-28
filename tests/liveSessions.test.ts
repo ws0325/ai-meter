@@ -435,7 +435,7 @@ for (const key of ['gemini', 'claude'] as const) {
   })
 }
 
-test('Windows 保留仅用量激活规则，不追踪 Claude 开始、增量或结束状态', (t) => {
+test('旧版精简通道保留仅用量激活规则，不追踪 Claude 开始、增量或结束状态', (t) => {
   const { now, main, file, scan, store } = fixture(t, 'claude', false)
   const row = (output: number) =>
     line({
@@ -505,4 +505,175 @@ test('会话卡只计本轮新增 Token，不把账本里跨天累计的历史�
   main.committed({ ...row, id: 'new', source: 'opencode', session: undefined, timestamp: now, total: 70 })
   const open = main.liveSessions(enabled, now).find((s) => s.provider === 'OpenCode')
   assert.equal(open?.sessionTokens, 70)
+})
+
+test('OpenCode 未完成行只送状态，规划待确认不重复计费，ZCode 进行中不记账', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  for (const key of ['opencode', 'zcode'] as const) {
+    const root = mkdtempSync(join(tmpdir(), 'argus-session-db-'))
+    const store = openStore(join(root, 'meter'))
+    const dir = join(root, 'source')
+    mkdirSync(join(dir, 'db'), { recursive: true })
+    const file = join(dir, key === 'opencode' ? 'opencode.db' : 'db/db.sqlite')
+    const db = new DatabaseSync(file)
+    t.after(() => {
+      db.close()
+      store.db.close()
+      rmSync(root, { recursive: true, force: true })
+    })
+    const at = Date.now() - 12_000
+    const main = new LocalActivity(at - 100)
+    db.exec("create table session(id,directory); insert into session values('private','private')")
+    function read(ms: number) {
+      const time = new Date(at + ms)
+      utimesSync(file, time, time)
+      const worker = new LocalActivity(main.since)
+      scanSource(store, { key, dir, status: '', enabled: true, exists: true }, false, undefined, worker)
+      assert.doesNotMatch(
+        JSON.stringify([worker.events(), store.all(), store.db.prepare('select * from cursors').all()]),
+        /private|arguments|reply/,
+      )
+      for (const edge of worker.events()) main.record(edge)
+      return main.liveSessions(enabled, at + ms)
+    }
+    if (key === 'opencode') {
+      db.exec('create table message(id,session_id,time_created,time_updated,data)')
+      const write = (ms: number, metadata: object) => {
+        const d = {
+          role: 'assistant',
+          modelID: 'gpt-5.4',
+          tokens: { input: 10, output: 4 },
+          content: 'private-reply',
+          ...metadata,
+        }
+        db.exec('delete from message')
+        db.prepare('insert into message values(?,?,?,?,?)').run(
+          'private',
+          'private',
+          at,
+          at + ms,
+          JSON.stringify(d),
+        )
+        return read(ms)[0]
+      }
+      assert.equal(write(0, {}).state, 'thinking')
+      assert.equal(write(500, { agent: 'plan' }).state, 'planning')
+      assert.equal(write(600, { agent: 'build' }).state, 'thinking')
+      assert.equal(write(700, { agent: 'plan', finish: 'tool-calls' }).state, 'executing')
+      assert.equal(write(900, { summary: true }).state, 'compacting')
+      assert.equal(write(1000, { mode: 'compaction' }).state, 'compacting')
+      assert.equal(store.all().length, 0)
+      const approval = write(2000, { agent: 'plan', finish: 'stop', time: { completed: at + 2000 } })
+      assert.equal(approval.state, 'awaiting')
+      assert.equal(approval.sessionTokens, 14)
+      assert.equal(approval.elapsedSeconds, 2)
+      assert.equal(approval.tokensPerSecond, 2)
+      assert.deepEqual(read(10_500), [approval])
+    } else {
+      db.exec(`create table model_usage(id,session_id,model_id,started_at,completed_at,input_tokens,output_tokens,status);
+        insert into model_usage values('private','private','glm',${at},null,10,4,'running')`)
+      const start = read(0)[0]
+      assert.equal(start.state, 'thinking')
+      assert.equal(start.sessionTokens, 0)
+      assert.equal(store.all().length, 0)
+      db.prepare("update model_usage set status='completed',completed_at=?").run(at + 3000)
+      const [done] = read(3000)
+      assert.equal(done.state, 'completed')
+      assert.equal(done.elapsedSeconds, 3)
+      assert.equal(done.sessionTokens, 14)
+      assert.equal(done.sessionKey, start.sessionKey)
+    }
+    read(11_000)
+    assert.equal(store.all().length, 1)
+    assert.equal(store.all()[0].total, 14)
+  }
+})
+
+test('通用工具名全匹配，不识别嵌套正文，未知语义用基础状态，客户端时钟与服务端一致', async () => {
+  const { callState } = await import('../server/sessionSignals')
+  const { logMetadata } = await import('../server/logMetadata')
+  const { sessionAt } = await import('../shared/sessions')
+  for (const name of [
+    'AskUserQuestion',
+    'ExitPlanMode',
+    'exit_plan_mode',
+    'ask_user',
+    'ask_user_question',
+    'request_user_input',
+    'Request_User_Input_ASYNC',
+  ])
+    assert.equal(callState(name), 'awaiting')
+  for (const name of [
+    'EnterPlanMode',
+    'enter_plan_mode',
+    'TodoWrite',
+    'todo_write',
+    'update_plan',
+    'mcp__example__update_plan',
+  ])
+    assert.equal(callState(name), 'planning')
+  for (const name of ['other', 'not_ask_user', 'ask_user_helper', 'update_plan_backup', undefined])
+    assert.equal(callState(name), 'executing')
+  const marker = 'private-content-"ExitPlanMode"'
+  const record = logMetadata(
+    Buffer.from(
+      JSON.stringify({
+        type: 'user',
+        prompt: marker,
+        message: {
+          content: [
+            { type: 'text', text: marker },
+            { type: 'tool_result', content: [{ type: 'tool_use', name: marker }] },
+          ],
+        },
+        payload: { type: 'function_call', name: 'other', arguments: marker, output: marker },
+        code: marker,
+      }),
+    ),
+    true,
+  )
+  assert.doesNotMatch(JSON.stringify(record), /private|ExitPlanMode|arguments|prompt|tool_use/)
+  const at = Date.now()
+  const live = new LocalActivity(at)
+  live.record({ key: 'gemini', session: 'private', at, ended: false, state: 'future' as never }, at)
+  const unknown = live.liveSessions(enabled, at)[0]
+  assert.equal(unknown.state, 'thinking')
+  const sample = { ...unknown, provider: 'Future CLI', state: 'future' as never }
+  assert.equal(sessionAt(sample, at).state, 'thinking')
+  assert.equal(sessionAt(sample, at + 25_000).state, 'stopped')
+  const stream = { ...sample, state: 'streaming' as const }
+  assert.equal(sessionAt(stream, at + 3499).state, 'streaming')
+  assert.equal(sessionAt(stream, at + 3500).state, 'thinking')
+  const wait = { ...sample, state: 'awaiting' as const, activeUntil: at, leaseUntil: at + 360_000 }
+  assert.deepEqual(sessionAt(wait, at + 359_999), wait)
+})
+
+test('无生命周期和审批的续写共用同一时钟，不把人等候的时间或重复状态计入', () => {
+  const at = Date.now()
+  const live = new LocalActivity(at)
+  const feed = (ms: number, state: 'thinking' | 'streaming' | 'awaiting' | 'executing', count?: number) => {
+    live.record(
+      {
+        key: 'claude',
+        session: 's',
+        at: at + ms,
+        ended: false,
+        state,
+        ...(count ? { sample: { id: 'r', generated: count, total: count } } : {}),
+      },
+      at + ms,
+    )
+    return live.liveSessions(enabled, at + ms)[0]
+  }
+  feed(0, 'thinking')
+  assert.equal(feed(1000, 'streaming', 50).tokensPerSecond, 50)
+  const waiting = feed(2000, 'awaiting')
+  assert.equal(waiting.elapsedSeconds, 2)
+  assert.deepEqual(feed(100_000, 'awaiting'), waiting)
+  const resumed = feed(202_000, 'thinking')
+  assert.equal(resumed.elapsedSeconds, 2)
+  assert.equal(resumed.sessionKey, waiting.sessionKey)
+  const next = feed(203_000, 'streaming', 150)
+  assert.equal(next.elapsedSeconds, 3)
+  assert.equal(next.tokensPerSecond, 50)
 })

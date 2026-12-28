@@ -12,6 +12,8 @@ import { join, relative, basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { type Adapter, type Source, type Usage, type WindowInfo, type LiveSession } from '../shared/types'
+import { callSignal, calls } from './sessionSignals'
+import { indexMetadata, logMetadata } from './logMetadata'
 import { claudeState, recentMillis, type LocalActivity } from './activity'
 import { discoversLogs, logRoots, logRootState } from './windowsLogs'
 import { scanOrca } from './orca'
@@ -32,30 +34,17 @@ type Checkpoint = {
   until?: number
   lastTurn?: number
   lastTurnId?: string
+  compactStarted?: boolean
   lastFrame?: number
+  lastTools?: { at: number; signature: string }
   lastClaudeSample?: { request: string; at: number; signature: string }
 }
-// Claude labels Esc, Ctrl+C and local commands as a user message. Compare only
-// a fixed control prefix, never pass the block or the text on.
-function opens(d: any, marker: RegExp): boolean {
-  if (d.type !== 'user') return false
-  const blocks = d.message?.content ?? d.content
-  const first = Array.isArray(blocks) ? blocks[0] : blocks
-  const text = typeof first === 'string' ? first : first?.type === 'text' ? first.text : undefined
-  return typeof text === 'string' && marker.test(text)
-}
-const interrupted = (d: any) => d.isApiErrorMessage === true || opens(d, /^\[Request interrupted by user/)
-// /model and similar commands run in the CLI and never reach the model. A
-// command that does prompt it, such as /init, starts with <command-message>.
-const localCommand = /^\s*<(?:command-name|local-command-[a-z]{1,16})>/
-
-// Only answer text is visible output. Reasoning, tool calls and empty frames
-// are not. Look at block types and whether text exists, never at the text.
+// The log reader supplies only presence flags, never the text itself.
 function answers(content: unknown): boolean {
-  if (typeof content === 'string') return content !== ''
   return (
-    Array.isArray(content) &&
-    content.some((part) => (part?.type ?? 'text') === 'text' && !!part?.text && !part.thought)
+    content === true ||
+    (Array.isArray(content) &&
+      content.some((part) => (part?.type ?? 'text') === 'text' && !!part?.text && !part.thought))
   )
 }
 // The state a record names by itself, or undefined if it only has token counts.
@@ -65,32 +54,42 @@ function stateOf(key: Adapter, d: any): LiveSession['state'] | undefined {
     return kimiSteps.has(d.message?.type) ? 'thinking' : undefined
   }
   if (!['gemini', 'model', 'assistant'].includes(d.type)) return
-  const content = d.message?.content ?? d.message?.parts ?? d.content
+  const content = d.message?.content ?? d.message?.parts ?? d.content ?? d.parts
   if (key === 'claude') {
     // A subagent finishing its own answer leaves the calling session at work.
     if (d.isSidechain || d.agentId) return 'thinking'
     const reason = claudeState(d.message?.stop_reason ?? d.stop_reason)
     return reason ?? (answers(content) ? 'streaming' : 'thinking')
   }
-  const called =
-    !!d.toolCalls?.length || (Array.isArray(content) && content.some((part) => part?.functionCall))
-  return called ? 'thinking' : content == null ? undefined : answers(content) ? 'streaming' : 'thinking'
+  return content == null ? undefined : answers(content) ? 'streaming' : 'thinking'
 }
-const kimiSteps = new Set(['StepBegin', 'ContentPart', 'ThinkPart', 'ToolCall', 'ToolResult'])
+const kimiSteps = new Set(['StepBegin', 'ContentPart', 'ThinkPart'])
 
 // Check the allowlist on raw bytes so historical, unrelated and large tool
 // records can skip JSON decoding. In particular, system end frames have no usage.
+const claudeSignals = [
+  '"user"',
+  '"assistant"',
+  '"turn_duration"',
+  '"stop_hook_summary"',
+  '"isApiErrorMessage"',
+  '"stop_reason"',
+  '"tool_use"',
+  '"tool_result"',
+  '"compact_boundary"',
+  '"isCompactSummary"',
+  '/compact',
+  '/autocompact',
+  '"permissionMode"',
+  '"mode"',
+  '"EnterPlanMode"',
+  '"ExitPlanMode"',
+  '"AskUserQuestion"',
+  '"TodoWrite"',
+  '"update_plan"',
+].map((value) => Buffer.from(value))
 function needsClaudeRecord(line: Buffer, turns: boolean) {
-  return (
-    line.includes('"usage"') ||
-    (turns &&
-      (line.includes('"user"') ||
-        line.includes('"turn_duration"') ||
-        line.includes('"stop_hook_summary"') ||
-        line.includes('"isApiErrorMessage"') ||
-        line.includes('"stop_reason"') ||
-        line.includes('"tool_use"')))
-  )
+  return line.includes('"usage"') || (turns && claudeSignals.some((signal) => line.includes(signal)))
 }
 
 // Several clients label tool responses as "user". Check event flags and
@@ -113,7 +112,8 @@ function userTurn(d: any) {
     d.toolCalls?.length ||
     d.toolResults?.length ||
     (d.message?.role && d.message.role !== 'user') ||
-    opens(d, localCommand)
+    d.control === 'local' ||
+    d.control === 'compact'
   )
     return false
   const blocks = d.message?.content ?? d.content
@@ -185,19 +185,51 @@ function signature(fd: number, offset: number) {
   readSync(fd, buf, 0, buf.length, offset - buf.length)
   return hash(buf.toString('base64'))
 }
-function scanDatabase(file: string, key: Adapter, from: number, emit: (d: any) => void) {
+function scanDatabase(
+  file: string,
+  key: Adapter,
+  from: number,
+  emit: (d: any) => void,
+  activity?: LocalActivity,
+) {
   const db = new DatabaseSync(file, { readOnly: true })
   let until = from
   try {
     db.exec('pragma query_only=on; pragma trusted_schema=off; pragma busy_timeout=2000')
+    const earliest = activity?.detailed ? Math.max(activity.since, Date.now() - recentMillis) : Infinity
     if (key === 'opencode') {
       const q =
         db.prepare(`select m.id,m.session_id as sessionID,s.directory,m.time_created as created,m.time_updated as updated,
     json_extract(m.data,'$.modelID') as modelID,json_extract(m.data,'$.providerID') as providerID,
-    json_extract(m.data,'$.tokens') as tokens,json_extract(m.data,'$.time.completed') as completed
+    json_extract(m.data,'$.tokens') as tokens,json_extract(m.data,'$.time.completed') as completed,
+    json_extract(m.data,'$.agent')='plan' as plan,json_extract(m.data,'$.finish') as finish,
+    json_extract(m.data,'$.mode')='compaction' or json_extract(m.data,'$.summary')=1 as compact
     from message m left join session s on s.id=m.session_id where m.time_updated>=? and json_extract(m.data,'$.role')='assistant'`)
       for (const r of q.iterate(Math.max(0, from - 60000))) {
-        if (r.tokens && r.completed) emit({ ...r, role: 'assistant', tokens: JSON.parse(String(r.tokens)) })
+        const at = stamp(r.updated)
+        const session = anon(r.sessionID)
+        const awaiting = r.plan && r.finish === 'stop'
+        if (r.tokens && r.completed) {
+          emit({ ...r, role: 'assistant', tokens: JSON.parse(String(r.tokens)), awaiting })
+        } else if (at && at >= earliest && session && (!r.completed || awaiting)) {
+          activity?.record({
+            key,
+            session,
+            at,
+            ended: false,
+            model: String(r.modelID ?? ''),
+            project: anon(r.directory),
+            state: awaiting
+              ? 'awaiting'
+              : r.compact
+                ? 'compacting'
+                : r.finish === 'tool-calls'
+                  ? 'executing'
+                  : r.plan
+                    ? 'planning'
+                    : 'thinking',
+          })
+        }
         until = Math.max(until, Number(r.updated))
       }
     } else {
@@ -218,9 +250,24 @@ function scanDatabase(file: string, key: Adapter, from: number, emit: (d: any) =
         .map((k) => 'm.' + k)
       const date = cols.includes('completed_at') ? 'coalesce(m.completed_at,m.started_at)' : 'm.started_at'
       const q =
-        db.prepare(`select m.id,m.session_id,s.directory,m.model_id,m.started_at,m.input_tokens,m.output_tokens,${date} as updated ${fields.length ? ',' + fields.join(',') : ''}
-   from model_usage m left join session s on m.session_id=s.id where m.status='completed' and ${date}>=?`)
-      for (const r of q.iterate(Math.max(0, from - 60000))) {
+        db.prepare(`select m.id,m.session_id,s.directory,m.model_id,m.started_at,m.status,m.input_tokens,m.output_tokens,${date} as updated ${fields.length ? ',' + fields.join(',') : ''}
+   from model_usage m left join session s on m.session_id=s.id where (m.status='completed' and ${date}>=?) or (m.status in ('running','started','pending','in_progress','streaming','processing') and m.started_at>=?)`)
+      for (const r of q.iterate(Math.max(0, from - 60000), earliest)) {
+        if (r.status !== 'completed') {
+          const at = stamp(r.started_at),
+            session = anon(r.session_id)
+          if (session && at && at >= earliest)
+            activity?.record({
+              key,
+              session,
+              at,
+              ended: false,
+              state: 'thinking',
+              model: String(r.model_id ?? ''),
+              project: anon(r.directory),
+            })
+          continue
+        }
         emit({
           type: 'model_io',
           requestId: r.id,
@@ -228,6 +275,7 @@ function scanDatabase(file: string, key: Adapter, from: number, emit: (d: any) =
           directory: r.directory,
           model: { modelId: r.model_id, providerId: r.provider_id },
           startedAt: r.started_at,
+          completedAt: r.updated,
           durationMs: r.duration_ms,
           sessionId: r.session_id,
           response: {
@@ -255,7 +303,7 @@ const indexCache = new WeakMap<Store, Map<string, IndexMeta>>()
 function readIndex(path: string): IndexMeta {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
-    const d = JSON.parse(readFileSync(fd, 'utf8').replace(/^\uFEFF/, ''))
+    const d = indexMetadata(readFileSync(fd))
     const ids = [
       d.cliSessionId,
       d.lastAssistantCliSessionId,
@@ -404,8 +452,7 @@ export function scanSource(
           continue
         }
         const parts = relative(dir, file).split(/[\\/]/)
-        const detailed =
-          activity?.detailed && (key === 'claude' || key === 'gemini' || key === 'kimi' || key === 'qwen')
+        const detailed = activity?.detailed && key !== 'archive'
         // Keep the normal fast path for historical files and the Windows bar.
         const recent = detailed && mtime >= Math.max(activity.since, Date.now() - recentMillis) - 1000
         const turns =
@@ -422,6 +469,7 @@ export function scanSource(
           loggedSession: key === 'claude' ? null : undefined,
           lastTurn: turns ? (timeline?.lastTurn ?? 0) : undefined,
           lastTurnId: turns ? timeline?.lastTurnId : undefined,
+          compactStarted: turns ? timeline?.compactStarted : undefined,
           lastFrame: turns ? (timeline?.lastFrame ?? 0) : undefined,
           inode: stat.ino,
           signature: '',
@@ -442,7 +490,8 @@ export function scanSource(
           states = detailed ? new WeakMap<Usage, LiveSession['state']>() : undefined,
           claude = detailed && key === 'claude' ? new Map<string, Usage>() : undefined,
           limits = new Map<string, WindowInfo>()
-        let appended = !prev
+        let appended = !prev && !force,
+          toolStarted = false
         function emit(d: any) {
           if (!d || typeof d !== 'object') {
             cp.skipped++
@@ -455,9 +504,20 @@ export function scanSource(
             return
           }
           const { row, windows, invalid } = normalize(key, d, cp.state, store.device)
-          const abort = turns && key === 'claude' && interrupted(d)
-          const state = abort ? 'stopped' : detailed ? stateOf(key, d) : undefined
-          if (turns && !d.isSidechain && !d.agentId) {
+          const abort =
+            turns && key === 'claude' && (d.isApiErrorMessage === true || d.control === 'interrupt')
+          const state = abort
+            ? 'stopped'
+            : !detailed
+              ? undefined
+              : key === 'opencode'
+                ? d.awaiting
+                  ? 'awaiting'
+                  : 'completed'
+                : key === 'zcode' && d.completedAt
+                  ? 'completed'
+                  : stateOf(key, d)
+          if (turns && !db && key !== 'codex' && !d.isSidechain && !d.agentId) {
             const at = stamp(key === 'kimi' ? (d.time ?? d.timestamp) : (d.timestamp ?? d.created_at))
             const session =
               key === 'claude' ? (anon(d.sessionId || d.session_id) ?? cp.state.session) : cp.state.session
@@ -469,65 +529,107 @@ export function scanSource(
             const fresh =
               valid &&
               at >= activity.since &&
-              ((!force && appended) || (timeline && at > (timeline.lastFrame ?? timeline.mtime)))
+              (appended || (timeline && at > (timeline.lastFrame ?? timeline.mtime)))
             if (valid && at > (cp.lastFrame ?? 0)) cp.lastFrame = at
-            if (fresh && session && key === 'claude') {
-              const summary =
-                d.type === 'system' && (d.subtype === 'turn_duration' || d.subtype === 'stop_hook_summary')
-              const close =
-                abort || (d.type === 'assistant' && (state === 'completed' || state === 'stopped'))
-              if (summary || (close && (!row || force))) {
-                activity.record({
-                  key,
-                  session,
-                  at,
-                  ended: true,
-                  state: summary ? 'completed' : state,
-                  summary,
-                })
-              } else if (!close) {
-                const blocks = d.message?.content
-                const count = (kind: string) =>
-                  Array.isArray(blocks) ? blocks.filter((b) => b?.type === kind).length : 0
-                // A stop reason already marks its sample as thinking. Only
-                // latch a pending call if the log also supplies an actual block.
-                // Calls and results may share a line or not, so count blocks.
-                const begin = d.type === 'assistant'
-                const inTurn =
-                  begin || (cp.lastTurn ?? 0) >= activity.since || !!cp.lastClaudeSample || rows.length > 0
-                let calls = begin
-                  ? count('tool_use')
-                  : d.type === 'user' && inTurn
-                    ? count('tool_result') || Number(d.toolUseResult != null)
-                    : 0
-                while (calls-- > 0)
-                  activity.record({
-                    key,
-                    session,
-                    at,
-                    state: 'thinking',
-                    ended: false,
-                    tool: begin ? 'begin' : 'end',
-                    progress: true,
-                  })
-              }
-            } else if (
-              fresh &&
-              session &&
-              !row &&
-              (state || ['gemini', 'model', 'assistant'].includes(d.type))
-            ) {
-              // Response fragments can precede the first usage sample.
-              activity.record({
+            const selectedMode = d.permissionMode ?? (d.type === 'mode' ? d.mode : undefined)
+            const plan =
+              key === 'claude' && typeof selectedMode === 'string' ? selectedMode === 'plan' : undefined
+            const signals = key === 'kimi' ? [] : calls(d)
+            // Gemini can settle a tool in place, without changing either
+            // timestamp or token counters. Keep only a digest of its signals.
+            let changedTools = false
+            if (doc && valid && signals.length && at === cp.lastFrame) {
+              const signature = hash(session, d.id, signals)
+              const previous = timeline?.lastTools
+              changedTools = at >= activity.since && previous?.at === at && previous.signature !== signature
+              cp.lastTools = { at, signature }
+            }
+            const start =
+              !abort && !signals.length && (key === 'kimi' ? d.message?.type === 'TurnBegin' : userTurn(d))
+            if (valid && (fresh || changedTools) && session) {
+              const base = {
                 key,
                 session,
                 at,
-                state: state ?? 'thinking',
                 ended: false,
-                step: key === 'kimi',
-              })
+                model: d.message?.model ?? (typeof d.model === 'string' ? d.model : undefined),
+              }
+              const summary =
+                key === 'claude' &&
+                d.type === 'system' &&
+                (d.subtype === 'turn_duration' || d.subtype === 'stop_hook_summary')
+              const close =
+                abort ||
+                (key === 'claude' && d.type === 'assistant' && (state === 'completed' || state === 'stopped'))
+              const compactEnd =
+                key === 'claude' &&
+                (d.isCompactSummary === true || (d.type === 'system' && d.subtype === 'compact_boundary'))
+              if (summary || close) {
+                if (plan != null) activity.record({ ...base, plan })
+                if (summary || !row || force)
+                  activity.record({ ...base, ended: true, state: summary ? 'completed' : state, summary })
+              } else if (compactEnd) {
+                if (cp.compactStarted) activity.record({ ...base, compactEnd: true, progress: true })
+                cp.compactStarted = undefined
+              } else if (key === 'claude' && d.control === 'compact') {
+                cp.compactStarted = true
+                activity.record({ ...base, state: 'compacting' })
+              } else if (key === 'kimi') {
+                const kind = d.message?.type,
+                  p = d.message?.payload
+                if (kind === 'ToolCall' || kind === 'ToolResult')
+                  activity.record({
+                    ...base,
+                    step: true,
+                    progress: true,
+                    ...callSignal(
+                      kind === 'ToolCall',
+                      p?.tool_call_id ?? p?.id,
+                      p?.function?.name ?? p?.name,
+                    ),
+                  })
+                else if (kind === 'ApprovalRequest' || kind === 'ApprovalResponse') {
+                  const begin = kind === 'ApprovalRequest'
+                  const id = p?.request_id ?? p?.approval_id ?? p?.id
+                  activity.record({
+                    ...base,
+                    step: true,
+                    approval: begin ? 'begin' : 'end',
+                    call: anon(id),
+                    state: begin ? 'awaiting' : 'thinking',
+                  })
+                } else if (kind === 'CompactionBegin' || kind === 'CompactionEnd')
+                  activity.record({
+                    ...base,
+                    step: true,
+                    compactEnd: kind === 'CompactionEnd',
+                    state: kind === 'CompactionBegin' ? 'compacting' : 'thinking',
+                  })
+                else if (kind === 'TurnEnd' || kind === 'TurnAbort')
+                  activity.record({
+                    ...base,
+                    ended: true,
+                    state: kind === 'TurnEnd' ? 'completed' : 'stopped',
+                  })
+                else if (state && !row) activity.record({ ...base, state, step: true })
+              } else {
+                const inTurn =
+                  (cp.lastTurn ?? 0) >= activity.since || !!cp.lastClaudeSample || rows.length > 0
+                if (plan != null && !start) activity.record({ ...base, plan })
+                for (const signal of signals) {
+                  if (signal.tool === 'begin') toolStarted = true
+                  if (signal.tool === 'end' && !toolStarted && !inTurn && !timeline?.lastFrame) continue
+                  activity.record({
+                    ...base,
+                    ...signal,
+                    at: changedTools ? Math.floor(mtime) : at,
+                    progress: true,
+                  })
+                }
+                if (!row && !signals.length && (state || ['gemini', 'model', 'assistant'].includes(d.type)))
+                  activity.record({ ...base, state: state ?? 'thinking' })
+              }
             }
-            const start = !abort && (key === 'kimi' ? d.message?.type === 'TurnBegin' : userTurn(d))
             if (start && valid && at > (cp.lastTurn ?? 0)) {
               // Whole-file Gemini rewrites include all previous turns. Keep
               // just the latest timestamp, including on verification scans.
@@ -538,7 +640,8 @@ export function scanSource(
                 const pid = key === 'claude' ? (d.cliPid ?? d.cli_pid) : undefined
                 if (session) {
                   const project = key === 'claude' ? anon(d.cwd) : cp.state.project
-                  activity.requested(key, session, at, pid, project)
+                  if (key === 'claude' || key === 'gemini' || key === 'qwen' || key === 'kimi')
+                    activity.requested(key, session, at, pid, project, plan)
                 }
               }
               cp.lastTurnId = id
@@ -565,11 +668,11 @@ export function scanSource(
             }
         }
         if (db) {
-          cp.until = scanDatabase(file, key, same ? (prev.until ?? 0) : 0, emit)
+          cp.until = scanDatabase(file, key, same ? (prev.until ?? 0) : 0, emit, force ? undefined : activity)
           cp.offset = stat.size
         } else if (doc) {
           if (stat.size > 256 * 1024 * 1024) throw Error()
-          const d = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
+          const d = logMetadata(readFileSync(file))
           if (Array.isArray(d)) d.forEach(emit)
           else emit(d)
           bytes += stat.size
@@ -585,33 +688,61 @@ export function scanSource(
               if (claude) cp.lastClaudeSample = prev.lastClaudeSample
               cp.skipped = prev.skipped
             }
+            // Verification reads from byte zero. Only a verified matching prefix
+            // lets us recognize a same-millisecond append without replaying it.
+            const boundary =
+              force &&
+              turns &&
+              timeline?.inode === stat.ino &&
+              timeline.offset < stat.size &&
+              timeline.signature === signature(fd, timeline.offset)
+                ? timeline.offset
+                : undefined
             let position = cp.offset,
+              lineOffset = cp.offset,
               tail: Buffer = Buffer.alloc(0)
             const parse = (line: Buffer, partial = false) => {
+              if (boundary != null) appended = lineOffset >= boundary
+              lineOffset += line.length + 1
               if (!line.length) return true
               // UTF-8 BOM and CRLF are common in Windows-generated logs.
               if (line[0] === 0xef && line[1] === 0xbb && line[2] === 0xbf) line = line.subarray(3)
-              const prefix = key === 'codex' || key === 'archive' ? line.subarray(0, 240).toString() : ''
-              if (!partial && !force && activity && key === 'codex')
-                activity.codex(cp.state.session, prefix, cp.state.model, cp.state.project)
+              const codex = key === 'codex' || key === 'archive'
+              const activeCodex =
+                key === 'codex' &&
+                (!force || appended) &&
+                activity &&
+                mtime >= activity.since - 1000 &&
+                activity
               if (
                 !partial &&
-                (((key === 'codex' || key === 'archive') &&
-                  !/token_count|session_meta|turn_context/.test(prefix) &&
-                  !(
-                    line.length > 240 &&
-                    (line.includes('"token_count"') ||
-                      line.includes('"session_meta"') ||
-                      line.includes('"turn_context"'))
-                  )) ||
+                ((codex &&
+                  !activeCodex &&
+                  !line.includes('"token_count"') &&
+                  !line.includes('"session_meta"') &&
+                  !line.includes('"turn_context"')) ||
                   (key === 'claude' && !needsClaudeRecord(line, !!turns)))
               )
                 return true
               try {
-                const record = JSON.parse(line.toString())
-                // A turn_complete prefix can land before its last bytes.
-                if (partial && !force && activity && key === 'codex')
-                  activity.codex(cp.state.session, prefix, cp.state.model, cp.state.project)
+                const record = logMetadata(line, key === 'claude' && !!turns)
+                // Do not emit an event until the entire record has landed.
+                if (activeCodex && record) {
+                  const at = stamp(record.timestamp)
+                  if (at && at <= Date.now()) {
+                    if (appended || at > (timeline?.lastFrame ?? timeline?.mtime ?? 0))
+                      activeCodex.codex(
+                        cp.state.session,
+                        record,
+                        cp.state.model,
+                        cp.state.project,
+                        cp.state.plan,
+                      )
+                    cp.lastFrame = Math.max(cp.lastFrame ?? 0, at)
+                  }
+                }
+                if (codex && record?.type === 'event_msg' && /^(?:turn|task)_/.test(record.payload?.type))
+                  cp.state.plan = undefined
                 emit(record)
                 return true
               } catch {
@@ -638,6 +769,7 @@ export function scanSource(
               if (tail.length > 64 * 1024 * 1024) {
                 cp.skipped++
                 tail = Buffer.alloc(0)
+                lineOffset = position
               }
             }
             cp.offset = position - (tail.length && !parse(tail, true) ? tail.length : 0)
@@ -670,7 +802,6 @@ export function scanSource(
                 const signature = hash(request, u.total, u.output, u.reasoning, state)
                 if (
                   !sent.has(request) &&
-                  !force &&
                   appended &&
                   prevSample?.request === request &&
                   prevSample.signature !== signature &&

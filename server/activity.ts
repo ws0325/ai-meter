@@ -1,10 +1,24 @@
+import { sessionAt } from '../shared/sessions'
 import childProcess from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { adapters, sessionTiming, type Adapter, type LiveSession, type Usage } from '../shared/types'
+import {
+  adapters,
+  directoryKeys,
+  sessionRunning,
+  sessionTiming,
+  type Adapter,
+  type LiveSession,
+  type Usage,
+} from '../shared/types'
 import { hash, stamp } from './parse'
+import { logMetadata } from './logMetadata'
+import { callSignal, type CallState } from './sessionSignals'
 
 export const recentMillis = 60_000
-export const liveTools = new Set<Adapter>(['codex', 'claude', 'gemini', 'kimi', 'qwen', 'zcode', 'opencode'])
+// New local log adapters inherit basic activity even without a lifecycle decoder.
+export const liveTools = new Set(
+  directoryKeys.filter((key) => !['archive', 'claudeDesktop', 'orcaClaude'].includes(key)),
+)
 type State = LiveSession['state']
 type Enabled = (key: Adapter) => boolean
 type Counters = { total: number; generated: number }
@@ -19,6 +33,11 @@ export type ToolEdge = {
   summary?: boolean
   progress?: boolean
   tool?: 'begin' | 'end'
+  call?: string
+  plan?: boolean
+  exitPlan?: boolean
+  approval?: 'begin' | 'end'
+  compactEnd?: boolean
   // The log names this step itself, so token counts need not imply a state.
   step?: boolean
   // The state was only inferred from token counts.
@@ -43,7 +62,11 @@ type Session = {
   speed: number | null
   tokens: number
   counts: Map<string, Counters>
-  tools: number
+  calls: { id?: string; state: CallState; exitPlan?: boolean }[]
+  plan: boolean
+  planning: boolean
+  approvals: (string | undefined)[]
+  resumeCompact: boolean
   called: boolean
   steps: boolean
   heldAt: number
@@ -65,9 +88,23 @@ function terminal(s: Session) {
 // Compute both clocks on writes only. Reading the dashboard, cooling down and
 // polling the owner's PID must never extend the lease or advance elapsed time.
 function renew(s: Session, detailed: boolean) {
-  const silence = streams(s) ? sessionTiming.writes : s.tools ? sessionTiming.tool : sessionTiming.thinking
+  if (s.state === 'awaiting') {
+    s.activeUntil = s.at
+    s.leaseUntil = s.at + sessionTiming.completed
+    return
+  }
+  const silence =
+    s.state === 'compacting'
+      ? s.key === 'codex'
+        ? sessionTiming.thinking
+        : sessionTiming.compact
+      : s.calls.length || s.state === 'executing'
+        ? sessionTiming.tool
+        : streams(s)
+          ? sessionTiming.writes
+          : sessionTiming.thinking
   s.activeUntil = finished(s.state) ? s.at : s.at + silence
-  // The non-detailed Windows activity feed keeps its short terminal hint.
+  // The non-detailed legacy activity feed keeps its short terminal hint.
   s.leaseUntil = detailed
     ? Math.max(s.at + sessionTiming.minimum, s.activeUntil + sessionTiming[terminal(s)])
     : s.activeUntil + 2_200
@@ -85,7 +122,7 @@ const modelPart =
 // Model labels are untrusted. Drop provider paths, free text and unknown
 // aliases rather than transferring them as display labels to another process.
 function modelId(model?: string) {
-  if (!model || model.length > 128) return ''
+  if (typeof model !== 'string' || !model || model.length > 128) return ''
   const name = model.replace(/^(openai|anthropic|google|moonshotai|z-ai|deepseek|qwen)\//i, '')
   const [family, ...parts] = name.split(/[._:-]/)
   return modelFamily.test(family) && parts.every((part) => modelPart.test(part)) ? name : ''
@@ -133,75 +170,107 @@ export class LocalActivity {
     at: number,
     pid?: number,
     project?: string,
+    plan?: boolean,
   ) {
     if (!this.detailed) return
-    this.record({ key, session, at, ended: false, start: true, state: 'thinking', pid, project })
-  }
-
-  // Lifecycle records can include an entire answer. Only use the scanner's
-  // bounded prefix to identify lifecycle, tool and ownership metadata.
-  codex(session: string | undefined, prefix: string, model?: string, project?: string) {
-    if (!session) return
-    // Some writers put timestamp between type and payload. Do not skip
-    // arbitrary fields or look for lifecycle names inside a message body.
-    const match =
-      /"type"\s*:\s*"(event_msg|response_item)"\s*,\s*(?:"timestamp"\s*:\s*"?[\dTtZz.+:-]+"?\s*,\s*)?"payload"\s*:\s*\{\s*"type"\s*:\s*"([a-z_]{1,48})"/.exec(
-        prefix,
-      )
-    if (!match) return
-    const [, kind, event] = match
-    const turn =
-      kind === 'event_msg' && /^(?:task|turn)_(started|completed?|aborted|cancell?ed)$/.exec(event)?.[1]
-    if (!turn && !this.detailed) return
-    const rest = prefix.slice(match.index + match[0].length)
-    const tool =
-      kind === 'response_item'
-        ? /^(?:function|custom_tool)_call(_output)?$/.exec(event)
-        : /^exec_command_(begin|end)$/.exec(event)
-    // Current versions replace the agent_* events with whole items. Prompts use
-    // the same item type, so accept only an assistant role that directly follows
-    // the item's own identifiers, never one further on inside its text.
-    const step =
-      kind === 'response_item' &&
-      (event === 'reasoning' ||
-        (event === 'message' &&
-          /^(?:\s*,\s*"(?:id|status|phase)"\s*:\s*(?:"[\w-]*"|null))*\s*,\s*"role"\s*:\s*"assistant"/.test(
-            rest,
-          )))
-    const answer = (step && event === 'message') || /^agent_message(?:_delta)?$/.test(event)
-    const reasoning = kind === 'event_msg' && /^agent_reasoning(?:_delta)?$/.test(event)
-    if (!turn && !tool && !step && !reasoning && !(kind === 'event_msg' && answer)) return
-    const at = stamp(/"timestamp"\s*:\s*"?([\dTtZz.+:-]+)/.exec(prefix)?.[1])
-    if (!at) return
-    const state: State = !turn
-      ? answer
-        ? 'streaming'
-        : 'thinking'
-      : turn === 'started'
-        ? 'thinking'
-        : turn.startsWith('complete')
-          ? 'completed'
-          : 'stopped'
-    let pid: number | undefined
-    if (turn === 'started' && this.detailed) {
-      // A nested process may belong to a command or plugin, not the agent.
-      const owner = /^[^\[{}]*?,\s*"cli(?:Pid|_pid)"\s*:\s*(\d+)\s*[,}]/.exec(rest)
-      if (owner) pid = Number(owner[1])
-    }
     this.record({
-      key: 'codex',
+      key,
       session,
       at,
-      model,
-      project,
-      state,
+      ended: false,
+      start: true,
+      state: plan ? 'planning' : 'thinking',
       pid,
-      ended: finished(state),
-      start: turn === 'started',
-      progress: !turn,
-      step,
-      tool: !tool ? undefined : tool[1] === '_output' || tool[1] === 'end' ? 'end' : 'begin',
+      project,
+      plan,
     })
+  }
+
+  // Production callers pass only projected metadata, not log text.
+  codex(session: string | undefined, record: any, model?: string, project?: string, plan?: boolean) {
+    if (!session) return
+    if (typeof record === 'string') {
+      try {
+        record = logMetadata(Buffer.from(record))
+      } catch {
+        // Legacy scanners supplied only a 240-byte prefix. Accept an explicit
+        // assistant role in the item header, never a nested role or a partial end.
+        const header =
+          /^\{\s*"timestamp"\s*:\s*"?([\dTtZz.+:-]+)"?\s*,(?:\s*"ordinal"\s*:\s*\d+\s*,)?\s*"type"\s*:\s*"response_item"\s*,\s*"payload"\s*:\s*\{\s*"type"\s*:\s*"message"(?:\s*,\s*"(?:id|status|phase)"\s*:\s*(?:"[\w-]*"|null))*\s*,\s*"role"\s*:\s*"assistant"/.exec(
+            record,
+          )
+        if (!header) return
+        record = {
+          timestamp: header[1],
+          type: 'response_item',
+          payload: { type: 'message', role: 'assistant' },
+        }
+      }
+    }
+    if (!record) return
+    const { type: kind, payload: p } = record
+    const at = stamp(record.timestamp)
+    if (!at) return
+    const common = { key: 'codex' as const, session, at, model, project, ended: false }
+    const event = p?.type
+    const msg = kind === 'event_msg'
+    const item = kind === 'response_item'
+    if (msg && /^(?:task|turn)_(started|completed?|aborted|cancell?ed)$/.test(event)) {
+      const start = event.endsWith('_started')
+      this.record({
+        ...common,
+        start,
+        ended: !start,
+        plan: start ? plan : undefined,
+        state: start ? 'thinking' : event.includes('_complete') ? 'completed' : 'stopped',
+        pid: start ? (p.cliPid ?? p.cli_pid) : undefined,
+      })
+      return
+    }
+    if (!this.detailed) return
+    if (kind === 'turn_context') {
+      if (typeof p?.collaboration_mode?.mode === 'string')
+        this.record({
+          ...common,
+          model: p.model ?? p.collaboration_mode.settings?.model ?? model,
+          plan: p.collaboration_mode.mode === 'plan',
+        })
+    } else if (
+      kind === 'compacted' ||
+      (item && event === 'compaction') ||
+      (msg && event === 'context_compacted')
+    ) {
+      this.record({ ...common, state: 'compacting', step: true })
+    } else if (
+      msg &&
+      /^(?:exec_approval_request|apply_patch_approval_request|request_user_input)$/.test(event)
+    ) {
+      this.record({ ...common, state: 'awaiting' })
+    } else if (
+      msg &&
+      /^(?:exec_approval_response|apply_patch_approval_response|request_user_input_response)$/.test(event)
+    ) {
+      this.record({ ...common, state: 'thinking', progress: true })
+    } else if (
+      (item && /^(?:function|custom_tool)_call(?:_output)?$/.test(event)) ||
+      (msg && /^exec_command_(?:begin|end)$/.test(event))
+    ) {
+      const begin = !(event.endsWith('_output') || event.endsWith('_end'))
+      this.record({ ...common, progress: true, ...callSignal(begin, p.call_id, p.name) })
+    } else if (item && (event === 'reasoning' || (event === 'message' && p.role === 'assistant'))) {
+      this.record({
+        ...common,
+        progress: true,
+        step: true,
+        state: event === 'message' ? 'streaming' : 'thinking',
+      })
+    } else if (msg && /^agent_(?:message|reasoning)(?:_delta)?$/.test(event)) {
+      this.record({
+        ...common,
+        progress: true,
+        state: event.startsWith('agent_message') ? 'streaming' : 'thinking',
+      })
+    }
   }
   committed(row: Usage, options: { at?: number; state?: State; followup?: boolean } = {}) {
     const key = row.source as Adapter
@@ -254,13 +323,16 @@ export class LocalActivity {
     // Construct a fresh allowlisted object at the worker boundary. Neither a
     // usage row nor paths, raw session/request IDs or log text can cross it.
     const { key, at, sample } = edge
-    const state: State = edge.ended
-      ? edge.state === 'stopped'
-        ? 'stopped'
-        : 'completed'
-      : edge.state === 'streaming'
-        ? 'streaming'
-        : 'thinking'
+    const state: State =
+      edge.state === 'awaiting'
+        ? 'awaiting'
+        : edge.ended
+          ? edge.state === 'stopped'
+            ? 'stopped'
+            : 'completed'
+          : edge.state && sessionRunning(edge.state)
+            ? edge.state
+            : 'thinking'
     const clean: ToolEdge = {
       key,
       session: digest(edge.session),
@@ -277,7 +349,15 @@ export class LocalActivity {
     if (edge.step) clean.step = true
     if (edge.counted) clean.counted = true
     if (edge.summary) clean.summary = true
-    if (edge.tool === 'begin' || edge.tool === 'end') clean.tool = edge.tool
+    if (edge.tool === 'begin' || edge.tool === 'end') {
+      clean.tool = edge.tool
+      if (edge.tool === 'begin' && edge.exitPlan) clean.exitPlan = true
+    }
+    if (edge.approval === 'begin' || edge.approval === 'end') clean.approval = edge.approval
+    if ((clean.approval || clean.tool) && typeof edge.call === 'string' && edge.call)
+      clean.call = digest(edge.call)
+    if (typeof edge.plan === 'boolean') clean.plan = edge.plan
+    if (edge.compactEnd) clean.compactEnd = true
     if (
       this.detailed &&
       edge.start &&
@@ -353,7 +433,7 @@ export class LocalActivity {
           s.began += Math.max(0, at - s.activeUntil)
           s.at = s.activeUntil = at
           s.state = 'stopped'
-          s.tools = 0
+          s.calls = []
           s.leaseUntil = Math.min(s.leaseUntil, at + sessionTiming.exited)
           this.notify?.()
         } else this.detach(s)
@@ -384,11 +464,17 @@ export class LocalActivity {
     const id = key + ':' + edge.session
     let current = this.sessions.get(id)
     // A tool can run for minutes. Its result still belongs to the open turn.
-    if (edge.progress && (!current || finished(current.state) || at >= retainedUntil(current, this.detailed)))
+    if (
+      edge.progress &&
+      ((!current && edge.tool !== 'begin') ||
+        (current && (finished(current.state) || at >= retainedUntil(current, this.detailed))))
+    )
       return
     // A stop-hook summary may follow Esc, an API error or a proper end_turn.
     // It must not change the result or extend its brief visibility.
-    if (edge.summary && current && finished(current.state)) return
+    if (edge.compactEnd && current?.state !== 'compacting') return
+    if (edge.summary && current && (finished(current.state) || current.state === 'awaiting')) return
+    if (edge.ended && edge.state !== 'stopped' && current?.state === 'awaiting' && !sample) return
     // Claude may write progress and stop markers for the same request.
     // A correction must never create or resurrect an inactive request.
     if (
@@ -399,7 +485,8 @@ export class LocalActivity {
         at >= current.at + recentMillis)
     )
       return
-    if (edge.start && current && at === current.at) return
+    if (edge.start && current && at === current.at && edge.plan == null && current.state !== 'awaiting')
+      return
     if (
       current &&
       (current.at > at ||
@@ -407,7 +494,12 @@ export class LocalActivity {
     )
       return
     const began = at - (sample?.duration ?? 0)
-    const continuous = current && !finished(current.state) && (at < current.activeUntil || marksTurns(key))
+    const continuous =
+      current &&
+      !finished(current.state) &&
+      (at < current.activeUntil ||
+        marksTurns(key) ||
+        (current.state === 'awaiting' && at < current.leaseUntil))
     if (!current || at >= retainedUntil(current, this.detailed)) {
       if (current) this.detach(current)
       current = {
@@ -424,7 +516,11 @@ export class LocalActivity {
         speed: null,
         tokens: 0,
         counts: new Map(),
-        tools: 0,
+        calls: [],
+        planning: false,
+        plan: false,
+        approvals: [],
+        resumeCompact: false,
         called: false,
         steps: false,
         heldAt: at,
@@ -435,8 +531,22 @@ export class LocalActivity {
     if (edge.project) current.project = edge.project
     // Token counts only imply a state when nothing better is known. Codex and
     // Kimi settle a step after its tool, long after that text was visible.
-    const state =
-      edge.counted && !edge.ended && (current.steps || current.called) ? current.state : edge.state!
+    let state =
+      edge.counted &&
+      !edge.ended &&
+      continuous &&
+      (current.steps || current.called || current.state === 'awaiting' || current.state === 'compacting')
+        ? current.state
+        : edge.state!
+    // Late settlement of a token sample cannot restart a quiet output or
+    // extend the four-second compaction hint inside a still-open Codex turn.
+    if (edge.counted && continuous && key === 'codex' && !edge.ended) {
+      if (state === 'streaming' && current.steps && at >= current.at + sessionTiming.writes)
+        state = 'thinking'
+      if (state === 'compacting' && at >= current.at + sessionTiming.compactNotice) state = 'thinking'
+    }
+    if (edge.compactEnd) state = current.resumeCompact ? 'thinking' : 'completed'
+    const ended = finished(state)
     const old = sample && current.counts.get(sample.id)
     if (
       sample &&
@@ -447,7 +557,13 @@ export class LocalActivity {
     )
       return
     if (edge.start || (!continuous && !edge.followup && (sample || !edge.ended))) {
-      current.tools = 0
+      current.calls = []
+      // Claude's mode can be announced in a separate frame before the next
+      // user turn. A checklist alone never carries over into the next turn.
+      if (key !== 'claude' || !continuous) current.plan = false
+      current.planning = current.plan
+      current.approvals = []
+      current.steps = false
       current.called = false
       current.began = current.sampledAt = began
       current.held = 0
@@ -457,13 +573,66 @@ export class LocalActivity {
       // turns stay in the ledger. The model remains useful until it changes.
       current.tokens = 0
     }
+    if (edge.plan != null) current.plan = current.planning = edge.plan
+    // A tool starts a planning phase. A database snapshot only describes
+    // that row and must yield to the next snapshot (e.g. OpenCode build).
+    if (edge.tool === 'begin' && edge.state === 'planning') current.planning = true
+    const calls = current.calls
+    const wasHeld = calls.length > 0 || (!edge.start && current.state === 'awaiting')
+    const index = edge.call ? calls.findIndex((c) => c.id === edge.call) : -1
+    if (edge.tool === 'begin') {
+      // A Codex approval can be followed by exec_command_begin for the
+      // original function_call. Resume it without counting the call twice.
+      if (index >= 0) {
+        if (current.state !== 'awaiting' || calls[index].state !== 'executing') return
+      } else
+        calls.push({
+          id: edge.call,
+          state: edge.state === 'planning' || edge.state === 'awaiting' ? edge.state : 'executing',
+          exitPlan: edge.exitPlan,
+        })
+    } else if (edge.tool === 'end') {
+      // An unrelated parallel result must never resolve an approval.
+      const match = index >= 0 ? index : edge.call ? calls.findIndex((c) => !c.id) : 0
+      if (match < 0 || !calls.length) return
+      if (calls[match].exitPlan) current.plan = current.planning = false
+      calls.splice(match, 1)
+    }
+    if (edge.approval === 'begin') {
+      if (!edge.call || !current.approvals.includes(edge.call)) current.approvals.push(edge.call)
+    } else if (edge.approval === 'end') {
+      const match = edge.call ? current.approvals.indexOf(edge.call) : 0
+      if (match < 0 || !current.approvals.length) return
+      current.approvals.splice(match, 1)
+    }
+    if (edge.state === 'compacting' && current.state !== 'compacting') current.resumeCompact = !!continuous
+    if (state === 'completed' && (current.plan || current.state === 'awaiting')) state = 'awaiting'
+    if (ended && state !== 'awaiting') {
+      current.calls = []
+      current.approvals = []
+    } else if (current.approvals.length || calls.some((c) => c.state === 'awaiting')) {
+      state = 'awaiting'
+    } else if (state !== 'awaiting' && state !== 'compacting') {
+      if (calls.some((c) => c.state === 'executing')) state = 'executing'
+      else if (state === 'thinking' && current.planning) state = 'planning'
+    }
+    if (current.state === 'awaiting' && !edge.start && continuous) {
+      // Waiting is not work. Keep the same turn and subtract the human delay
+      // from both elapsed time and the next speed measurement.
+      if (state === 'awaiting' && !sample) return
+      if (state !== 'awaiting') current.began += at - current.at
+    }
+    const held = current.calls.length > 0 || state === 'awaiting'
+    if (wasHeld && !held && !edge.start && continuous) current.held += at - current.heldAt
     if (sample) {
       const { total, generated } = sample
       current.tokens += total - (old?.total ?? 0)
       current.counts.set(sample.id, { total, generated })
       if (current.counts.size > 2048) current.counts.delete(current.counts.keys().next().value!)
       const delta = generated - (old?.generated ?? 0)
-      const ms = sample.duration ?? at - current.sampledAt - current.held
+      const ms =
+        sample.duration ??
+        at - current.sampledAt - current.held - (wasHeld && held && continuous ? at - current.heldAt : 0)
       // The first snapshot has no preceding interval. Combine subsequent
       // rapid updates until the timing baseline is long enough to measure.
       if (sample.duration != null || at > current.sampledAt || current.generatedSinceSample) {
@@ -480,16 +649,19 @@ export class LocalActivity {
         }
       }
     }
-    // Nothing is generated while a tool runs, so leave that time out of tok/s.
-    if (edge.tool === 'begin' && !current.tools++) current.heldAt = at
-    if (edge.tool === 'end' && current.tools && !--current.tools) current.held += at - current.heldAt
+    if (!wasHeld && held) current.heldAt = at
     if (edge.progress) current.called = !!edge.tool
     if (edge.step) current.steps = true
-    current.at = at
     current.model = edge.model || current.model
-    // An open call outranks any text that surrounds it in the log.
-    current.state = current.tools && !edge.ended ? 'thinking' : state
-    if (edge.ended) current.tools = 0
+    if (
+      continuous &&
+      !edge.start &&
+      current.state === state &&
+      (state === 'awaiting' || (state === 'compacting' && edge.counted))
+    )
+      return
+    current.at = at
+    current.state = state
     renew(current, this.detailed)
     if (!edge.ended && edge.pid) this.watchOwner(current, edge.pid)
   }
@@ -526,25 +698,25 @@ export class LocalActivity {
     for (const s of this.sessions.values()) {
       const { activeUntil, leaseUntil } = s
       if (leaseUntil <= now) continue
-      const running = now < activeUntil
-      const updatedAt = running ? s.at : activeUntil
-      // An answer only counts as output right after it is written.
-      const quiet = s.state === 'streaming' && now >= s.at + sessionTiming.writes
-      const state = !running ? terminal(s) : quiet ? 'thinking' : s.state
-      result.push({
-        sessionKey: s.sessionKey,
-        ...(dashboard && s.project ? { project: s.project } : {}),
-        provider: adapters[s.key].name,
-        model: s.model,
-        state: state === 'completed' && now >= activeUntil + sessionTiming.notice ? 'waiting' : state,
-        tokensPerSecond: s.speed,
-        sessionTokens: s.tokens,
-        elapsedSeconds: (updatedAt - s.began) / 1000,
-        updatedAt,
-        activeUntil,
-        leaseUntil,
-        until: running ? activeUntil : leaseUntil,
-      })
+      result.push(
+        sessionAt(
+          {
+            sessionKey: s.sessionKey,
+            ...(dashboard && s.project ? { project: s.project } : {}),
+            provider: adapters[s.key].name,
+            model: s.model,
+            state: s.state,
+            tokensPerSecond: s.speed,
+            sessionTokens: s.tokens,
+            elapsedSeconds: (s.at - s.began) / 1000,
+            updatedAt: s.at,
+            activeUntil,
+            leaseUntil,
+            until: now < activeUntil ? activeUntil : leaseUntil,
+          },
+          now,
+        ),
+      )
     }
     return result.sort((a, b) => b.updatedAt - a.updatedAt)
   }

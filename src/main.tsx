@@ -24,7 +24,7 @@ import {
   full,
   unique,
 } from './core'
-import { adapters, readIssue, type State, type Usage } from '../shared/types'
+import { adapters, readIssue, sessionRunning, sessionTiming, type State, type Usage } from '../shared/types'
 import { Detail, Select, Modal, Field, form, windowLabel } from './ui'
 import { AccountOverview, AccountSlot, QuotaSwitch } from './accounts'
 import { groups, groupOf, routeOf, isPane, type Pane } from './navigation'
@@ -158,26 +158,41 @@ function App() {
       document.removeEventListener('visibilitychange', visibility)
     }
   }, [refresh, refreshAfterChange])
-  const showingSession =
-    page === 5 &&
-    state?.liveSessions?.some(
-      (s) => (s.state === 'thinking' || s.state === 'streaming') && (s.activeUntil ?? s.until) > now,
-    )
+  // Reuse the visible page clock. Align its next tick with a phase boundary
+  // (including quiet output and approval expiry) without polling the backend.
   useEffect(() => {
-    let id: ReturnType<typeof setInterval> | undefined
+    let id: ReturnType<typeof setTimeout> | undefined
     function scheduleTime() {
-      clearInterval(id)
+      clearTimeout(id)
       if (document.hidden) return
-      if (page === 5) tick(Date.now())
-      id = setInterval(() => tick(Date.now()), showingSession ? 1000 : page === 5 ? 5000 : 30000)
+      const time = Date.now()
+      tick(time)
+      let delay = page === 5 ? 5000 : 30000
+      if (page === 5 || macDesktop)
+        for (const s of state?.liveSessions ?? []) {
+          const end = s.activeUntil ?? s.until
+          const lease = s.leaseUntil ?? s.until
+          if (lease <= time) continue
+          if (page === 5 && sessionRunning(s.state) && end > time) delay = Math.min(delay, 1000)
+          const quiet =
+            s.state === 'streaming'
+              ? s.updatedAt + sessionTiming.writes
+              : s.state === 'compacting' && s.provider === 'Codex'
+                ? s.updatedAt + sessionTiming.compactNotice
+                : 0
+          const notice = sessionRunning(s.state) || s.state === 'completed' ? end + sessionTiming.notice : 0
+          for (const next of [quiet, end, lease, notice])
+            if (next > time) delay = Math.min(delay, next - time)
+        }
+      id = setTimeout(scheduleTime, delay)
     }
     scheduleTime()
     document.addEventListener('visibilitychange', scheduleTime)
     return () => {
-      clearInterval(id)
+      clearTimeout(id)
       document.removeEventListener('visibilitychange', scheduleTime)
     }
-  }, [page, showingSession])
+  }, [page, state?.liveSessions])
   useEffect(() => {
     if (!toast) return
     const id = setTimeout(() => notify(''), 4200)

@@ -1,6 +1,8 @@
 import { ModalActions } from './ui'
 import { Board } from './board'
-import { sessionTiming, type LiveSession } from '../shared/types'
+import { sessionLabels, sessionRunning, sessionShowsRate } from '../shared/types'
+import { sessionAt } from '../shared/sessions'
+export { sessionAt } from '../shared/sessions'
 import { tr } from './i18n'
 import { useState, useMemo, useEffect } from 'react'
 import {
@@ -447,34 +449,7 @@ export function ProjectName({
     </Modal>
   )
 }
-// A backgrounded Web dashboard may resume between service notifications.
-// Reconstruct the stage from the original deadlines, never from the poll time.
-export function sessionAt(sample: LiveSession, now: number): LiveSession {
-  const end = sample.activeUntil ?? sample.until
-  const quiet = sample.updatedAt + sessionTiming.writes
-  if (end > now)
-    return sample.state === 'streaming' && now >= quiet ? { ...sample, state: 'thinking' } : sample
-  if (sample.state === 'waiting' || sample.state === 'stopped') return sample
-  const wasRunning = sample.state !== 'completed'
-  // Only a stream of writes is over once it goes quiet. A turn that was still
-  // open when its longer window ran out is paused, whatever it did last.
-  const paused =
-    (sample.state === 'thinking' || (wasRunning && end > quiet)) &&
-    !['Gemini CLI', 'Gemini · Antigravity', 'Kimi Code', 'Qwen Code'].includes(sample.provider)
-  return {
-    ...sample,
-    state: paused ? 'stopped' : now >= end + sessionTiming.notice ? 'waiting' : 'completed',
-    elapsedSeconds: sample.elapsedSeconds + (wasRunning ? Math.max(0, end - sample.updatedAt) / 1000 : 0),
-  }
-}
 function LiveCards({ v, client }: { v: View; client: string }) {
-  const states = {
-    thinking: tr('思考中'),
-    streaming: tr('生成中'),
-    completed: tr('已完成'),
-    waiting: tr('待命中'),
-    stopped: tr('已暂停'),
-  }
   const sessions = v.state.liveSessions
     ?.filter((s) => (s.leaseUntil ?? s.until) > v.now && (client === '全部客户端' || s.provider === client))
     .map((s) => sessionAt(s, v.now))
@@ -484,22 +459,24 @@ function LiveCards({ v, client }: { v: View; client: string }) {
       {sessions.length ? (
         <div className="live-cards">
           {sessions.map((s, index) => {
-            const running = s.state === 'thinking' || s.state === 'streaming'
+            const running = sessionRunning(s.state)
             const seconds = Math.floor(
               s.elapsedSeconds + (running ? Math.max(0, v.now - s.updatedAt) / 1000 : 0),
             )
             return (
-              <article key={s.sessionKey ?? index} data-state={s.state}>
+              <article key={s.sessionKey ?? index} data-state={s.state} data-running={running}>
                 <Logo name={s.provider} size={24} />
                 <div className="session-name">
                   <strong>{s.model || s.provider}</strong>
                   <span>
                     {s.model && s.provider + ' · '}
-                    <b>{states[s.state]}</b>
+                    <b>{tr(sessionLabels[s.state])}</b>
                   </span>
                 </div>
                 <div className="session-speed">
-                  <strong>{s.tokensPerSecond == null ? '—' : s.tokensPerSecond.toFixed(1)} tok/s</strong>
+                  {sessionShowsRate(s.state) && (
+                    <strong>{s.tokensPerSecond == null ? '—' : s.tokensPerSecond.toFixed(1)} tok/s</strong>
+                  )}
                   <span>
                     {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} ·{' '}
                     {compact(s.sessionTokens)} tok

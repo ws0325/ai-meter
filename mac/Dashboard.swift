@@ -264,7 +264,12 @@ private struct DashboardSidebar: View {
           }
           Text(model.shared.nextReset)
         case .live:
-          if model.shared.running > 0 {
+          if model.shared.awaiting > 0 {
+            Circle().fill(DashboardTheme.warning).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(String(model.shared.awaiting)).accessibilityLabel(
+              tr("{0} 运行中 · {1} 待确认", model.shared.running, model.shared.awaiting))
+              .help(tr("{0} 运行中 · {1} 待确认", model.shared.running, model.shared.awaiting))
+          } else if model.shared.running > 0 {
             Circle().fill(DashboardTheme.healthy).frame(width: 6, height: 6)
               .phaseAnimator(still ? [1] : [1, 0.35]) { dot, level in
                 dot.opacity(level)

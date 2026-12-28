@@ -57,6 +57,8 @@ export const sessionTiming = {
   // Visible output keeps writing. Reasoning can stay remote, with no local write.
   writes: 3_500,
   thinking: 25_000,
+  compact: 45_000,
+  compactNotice: 4_000,
   // A logged tool call that has not returned. Ten minutes is the longest
   // command Claude Code allows, and it bounds a CLI that was killed mid-call.
   tool: 600_000,
@@ -66,13 +68,35 @@ export const sessionTiming = {
   exited: 12_000,
   minimum: 45_000,
 } as const
+export const sessionLabels = {
+  thinking: '思考中',
+  planning: '规划中',
+  executing: '执行中',
+  streaming: '生成中',
+  compacting: '压缩中',
+  awaiting: '待确认',
+  completed: '已完成',
+  waiting: '待命中',
+  stopped: '已暂停',
+} as const
+export type SessionState = keyof typeof sessionLabels
+export const sessionRunning = (state: SessionState) =>
+  state === 'thinking' ||
+  state === 'planning' ||
+  state === 'executing' ||
+  state === 'streaming' ||
+  state === 'compacting'
+export const sessionPriority = (state: SessionState) =>
+  sessionRunning(state) || state === 'awaiting' ? 2 : 1
+export const sessionShowsRate = (state: SessionState) =>
+  state === 'streaming' || state === 'completed' || state === 'waiting' || state === 'stopped'
 export type LiveSession = {
   // Ephemeral display identity. Never a provider session id or a file path.
   sessionKey: string
   project?: string // Anonymous ledger key on the local Mac dashboard only.
   provider: string
   model: string
-  state: 'thinking' | 'streaming' | 'completed' | 'waiting' | 'stopped'
+  state: SessionState
   tokensPerSecond: number | null
   sessionTokens: number
   elapsedSeconds: number

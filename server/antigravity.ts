@@ -213,7 +213,9 @@ export function watchAntigravity(home: string, activity: LocalActivity, notify: 
     clearTimeout(delay)
     flush()
     const missed = [chats, brain].some((path) => path && !watchers.has(path))
-    schedule(missed ? 2000 : chats || brain ? 30000 : 10000)
+    // Windows already delivers recursive file changes. Do not introduce a
+    // background polling loop when enabling its live dashboard.
+    if (process.platform !== 'win32') schedule(missed ? 2000 : chats || brain ? 30000 : 10000)
   }
   function schedule(ms: number) {
     if (stopped) return

@@ -117,6 +117,10 @@ extension MeterSummary.SessionState {
   var tint: Color {
     switch self {
     case .thinking: return Color(red: 0.80, green: 0.77, blue: 1)
+    case .planning: return Color(red: 0.56, green: 0.86, blue: 0.96)
+    case .executing: return Color(red: 0.52, green: 0.76, blue: 1)
+    case .compacting: return Color(red: 0.74, green: 0.68, blue: 0.98)
+    case .awaiting: return Ink.warning
     case .streaming: return Color(red: 0.69, green: 0.84, blue: 1)
     case .completed: return Ink.mint
     case .waiting, .stopped: return Ink.meta
@@ -131,6 +135,10 @@ extension MeterSummary.LiveSession {
   var statusText: String {
     switch state {
     case .thinking: return tr("思考中")
+    case .planning: return tr("规划中")
+    case .executing: return tr("执行中")
+    case .compacting: return tr("压缩中")
+    case .awaiting: return tr("待确认")
     case .streaming: return tr("生成中")
     case .completed: return tr("已完成")
     case .waiting: return tr("待命中")
@@ -175,11 +183,6 @@ private struct SessionCore: NSViewRepresentable {
       light.type = .radial
       light.startPoint = CGPoint(x: 0.5, y: 0.5)
       light.endPoint = CGPoint(x: 1, y: 1)
-      light.colors = [
-        NSColor.white.cgColor,
-        NSColor(srgbRed: 0.62, green: 0.78, blue: 1, alpha: 0.84).cgColor,
-        NSColor(srgbRed: 0.62, green: 0.78, blue: 1, alpha: 0).cgColor,
-      ]
       view.layer = light
     }
     view.wantsLayer = true
@@ -188,11 +191,17 @@ private struct SessionCore: NSViewRepresentable {
   func updateNSView(_ view: NSView, context: Context) {
     guard let core = view.layer else { return }
     (core as? CAShapeLayer)?.fillColor = NSColor(state.tint).cgColor
-    if reduceMotion {
+    if let light = core as? CAGradientLayer {
+      let tint = NSColor(state.tint)
+      light.colors = [
+        NSColor.white.cgColor, tint.withAlphaComponent(0.84).cgColor,
+        tint.withAlphaComponent(0).cgColor,
+      ]
+    }
+    guard !reduceMotion, let duration = state.breath else {
       core.removeAnimation(forKey: "breath")
       return
     }
-    let duration = state == .streaming ? 0.92 : 1.65
     guard core.animation(forKey: "breath")?.duration != duration else { return }
     let breath = CABasicAnimation(keyPath: "opacity")
     breath.fromValue = 0.46
@@ -208,13 +217,15 @@ private struct SessionCore: NSViewRepresentable {
   }
 }
 
-/// The small light beside a status. Only the two working states breathe.
+/// The small light beside a status. Only working states breathe.
 struct SessionDot: View {
   let state: MeterSummary.SessionState
   var body: some View {
     Group {
       switch state {
-      case .thinking, .streaming: SessionCore(state: state, dot: true).frame(width: 6, height: 6)
+      case .awaiting: Circle().fill(Ink.warning).frame(width: 6, height: 6)
+      case .thinking, .planning, .executing, .streaming, .compacting:
+        SessionCore(state: state, dot: true).frame(width: 6, height: 6)
       case .completed: Image(systemName: "checkmark").fontWeight(.bold)
       case .waiting: Circle().fill(state.tint).frame(width: 4, height: 4)
       case .stopped: Image(systemName: "pause.fill").imageScale(.small)
@@ -229,9 +240,11 @@ struct SessionLight: View {
   @Environment(\.pixelLength) private var pixel
   var body: some View {
     // Keep the same optical center and layout slot throughout a turn. Only
-    // the two working states ever mount an animated SessionCore.
+    // working states ever mount an animated SessionCore.
     Group {
-      if state == .waiting {
+      if state == .awaiting {
+        Circle().fill(Ink.warning).frame(width: 8, height: 8)
+      } else if state == .waiting {
         Circle().fill(.white.opacity(0.44)).frame(width: 8, height: 8)
       } else {
         orb
@@ -242,7 +255,7 @@ struct SessionLight: View {
   private var orb: some View {
     ZStack {
       switch state {
-      case .thinking, .streaming:
+      case .thinking, .planning, .executing, .streaming, .compacting:
         Circle().fill(
           RadialGradient(
             colors: [
@@ -258,7 +271,7 @@ struct SessionLight: View {
       case .stopped:
         Circle().fill(Color(white: 0.17).opacity(0.92))
         Image(systemName: "pause.fill").imageScale(.small).foregroundStyle(Ink.soft)
-      case .waiting:
+      case .waiting, .awaiting:
         EmptyView()
       }
       Circle().fill(
@@ -307,18 +320,8 @@ private struct IslandWing: View {
         let light = SessionDot(state: session.state).frame(width: 12, height: 12)
         HStack(spacing: 4) {
           if !isLeft { light }
-          if session.state == .completed {
-            ViewThatFits(in: .horizontal) {
-              if peek, let rate = session.rateText {
-                Text(verbatim: session.statusText + " · " + rate).fixedSize()
-                Text(verbatim: tr("完成") + " · " + rate).fixedSize()
-              }
-              Text(session.statusText).fixedSize()
-              Text(tr("完成"))
-            }.foregroundStyle(Ink.mint)
-          } else {
-            Text(session.headline).foregroundStyle(session.state.running ? .white : Ink.meta)
-          }
+          Text(session.headline)
+            .foregroundStyle(session.state.running ? Color.white : session.state.tint)
           if isLeft { light }
         }
         .contentTransition(.opacity)
@@ -692,7 +695,7 @@ private struct QuotaRow: View {
   var body: some View {
     let limits = provider.limits(summary, at: now)
     let account = provider.account(summary)
-    let live = model.session(for: provider).flatMap { $0.state.running ? $0 : nil }
+    let live = model.session(for: provider).flatMap { $0.state.priority == 2 ? $0 : nil }
     // A long plan name makes room for the chip while the tool is working.
     let plan = provider.plan(summary, at: now).flatMap { live != nil && $0.count > 8 ? nil : $0 }
     HStack(spacing: 16) {
@@ -745,7 +748,7 @@ private struct IslandColumn: View {
   var body: some View {
     let limits = provider.limits(summary, at: now)
     let account = provider.account(summary)
-    let live = model.session(for: provider).flatMap { $0.state.running ? $0 : nil }
+    let live = model.session(for: provider).flatMap { $0.state.priority == 2 ? $0 : nil }
     let action =
       provider.supportsQuota ? tr("管理 {0} 账号", provider.name) : tr("打开 Argus AI Usage 主窗口")
     VStack(alignment: .leading, spacing: 12) {
@@ -862,7 +865,7 @@ private struct SessionCard: View {
           Text(session.statusText).foregroundStyle(session.state.tint)
             .contentTransition(.opacity)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: session.state)
-          if session.state != .thinking {
+          if session.state.showsRate {
             Text("·").accessibilityHidden(true)
             HStack(spacing: 4) {
               Image(systemName: "speedometer").accessibilityHidden(true)
@@ -993,7 +996,9 @@ private struct IslandControls: View {
   }
   // Work in progress breathes. Sessions on standby are only counted.
   @ViewBuilder private var activity: some View {
-    if let running = model.running {
+    if model.sessions.contains(where: { $0.state == .awaiting }) {
+      SessionDot(state: .awaiting)
+    } else if let running = model.running {
       SessionDot(state: running.state)
     } else if !model.sessions.isEmpty {
       Text(verbatim: String(model.sessions.count)).font(.islandMeta).foregroundStyle(Ink.meta)
@@ -1061,10 +1066,12 @@ private struct IslandControls: View {
 }
 
 extension IslandModel {
-  fileprivate var sessionSummary: String? {
+  var sessionSummary: String? {
     guard !sessions.isEmpty else { return nil }
     let inactive = sessions.filter { !$0.state.running }
     let running = sessions.count - inactive.count
+    let awaiting = inactive.filter { $0.state == .awaiting }.count
+    if awaiting > 0 { return tr("{0} 运行中 · {1} 待确认", running, awaiting) }
     let first = inactive.first?.state
     if inactive.contains(where: { $0.state != first }) {
       return tr("{0} 运行中 · 共 {1} 个会话", running, sessions.count)
@@ -1354,7 +1361,7 @@ struct IslandView: View {
       if let session = model.session(for: provider) {
         // Say the same thing the wing shows. A speed is never read out for
         // a model that is thinking, nor for a session that is on standby.
-        let fresh = session.state == .streaming || session.state == .completed
+        let fresh = session.state == .streaming
         let speed = fresh ? session.rateText ?? "" : ""
         return provider.displayName + " " + session.statusText + " " + speed
       }

@@ -19,6 +19,18 @@ final class IdleProbe: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    // A pending approval never schedules a breath or a ticking timer.
+    let now = Date()
+    let ms = now.timeIntervalSince1970 * 1000
+    let pending = MeterSummary.LiveSession(
+      provider: "Codex", model: "", state: .awaiting, tokensPerSecond: 27,
+      sessionTokens: 10, elapsedSeconds: 5, updatedAt: ms, activeUntil: ms,
+      leaseUntil: ms + 360_000)
+    precondition(!pending.state.running && pending.state.breath == nil)
+    precondition(pending.deadline == ms + 360_000)
+    precondition(pending.islandState(at: ms + 359_999) == pending)
+    precondition(pending.elapsed(at: now.addingTimeInterval(180)) == 5)
+    precondition(!pending.visible(at: now.addingTimeInterval(361)))
     let base = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
     let home = base.appendingPathComponent("home", isDirectory: true)
     precondition(

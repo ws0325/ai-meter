@@ -1,4 +1,5 @@
 import {
+  sessionRunning,
   quotaPlatforms,
   quotaProviders,
   type LiveSession,
@@ -6,7 +7,7 @@ import {
   type WindowInfo,
 } from '../../shared/types'
 import { planName, recordedPlan } from '../../shared/plans'
-import { sessionAt } from '../analysis'
+import { sessionAt } from '../../shared/sessions'
 import type { View } from '../core'
 import { tr } from '../i18n'
 import { windowLabel } from '../ui'
@@ -32,7 +33,7 @@ export type Tool = {
   linked: boolean
   checking: boolean
   checked: number
-  state?: 'thinking' | 'streaming'
+  state?: LiveSession['state']
   windows: Quota[]
 }
 
@@ -78,11 +79,7 @@ export function tools(v: View, now = v.now): Tool[] {
       linked: !!a?.linked,
       checking: !!v.state.checking?.includes(id),
       checked: a?.checked ?? 0,
-      state: states.includes('streaming')
-        ? 'streaming'
-        : states.includes('thinking')
-          ? 'thinking'
-          : undefined,
+      state: states.includes('awaiting') ? 'awaiting' : states.find(sessionRunning),
       windows: windows
         .map((w) => ({
           key: w.platform + '|' + w.name + '|' + w.minutes,

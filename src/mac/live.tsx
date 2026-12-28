@@ -1,3 +1,4 @@
+import { sessionLabels, sessionRunning, sessionPriority } from '../../shared/types'
 import { useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { compact, unique, type Row } from '../core'
@@ -13,13 +14,15 @@ export function Live({ v, open }: MacPage) {
   const [client, choose] = useState('全部客户端')
   const [page, jump] = useState(0)
   const sessions = liveSessions(v, v.now)
-    .filter((s) => s.state === 'thinking' || s.state === 'streaming')
+    .filter((s) => sessionPriority(s.state) === 2)
     .sort(
       (a, b) =>
         a.updatedAt - a.elapsedSeconds * 1000 - (b.updatedAt - b.elapsedSeconds * 1000) ||
         a.sessionKey.localeCompare(b.sessionKey),
     )
-  const state = (s: (typeof sessions)[number]) => (s.state === 'streaming' ? tr('生成中') : tr('思考中'))
+  const state = (s: (typeof sessions)[number]) => tr(sessionLabels[s.state])
+  const running = sessions.filter((s) => sessionRunning(s.state)).length
+  const awaiting = sessions.length - running
   const summary = sessions
     .slice(0, 2)
     .map((s) => s.provider + ' ' + state(s))
@@ -41,15 +44,19 @@ export function Live({ v, open }: MacPage) {
       <div className="m-title">
         <h1>{tr('实时会话')}</h1>
         <p>
-          {sessions.length
-            ? tr('{0} 个会话正在工作，{1}。', sessions.length, summary)
-            : tr('现在没有会话在工作。')}
+          {awaiting
+            ? tr('{0} 运行中 · {1} 待确认', running, awaiting)
+            : running
+              ? tr('{0} 个会话正在工作，{1}。', running, summary)
+              : tr('现在没有会话在工作。')}
         </p>
       </div>
       {sessions.length > 0 && (
-        <Card title={tr('正在工作')}>
+        <Card title={awaiting ? tr('实时会话') : tr('正在工作')}>
           {sessions.map((s) => {
-            const seconds = Math.floor(s.elapsedSeconds + Math.max(0, v.now - s.updatedAt) / 1000)
+            const seconds = Math.floor(
+              s.elapsedSeconds + (sessionRunning(s.state) ? Math.max(0, v.now - s.updatedAt) / 1000 : 0),
+            )
             const name = (s.project && v.state.names[s.project]) || s.model || s.provider
             return (
               <div key={s.sessionKey} className="m-tool m-running">

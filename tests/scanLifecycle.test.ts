@@ -157,7 +157,7 @@ const result = (timestamp: number) => ({
   message: { role: 'user', content: [{ type: 'tool_result', content: 'private-tool' }] },
 })
 
-test('Claude 提问后、只有思考块和等待工具时都算思考，出现正文才算生成，全程不丢状态', (t) => {
+test('Claude 提问后思考，工具调用期间执行，出现正文才算生成，全程不丢状态', (t) => {
   const { at, append, scan, sessions } = fixture(t, 'claude', 55_000)
   const state = (ms: number) => sessions(at + ms).map((s) => s.state)
   append(start(at))
@@ -171,8 +171,8 @@ test('Claude 提问后、只有思考块和等待工具时都算思考，出现�
   assert.deepEqual(state(21_000), ['streaming'])
   append(block(at + 22_000, 'a', 'tool_use', 'tool_use'))
   scan()
-  assert.deepEqual(state(22_000), ['thinking'])
-  assert.deepEqual(state(22_000 + 599_999), ['thinking'])
+  assert.deepEqual(state(22_000), ['executing'])
+  assert.deepEqual(state(22_000 + 599_999), ['executing'])
   append(result(at + 45_000))
   scan()
   assert.deepEqual(state(45_000 + 24_999), ['thinking'])
@@ -202,9 +202,9 @@ test('Claude 并行工具按调用块计数，不论日志合并还是分行，�
   }
   const joined = block(at + 1000, 'a', 'tool_use', 'tool_use')
   append(start(at), { ...joined, message: { ...joined.message, content: [call, call, call] } })
-  assert.deepEqual(window(1000), [['thinking', 601_000]])
+  assert.deepEqual(window(1000), [['executing', 601_000]])
   append(result(at + 2000), result(at + 3000))
-  assert.deepEqual(window(3000), [['thinking', 603_000]])
+  assert.deepEqual(window(3000), [['executing', 603_000]])
   append(result(at + 4000))
   assert.deepEqual(window(4000), [['thinking', 29_000]])
   for (const ms of [6000, 6100, 6200]) append(block(at + ms, 'b', 'tool_use', 'tool_use'))
@@ -249,7 +249,7 @@ test('Claude 子代理收尾和本地命令不改变主会话，提示类命令�
   )
   scan()
   const [parent] = sessions(at + 900)
-  assert.deepEqual([parent.state, parent.sessionTokens], ['thinking', 1000])
+  assert.deepEqual([parent.state, parent.sessionTokens], ['executing', 1000])
   assert.equal(sessions(at + 900).length, 1)
 })
 
@@ -344,7 +344,7 @@ test('Codex 半行结束信号等待完整落盘，工具执行中不套用输�
   })
   append(event(0, 'task_started'), event(100, 'exec_command_begin'), event(200, 'agent_message_delta'))
   scan()
-  assert.equal(sessions(at + 4500)[0].state, 'thinking')
+  assert.equal(sessions(at + 4500)[0].state, 'executing')
   append(event(500, 'exec_command_end'), event(600, 'agent_message_delta'))
   scan()
   assert.equal(sessions(at + 600)[0].state, 'streaming')
@@ -376,17 +376,19 @@ test('Gemini 改写整份日志只接受新片段，历史输出不续期', (t) 
 
 function syntheticWatcher(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
-  const listener = new EventEmitter()
+  const listeners = new Set<() => void>()
   const mock = t.mock.method(fs, 'watch', (_dir: unknown, _options: unknown, fn: () => void) => {
-    listener.on('change', fn)
-    return Object.assign(listener, { close: () => listener.removeAllListeners() })
+    listeners.add(fn)
+    return Object.assign(new EventEmitter(), { close: () => listeners.delete(fn) })
   })
   syncBuiltinESMExports()
   t.after(() => {
     mock.mock.restore()
     syncBuiltinESMExports()
   })
-  return () => listener.emit('change', 'change', 'private-file.jsonl')
+  return () => {
+    for (const notify of [...listeners]) notify()
+  }
 }
 
 test('Mac 提前探针与派发之间的写入不会丢失，合并窗口内只唤醒一次', (t) => {
@@ -545,3 +547,285 @@ for (const key of ['claude', 'codex'] as const) {
     assert.equal(store.version(), 1)
   })
 }
+
+test('Claude Plan 和工具确认独立于普通完成，等待冻结计时，审批后恢复未返回的工具', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'claude', 50_000)
+  const event = (ms: number, d: object) => {
+    append({ ...d, timestamp: at + ms, sessionId: 'private-id' })
+    scan()
+    return sessions(at + ms)[0]
+  }
+  const call = (name: string, id: string) => ({
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', id, name, input: { name: 'private' } }] },
+  })
+  const reply = (tool_use_id: string) => ({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id, content: 'private' }] },
+  })
+  assert.equal(event(0, { ...start(at), permissionMode: 'plan' }).state, 'planning')
+  assert.equal(event(100, call('Bash', 'private-a')).state, 'executing')
+  assert.equal(event(200, call('AskUserQuestion', 'private-b')).state, 'awaiting')
+  assert.equal(event(300, reply('private-unknown')).state, 'awaiting')
+  assert.equal(event(20_200, reply('private-b')).state, 'executing')
+  const back = event(20_400, reply('private-a'))
+  assert.equal(back.state, 'planning')
+  assert.equal(back.elapsedSeconds, 0.4)
+  const wait = event(21_000, { type: 'assistant', message: { stop_reason: 'end_turn' } })
+  assert.equal(wait.state, 'awaiting')
+  assert.equal(wait.activeUntil, at + 21_000)
+  assert.equal(wait.leaseUntil, at + 381_000)
+  assert.equal(wait.elapsedSeconds, 1)
+  event(21_100, { type: 'system', subtype: 'stop_hook_summary' })
+  assert.deepEqual(sessions(at + 380_999), [wait])
+  assert.deepEqual(sessions(at + 381_000), [])
+  assert.deepEqual(scan(true), [])
+})
+
+test('Claude 规划工具、模式切换、压缩和中断仅识别结构化控制信号', (t) => {
+  const { at, append, scan, sessions } = fixture(t)
+  const step = (ms: number, d: object, expected: string) => {
+    append({ ...d, timestamp: at + ms, sessionId: 'private-id' })
+    scan()
+    const [s] = sessions(at + ms)
+    assert.equal(s.state, expected)
+    return s
+  }
+  step(0, start(at), 'thinking')
+  step(50, { type: 'mode', mode: 'plan' }, 'planning')
+  step(100, { type: 'system', subtype: 'turn_duration' }, 'awaiting')
+  step(120, { ...start(at), permissionMode: 'default' }, 'thinking')
+  step(
+    200,
+    { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'EnterPlanMode' }] } },
+    'planning',
+  )
+  step(220, result(at), 'planning')
+  step(
+    300,
+    { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'ExitPlanMode' }] } },
+    'awaiting',
+  )
+  step(340, { type: 'user', message: { content: '[Request interrupted by user]' } }, 'stopped')
+  for (const [index, command] of ['compact', 'autocompact'].entries()) {
+    const ms = 400 + index * 300
+    const compact = step(
+      ms,
+      { type: 'user', message: { content: '<command-name>/' + command + '</command-name> private' } },
+      'compacting',
+    )
+    assert.equal(compact.activeUntil, at + ms + 45_000)
+    step(
+      ms + 50,
+      index ? { type: 'user', isCompactSummary: true } : { type: 'system', subtype: 'compact_boundary' },
+      'completed',
+    )
+  }
+  step(
+    1100,
+    { type: 'user', message: { content: 'private <command-name>/compact</command-name> AskUserQuestion' } },
+    'thinking',
+  )
+})
+
+test('Codex 规划完成不跳绿勾，长参数后面的 call_id 也能正确配对，压缩四秒后继续思考', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'codex', 35_000)
+  const run = (ms: number, type: string, payload: object) => {
+    append({ timestamp: at + ms, type, payload })
+    scan()
+    return sessions(at + ms)[0].state
+  }
+  const event = (ms: number, type: string) => run(ms, 'event_msg', { type })
+  const item = (ms: number, type: string, name?: string, call_id?: string) =>
+    run(ms, 'response_item', { type, name, arguments: 'private'.repeat(1000), call_id })
+  event(0, 'task_started')
+  assert.equal(run(20, 'turn_context', { collaboration_mode: { mode: 'plan' } }), 'planning')
+  assert.equal(item(40, 'reasoning'), 'planning')
+  assert.equal(item(80, 'function_call', 'shell', 'private-shell'), 'executing')
+  assert.equal(item(90, 'function_call', 'request_user_input_async', 'private-ask'), 'awaiting')
+  assert.equal(item(110, 'function_call_output', undefined, 'private-shell'), 'awaiting')
+  assert.equal(item(120, 'function_call_output', undefined, 'private-ask'), 'planning')
+  assert.equal(event(200, 'task_complete'), 'awaiting')
+  assert.equal(sessions(at + 8200)[0].elapsedSeconds, 0.17)
+  assert.equal(event(8300, 'task_started'), 'thinking')
+  for (const [ms, type] of [
+    [8400, 'exec_approval_request'],
+    [8500, 'apply_patch_approval_request'],
+    [8600, 'request_user_input'],
+  ] as const) {
+    assert.equal(event(ms, type), 'awaiting')
+    assert.equal(event(ms + 20, 'agent_reasoning'), 'thinking')
+  }
+  assert.equal(run(9000, 'compacted', {}), 'compacting')
+  assert.equal(item(9100, 'compaction'), 'compacting')
+  assert.equal(event(9200, 'context_compacted'), 'compacting')
+  assert.equal(sessions(at + 13_199)[0].state, 'compacting')
+  assert.equal(sessions(at + 13_200)[0].state, 'thinking')
+  assert.equal(event(14_000, 'turn_complete'), 'completed')
+  assert.equal(event(14_200, 'turn_started'), 'thinking')
+  assert.equal(item(14_500, 'custom_tool_call', 'update_plan', 'private-plan'), 'planning')
+  assert.equal(item(14_600, 'custom_tool_call_output', undefined, 'private-plan'), 'planning')
+  assert.equal(event(14_700, 'turn_complete'), 'completed')
+})
+
+test('Kimi 工具、审批和压缩在独立扫描间正确配对', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'kimi')
+  function send(ms: number, type: string, payload: object = {}) {
+    append({ time: at + ms, message: { type, payload } })
+    scan()
+    return sessions(at + ms)[0].state
+  }
+  assert.equal(send(0, 'TurnBegin'), 'thinking')
+  assert.equal(
+    send(100, 'ToolCall', { id: 'private', function: { name: 'shell', arguments: 'private' } }),
+    'executing',
+  )
+  assert.equal(send(120, 'ApprovalRequest', { id: 'private-a' }), 'awaiting')
+  assert.equal(send(200, 'ApprovalRequest', { id: 'private-b' }), 'awaiting')
+  assert.equal(send(300, 'ApprovalResponse', { request_id: 'private-unknown' }), 'awaiting')
+  assert.equal(send(400, 'ApprovalResponse', { request_id: 'private-b' }), 'awaiting')
+  assert.equal(send(500, 'ApprovalResponse', { request_id: 'private-a' }), 'executing')
+  assert.equal(send(520, 'ToolResult', { tool_call_id: 'private' }), 'thinking')
+  assert.equal(send(600, 'CompactionBegin'), 'compacting')
+  assert.equal(send(800, 'CompactionEnd'), 'thinking')
+  assert.equal(send(900, 'TurnEnd'), 'completed')
+})
+
+for (const key of ['gemini', 'qwen'] as const) {
+  test(key + ' 跨格式调用，规划和待确认不被普通工具或推理覆盖', (t) => {
+    const { at, append, scan, sessions } = fixture(t, key)
+    const send = (ms: number, d: object) => {
+      append({
+        type: key === 'gemini' ? 'gemini' : 'assistant',
+        sessionId: 'private-id',
+        timestamp: at + ms,
+        ...d,
+      })
+      scan()
+      return sessions(at + ms)[0].state
+    }
+    assert.equal(send(0, start(at)), 'thinking')
+    assert.equal(
+      send(10, { toolCalls: [{ name: 'mcp__private__update_plan', id: 'private-plan' }] }),
+      'planning',
+    )
+    assert.equal(
+      send(50, { type: 'user', content: [{ functionResponse: { id: 'private-plan' } }] }),
+      'planning',
+    )
+    assert.equal(
+      send(100, { message: { parts: [{ functionCall: { name: 'shell', id: 'private-tool' } }] } }),
+      'executing',
+    )
+    assert.equal(
+      send(150, { content: [{ type: 'tool_use', name: 'ask_user_question', id: 'private-ask' }] }),
+      'awaiting',
+    )
+    assert.equal(
+      send(200, { type: 'user', message: { parts: [{ functionResponse: { id: 'private-tool' } }] } }),
+      'awaiting',
+    )
+    assert.equal(
+      send(700, { type: 'user', content: [{ type: 'tool_result', tool_use_id: 'private-ask' }] }),
+      'planning',
+    )
+    assert.equal(send(800, { content: [{ type: 'text', text: 'private' }] }), 'streaming')
+    assert.equal(sessions(at + 4300)[0].state, 'completed')
+  })
+}
+
+test('Gemini 原地更新工具结果，时间戳和用量未变也解除等待，重读不续期', (t) => {
+  const { file, at, scan, sessions } = fixture(t, 'gemini', 10000)
+  const doc = file.slice(0, -1)
+  function write(ms: number, status: string) {
+    writeFileSync(
+      doc,
+      JSON.stringify({
+        sessionId: 'private-id',
+        messages: [
+          start(at),
+          {
+            type: 'gemini',
+            timestamp: at + 100,
+            id: 'private-message',
+            toolCalls: [{ id: 'private-tool', name: 'ask_user', status }],
+          },
+        ],
+      }),
+    )
+    utimesSync(doc, (at + ms) / 1000, (at + ms) / 1000)
+    return scan()
+  }
+  write(200, 'executing')
+  assert.equal(sessions(at + 200)[0].state, 'awaiting')
+  write(5000, 'success')
+  assert.equal(sessions(at + 5000)[0].state, 'thinking')
+  assert.equal(sessions(at + 5000)[0].elapsedSeconds, 0.1)
+  assert.deepEqual(write(7000, 'success'), [])
+  assert.deepEqual(scan(true), [])
+})
+
+test('Claude 独立模式帧跨用户帧保留，ExitPlanMode 返回后不再等待第二次确认', (t) => {
+  const { at, append, scan, sessions } = fixture(t)
+  append({ type: 'mode', mode: 'plan', timestamp: at, sessionId: 'private-id' }, start(at + 20))
+  scan()
+  assert.equal(sessions(at + 20)[0].state, 'planning')
+  append({
+    type: 'assistant',
+    timestamp: at + 30,
+    message: { content: [{ type: 'tool_use', id: 'private-tool', name: 'ExitPlanMode' }] },
+  })
+  scan()
+  assert.equal(sessions(at + 30)[0].state, 'awaiting')
+  append(
+    {
+      type: 'user',
+      timestamp: at + 40,
+      message: { content: [{ type: 'tool_result', tool_use_id: 'private-tool' }] },
+    },
+    { type: 'system', subtype: 'turn_duration', timestamp: at + 50 },
+  )
+  scan()
+  assert.equal(sessions(at + 50)[0].state, 'completed')
+})
+
+test('Codex 审批后同一 call_id 开始执行，只匹配一次结果', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'codex')
+  function step(ms: number, type: string, event: string) {
+    append({
+      timestamp: at + ms,
+      type,
+      payload: { type: event, call_id: 'private-id', name: 'exec_command' },
+    })
+    scan()
+    return sessions(at + ms)[0].state
+  }
+  assert.equal(step(0, 'event_msg', 'task_started'), 'thinking')
+  assert.equal(step(40, 'response_item', 'function_call'), 'executing')
+  assert.equal(step(100, 'event_msg', 'exec_approval_request'), 'awaiting')
+  assert.equal(step(500, 'event_msg', 'exec_command_begin'), 'executing')
+  assert.equal(step(600, 'event_msg', 'exec_command_end'), 'thinking')
+  assert.equal(step(700, 'response_item', 'function_call_output'), 'thinking')
+})
+
+test('Codex 手动核对碰到同毫秒追加的审批或结束帧，只发送新帧', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'codex')
+  const event = (type: string, ms = 0) => append({ timestamp: at + ms, type: 'event_msg', payload: { type } })
+  event('task_started')
+  scan()
+  assert.equal(sessions(at)[0].state, 'thinking')
+  event('exec_approval_request')
+  assert.deepEqual(
+    scan(true).map((e) => e.state),
+    ['awaiting'],
+  )
+  assert.equal(sessions(at)[0].state, 'awaiting')
+  assert.deepEqual(scan(true), [])
+  event('turn_aborted', 100)
+  assert.deepEqual(
+    scan(true).map((e) => e.state),
+    ['stopped'],
+  )
+  assert.equal(sessions(at + 100)[0].state, 'stopped')
+  assert.deepEqual(scan(), [])
+})

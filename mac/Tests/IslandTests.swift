@@ -520,6 +520,84 @@ import SwiftUI
     print("Verified thinking, streaming, completed for 8 s and standby for the rest of 6 minutes")
   }
 
+  static func silentStates() throws {
+    typealias State = MeterSummary.SessionState
+    let unknown = try JSONDecoder().decode(State.self, from: Data(#""unrecognized""#.utf8))
+    precondition(unknown == .thinking)
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    bar.setIslandPreferences(.init(slotCount: 1, mode: .live, pinned: [.codex]))
+    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { clock })
+    defer { owner.stop() }
+    let model = owner.model
+    var data = fixture(0)
+    func sample(_ state: State, _ name: String = "Codex") -> MeterSummary.LiveSession {
+      let end = ms + (state.running ? 25_000 : 0)
+      return .init(
+        provider: name, model: "", state: state, tokensPerSecond: 57, sessionTokens: 1280,
+        elapsedSeconds: 2, updatedAt: ms, activeUntil: end, leaseUntil: end + 360_000,
+        sessionKey: name)
+    }
+    let working: [(State, String, Double)] = [
+      (.thinking, "思考中", 1.65), (.planning, "规划中", 1.65), (.executing, "执行中", 1.25),
+      (.compacting, "压缩中", 1.65), (.streaming, "生成中", 0.92),
+    ]
+    data.liveSessions = [sample(.thinking)]
+    bar.summary = data
+    let frame = owner.currentFrame, shown = owner.presentationCount
+    for (state, title, speed) in working {
+      let item = sample(state)
+      bar.summary?.liveSessions = [item]
+      precondition(item.statusText == tr(title) && title.count == 3)
+      precondition(item.headline == (state == .streaming ? "57 tok/s" : tr(title)))
+      precondition(state.showsRate == (state == .streaming))
+      precondition(state.running && state.priority == 2 && state.breath == speed)
+      precondition(item.elapsed(at: clock.addingTimeInterval(1)) == 3)
+      precondition(owner.currentFrame == frame && owner.presentationCount == shown)
+      try render(state.rawValue + "-single", bar, model)
+    }
+    let compact = sample(.compacting)
+    precondition(compact.deadline == ms + 4_000)
+    precondition(compact.islandState(at: ms + 3999).state == .compacting)
+    precondition(compact.islandState(at: ms + 4000).state == .thinking)
+    let wait = sample(.awaiting)
+    data.liveSessions = [wait]
+    bar.summary = data
+    precondition(!wait.state.running && !wait.state.showsRate && wait.state.priority == 2)
+    precondition(wait.state.breath == nil && wait.headline == tr("待确认"))
+    precondition(owner.currentFrame == frame && owner.presentationCount == shown)
+    try render("awaiting-single", bar, model)
+    for offset in [0.0, 8, 359.999] {
+      owner.updateTools(data, now: clock.addingTimeInterval(offset))
+      precondition(model.running == nil && model.sessions == [wait])
+      precondition(wait.elapsed(at: clock.addingTimeInterval(offset)) == 2)
+      precondition(owner.nextExpiry == ms + 360_000)
+    }
+    for mode in 0...6 {
+      bar.mode = mode
+      bar.render(at: clock)
+      precondition(bar.testMenuTitle.contains("•") == (mode < 3))
+      precondition(bar.testMenuHint.contains("Codex " + tr("待确认")))
+      bar.render(at: clock.addingTimeInterval(360))
+      precondition(!bar.testMenuTitle.contains("•") && !bar.testMenuHint.contains(tr("待确认")))
+    }
+    owner.updateTools(data, now: clock.addingTimeInterval(360))
+    precondition(model.sessions.isEmpty && owner.nextExpiry == nil)
+    data.liveSessions = [sample(.completed), sample(.awaiting, "Claude Code")]
+    bar.summary = data
+    precondition(model.active == [.claude])
+    precondition(model.sessionSummary == tr("{0} 运行中 · {1} 待确认", 0, 1))
+    data.liveSessions = [sample(.executing), sample(.awaiting, "Claude Code"), sample(.planning, "Gemini CLI")]
+    bar.summary = data
+    precondition(model.sessionSummary == tr("{0} 运行中 · {1} 待确认", 2, 1))
+    bar.render(at: clock)
+    precondition(bar.testMenuHint.contains("Codex " + tr("执行中")))
+    owner.expand(manual: true)
+    model.page = .live
+    try render("session-approvals", bar, model)
+    print("Verified silent approval, pause/resume, status priority, menu hints and frozen dimensions")
+  }
+
   // Measure the drawn pixels. Reading the constants back would not notice a
   // ring that is only mounted while a tool is idle.
   static func markTests() {
@@ -530,7 +608,7 @@ import SwiftUI
     let model = owner.model
     var data = fixture(gemini: true)
     let states: [MeterSummary.SessionState] = [
-      .thinking, .streaming, .completed, .waiting, .stopped,
+      .thinking, .planning, .executing, .streaming, .compacting, .awaiting, .completed, .waiting, .stopped,
     ]
     for tool in IslandProvider.allCases {
       bar.setIslandPreferences(.init(slotCount: 1, mode: .pinned, pinned: [tool]))
@@ -1448,6 +1526,7 @@ import SwiftUI
     }
     heartbeatTests()
     try turnTests()
+    try silentStates()
     markTests()
     try residencyTests()
     try smartTests()

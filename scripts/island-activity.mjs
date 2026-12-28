@@ -98,6 +98,20 @@ try {
   assert.deepEqual((await post('status')).islandPreferences, pinned)
   writeFileSync(session, task('task_started'))
   assert.equal((await waitFor(['Codex'])).liveSessions[0]?.state, 'thinking')
+  // Manual refresh and file notifications race on both desktop services.
+  // Confirm the same private session is visible, frozen and then resumed.
+  appendFileSync(session, task('exec_approval_request'))
+  await post('sync')
+  const [pending] = (await post('status')).liveSessions
+  assert.equal(pending.state, 'awaiting')
+  assert.equal(pending.leaseUntil - pending.activeUntil, 360_000)
+  assert.deepEqual((await post('state')).liveSessions[0], pending)
+  appendFileSync(session, task('exec_approval_response'))
+  await post('sync')
+  const [resuming] = (await post('status')).liveSessions
+  assert.equal(resuming.state, 'thinking')
+  assert.equal(resuming.sessionKey, pending.sessionKey)
+  assert.equal(resuming.elapsedSeconds, pending.elapsedSeconds)
   const turn =
     JSON.stringify({
       type: 'user',

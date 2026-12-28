@@ -63,7 +63,7 @@ test('Codex 工具未返回时不按流式静默提前结束，完成时不接�
   emit(100, 'agent_message')
   assert.doesNotMatch(JSON.stringify(live.events()), /private|message/)
   const [tool] = live.liveSessions(enabled, at + 4150)
-  assert.equal(tool.state, 'thinking')
+  assert.equal(tool.state, 'executing')
   assert.equal(tool.until, at + 600_100)
   emit(4200, 'function_call_output', 'response_item')
   emit(4300, 'agent_message')
@@ -99,7 +99,7 @@ test('Codex 推理事件只算思考，只有回答正文才算生成', () => {
 
 // Codex 0.180 has no agent_* events. It writes each finished item once, with
 // the usage of a step after the output of the tool that step called.
-test('Codex 整条落盘的新格式：推理、工具与记账都算思考，回答算生成，回合未结束不提前完成', () => {
+test('Codex 整条落盘的新格式：推理算思考、工具算执行、记账不抢状态，回答算生成，回合未结束不提前完成', () => {
   const at = Date.now() - 50_000
   const live = new LocalActivity(at)
   const item = (ms: number, payload: object, type = 'response_item') =>
@@ -130,7 +130,7 @@ test('Codex 整条落盘的新格式：推理、工具与记账都算思考，�
   // The answer item is already whole. Silence after it means the next step.
   assert.deepEqual(seen(5500), ['thinking', 27_000])
   item(6000, { type: 'custom_tool_call', status: 'completed', id: 'ctc_1', name: 'exec' })
-  assert.deepEqual(seen(40_000), ['thinking', 606_000])
+  assert.deepEqual(seen(40_000), ['executing', 606_000])
   item(41_000, { type: 'custom_tool_call_output', call_id: 'call_1', output: 'private' })
   tokens(41_001, 'step-1')
   assert.deepEqual(seen(41_001), ['thinking', 66_001])

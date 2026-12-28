@@ -266,9 +266,9 @@ import SwiftUI
       }
       guard sample.visible(at: now) || previous != nil else { continue }
       // Start this floor once, never on a poll, heartbeat or visual change.
-      // A confirmed process exit is the one automatic short-lease exception.
-      let floor =
-        sample.exited ? sample.leaseEnd : previous?.minimumUntil ?? ms + Session.minimumLease
+      // Never prolong an expired approval after wake, or a confirmed CLI exit.
+      var floor = previous?.minimumUntil ?? ms + Session.minimumLease
+      if sample.exited || sample.state == .awaiting { floor = min(floor, sample.leaseEnd) }
       if sample.leaseEnd < floor { sample.leaseUntil = floor }
       guard sample.visible(at: now) else { continue }
       next[key] = Occupancy(minimumUntil: floor, sample: sample)
@@ -298,12 +298,12 @@ import SwiftUI
     // Concurrent writers alternate timestamps on every flush. Keep existing
     // running cards in place, even if the service sends them in reverse order.
     var order: [String: Int] = [:]
-    for (index, item) in liveActivity.sessions.enumerated() where item.state.running {
+    for (index, item) in liveActivity.sessions.enumerated() where item.state.priority == 2 {
       if let key = item.sessionKey { order[key] = index }
     }
     var sessions = (value.liveSessions ?? []).sorted { a, b in
-      if a.state.running != b.state.running { return a.state.running }
-      if a.state.running {
+      if a.state.priority != b.state.priority { return a.state.priority > b.state.priority }
+      if a.state.priority == 2 {
         let left = a.sessionKey.flatMap { order[$0] } ?? Int.max
         let right = b.sessionKey.flatMap { order[$0] } ?? Int.max
         if left != right { return left < right }
@@ -359,7 +359,9 @@ import SwiftUI
       guard !self.shuttingDown, !self.suspended, self.bar.islandEnabled,
         let value = self.bar.summary
       else { return }
-      self.updateTools(value, now: self.clock())
+      let now = self.clock()
+      self.updateTools(value, now: now)
+      self.bar.render(at: now)
     }
     // Account for layout work done since receipt instead of adding it to the timeout.
     let delay = max(0, until / 1000 - clock().timeIntervalSince1970)

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { build } from 'vite'
-import { macState, now } from './fixture.mjs'
+import { macState, now, sessionStates } from './fixture.mjs'
 
 const origin = 'http://127.0.0.1:12345'
 const bundle = await build({ logLevel: 'error', build: { write: false } })
@@ -200,6 +200,35 @@ try {
     await page.locator('main .m-title button').last().click()
     await page.locator('main select[data-device-preview]').waitFor({ timeout: 4000 })
     assert.ok(writes.some(([path, data]) => path === '/api/device-configure' && data.enabled === false))
+    state.liveSessions = sessionStates
+    await page.reload()
+    await page.locator('main.m-page').waitFor()
+    const go = (value) =>
+      page.evaluate(
+        (value) => window.dispatchEvent(new CustomEvent('argus-native', { detail: { key: 'goto', value } })),
+        value,
+      )
+    await go('5')
+    const awaiting = page.locator('.m-running:has([data-state="awaiting"])')
+    await awaiting.waitFor({ timeout: 4000 })
+    assert.match(await awaiting.innerText(), /0:05/)
+    assert.equal(
+      await awaiting.locator('em').innerText(),
+      { 'zh-Hans': '待确认', en: 'Confirm', ja: '確認待ち', ko: '확인 대기' }[locale],
+    )
+    assert.equal(await awaiting.locator('em i').evaluate((el) => getComputedStyle(el).animationName), 'none')
+    assert.equal(await page.locator('.m-running').count(), 6)
+    assert.equal(await page.locator('.m-running').filter({ hasText: 'tok/s' }).count(), 1)
+    for (const [width, height] of sizes.slice(0, 3)) {
+      await page.setViewportSize({ width, height })
+      assert.ok(
+        await page
+          .locator('.m-running')
+          .evaluateAll((rows) => rows.every((el) => el.scrollWidth <= el.clientWidth + 1)),
+      )
+    }
+    await go('0')
+    await page.locator('main[data-page="0"] .m-tool [data-state="awaiting"]').waitFor({ timeout: 4000 })
     assert.deepEqual(errors, [])
     await page.close()
   }

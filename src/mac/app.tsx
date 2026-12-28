@@ -1,3 +1,4 @@
+import { sessionRunning } from '../../shared/types'
 import { Accounts } from './accounts'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { monthlyBudgets } from '../../shared/budgets'
@@ -120,6 +121,7 @@ export function MacApp(p: Input) {
     }
     const totals = number === 0 || number === 6
     const now = Date.now()
+    const sessions = liveSessions(v, now)
     const next = publicReset(state.oneReset?.feeds.codex, now)
     const text = JSON.stringify({
       route: target(nav.route),
@@ -135,7 +137,8 @@ export function MacApp(p: Input) {
       toast: systemText(p.toast),
       nextReset: next.phase === 'countdown' ? remaining(next.due - now) : '',
       unread: !!state.oneReset?.unread,
-      running: liveSessions(v, now).filter((s) => s.state === 'thinking' || s.state === 'streaming').length,
+      running: sessions.filter((s) => sessionRunning(s.state)).length,
+      awaiting: sessions.filter((s) => s.state === 'awaiting').length,
       terms: Object.fromEntries(
         [...groups.flatMap((g) => g.items), 'reset' as const].map((id) => [
           String(id),

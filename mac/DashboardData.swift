@@ -38,6 +38,7 @@ struct DashboardSnapshot: Decodable, Equatable {
   var nextReset = ""
   var unread = false
   var running = 0
+  var awaiting = 0
   var terms: [String: [String]] = [:]
   var period: Period?
   var alerts: [Alert] = []
@@ -45,7 +46,7 @@ struct DashboardSnapshot: Decodable, Equatable {
   init() {}
   private enum Key: String, CodingKey {
     case loading, error, route, back, forward, language, modal, busy, sync, issue, issueRoute
-    case toast, nextReset, unread, running, terms, period, alerts
+    case toast, nextReset, unread, running, awaiting, terms, period, alerts
   }
   init(from decoder: Decoder) throws {
     let box = try decoder.container(keyedBy: Key.self)
@@ -67,6 +68,7 @@ struct DashboardSnapshot: Decodable, Equatable {
     nextReset = read(.nextReset, nextReset)
     unread = read(.unread, unread)
     running = read(.running, running)
+    awaiting = read(.awaiting, awaiting)
     terms = read(.terms, terms)
     period = read(.period, nil)
     alerts = read(.alerts, alerts)
