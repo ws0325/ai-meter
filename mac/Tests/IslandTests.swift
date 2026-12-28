@@ -114,7 +114,8 @@ import SwiftUI
     try rep.representation(using: .png, properties: [:])!.write(to: target)
   }
   static func bitmap(
-    _ bar: MeterBar, _ model: IslandModel, high: Bool = false, at time: Date? = nil
+    _ bar: MeterBar, _ model: IslandModel, high: Bool = false, at time: Date? = nil,
+    scale: Int? = nil
   ) -> NSBitmapImageRep {
     let rect = CGRect(origin: .zero, size: model.bounds.size)
     let window = NSWindow(
@@ -122,14 +123,23 @@ import SwiftUI
     window.isOpaque = false
     window.backgroundColor = .clear
     window.appearance = NSAppearance(named: high ? .accessibilityHighContrastDarkAqua : .darkAqua)
-    let view = NSHostingView(rootView: IslandView(data: bar, model: model, testTime: time ?? clock))
+    let density = scale.map { CGFloat($0) } ?? window.backingScaleFactor
+    let content = IslandView(data: bar, model: model, testTime: time ?? clock)
+    let view = NSHostingView(rootView: content.environment(\.displayScale, density))
     view.sizingOptions = []
     window.contentView = view
     view.frame = rect
     view.layoutSubtreeIfNeeded()
     view.displayIfNeeded()
-    guard let rep = view.bitmapImageRepForCachingDisplay(in: rect) else {
-      fatalError("Missing bitmap")
+    let rep: NSBitmapImageRep
+    if scale != nil {
+      rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: Int(rect.width * density),
+        pixelsHigh: Int(rect.height * density), bitsPerSample: 8, samplesPerPixel: 4,
+        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+      rep.size = rect.size
+    } else {
+      rep = view.bitmapImageRepForCachingDisplay(in: rect)!
     }
     view.cacheDisplay(in: rect, to: rep)
     window.contentView = nil
@@ -600,10 +610,10 @@ import SwiftUI
 
   // Measure the drawn pixels. Reading the constants back would not notice a
   // ring that is only mounted while a tool is idle.
-  static func markTests() {
+  static func markTests(placement: IslandPlacement, scale: Int) {
     let bar = MeterBar(
       server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
-    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { clock })
+    let owner = MeterIsland(bar: bar, placement: placement, test: true, clock: { clock })
     defer { owner.stop() }
     let model = owner.model
     var data = fixture(gemini: true)
@@ -622,31 +632,31 @@ import SwiftUI
           ]
         }
         bar.summary = data
-        // The mark ends 8 pt before the camera. The bitmap has two pixels per point.
-        let rep = bitmap(bar, model)
-        let camera = notch.center - notch.cutout / 2 - owner.currentFrame.minX
-        let end = Int((camera - 8) * 2)
-        let center = (x: end - 24, y: rep.pixelsHigh / 2)
+        // The mark ends 8 pt before the camera, independently of screen scale.
+        let rep = bitmap(bar, model, scale: scale)
+        let camera = placement.center - placement.cutout / 2 - owner.currentFrame.minX
+        let end = Int((camera - 8) * CGFloat(scale))
+        let center = (x: end - 12 * scale, y: rep.pixelsHigh / 2)
         var ring = (min: Int.max, max: Int.min)
         var reach = 0.0
-        for x in (end - 52)..<(end + 8) {
-          for y in 8..<(rep.pixelsHigh - 8) {
+        for x in (end - 26 * scale)..<(end + 4 * scale) {
+          for y in (4 * scale)..<(rep.pixelsHigh - 4 * scale) {
             guard let pixel = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
               max(pixel.redComponent, pixel.greenComponent, pixel.blueComponent)
                 * pixel.alphaComponent > 0.1
             else { continue }
             ring = (min(ring.min, x), max(ring.max, x))
-            let distance = hypot(Double(x - center.x) + 0.5, Double(y - center.y) + 0.5) / 2
+            let distance = hypot(Double(x - center.x) + 0.5, Double(y - center.y) + 0.5) / Double(scale)
             if distance < 9.5 { reach = max(reach, distance) }
           }
         }
-        let label = "\(tool.name) \(state?.rawValue ?? "idle")"
-        precondition(ring == (end - 48, end - 1), "The ring moved: \(label) \(ring)")
+        let label = "\(tool.name) \(state?.rawValue ?? "idle") @\(scale)x"
+        precondition(ring == (end - 24 * scale, end - 1), "The ring moved: \(label) \(ring)")
         precondition(
           reach > 3 && reach <= 6.5, "The mark crowds its ring: \(label) \(reach)")
       }
     }
-    print("Verified a constant 24 pt ring and at least 3.5 pt around every mark in every state")
+    print("Verified a constant 24 pt ring and at least 3.5 pt around every mark at \(scale)x")
   }
 
   static func residencyTests() throws {
@@ -1542,7 +1552,14 @@ import SwiftUI
     heartbeatTests()
     try turnTests()
     try silentStates()
-    markTests()
+    // Keep the physical edges on pixel boundaries at 1x. At 2x also check
+    // the original half-point camera edges. Run both on every host.
+    let wholePixelNotch = IslandPlacement(
+      frame: screen, visible: notch.visible, inset: 32,
+      left: CGRect(x: 0, y: 1085, width: 771, height: 32),
+      right: CGRect(x: 957, y: 1085, width: 771, height: 32), anchor: nil)
+    markTests(placement: wholePixelNotch, scale: 1)
+    markTests(placement: notch, scale: 2)
     try residencyTests()
     try smartTests()
     try listTests()
