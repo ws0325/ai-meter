@@ -8,25 +8,27 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-macOS-arm64.dmg"><img src="docs/images/get-mac-en.svg" width="151" height="42" alt="Mac · Apple Silicon DMG"></a>&nbsp;
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.9.0/Argus-AI-Usage-1.9.0-macOS-arm64.dmg"><img src="docs/images/get-mac-en.svg" width="151" height="42" alt="Mac · Apple Silicon DMG"></a>&nbsp;
   <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows · x64 EXE"></a>
 </p>
 
-<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.3">v1.8.3 · Release notes</a></p>
+<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 · 1.8.3 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.9.0">Mac 1.9.0 · Release notes</a></p>
 
-<p align="center"><a href="#mac"><strong>New in 1.8 · The Mac dashboard</strong></a> &nbsp; · &nbsp; <a href="#one-reset">One Reset</a> &nbsp; · &nbsp; <a href="#windows">Windows live bar</a> &nbsp; · &nbsp; <a href="#install-and-update">Install and update</a></p>
+<p align="center"><a href="#mac"><strong>Mac 1.9 · Pin your live sessions</strong></a> &nbsp; · &nbsp; <a href="#one-reset">One Reset</a> &nbsp; · &nbsp; <a href="#windows">Windows live bar</a> &nbsp; · &nbsp; <a href="#install-and-update">Install and update</a></p>
 
-<p align="center"><img src="docs/images/island-1.8-en.png" width="620" alt="Claude is streaming while Gemini thinks"></p>
+<p align="center"><img src="docs/images/island-1.9-en.png" width="620" alt="Claude is streaming while Gemini thinks"></p>
 
-<p align="center"><sub>Actual Mac views from 1.8, rendered with sample data. Times are illustrative.</sub></p>
+<p align="center"><sub>Actual Mac views from 1.9, rendered with sample data. Times are illustrative.</sub></p>
 
 ## Mac
 
 You asked Claude to review a change and Codex to run the tests. Back in your editor, **48 tok/s** tells you Claude is still writing. A green check means Codex is done. Click the notch to see time, tokens and quota for each task.
 
-<p align="center"><img src="docs/images/sessions-1.8-en.png" width="680" alt="Live sessions in the island with streaming, thinking and completed tasks"></p>
+<p align="center"><img src="docs/images/sessions-1.9-en.png" width="680" alt="Live sessions in the island with streaming, thinking and completed tasks"></p>
 
-**Two favorites up top. Every account a click away.** Pick one or two tools in **Island & menu bar**. Smart mix makes room for a tool that just started working. Expand the island to compare five-hour and weekly limits across all connected accounts. No notch? Click the menu bar icon.
+**Keep your editor in focus and your agents in sight.** Pin the island and go back to typing. Pressing Esc in your editor leaves the panel open. In **Usage & cost**, you can also see when a model family from another vendor accounts for more than half a tool’s tokens.
+
+Choose one or two favorites in **Settings → Dynamic Island**. Smart mix makes room for a tool that just started working. On a Mac without a notch, open the same panel from the menu bar.
 
 **Which project is using tokens fastest?** Press **⌘3** for live sessions and the last minute of usage. Speed appears only when logs support it. Thinking is a status. Argus never displays or stores prompts or private reasoning.
 
@@ -36,7 +38,7 @@ You asked Claude to review a change and Codex to run the tests. Back in your edi
 
 Press **⌘2** and turn on Codex announcements. When Tibo says limits will reset by 8 a.m. tomorrow, the sidebar, Overview and One Reset all count down in your time zone. Put spare quota to work on that last test run.
 
-<p align="center"><img src="docs/images/reset-1.8-en.png" width="100%" alt="One Reset counting down to a public Codex deadline in local time"></p>
+<p align="center"><img src="docs/images/reset-1.9-en.jpg" width="100%" alt="One Reset counting down to a public Codex deadline in local time"></p>
 
 “By 8 a.m.” is a deadline. At zero, Argus distinguishes pending confirmation from a reported reset. When both times are available, you’ll see how early or late it was. No announcement means no guessed date. Check **Account** to verify your own limits.
 
@@ -44,22 +46,23 @@ Press **⌘2** and turn on Codex announcements. When Tibo says limits will reset
 
 [Data: codex-reset.com](https://codex-reset.com/) · [Claude Resets](https://clauderesets.com/) · [AGY Resets](https://agyresets.com/)
 
-## What did the work cost?
+## What did your subscription buy this month?
 
-<p align="center"><img src="docs/images/dashboard-1.8-en.png" width="100%" alt="The new Mac dashboard showing account limits, trends and spending"></p>
+<p align="center"><img src="docs/images/dashboard-1.9-en.jpg" width="100%" alt="The new Mac dashboard showing account limits, trends and spending"></p>
 
-In this example, Claude Code and Codex handled **958 requests** and used **63.78 million tokens**. The amounts below are in Chinese yuan.
+Search for a model in **Overview (⌘1)**. The totals, chart and table update together. In this example, 958 requests would cost about **¥665.35** at API rates. Actual spending was **¥284.80**. Argus keeps those amounts separate so the estimate never lands on your bill.
 
-| Amount | What it means |
-| --- | --- |
-| **¥284.80** actual spend | Payments recorded for this period. |
-| **¥700.10** API equivalent | The same usage priced at each model’s input, output and cache rates. |
+Open **Spending (⌘4)**. If a $20 subscription covered usage worth $60 at API rates on that platform during the same billing cycle, you’ll see **3×**. Pay-as-you-go charges stay out of that calculation. Under **Pricing**, review missing rates and older quotes. Your own prices always take precedence.
 
-Press **⌘4** to compare models and projects, **⌘5** for bills and budgets and **⌘6** for prices and exchange rates. Enter a $20 subscription once. The API equivalent is an estimate and never gets added to your bill.
+### Look back over 53 weeks
+
+Hover over a day in **Activity** for its token count, estimated cost and top tool. Select **Create share card** for this week, this month or the past 30 days. The image is drawn on your Mac, leaves out account and project names and hides money by default.
+
+<p align="center"><img src="docs/images/history-1.9-en.jpg" width="100%" alt="Usage details by model and a weekly activity grid in Overview"></p>
 
 ## Start on a Mac. Run the tests on Windows. Count the work once.
 
-Press **⌘9** on Mac or open **Data & settings → Device sync** on Windows. Choose the same private OneDrive, iCloud Drive or Google Drive folder on each computer. Prefer GitHub? Each device can use a different account through the [GitHub CLI](https://cli.github.com/). Give both accounts read and write access to the same dedicated, initialized private repository. There’s no server to run.
+Press **⌘6** on Mac and choose **Data → Sync** or open **Data & settings → Device sync** on Windows. Choose the same private OneDrive, iCloud Drive or Google Drive folder on each computer. Prefer GitHub? Each device can use a different account through the [GitHub CLI](https://cli.github.com/). Give both accounts read and write access to the same dedicated, initialized private repository. There’s no server to run.
 
 **Importing your entire history every month?** Argus skips identical records. If you confirm a correction for the same stable request ID, Argus replaces the token counts and recalculates the API equivalent using rates for the original request date. Your payments stay as you entered them.
 
@@ -71,20 +74,24 @@ While a tool is active, a small panel appears in the **bottom left, just above t
 
 ## Yesterday’s usage is there on day one
 
+On first launch, Argus shows which tools it found on your Mac. Connect an account and pick what goes on each side of the notch, or skip ahead and set it up later.
+
+<p align="center"><img src="docs/images/welcome-1.9-en.jpg" width="720" alt="First launch on Mac showing tools and local record counts"></p>
+
 1. **Open your dashboard.** On Mac, drag Argus from the DMG to Applications. On Windows, run the EXE and choose a drive and folder. The dashboard opens in its own window. Click the tray icon to bring it back.
 2. **Look back.** A new profile scans [supported local logs](docs/PLATFORMS.md) for Claude Code, Codex including archived sessions, OpenCode, Gemini CLI, Qwen Code, Kimi Code and ZCode. You can explore local usage without signing in.
-3. Open **Account** with **⌘7** on Mac or **Quotas & resets** on Windows. Follow the prompts to verify your official client. On Mac, **⌘F** finds any feature.
+3. Open **Account** with **⌘5** on Mac or **Quotas & resets** on Windows. Follow the prompts to verify your official client. On Mac, **⌘F** finds any feature.
 
 **Using the desktop apps?** Argus for Windows finds local Codex and Claude Code usage logs. In Quotas & resets, scan again to see local tracking and account verification separately. Counting tokens requires no separate CLI installation.
 
-**Using Gemini?** Sign in to Google’s [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) and open **Mac Account / Windows Quotas & resets → Gemini · Antigravity** for your five-hour and weekly limits. Token history from the older Gemini CLI is counted separately.
+**Using Gemini?** Sign in to Google’s [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) and open **Mac Account / Windows Quotas & resets → Gemini · Antigravity** for your five-hour and weekly limits. Token history from the older Gemini CLI is counted separately. On Mac, Argus also tries to detect your plan. If it can’t, choose one in **Account**. Choosing a plan does not create a bill.
 
 ## Install and update
 
 | Download | In-app update |
 | --- | --- |
-| [Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-macOS-arm64.dmg) | macOS 14 or later. You can update the Universal build directly from the menu bar. |
-| [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe) | Intel or AMD x64. Choose **Update now** (**Download update** on older versions) in the lower right, then **Restart now**. |
+| [Mac 1.9.0 · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.9.0/Argus-AI-Usage-1.9.0-macOS-arm64.dmg) | macOS 14 or later. You can update the Universal build directly from the menu bar. |
+| [Windows 1.8.3 · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe) | Intel or AMD x64. Choose **Update now** (**Download update** on older versions) in the lower right, then **Restart now**. |
 
 **Using 1.5.0 or earlier?** Quit Argus and install the current version manually once. Future updates will appear in the app.
 
@@ -94,7 +101,7 @@ For Intel Macs, Windows ARM64 or 32-bit Windows, [1.5.6](https://github.com/ws03
 
 In-app updates verify signed metadata. The Mac app is ad hoc signed and has not been notarized by Apple. The Windows installer has no Authenticode signature. Use the SHA-256 checksums below to verify manual downloads.
 
-[SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/SHA256SUMS-1.8.3.txt) · [Release notes](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.3) · [Changelog (中文)](CHANGELOG.md)
+[Mac SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.9.0/SHA256SUMS-1.9.0.txt) · [Windows SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/SHA256SUMS-1.8.3.txt) · [Release notes](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.9.0) · [Changelog (中文)](CHANGELOG.md)
 
 <details>
 <summary><strong>What syncs? What about cloud sessions?</strong></summary>

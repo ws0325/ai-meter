@@ -6,7 +6,7 @@
 
 ## 发行范围
 
-从 1.6.0 开始，每次发布只附加两个安装包和三份配套文件。以下以 1.6.0 为例。
+从 1.6.0 开始，同时更新两个平台时附加两个安装包和三份配套文件。以下以 1.6.0 为例。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -18,7 +18,16 @@
 
 保留 [1.5.6 历史发行版](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) 中的旧架构安装包。Windows x64 电脑上装有旧通用版或 x86 版的用户需先[手动换装一次 x64 版](GUIDE.zh-CN.md#获取桌面更新)。
 
-## 发布前
+## 只更新 Mac 时
+
+两个更新器都从 GitHub 的 Latest 读取清单。只更新 Mac 时，需要把上一正式版的签名文件 `windows.json` 原样附到新版本。Windows 客户端会按清单内的版本号从原标签下载安装包。
+
+1. 记录线上 Latest 的标签和两份清单。确认旧 `windows.json` 中的版本、大小和 SHA-256 与原标签下的 x64 安装包一致。
+2. 在干净的独立目录中检出待发布版本，使用 `npm ci`、`npm run build`、`ARGUS_ARCHIVES_ONLY=1 bash scripts/mac.sh` 生成 Apple 芯片 DMG。运行单元测试、界面测试、灵动岛测试及 `bash scripts/mac-smoke.sh`。
+3. 用 `node scripts/sign-updates.mjs --mac-only` 签署 Mac 安装包与更新源。用 `shasum -a 256` 为 DMG 单独生成对应的校验清单。不要构建 Windows 安装包或重新签署 Windows 清单。
+4. 草稿附四份文件：新 DMG、新 `appcast.xml`、Mac 校验清单与原版 `windows.json`。发布后重新下载两份 Latest 清单，逐字节对照，分别核对两个版本的下载链接、文件大小和 SHA-256。四语首页也要按平台分别标注版本。
+
+## 双平台发布前
 
 从采用 AGPL-3.0-only 的版本开始，核对发布标签与构建源码一致、用户能从发布页获取对应版本的完整源码和构建脚本。对照两端的 LICENSE.txt 与该标签的 LICENSE，并保留第三方组件各自的声明。旧标签和旧安装包按发布当时的许可保留。
 
@@ -35,7 +44,7 @@ node scripts/sign-updates.mjs
 
 [签名脚本](../scripts/sign-updates.mjs) 和 [Mac 构建](../scripts/mac.sh) 使用同一份固定版本、校验过 SHA-256 的 Sparkle 发行包。框架及其第三方许可随应用分发，位于 `Contents/Resources/Sparkle-LICENSE.txt`。
 
-## 发布与复核
+## 双平台发布与复核
 
 1. 在 GitHub 新建对应 `v主版本.次版本.补丁` 标签的草稿，指向构建所用提交。附上两个安装包、校验清单、`appcast.xml` 和 `windows.json`。任何安装文件有变化，都要重新生成签名和校验清单。
 2. 核对线上每个文件的长度与 SHA-256。可先用预发布验证带标签的地址。不要编辑已签名的 XML 和 JSON，也不要把缺少更新文件的版本标成 Latest。

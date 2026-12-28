@@ -8,25 +8,27 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-macOS-arm64.dmg"><img src="docs/images/get-mac-ja.svg" width="151" height="42" alt="Mac 版 · Apple Silicon DMG"></a>&nbsp;
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.9.0/Argus-AI-Usage-1.9.0-macOS-arm64.dmg"><img src="docs/images/get-mac-ja.svg" width="151" height="42" alt="Mac 版 · Apple Silicon DMG"></a>&nbsp;
   <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows 版 · x64 EXE"></a>
 </p>
 
-<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.3">v1.8.3 · リリースノート</a></p>
+<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 · 1.8.3 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.9.0">Mac 1.9.0 · リリースノート</a></p>
 
-<p align="center"><a href="#mac"><strong>1.8 の新機能 · Mac の新しいメイン画面</strong></a> &nbsp; · &nbsp; <a href="#one-reset">One Reset</a> &nbsp; · &nbsp; <a href="#windows">Windows ライブバー</a> &nbsp; · &nbsp; <a href="#インストールと更新">インストールと更新</a></p>
+<p align="center"><a href="#mac"><strong>Mac 1.9 · 実行中のセッションをピン留め</strong></a> &nbsp; · &nbsp; <a href="#one-reset">One Reset</a> &nbsp; · &nbsp; <a href="#windows">Windows ライブバー</a> &nbsp; · &nbsp; <a href="#インストールと更新">インストールと更新</a></p>
 
-<p align="center"><img src="docs/images/island-1.8-ja.png" width="620" alt="Claude は生成中、Gemini は思考中"></p>
+<p align="center"><img src="docs/images/island-1.9-ja.png" width="620" alt="Claude は生成中、Gemini は思考中"></p>
 
-<p align="center"><sub>1.8 の Mac 画面をサンプルデータで表示しています。予告時刻は説明用です。</sub></p>
+<p align="center"><sub>1.9 の Mac 画面をサンプルデータで表示しています。予告時刻は説明用です。</sub></p>
 
 ## Mac
 
 Claude にレビューを、Codex にテストを任せてエディタに戻る。画面上端の **48 tok/s** は Claude がまだ生成中の合図。緑のチェックは Codex の完了を知らせます。ノッチをクリックすれば、所要時間、トークン数、利用枠を一度に確認できます。
 
-<p align="center"><img src="docs/images/sessions-1.8-ja.png" width="680" alt="生成中、思考中、完了のセッションを表示するアイランド"></p>
+<p align="center"><img src="docs/images/sessions-1.9-ja.png" width="680" alt="生成中、思考中、完了のセッションを表示するアイランド"></p>
 
-**普段はお気に入りを、開くと全アカウントを。** 「アイランドとメニューバー」でツールを 1 つか 2 つ選びます。スマート切り替えでは作業を始めたツールが一時的に表示されます。展開すると各アカウントの 5 時間枠と週間枠を比較できます。ノッチがない Mac ではメニューバーから開けます。
+**エディタに戻っても、進み具合はひと目で。** ピンを押すとパネルが開いたままになり、エディタで Esc を押しても閉じません。別の会社のモデルがトークンの過半数を占めると、「使用量と費用」のツール名の下にそのモデルの系列が表示されます。
+
+「設定 → Dynamic Island」でよく使うツールを 1 つか 2 つ選べます。スマート切り替えでは、作業を始めたツールが一時的に表示されます。ノッチがない Mac でもメニューバーから開けます。
 
 **⌘3** で実行中のセッションと直近 60 秒の使用量を確認。速度は十分な記録がある場合にのみ表示します。「思考中」は動作状態です。会話本文や推論の内容を表示・保存することはありません。
 
@@ -36,7 +38,7 @@ Claude にレビューを、Codex にテストを任せてエディタに戻る�
 
 **⌘2** で One Reset を開き、Codex の公開通知を有効にします。「明日の朝 8 時までに」と予告されると、サイドバー、概要、One Reset が現地時刻で残り時間を表示。余った利用枠でテストをもう一度回せます。
 
-<p align="center"><img src="docs/images/reset-1.8-ja.png" width="100%" alt="Codex の公開リセット予告を現地時刻でカウントダウン"></p>
+<p align="center"><img src="docs/images/reset-1.9-ja.jpg" width="100%" alt="Codex の公開リセット予告を現地時刻でカウントダウン"></p>
 
 「8 時まで」は期限です。時刻が来ても、確認待ちとリセットの報告を区別します。予定と実績がそろえば前後の差を表示。予告がなければ未発表のままです。自分の利用枠は「アカウント」で再確認できます。
 
@@ -44,22 +46,23 @@ Claude にレビューを、Codex にテストを任せてエディタに戻る�
 
 [Data: codex-reset.com](https://codex-reset.com/) · [Claude Resets](https://clauderesets.com/) · [AGY Resets](https://agyresets.com/)
 
-## これだけ使って、実際にいくら払った？
+## 今月のサブスク、どれくらい使った？
 
-<p align="center"><img src="docs/images/dashboard-1.8-ja.png" width="100%" alt="利用枠、使用量の推移、実際の支払いをまとめた Mac の概要画面"></p>
+<p align="center"><img src="docs/images/dashboard-1.9-ja.jpg" width="100%" alt="利用枠、使用量の推移、実際の支払いをまとめた Mac の概要画面"></p>
 
-この例では、Claude Code と Codex を合わせて **958 件のリクエスト** で **約 6,378 万トークン** を使用しました。金額は中国人民元で表示しています。
+「概要」（**⌘1**）でモデル名を検索すると、合計、グラフ、明細をまとめて絞り込めます。画面の例では、958 件のリクエストを API 単価で換算すると約 **¥665.35**、実際の支払いは **¥284.80** です。換算額が支出に加算されることはありません。
 
-| 金額 | 内訳 |
-| --- | --- |
-| **284.80 元** の実支出 | この期間に記録した支払いの合計。 |
-| **700.10 元** の API 換算額 | 入力、出力、キャッシュなどをモデルごとの API 単価で計算した金額。 |
+「支出」（**⌘4**）で月額 20 ドルの契約を登録し、同じ請求期間にそのサービスで 60 ドル相当を使った場合、利用価値は **3 倍** と表示されます。従量課金の支払いは計算から除きます。「単価」では未登録のモデルや過去の単価を確認できます。手入力した単価が優先されます。
 
-**⌘4** で使用量の分析、**⌘5** で請求と予算、**⌘6** で単価と為替レートを確認できます。月額 20 ドルの支払いは月 1 回だけ記録します。API 換算額は実際の支払いに加算されません。
+### 過去 53 週間を振り返る
+
+「利用履歴」の日付にポインタを合わせると、その日のトークン数、換算額、最も使ったツールがわかります。「共有カードを作成」では今週、今月、直近 30 日間を選べます。画像は Mac 上で作成され、アカウント名やプロジェクト名は含まれません。金額も初期設定では非表示です。
+
+<p align="center"><img src="docs/images/history-1.9-ja.jpg" width="100%" alt="概要のモデル別明細と週ごとの利用履歴"></p>
 
 ## Mac で書いて、Windows でテスト。使用量はまとめて確認。
 
-Mac では **⌘9**、Windows では「データと設定」からデバイス同期を開きます。 両方のパソコンに同じ **OneDrive、iCloud Drive、Google Drive** の非公開フォルダを指定します。[GitHub CLI](https://cli.github.com/) を使う場合は、別々のアカウントでも、初期化済みの専用プライベートリポジトリに双方の読み書き権限があれば同期できます。サーバーを用意する必要はありません。
+Mac では **⌘6** で「データ → 同期」、Windows では「データと設定」からデバイス同期を開きます。 両方のパソコンに同じ **OneDrive、iCloud Drive、Google Drive** の非公開フォルダを指定します。[GitHub CLI](https://cli.github.com/) を使う場合は、別々のアカウントでも、初期化済みの専用プライベートリポジトリに双方の読み書き権限があれば同期できます。サーバーを用意する必要はありません。
 
 **毎月、過去の分も含めて書き出される場合は？** 同じリクエスト ID で内容も一致する記録はスキップします。トークン数に訂正があれば、確認後に元の記録を更新し、リクエスト当日の単価で API 換算額を再計算します。支払いの記録はそのままです。
 
@@ -71,20 +74,24 @@ Mac では **⌘9**、Windows では「データと設定」からデバイス�
 
 ## インストールした日から、昨日の作業を振り返る
 
+初回起動時に、この Mac で使ったツールを一覧で確認できます。アカウントの接続やノッチの左右に表示するツールの選択は、後からでもできます。
+
+<p align="center"><img src="docs/images/welcome-1.9-ja.jpg" width="720" alt="Mac の初回起動時に見つかったツールと記録件数"></p>
+
 1. **インストールして開く。** Mac では DMG を開き、Argus を「アプリケーション」にドラッグします。Windows では EXE を起動し、ドライブとフォルダーを選びます。専用ウィンドウを閉じた後は、タスクトレイのアイコンから再び開けます。
 2. **履歴を確認。** 初回は Claude Code、Codex（アーカイブを含む）、OpenCode、Gemini CLI、Qwen Code、Kimi Code、ZCode の[対応ログ](docs/PLATFORMS.md)を自動で読み込みます。ローカルの履歴を見るだけならログインは不要です。
-3. Mac は **⌘7**「アカウント」、Windows は「使用枠とリセット」から公式クライアントで認証してください。Mac の機能検索は **⌘F** です。
+3. Mac は **⌘5**「アカウント」、Windows は「使用枠とリセット」から公式クライアントで認証してください。Mac の機能検索は **⌘F** です。
 
 **デスクトップ版だけでも集計できます。** Windows では Codex と Claude Code のローカル使用ログを検出します。「使用枠とリセット」で再検出すると、ログの記録状況とアカウントの使用枠を個別に確認できます。トークンの集計に CLI の追加インストールは不要です。
 
-**Gemini を使う場合**　Google 公式の [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) にログインし、「Mac のアカウント / Windows の使用枠とリセット → Gemini · Antigravity」で 5 時間枠と週間枠を確認できます。旧 Gemini CLI のトークン履歴は別に集計します。
+**Gemini を使う場合**　Google 公式の [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) にログインし、「Mac のアカウント / Windows の使用枠とリセット → Gemini · Antigravity」で 5 時間枠と週間枠を確認できます。旧 Gemini CLI のトークン履歴は別に集計します。 Mac ではプラン名も自動で取得します。取得できない場合は「アカウント」で選べます。選択だけで支出が登録されることはありません。
 
 ## インストールと更新
 
 | ダウンロード | アプリ内更新 |
 | --- | --- |
-| [Mac 版 · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-macOS-arm64.dmg) | macOS 14 以降。Universal 版からもメニューバーで更新できます。 |
-| [Windows 版 · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe) | Intel または AMD の x64 搭載機。右下の「今すぐ更新」（旧版では「アップデートをダウンロード」）を選び、完了後に「今すぐ再起動」を選びます。 |
+| [Mac 版 1.9.0 · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.9.0/Argus-AI-Usage-1.9.0-macOS-arm64.dmg) | macOS 14 以降。Universal 版からもメニューバーで更新できます。 |
+| [Windows 版 1.8.3 · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe) | Intel または AMD の x64 搭載機。右下の「今すぐ更新」（旧版では「アップデートをダウンロード」）を選び、完了後に「今すぐ再起動」を選びます。 |
 
 **1.5.0 以前をお使いの場合**　Argus を終了し、初回のみ手動で最新版をインストールしてください。次回からアプリ内で更新できます。
 
@@ -94,7 +101,7 @@ Intel Mac、Windows ARM64、32 ビット Windows の最終対応版は [1.5.6](h
 
 アプリ内更新では署名を確認します。Mac 版はアドホック署名済みで、Apple の公証は受けていません。Windows インストーラーに Authenticode 署名はありません。手動ダウンロード時の照合には以下の SHA-256 をご利用ください。
 
-[SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/SHA256SUMS-1.8.3.txt) · [リリースノート](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.3) · [変更履歴（中国語）](CHANGELOG.md)
+[Mac SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.9.0/SHA256SUMS-1.9.0.txt) · [Windows SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/SHA256SUMS-1.8.3.txt) · [リリースノート](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.9.0) · [変更履歴（中国語）](CHANGELOG.md)
 
 <details>
 <summary><strong>同期するデータとクラウドセッションの扱い</strong></summary>
