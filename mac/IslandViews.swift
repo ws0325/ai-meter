@@ -963,6 +963,27 @@ private struct SessionList: View {
   }
 }
 
+// Keep formatting out of the nested ForEach / Button builders. Xcode 26
+// otherwise exhausts its type-checking budget on the live page.
+struct IslandQuotaChip: Identifiable {
+  let id: IslandProvider
+  let usedPercent: Double
+  let label: String
+  let compactLabel: String
+  let help: String
+  var accessibilityLabel: String { "\(id.displayName) \(label)" }
+
+  init?(_ provider: IslandProvider, summary: MeterSummary, at now: Date) {
+    guard let limit = provider.limits(summary, at: now).first else { return nil }
+    id = provider
+    usedPercent = limit.percent
+    label = summary.quotaDisplay.label(limit.percent)
+    compactLabel = String(format: "%g%%", summary.quotaDisplay.amount(limit.percent))
+    let reset = tr("{0} 重置", summary.clock(limit.reset, date: true))
+    help = "\(provider.displayName) · \(limit.islandTitle) · \(reset)"
+  }
+}
+
 private struct IslandControls: View {
   @ObservedObject var data: MeterBar
   @ObservedObject var model: IslandModel
@@ -1031,37 +1052,36 @@ private struct IslandControls: View {
     }
   }
   @ViewBuilder private var quotaChips: some View {
-    let rows = model.quotaProviders.compactMap { tool in
-      tool.limits(summary, at: now).first.map { (tool, $0) }
+    let rows = model.quotaProviders.compactMap {
+      IslandQuotaChip($0, summary: summary, at: now)
     }
     if !rows.isEmpty {
       ViewThatFits(in: .horizontal) {
-        quotaChips(rows) { summary.quotaDisplay.label($0) }
-        quotaChips(rows) { String(format: "%g%%", summary.quotaDisplay.amount($0)) }
+        quotaChips(rows, compact: false)
+        quotaChips(rows, compact: true)
       }
     }
   }
-  private func quotaChips(
-    _ rows: [(IslandProvider, MeterSummary.Limit)], text: @escaping (Double) -> String
-  ) -> some View {
+  private func quotaChips(_ rows: [IslandQuotaChip], compact: Bool) -> some View {
     HStack(spacing: 4) {
-      ForEach(rows, id: \.0) { provider, row in
-        Button {
-          model.page = .quota
-        } label: {
-          HStack(spacing: 4) {
-            IslandIcon(provider: provider, size: IslandMetrics.smallIcon)
-            Text(text(row.percent)).fixedSize()
-              .foregroundStyle(DashboardTheme.health(usedPercent: row.percent))
-          }
-        }
-        .buttonStyle(IslandChipStyle())
-        .accessibilityLabel(provider.displayName + " " + summary.quotaDisplay.label(row.percent))
-        .help(
-          provider.displayName + " · " + row.islandTitle + " · "
-            + tr("{0} 重置", summary.clock(row.reset, date: true)))
+      ForEach(rows) { chip in
+        quotaButton(chip, compact: compact)
       }
     }.islandBar()
+  }
+  private func quotaButton(_ chip: IslandQuotaChip, compact: Bool) -> some View {
+    Button {
+      model.page = .quota
+    } label: {
+      HStack(spacing: 4) {
+        IslandIcon(provider: chip.id, size: IslandMetrics.smallIcon)
+        Text(compact ? chip.compactLabel : chip.label).fixedSize()
+          .foregroundStyle(DashboardTheme.health(usedPercent: chip.usedPercent))
+      }
+    }
+    .buttonStyle(IslandChipStyle())
+    .accessibilityLabel(chip.accessibilityLabel)
+    .help(chip.help)
   }
 }
 

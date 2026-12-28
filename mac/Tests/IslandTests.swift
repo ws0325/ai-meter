@@ -1002,6 +1002,21 @@ import SwiftUI
     var data = fixture(gemini: true)
     bar.summary = data
     precondition(model.quotaProviders == [.claude, .codex, .gemini] && model.rows == 3)
+    // The live page can shorten the visible label, but not its VoiceOver
+    // description, reset time, or risk colour when showing remaining quota.
+    var remaining = data
+    remaining.quotaDisplay = .remaining
+    let chips = model.quotaProviders.compactMap { IslandQuotaChip($0, summary: data, at: now) }
+    precondition(chips.map(\.id) == model.quotaProviders)
+    precondition(chips.map(\.compactLabel) == ["46%", "86%", "26%"])
+    let codex = IslandQuotaChip(.codex, summary: remaining, at: now)!
+    precondition(codex.compactLabel == "14%" && codex.label == tr("剩余") + " 14%")
+    precondition(codex.usedPercent == 86 && codex.accessibilityLabel == "Codex " + codex.label)
+    let reset = tr("{0} 重置", data.clock(data.windows[2].reset, date: true))
+    precondition(codex.help == "Codex · " + tr("5 小时") + " · " + reset)
+    precondition(codex.help == chips[1].help)
+    precondition(IslandQuotaChip(.codex, summary: fixture(verified: false), at: now) == nil)
+    precondition(IslandQuotaChip(.codex, summary: data, at: now.addingTimeInterval(200_000)) == nil)
     precondition(owner.currentFrame == notch.rect(.expanded, rows: 3))
     precondition(owner.currentFrame.height == 240 + IslandMetrics.card + IslandMetrics.group)
     precondition(owner.currentFrame.maxY == screen.maxY && owner.presentationCount == before + 1)

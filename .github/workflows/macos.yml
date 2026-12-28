@@ -16,10 +16,6 @@ jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 15
-    # Xcode 26 can exhaust the default solver budget on IslandControls.quotaChips.
-    # Allow more type-checking work for the DMG and the island tests only.
-    env:
-      ADDITIONAL_SWIFT_DRIVER_FLAGS: -Xfrontend -solver-scope-threshold=4000000 -Xfrontend -solver-memory-threshold=1073741824
     steps:
       - uses: actions/checkout@v6
         with:
@@ -30,7 +26,11 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Build the Apple silicon DMG
-        run: npm run mac
+        run: |
+          xcodebuild -version
+          xcrun swiftc -version
+          npm run build
+          bash scripts/mac.sh
       - name: Exercise the native island and the live log push path
         run: |
           bash scripts/island-test.sh
