@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.2/Argus-AI-Usage-1.8.2-macOS-arm64.dmg"><img src="docs/images/get-mac-ja.svg" width="151" height="42" alt="Mac 版 · Apple Silicon DMG"></a>&nbsp;
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.2/Argus-AI-Usage-1.8.2-Windows-x64.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows 版 · x64 EXE"></a>
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-macOS-arm64.dmg"><img src="docs/images/get-mac-ja.svg" width="151" height="42" alt="Mac 版 · Apple Silicon DMG"></a>&nbsp;
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows 版 · x64 EXE"></a>
 </p>
 
-<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.2">v1.8.2 · リリースノート</a></p>
+<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.3">v1.8.3 · リリースノート</a></p>
 
 <p align="center"><a href="#mac"><strong>1.8 の新機能 · Mac の新しいメイン画面</strong></a> &nbsp; · &nbsp; <a href="#one-reset">One Reset</a> &nbsp; · &nbsp; <a href="#windows">Windows ライブバー</a> &nbsp; · &nbsp; <a href="#インストールと更新">インストールと更新</a></p>
 
@@ -83,18 +83,18 @@ Mac では **⌘9**、Windows では「データと設定」からデバイス�
 
 | ダウンロード | アプリ内更新 |
 | --- | --- |
-| [Mac 版 · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.2/Argus-AI-Usage-1.8.2-macOS-arm64.dmg) | macOS 14 以降。Universal 版からもメニューバーで更新できます。 |
-| [Windows 版 · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.2/Argus-AI-Usage-1.8.2-Windows-x64.exe) | Intel または AMD の x64 搭載機。右下の「今すぐ更新」（旧版では「アップデートをダウンロード」）を選び、完了後に「今すぐ再起動」を選びます。 |
+| [Mac 版 · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-macOS-arm64.dmg) | macOS 14 以降。Universal 版からもメニューバーで更新できます。 |
+| [Windows 版 · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe) | Intel または AMD の x64 搭載機。右下の「今すぐ更新」（旧版では「アップデートをダウンロード」）を選び、完了後に「今すぐ再起動」を選びます。 |
 
 **1.5.0 以前をお使いの場合**　Argus を終了し、初回のみ手動で最新版をインストールしてください。次回からアプリ内で更新できます。
 
-**Windows の Universal 版か x86 版をお使いですか？** 旧版は元のファイル名で更新を探します。x64 の PC では Argus を終了し、初回のみ [x64 版](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.2/Argus-AI-Usage-1.8.2-Windows-x64.exe)を同じフォルダに上書きインストールしてください。帳簿や設定はそのままに、次回からアプリ内で更新できます。
+**Windows の Universal 版か x86 版をお使いですか？** 旧版は元のファイル名で更新を探します。x64 の PC では Argus を終了し、初回のみ [x64 版](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe)を同じフォルダに上書きインストールしてください。帳簿や設定はそのままに、次回からアプリ内で更新できます。
 
 Intel Mac、Windows ARM64、32 ビット Windows の最終対応版は [1.5.6](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) です。
 
 アプリ内更新では署名を確認します。Mac 版はアドホック署名済みで、Apple の公証は受けていません。Windows インストーラーに Authenticode 署名はありません。手動ダウンロード時の照合には以下の SHA-256 をご利用ください。
 
-[SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.2/SHA256SUMS-1.8.2.txt) · [リリースノート](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.2) · [変更履歴（中国語）](CHANGELOG.md)
+[SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/SHA256SUMS-1.8.3.txt) · [リリースノート](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.3) · [変更履歴（中国語）](CHANGELOG.md)
 
 <details>
 <summary><strong>同期するデータとクラウドセッションの扱い</strong></summary>
