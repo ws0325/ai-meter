@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-macOS-arm64.dmg"><img src="docs/images/get-mac-ko.svg" width="151" height="42" alt="Mac · Apple Silicon DMG"></a>&nbsp;
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-Windows-x64.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows · x64 EXE"></a>
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-macOS-arm64.dmg"><img src="docs/images/get-mac-ko.svg" width="151" height="42" alt="Mac · Apple Silicon DMG"></a>&nbsp;
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-Windows-x64.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows · x64 EXE"></a>
 </p>
 
-<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.0">v1.8.0 · 릴리스 노트</a></p>
+<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.1">v1.8.1 · 릴리스 노트</a></p>
 
 <p align="center"><a href="#mac"><strong>1.8 새 기능 · 새로워진 Mac 메인 화면</strong></a> &nbsp; · &nbsp; <a href="#one-reset">One Reset</a> &nbsp; · &nbsp; <a href="#windows">Windows 실시간 표시줄</a> &nbsp; · &nbsp; <a href="#설치-및-업데이트">설치 및 업데이트</a></p>
 
@@ -83,18 +83,18 @@ Mac에서 **⌘9**를 누르거나 Windows에서 ‘데이터 및 설정 → 기
 
 | 다운로드 | 앱 내 업데이트 |
 | --- | --- |
-| [Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-macOS-arm64.dmg) | macOS 14 이상. 기존 Universal 버전도 메뉴 막대에서 바로 업데이트할 수 있습니다. |
-| [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-Windows-x64.exe) | Intel 또는 AMD x64 PC. 기본 창에서 ‘업데이트 다운로드’를 누른 뒤 ‘지금 다시 시작’을 선택하세요. |
+| [Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-macOS-arm64.dmg) | macOS 14 이상. 기존 Universal 버전도 메뉴 막대에서 바로 업데이트할 수 있습니다. |
+| [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-Windows-x64.exe) | Intel 또는 AMD x64 PC. 오른쪽 아래에서 ‘지금 업데이트’(이전 버전은 ‘업데이트 다운로드’)를 누른 뒤 ‘지금 다시 시작’을 선택하세요. |
 
 **1.5.0 이하 버전을 사용 중이라면** Argus를 종료하고 처음 한 번만 최신 버전을 직접 설치하세요. 이후에는 앱에서 업데이트할 수 있습니다.
 
-**Windows에서 Universal 또는 x86 버전을 설치하셨나요?** 기존 업데이트 도구는 원래 설치 파일 이름으로 새 버전을 찾습니다. x64 PC라면 Argus를 종료한 뒤 [x64 설치 파일](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-Windows-x64.exe)을 받아 같은 폴더에 한 번만 덮어 설치하세요. 장부와 설정은 그대로 유지되며 다음부터는 앱에서 업데이트할 수 있습니다.
+**Windows에서 Universal 또는 x86 버전을 설치하셨나요?** 기존 업데이트 도구는 원래 설치 파일 이름으로 새 버전을 찾습니다. x64 PC라면 Argus를 종료한 뒤 [x64 설치 파일](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-Windows-x64.exe)을 받아 같은 폴더에 한 번만 덮어 설치하세요. 장부와 설정은 그대로 유지되며 다음부터는 앱에서 업데이트할 수 있습니다.
 
 Intel Mac, Windows ARM64, 32비트 Windows는 [1.5.6](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6)이 마지막 지원 버전입니다.
 
 앱 내 업데이트는 서명을 확인합니다. Mac 앱은 임시 서명되었으며 Apple 공증을 받지 않았습니다. Windows 설치 파일에는 Authenticode 서명이 없습니다. 직접 다운로드할 때는 아래 SHA-256 값으로 파일을 확인하세요.
 
-[SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/SHA256SUMS-1.8.0.txt) · [릴리스 노트](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.0) · [변경 기록(중국어)](CHANGELOG.md)
+[SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/SHA256SUMS-1.8.1.txt) · [릴리스 노트](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.1) · [변경 기록(중국어)](CHANGELOG.md)
 
 <details>
 <summary><strong>어떤 데이터를 동기화하나요? 클라우드 세션도 포함되나요?</strong></summary>

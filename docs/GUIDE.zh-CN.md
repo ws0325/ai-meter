@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [支持的工具](PLATFORMS.md) · [测试与兼容性](ARCHITECTURE.md)
 
-## 1.8.0 快速导航
+## 1.8.1 快速导航
 
 [下载安装包](#选择安装包) · [从旧版更新](#获取桌面更新) · [设置 Mac 灵动岛](#mac-灵动岛) · [查看 Windows 实时栏](#在任务栏上方看实时用量) · [连接账号](#连接账号) · [同步设备](#mac-与-windows-合并统计)
 
@@ -35,21 +35,21 @@ Mac 从侧栏直接进入「导入与备份」「灵动岛与菜单栏」「隐�
 
 新用户按下表选择一个安装包。已经安装 1.6.0 的用户可以直接[在应用内更新](#获取桌面更新)。
 
-| 电脑 | 如何确认 | 下载 1.8.0 正式版 |
+| 电脑 | 如何确认 | 下载 1.8.1 正式版 |
 | --- | --- | --- |
-| Mac | 在「关于本机」确认搭载 Apple 芯片，系统为 macOS 14 或更高版本。 | [Argus-AI-Usage-1.8.0-macOS-arm64.dmg](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-macOS-arm64.dmg) |
-| Windows | 在系统设置中搜索「系统类型」，确认是 64 位操作系统、基于 x64 的处理器。 | [Argus-AI-Usage-1.8.0-Windows-x64.exe](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-Windows-x64.exe) |
+| Mac | 在「关于本机」确认搭载 Apple 芯片，系统为 macOS 14 或更高版本。 | [Argus-AI-Usage-1.8.1-macOS-arm64.dmg](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-macOS-arm64.dmg) |
+| Windows | 在系统设置中搜索「系统类型」，确认是 64 位操作系统、基于 x64 的处理器。 | [Argus-AI-Usage-1.8.1-Windows-x64.exe](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-Windows-x64.exe) |
 
-从 1.6.0 起仅更新上述两种安装包。Intel Mac、32 位 Windows 和 Windows ARM64 的旧安装包仍可在 [1.5.6 历史发行版](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) 找到。安装时无需另下 `appcast.xml`、`windows.json` 或 [SHA-256 校验清单](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/SHA256SUMS-1.8.0.txt)。
+从 1.6.0 起仅更新上述两种安装包。Intel Mac、32 位 Windows 和 Windows ARM64 的旧安装包仍可在 [1.5.6 历史发行版](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) 找到。安装时无需另下 `appcast.xml`、`windows.json` 或 [SHA-256 校验清单](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/SHA256SUMS-1.8.1.txt)。
 
 ## 获取桌面更新
 
-- **Mac**　右键点菜单栏的 Argus 图标，选「检查更新…」，按提示完成安装。Sparkle 会下载并验证 DMG 签名。同一菜单可切换「自动下载并在退出时安装更新」。
-- **Windows x64**　1.5.4 起会在主窗口提示新版。点「下载更新」，校验完成后点「立即重启」，应用会自动安装并重新打开，无需手动退出。也可以选「稍后」，等正常退出时安装。原安装目录和账本都会保留。
-- **Windows 手动检查**　点主窗口顶部的更新按钮，或在 1.8.0 打开「数据与设置 → 通用与扫描提醒 → 软件更新」。1.6.0 的入口在「设置 → 通用 → 软件更新」。
-- 应用默认约每 6 小时从 [GitHub Releases](https://github.com/ws0325/argus-ai-usage/releases/latest) 检查正式版。更新请求不含账本、凭证或对话。电脑离线时保留现有版本，之后再试。
+- **Mac**　右键点菜单栏的 Argus 图标，选「检查更新…」，按提示完成安装。Sparkle 会下载并验证 DMG 签名。同一菜单可切换「每天自动检查更新」。
+- **Windows x64**　1.5.4 起会在主窗口提示新版。点「立即更新」（旧版为「下载更新」），校验完成后点「立即重启」，应用会自动安装并重新打开，无需手动退出。也可以选「稍后」，等正常退出时安装。原安装目录和账本都会保留。
+- **Windows 手动检查**　点主窗口顶部的更新按钮，或在 1.8.1 打开「数据与设置 → 通用与扫描提醒 → 软件更新」。1.6.0 的入口在「设置 → 通用 → 软件更新」。
+- 应用默认每天从 [GitHub Releases](https://github.com/ws0325/argus-ai-usage/releases/latest) 检查正式版。右下角出现提示时，点「立即更新」开始下载，或点「×」收起本次提醒。更新请求不含账本、凭证或对话。电脑离线时保留现有版本，之后再试。
 
-**Windows x64 电脑上装的是旧通用版（Universal）或 x86 版？** 从托盘选择「退出 Argus AI Usage」，再手动运行一次[新版 Windows x64 专用安装包](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-Windows-x64.exe)，按向导完成安装。原账本保留。此后可直接在应用内更新。
+**Windows x64 电脑上装的是旧通用版（Universal）或 x86 版？** 从托盘选择「退出 Argus AI Usage」，再手动运行一次[新版 Windows x64 专用安装包](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-Windows-x64.exe)，按向导完成安装。原账本保留。此后可直接在应用内更新。
 
 **从 1.5.0 或更早版本升级** 时，先退出旧版，按[电脑类型](#选择安装包)手动安装一次新版。在 Windows 上请从托盘退出，关闭浏览器标签页不会退出应用。Mac 上可按 ⌘Q 或从菜单栏退出。
 

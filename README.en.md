@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-macOS-arm64.dmg"><img src="docs/images/get-mac-en.svg" width="151" height="42" alt="Mac · Apple Silicon DMG"></a>&nbsp;
-  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-Windows-x64.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows · x64 EXE"></a>
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-macOS-arm64.dmg"><img src="docs/images/get-mac-en.svg" width="151" height="42" alt="Mac · Apple Silicon DMG"></a>&nbsp;
+  <a href="https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-Windows-x64.exe"><img src="docs/images/get-windows.svg" width="123" height="42" alt="Windows · x64 EXE"></a>
 </p>
 
-<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.0">v1.8.0 · Release notes</a></p>
+<p align="center">macOS 14+ · Apple Silicon &nbsp; | &nbsp; Windows x64 &nbsp; | &nbsp; <a href="https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.1">v1.8.1 · Release notes</a></p>
 
 <p align="center"><a href="#mac"><strong>New in 1.8 · The Mac dashboard</strong></a> &nbsp; · &nbsp; <a href="#one-reset">One Reset</a> &nbsp; · &nbsp; <a href="#windows">Windows live bar</a> &nbsp; · &nbsp; <a href="#install-and-update">Install and update</a></p>
 
@@ -83,18 +83,18 @@ While a tool is active, a small panel appears in the **bottom left, just above t
 
 | Download | In-app update |
 | --- | --- |
-| [Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-macOS-arm64.dmg) | macOS 14 or later. You can update the Universal build directly from the menu bar. |
-| [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-Windows-x64.exe) | Intel or AMD x64. Choose **Download update**, then **Restart now** in the dashboard. |
+| [Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-macOS-arm64.dmg) | macOS 14 or later. You can update the Universal build directly from the menu bar. |
+| [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-Windows-x64.exe) | Intel or AMD x64. Choose **Update now** (**Download update** on older versions) in the lower right, then **Restart now**. |
 
 **Using 1.5.0 or earlier?** Quit Argus and install the current version manually once. Future updates will appear in the app.
 
-**Installed Universal or x86 on a Windows x64 PC?** The old updater looks for its original installer name. Quit Argus and run the [x64 installer](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-Windows-x64.exe) once in the same folder. Keep your ledger and settings. Future updates will appear in the app.
+**Installed Universal or x86 on a Windows x64 PC?** The old updater looks for its original installer name. Quit Argus and run the [x64 installer](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/Argus-AI-Usage-1.8.1-Windows-x64.exe) once in the same folder. Keep your ledger and settings. Future updates will appear in the app.
 
 For Intel Macs, Windows ARM64 or 32-bit Windows, [1.5.6](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) is the last supported release.
 
 In-app updates verify signed metadata. The Mac app is ad hoc signed and has not been notarized by Apple. The Windows installer has no Authenticode signature. Use the SHA-256 checksums below to verify manual downloads.
 
-[SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/SHA256SUMS-1.8.0.txt) · [Release notes](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.0) · [Changelog (中文)](CHANGELOG.md)
+[SHA-256](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.1/SHA256SUMS-1.8.1.txt) · [Release notes](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.1) · [Changelog (中文)](CHANGELOG.md)
 
 <details>
 <summary><strong>What syncs? What about cloud sessions?</strong></summary>
