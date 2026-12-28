@@ -35,6 +35,7 @@ const bundle = await build({
       import { onOneReset, windowsRequest } from './src/windows'
       window.onOneReset = onOneReset
       import { applyLanguage } from './src/i18n'
+      window.updateLocale = applyLanguage
       import { windowLabel } from './src/ui'
       import { General } from './src/preferences'
       const v = {state:{prefs:{theme:'light',zone:'UTC'}, language:'zh-Hans',os:'Windows'}}
@@ -151,17 +152,49 @@ try {
   const check = (t) => page.getByText(t, { exact: true }).waitFor()
   const next = '1.5.5'
   await page.waitForFunction(() => window.historyOps.length === 1)
-  await status({ next, open: true })
+  for (const file of ['style', 'preferences', 'dashboard', 'windows-accounts']) {
+    await page.addStyleTag({ content: readFileSync('src/' + file + '.css', 'utf8') })
+  }
+  await page.evaluate(() => {
+    document.documentElement.dataset.platform = 'windows'
+    document.querySelector('button').focus()
+  })
+  const card = page.locator('.update-notice')
+  await status({ checked: true })
+  assert.equal(await card.count(), 0)
+  await status({ next, checkedAt: 123 })
+  await check('发现新版本 1.5.5')
+  assert.equal(await page.locator('dialog[open]').count(), 0)
+  assert.ok(await page.evaluate(() => document.activeElement === document.querySelector('button')))
+  for (const [index, lang] of ['en', 'ja', 'ko', 'zh-Hans'].entries()) {
+    const width = [1080, 760, 420, 360][index]
+    await page.setViewportSize({ width, height: 640 })
+    await page.evaluate((language) => window.updateLocale(language), lang)
+    await status({ next, checkedAt: 123 })
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    const box = await card.boundingBox()
+    assert.ok(
+      box && Math.abs(width - box.x - box.width - 20) <= 1 && Math.abs(640 - box.y - box.height - 20) <= 1,
+    )
+    assert.equal(await card.evaluate((el) => el.scrollWidth > el.clientWidth + 1), false)
+    if (process.env.ARGUS_UPDATE_SHOTS)
+      await page.screenshot({ path: process.env.ARGUS_UPDATE_SHOTS + '/windows-' + lang + '.png' })
+  }
+  await page.setViewportSize({ width: 1280, height: 840 })
+  await click('关闭更新提醒')
+  await status({ next, checkedAt: 123 })
+  assert.equal(await card.count(), 0)
+  await status({ next, checkedAt: 86400123 })
   await check('发现新版本 1.5.5')
   assert.equal(await page.locator('[data-update-install]').count(), 0)
   assert.equal(await page.evaluate(() => window.historyOps.length), 1)
-  await click('下载更新')
+  await click('立即更新')
   await check('32%')
   await status({ next, failed: true })
   await check('下载失败，请重试')
-  await click('下载更新')
+  await click('立即更新')
   await click('后台下载')
-  await status({ next, ready: true, open: true })
+  await status({ next, ready: true })
   await check('版本 1.5.5 已下载并通过校验')
   await page.evaluate(() => (document.querySelector('main').dataset.draft = '1'))
   await click('立即重启')
@@ -192,9 +225,6 @@ try {
     ['update-toggle', { automatic: false }],
     ['update-install', { version: next }],
   ])
-  for (const file of ['style', 'preferences', 'dashboard', 'windows-accounts']) {
-    await page.addStyleTag({ content: readFileSync('src/' + file + '.css', 'utf8') })
-  }
   await page.evaluate(() => {
     document.documentElement.dataset.platform = 'windows'
     document.querySelector('main').className = 'app in-settings'

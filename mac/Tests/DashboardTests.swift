@@ -3,6 +3,7 @@ import Foundation
 // Synthetic data only. No notification center, running service, profile or network.
 @main @MainActor struct DashboardTests {
   static func main() {
+    testUpdates()
     let model = DashboardModel()
     var destinations: [String] = []
     model.deliver = { if $0 == "goto" { destinations.append($1) } }
@@ -34,6 +35,46 @@ import Foundation
     precondition(DashboardPage.expectedRoutes.count == 19)
     print("Dashboard navigation, pending destination and search OK")
     testPlan()
+  }
+
+  static func testUpdates() {
+    let info = try! PropertyListSerialization.propertyList(
+      from: Data(contentsOf: URL(fileURLWithPath: "mac/Info.plist")), format: nil
+    ) as! [String: Any]
+    precondition(info["SUScheduledCheckInterval"] as? Int == 24 * 60 * 60)
+    precondition(info["SUEnableAutomaticChecks"] as? Bool == true)
+    precondition(info["SUAllowsAutomaticUpdates"] as? Bool == false)
+    precondition(info["SURequireSignedFeed"] as? Bool == true)
+    let model = DashboardModel()
+    let first = DashboardModel.UpdateOffer(version: "2.0.0", build: "101")
+    let second = DashboardModel.UpdateOffer(version: "2.0.1", build: "102")
+    var choices: [Bool] = []
+    model.updateChoice = { [weak model] _, accepted in
+      choices.append(accepted)
+      model?.updateOffer = nil
+    }
+    model.updateOffer = first
+    precondition(model.visibleOffer == nil)
+    model.update(#"{"route":"0","modal":true}"#)
+    precondition(model.visibleOffer == nil)
+    model.update(#"{"route":"0"}"#)
+    precondition(model.visibleOffer == first)
+    model.say("Testing")
+    precondition(model.visibleOffer == nil)
+    model.dismissToast()
+    model.chooseUpdate(first, install: false)
+    precondition(model.visibleOffer == nil && choices == [false])
+    model.updateOffer = second
+    model.chooseUpdate(first, install: true)
+    model.detach()
+    precondition(model.visibleOffer == nil)
+    model.update(#"{"loading":true}"#)
+    model.update(#"{"route":"0"}"#)
+    precondition(model.visibleOffer == second)
+    model.chooseUpdate(second, install: true)
+    model.chooseUpdate(second, install: true)
+    precondition(choices == [false, true])
+    print("Daily update reminder, dismissal, modal priority, reopen and stale buttons OK")
   }
 
   static func testPlan() {

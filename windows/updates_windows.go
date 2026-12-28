@@ -130,7 +130,8 @@ func (u *desktopUpdates) runWindow(d *desktopWindow, show func() error, closeWin
 				u.percent = percent
 				u.publish(d, false)
 			case result := <-u.result:
-				u.publish(d, u.finish(result))
+				u.finish(result)
+				u.publish(d, false)
 			case err := <-done:
 				if err == nil {
 					u.prepareQuit()

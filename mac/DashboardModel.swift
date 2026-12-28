@@ -10,6 +10,18 @@ import WebKit
   @Published private(set) var connected = false
   @Published private(set) var toast: Toast?
   @Published private(set) var searching = 0
+  struct UpdateOffer: Equatable, Codable {
+    let version, build: String
+  }
+  @Published var updateOffer: UpdateOffer?
+  var updateChoice: (UpdateOffer, Bool) -> Void = { _, _ in }
+  var visibleOffer: UpdateOffer? {
+    connected && !shared.modal && toast == nil ? updateOffer : nil
+  }
+  func chooseUpdate(_ offer: UpdateOffer, install: Bool) {
+    guard visibleOffer == offer else { return }
+    updateChoice(offer, install)
+  }
   struct Toast: Equatable {
     let text: String
     let stamp = UUID()

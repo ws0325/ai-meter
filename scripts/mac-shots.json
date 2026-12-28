@@ -1,5 +1,12 @@
 [
   {
+    "name": "daily-update",
+    "route": "0",
+    "width": 760,
+    "height": 560,
+    "updateVersion": "2.0.0"
+  },
+  {
     "name": "0",
     "route": "0",
     "width": 1380,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDownToLine, CircleCheck, LoaderCircle, RefreshCw } from 'lucide-react'
+import { ArrowDownToLine, CircleCheck, LoaderCircle, RefreshCw, X } from 'lucide-react'
 import { Modal } from './ui'
 import { tr, systemText } from './i18n'
 import { windowsRequest } from './windows'
@@ -12,12 +12,15 @@ type Update = {
   automatic: boolean
   checking: boolean
   checked: boolean
+  checkedAt?: number
   downloading: boolean
   progress?: number
   ready: boolean
   failed: boolean
   open?: boolean
 }
+
+const snoozed = 'argus.update.later'
 
 export function WindowsUpdate() {
   const [state, set] = useState<Update>()
@@ -26,6 +29,13 @@ export function WindowsUpdate() {
   const [error, problem] = useState('')
   const [draft, confirm] = useState(false)
   const [pending, mark] = useState('')
+  const [later, defer] = useState(() => {
+    try {
+      return localStorage.getItem(snoozed)
+    } catch {
+      return null
+    }
+  })
   const revision = useRef(0)
 
   // Progress and completion can arrive before the acknowledgement of the
@@ -38,7 +48,7 @@ export function WindowsUpdate() {
       const result = await windowsRequest<Update>(op, payload)
       if (ticket !== revision.current) return
       set(result)
-      if (result.open || (op === 'update-state' && result.next)) show(true)
+      if (result.open) show(true)
     } catch (e) {
       if (ticket === revision.current) problem(systemText((e as Error).message))
     } finally {
@@ -68,6 +78,8 @@ export function WindowsUpdate() {
 
   const next = state?.next
   const ready = state?.ready && next
+  const reminder =
+    next && [next, state.checkedAt, ready ? 'ready' : state.failed ? 'failed' : 'offer'].join('/')
   const checking = state?.checking || pending === 'update-check'
   const downloading = state?.downloading || pending === 'update-download'
   const busy = !!(pending || checking || downloading || installing)
@@ -88,6 +100,7 @@ export function WindowsUpdate() {
     if (busy || !ready) return
     if (!draft && document.querySelector('[data-draft="1"]')) {
       confirm(true)
+      show(true)
       return
     }
     wait(true)
@@ -100,7 +113,17 @@ export function WindowsUpdate() {
     }
   }
   const close = () => {
-    if (!installing) show(false)
+    if (installing) return
+    if (reminder) {
+      defer(reminder)
+      try {
+        localStorage.setItem(snoozed, reminder)
+      } catch {
+        // The in-memory choice still applies if WebView storage is unavailable.
+      }
+    }
+    show(false)
+    confirm(false)
   }
   const status = installing
     ? tr('正在安装，完成后将自动重新打开。')
@@ -136,6 +159,69 @@ export function WindowsUpdate() {
           </span>
         )}
       </button>
+      {!visible &&
+        next &&
+        reminder !== later &&
+        !checking &&
+        (state.automatic || downloading || ready) &&
+        createPortal(
+          <section className="windows-update update-notice" aria-label={tr('软件更新')}>
+            <div className="update-heading">
+              <strong className="tools" role="status">
+                {ready ? <CircleCheck size={18} /> : <ArrowDownToLine size={18} />}
+                {status}
+              </strong>
+              <button
+                type="button"
+                className="icon"
+                aria-label={tr('关闭更新提醒')}
+                title={tr('关闭更新提醒')}
+                disabled={installing}
+                onClick={close}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {downloading && (
+              <div className="tools">
+                <progress max={100} value={progress} aria-label={tr('正在下载更新…')} />
+                {progress != null && <span>{progress}%</span>}
+              </div>
+            )}
+            {(error || (state.failed && !ready && !busy)) && (
+              <p role="alert" className="error">
+                {error || tr('下载失败，请重试')}
+              </p>
+            )}
+            <div className="tools update-actions">
+              <button className="btn" disabled={installing} onClick={close}>
+                {downloading ? tr('后台下载') : tr('稍后')}
+              </button>
+              {ready ? (
+                <button
+                  className="primary"
+                  data-update-install={ready}
+                  disabled={busy}
+                  onClick={() => void install()}
+                >
+                  {tr('立即重启')}
+                </button>
+              ) : (
+                !downloading && (
+                  <button
+                    className="primary"
+                    data-update-download={next}
+                    disabled={busy}
+                    onClick={() => void action('update-download', { version: next })}
+                  >
+                    {tr('立即更新')}
+                  </button>
+                )
+              )}
+            </div>
+          </section>,
+          document.body,
+        )}
       {visible &&
         createPortal(
           <Modal title={tr('软件更新')} close={close}>
@@ -179,7 +265,7 @@ export function WindowsUpdate() {
                   {error}
                 </p>
               )}
-              {state?.available && !next && (
+              {state?.available && !downloading && !installing && (
                 <label className="tools">
                   <input
                     type="checkbox"
@@ -187,7 +273,7 @@ export function WindowsUpdate() {
                     disabled={busy}
                     onChange={(e) => void action('update-toggle', { automatic: e.target.checked })}
                   />
-                  {tr('自动检查更新')}
+                  {tr('每天自动检查更新')}
                 </label>
               )}
               <div className="tools update-actions">

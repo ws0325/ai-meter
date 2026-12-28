@@ -886,6 +886,47 @@ main .observations p:first-child {
   }
 }
 
+/* A scheduled update stays inside the dashboard. Native dialogs and
+   onboarding keep priority, even when a download finishes behind them. */
+.update-notice {
+  position: fixed;
+  inset: auto 20px 20px auto;
+  z-index: 24;
+  display: grid;
+  gap: 12px;
+  width: min(344px, calc(100vw - 40px));
+  padding: 16px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 22%);
+  overflow-wrap: anywhere;
+}
+body:has(dialog[open]) .update-notice {
+  display: none;
+}
+.update-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.update-heading .icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.windows-update.update-notice strong {
+  flex-wrap: nowrap;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.windows-update.update-notice .update-actions {
+  padding-top: 0;
+  flex-wrap: wrap;
+}
+
 .windows-update progress {
   flex: 1;
   min-width: 0;

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -56,8 +57,9 @@ func TestDashboardUpdateStages(t *testing.T) {
 	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
 		t.Fatal("check staged a file")
 	}
-	if !u.finish(updateResult{ready: offer}) || u.finish(updateResult{ready: offer}) {
-		t.Fatal("prompt once for a new version")
+	u.finish(updateResult{ready: offer, manifest: signed})
+	if v := snapshot(); v.Open || v.CheckedAt == 0 {
+		t.Fatal("automatic check forced a dialog or lost its timestamp", v)
 	}
 	if v := snapshot(); !v.Automatic || v.Next != version || v.Ready || v.Downloading || v.Checking {
 		t.Fatal(v)
@@ -72,7 +74,8 @@ func TestDashboardUpdateStages(t *testing.T) {
 	if u.accepts(target, false) || u.accepts(target, true) || !snapshot().Downloading {
 		t.Fatal("overlapping commands")
 	}
-	if !u.finish(updateResult{err: invalidUpdate}) || !snapshot().Failed || !u.accepts(target, false) {
+	u.finish(updateResult{err: invalidUpdate})
+	if !snapshot().Failed || !u.accepts(target, false) {
 		t.Fatal("download retry unavailable")
 	}
 	u.downloading = true
@@ -89,7 +92,8 @@ func TestDashboardUpdateStages(t *testing.T) {
 		}
 		prev = p
 	}
-	if prev == 0 || !u.finish(updateResult{ready: ready}) || !u.accepts(target, true) || u.accepts(wrong, true) || u.accepts(target, false) {
+	u.finish(updateResult{ready: ready})
+	if prev == 0 || !u.accepts(target, true) || u.accepts(wrong, true) || u.accepts(target, false) {
 		t.Fatal("restart must require a verified installer")
 	}
 	if v := snapshot(); !v.Ready || v.Progress != 100 || v.Failed || v.Downloading || v.Checking {
@@ -175,5 +179,56 @@ func TestQuitConsumesOnlyVerifiedInstallerOnce(t *testing.T) {
 		if u.takeInstaller() != nil {
 			t.Fatal("duplicate launch after WM_CLOSE")
 		}
+	}
+}
+
+func TestDailyCheckInterval(t *testing.T) {
+	if checkInterval != 24*time.Hour {
+		t.Fatalf("daily check interval is %s", checkInterval)
+	}
+}
+
+func TestDailyCheckSurvivesRestart(t *testing.T) {
+	key, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := manifest{"ws0325/argus-ai-usage/windows/v1", "2.0.0", map[string]asset{"x64": {42, fmt.Sprintf("%x", sha256.Sum256(nil))}}}
+	data, _ := json.Marshal(m)
+	signed, _ := json.Marshal(map[string][]byte{"payload": data, "signature": ed25519.Sign(priv, data)})
+	dir := t.TempDir()
+	u := desktopUpdates{dir: dir, automatic: true, variant: "x64", timer: time.NewTimer(time.Hour)}
+	defer u.stop()
+	u.finish(updateResult{manifest: signed})
+	stat, err := os.Stat(filepath.Join(dir, "daily.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := stat.ModTime()
+	for _, tc := range []struct {
+		elapsed, delay time.Duration
+		version        string
+		offer          bool
+	}{
+		{3 * time.Hour, 21 * time.Hour, "1.0.0", true},
+		{time.Minute, 24*time.Hour - time.Minute, "2.0.0", false},
+		{24 * time.Hour, 15 * time.Second, "1.0.0", false},
+		{-time.Second, 15 * time.Second, "1.0.0", false},
+	} {
+		next := desktopUpdates{dir: dir, variant: "x64"}
+		delay := next.restoreCheck(key, tc.version, last.Add(tc.elapsed))
+		if delay != tc.delay || (next.pending != nil) != tc.offer {
+			t.Fatal("wrong restart schedule", delay, next.pending)
+		}
+		if tc.offer && (next.checkedAt != u.checkedAt || next.pending.Path != "") {
+			t.Fatal("repeated or unverified download")
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "daily.json"), []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := desktopUpdates{dir: dir, variant: "x64"}
+	if reloaded.restoreCheck(key, "1.0.0", time.Now().Add(time.Hour)) != 15*time.Second || reloaded.pending != nil {
+		t.Fatal("untrusted cache reused")
 	}
 }

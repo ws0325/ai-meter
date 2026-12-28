@@ -50,6 +50,40 @@ struct DashboardView: View {
     .tint(DashboardTheme.accent)
     .preferredColorScheme(.dark)
     .overlay(alignment: .bottom) { toast }
+    .overlay(alignment: .bottomTrailing) {
+      if let offer = model.visibleOffer {
+        VStack(alignment: .leading, spacing: 12) {
+          HStack(spacing: 8) {
+            Label(tr("发现新版本 {0}", offer.version), systemImage: "arrow.down.circle")
+              .font(.system(size: 15, weight: .semibold))
+              .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button { model.chooseUpdate(offer, install: false) } label: {
+              Image(systemName: "xmark").font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(DashboardTheme.soft).frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel(tr("关闭更新提醒")).help(tr("关闭更新提醒"))
+          }
+          HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            Button { model.chooseUpdate(offer, install: false) } label: {
+              Text(tr("稍后")).padding(.horizontal, 14).frame(height: 32)
+                .contentShape(Capsule())
+            }
+            Button { model.chooseUpdate(offer, install: true) } label: {
+              Text(tr("立即更新")).foregroundStyle(.black)
+                .padding(.horizontal, 16).frame(height: 32)
+                .background(DashboardTheme.accent, in: Capsule())
+            }
+          }.font(.system(size: 13, weight: .semibold)).buttonStyle(.plain)
+        }
+        .frame(width: 272, alignment: .leading).padding(16)
+        .dashboardGlass(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(tr("软件更新"))
+        .padding(20)
+      }
+    }
   }
 
   @ViewBuilder private var waiting: some View {

@@ -24,7 +24,8 @@ const (
 	releaseBase   = "https://github.com/ws0325/argus-ai-usage/releases/"
 	releaseKey    = "VpxCB1z3H5L7Ywr84FYvDLPRlVmfeSsic3N2ndCAHGY="
 	maxInstaller  = 256 << 20
-	checkInterval = 6 * time.Hour
+	checkInterval = 24 * time.Hour
+	manifestLimit = 16 << 10
 )
 
 var releaseVersion = "dev" // set at link time
@@ -167,7 +168,23 @@ func fetchInstaller(ctx context.Context, c *http.Client, publicKey ed25519.Publi
 // The automatic check is intentionally limited to the signed manifest. It
 // cannot fetch an EXE, even when the user has automatic checks enabled.
 func fetchOffer(ctx context.Context, c *http.Client, publicKey ed25519.PublicKey, current, variant string, relocate bool) (*upgrade, error) {
-	const limit = 16 << 10
+	data, err := fetchManifest(ctx, c, current, relocate)
+	if err != nil {
+		return nil, err
+	}
+	minVersion := current
+	if relocate {
+		minVersion = "0.0.0"
+	}
+	u, err := selectUpgrade(data, publicKey, minVersion, variant)
+	if relocate && (u == nil || u.Version != current) {
+		return nil, invalidUpdate
+	}
+	return u, err
+}
+
+func fetchManifest(ctx context.Context, c *http.Client, current string, relocate bool) ([]byte, error) {
+	const limit = manifestLimit
 	feed := releaseBase + "latest/download/windows.json"
 	if relocate {
 		if !stableVersion.MatchString(current) {
@@ -186,15 +203,7 @@ func fetchOffer(ctx context.Context, c *http.Client, publicKey ed25519.PublicKey
 	if err != nil || len(data) > limit {
 		return nil, invalidUpdate
 	}
-	minVersion := current
-	if relocate {
-		minVersion = "0.0.0"
-	}
-	u, err := selectUpgrade(data, publicKey, minVersion, variant)
-	if relocate && (u == nil || u.Version != current) {
-		return nil, invalidUpdate
-	}
-	return u, err
+	return data, nil
 }
 
 type downloadProgress struct {

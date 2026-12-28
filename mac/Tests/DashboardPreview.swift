@@ -45,6 +45,7 @@ struct PreviewShot: Decodable {
   var script: String?
   /// Saves only the window, without the drawn desktop around it.
   var bare: Bool?
+  var updateVersion: String?
 }
 
 @MainActor private final class Bridge: NSObject, WKScriptMessageHandler,
@@ -176,12 +177,16 @@ struct PreviewShot: Decodable {
         try await Task.sleep(for: .milliseconds(30))
       }
       if model.shared.route != shot.route { problems.append(shot.name + ": wrong route") }
+      model.updateOffer = shot.updateVersion.map { .init(version: $0, build: "preview") }
       _ = try? await web.evaluateJavaScript("scrollTo(0, \(shot.scroll ?? 0))")
       if let script = shot.script {
         try await Task.sleep(for: .milliseconds(700))
         _ = try? await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
       }
       try await Task.sleep(for: .milliseconds(650))
+      if let version = shot.updateVersion, model.visibleOffer?.version != version {
+        problems.append(shot.name + ": update reminder hidden or stale")
+      }
       // Between two ticks of the countdown, so no digit is caught on its way.
       let report = try await web.callAsyncJavaScript(
         """
@@ -201,10 +206,20 @@ struct PreviewShot: Decodable {
       if let errors = try? await web.evaluateJavaScript("window.problems") as? [String], !errors.isEmpty {
         problems.append(shot.name + ": " + errors.joined(separator: ", "))
       }
-      try await capture(
-        shot.bare == true ? [window] : [paper, window],
-        frame: shot.bare == true ? window.frame : paper.frame, screen: screen,
-        to: folder.appendingPathComponent(shot.name + ".png"))
+      // ScreenCaptureKit occasionally fails to start a stream during a resize.
+      // Retry only that transient error, keeping the same shot and layout checks.
+      for attempt in 0...2 {
+        do {
+          try await capture(
+            shot.bare == true ? [window] : [paper, window],
+            frame: shot.bare == true ? window.frame : paper.frame, screen: screen,
+            to: folder.appendingPathComponent(shot.name + ".png"))
+          break
+        } catch let error as NSError where attempt < 2
+          && error.domain == "com.apple.ScreenCaptureKit.SCStreamErrorDomain" && error.code == -3811 {
+          try await Task.sleep(for: .milliseconds(350))
+        }
+      }
     }
     for problem in problems { print("FAILED", problem) }
     exit(problems.isEmpty ? 0 : 1)

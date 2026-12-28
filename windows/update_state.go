@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,8 +13,9 @@ import (
 )
 
 type updateResult struct {
-	ready *upgrade
-	err   error
+	ready    *upgrade
+	manifest []byte
+	err      error
 }
 
 // The tray owns the state. Only the current request has a result channel in
@@ -28,6 +31,7 @@ type desktopUpdates struct {
 	percent            int
 	progress           <-chan int
 	lastError, checked bool
+	checkedAt          int64
 }
 
 func newDesktopUpdates(root string, smoke bool) *desktopUpdates {
@@ -50,8 +54,39 @@ func newDesktopUpdates(root string, smoke bool) *desktopUpdates {
 	u.timer = time.NewTimer(15 * time.Second)
 	if !u.automatic {
 		u.timer.Stop()
+	} else if key, err := base64.StdEncoding.DecodeString(releaseKey); err == nil {
+		u.timer.Reset(u.restoreCheck(key, releaseVersion, time.Now()))
 	}
 	return u
+}
+
+// Restarting the dashboard must not restart the daily clock. Only reuse a
+// fresh, verified manifest. Never trust cached paths or an unsigned offer.
+func (u *desktopUpdates) restoreCheck(key ed25519.PublicKey, current string, now time.Time) time.Duration {
+	const startup = 15 * time.Second
+	f, err := os.Open(filepath.Join(u.dir, "daily.json"))
+	if err != nil {
+		return startup
+	}
+	defer f.Close()
+	stat, err := f.Stat()
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() > manifestLimit {
+		return startup
+	}
+	age := now.Sub(stat.ModTime())
+	if age < 0 || age >= checkInterval {
+		return startup
+	}
+	data, err := io.ReadAll(io.LimitReader(f, manifestLimit+1))
+	if err != nil || len(data) > manifestLimit {
+		return startup
+	}
+	offer, err := selectUpgrade(data, key, current, u.variant)
+	if err != nil {
+		return startup
+	}
+	u.pending, u.checked, u.checkedAt = offer, true, stat.ModTime().UnixMilli()
+	return checkInterval - age
 }
 
 func (u *desktopUpdates) tick() <-chan time.Time {
@@ -161,39 +196,56 @@ func (u *desktopUpdates) start(download bool) {
 		u.progress = progress
 		go func() {
 			next, err := offer.download(ctx, releaseClient(), dir, progress)
-			result <- updateResult{next, err}
+			result <- updateResult{ready: next, err: err}
 		}()
 		return
 	}
 	go func() {
 		key, err := base64.StdEncoding.DecodeString(releaseKey)
 		if err != nil {
-			result <- updateResult{nil, err}
+			result <- updateResult{err: err}
 			return
 		}
-		next, err := fetchOffer(ctx, releaseClient(), key, releaseVersion, variant, false)
-		result <- updateResult{next, err}
+		data, err := fetchManifest(ctx, releaseClient(), releaseVersion, false)
+		if err != nil {
+			result <- updateResult{err: err}
+			return
+		}
+		next, err := selectUpgrade(data, key, releaseVersion, variant)
+		result <- updateResult{ready: next, manifest: data, err: err}
 	}()
 }
 
-// Promote only the result channel owned by the current event loop. Opening
-// the prompt twice for one offer would override a user's Later decision.
-func (u *desktopUpdates) finish(r updateResult) bool {
+// Only the owning loop may cache an accepted result. Disabling updates
+// disconnects the result channel, including any late network completion.
+func (u *desktopUpdates) finish(r updateResult) {
 	download := u.downloading
 	u.stop()
 	u.checked, u.lastError = true, r.err != nil
-	open := download
 	if r.err == nil {
-		open = open || (r.ready != nil && (u.pending == nil || r.ready.Version != u.pending.Version))
+		if !download && len(r.manifest) > 0 {
+			u.checkedAt = time.Now().UnixMilli()
+			if u.automatic && os.MkdirAll(u.dir, 0700) == nil {
+				path := filepath.Join(u.dir, "daily.json")
+				if os.WriteFile(path, r.manifest, 0600) == nil {
+					if stat, err := os.Stat(path); err == nil {
+						u.checkedAt = stat.ModTime().UnixMilli()
+					}
+				}
+			}
+		}
 		u.pending = r.ready
 		if u.pending != nil && u.pending.Path != "" {
 			u.percent = 100
 		}
 	}
 	if u.automatic && (u.pending == nil || u.pending.Path == "") {
-		u.timer.Reset(checkInterval)
+		delay := checkInterval
+		if !download && r.err != nil {
+			delay = time.Hour
+		}
+		u.timer.Reset(delay)
 	}
-	return open
 }
 func (u *desktopUpdates) title() string {
 	switch {
@@ -215,6 +267,7 @@ func (u *desktopUpdates) title() string {
 }
 
 type updateView struct {
+	CheckedAt   int64  `json:"checkedAt,omitempty"`
 	Ready       bool   `json:"ready"`
 	Downloading bool   `json:"downloading"`
 	Progress    int    `json:"progress"`
@@ -229,7 +282,7 @@ type updateView struct {
 }
 
 func (u *desktopUpdates) view(open bool) json.RawMessage {
-	state := updateView{Version: releaseVersion, Available: u.timer != nil, Checking: u.result != nil && !u.downloading, Downloading: u.downloading, Progress: u.percent, Automatic: u.automatic, Checked: u.checked, Failed: u.lastError, Open: open}
+	state := updateView{CheckedAt: u.checkedAt, Version: releaseVersion, Available: u.timer != nil, Checking: u.result != nil && !u.downloading, Downloading: u.downloading, Progress: u.percent, Automatic: u.automatic, Checked: u.checked, Failed: u.lastError, Open: open}
 	if u.pending != nil {
 		state.Next = u.pending.Version
 		state.Ready = u.pending.Path != ""

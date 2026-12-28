@@ -9,7 +9,8 @@ import WebKit
 final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate,
   WKScriptMessageHandler, WKScriptMessageHandlerWithReply, NSWindowDelegate, NSMenuItemValidation
 {
-  private var updater: SPUStandardUpdaterController?
+  private var updater: SPUUpdater?
+  private var updateDriver: DashboardUpdates?
   private var bar: MeterBar?
   private var island: MeterIsland?
   private var window: NSWindow!
@@ -41,8 +42,13 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       return
     }
     if !smoke {
-      updater = SPUStandardUpdaterController(
-        startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+      let driver = DashboardUpdates(hostBundle: .main, delegate: nil)
+      do {
+        updater = try driver.start(for: model)
+        updateDriver = driver
+      } catch {
+        model.say(tr("更新服务不可用，请重新打开应用。"))
+      }
       reminders = DashboardReminders(
         defaults: .standard,
         center: SystemReminders { [weak self] in
@@ -58,18 +64,16 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     let check = menu.addItem(
       withTitle: tr("检查更新…"), action: #selector(checkUpdates), keyEquivalent: "")
     check.target = self
-    check.isEnabled = updater.updater.canCheckForUpdates
+    check.isEnabled = updater.canCheckForUpdates
     let automatic = menu.addItem(
-      withTitle: tr("自动下载并在退出时安装更新"),
+      withTitle: tr("每天自动检查更新"),
       action: #selector(toggleUpdates(_:)), keyEquivalent: "")
     automatic.target = self
-    automatic.state =
-      updater.updater.automaticallyChecksForUpdates
-        && updater.updater.automaticallyDownloadsUpdates ? .on : .off
+    automatic.state = updater.automaticallyChecksForUpdates ? .on : .off
   }
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     if item.action == #selector(checkUpdates) {
-      return updater?.updater.canCheckForUpdates == true
+      return updater?.canCheckForUpdates == true
     }
     switch item.action {
     case #selector(dashboardShortcut(_:)), #selector(searchDashboard), #selector(openSettings):
@@ -97,15 +101,15 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   @objc private func nextPage() { model.forward() }
   @objc private func syncDashboard() { model.act("sync") }
   @objc private func checkUpdates() {
-    guard updater?.updater.canCheckForUpdates == true else { return }
+    guard updater?.canCheckForUpdates == true else { return }
     island?.collapse()
-    updater?.checkForUpdates(nil)
+    updater?.checkForUpdates()
   }
   @objc private func toggleUpdates(_ item: NSMenuItem) {
-    guard let updater = updater?.updater else { return }
+    guard let updater else { return }
     let enable = item.state != .on
-    updater.automaticallyDownloadsUpdates = enable
     updater.automaticallyChecksForUpdates = enable
+    if !enable { updateDriver?.clearNotice() }
     configureMenu()
   }
   private func configureMenu() {
@@ -652,7 +656,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
           return
         }
         if operation == "islandEnabled" { bar.islandEnabled = value } else { bar.menuOnly = value }
-      case "update" where !smoke && updater?.updater.canCheckForUpdates == true:
+      case "update" where !smoke && updater?.canCheckForUpdates == true:
         checkUpdates()
       default:
         replyHandler(nil, "Unavailable")

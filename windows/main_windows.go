@@ -347,7 +347,7 @@ func run(smoke bool) error {
 	refresh := systray.AddMenuItem(tr("立即同步"), "")
 	systray.AddSeparator()
 	check := systray.AddMenuItem(releases.title(), "")
-	automatic := systray.AddMenuItemCheckbox(tr("自动检查更新"), "", releases.automatic)
+	automatic := systray.AddMenuItemCheckbox(tr("每天自动检查更新"), "", releases.automatic)
 	move := systray.AddMenuItem(tr("更改安装位置…"), "")
 	if releases.timer == nil {
 		move.Disable()
@@ -461,7 +461,8 @@ func run(smoke bool) error {
 				releases.percent = percent
 				releases.publish(d, false)
 			case r := <-releases.result:
-				releases.publish(d, releases.finish(r))
+				releases.finish(r)
+				releases.publish(d, false)
 				check.SetTitle(releases.title())
 				check.Enable()
 			case <-automatic.ClickedCh:
@@ -515,7 +516,7 @@ func run(smoke bool) error {
 					show.SetTitle(tr("打开 Argus AI Usage"))
 					exit.SetTitle(tr("退出 Argus AI Usage"))
 					check.SetTitle(releases.title())
-					automatic.SetTitle(tr("自动检查更新"))
+					automatic.SetTitle(tr("每天自动检查更新"))
 					move.SetTitle(tr("更改安装位置…"))
 					refresh.SetTitle(tr("立即同步"))
 				}
