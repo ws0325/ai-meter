@@ -49,11 +49,9 @@ function MiniBar({ style }: { style: Style }) {
 
 export function IslandShape({
   value,
-  disabled,
   set,
 }: {
   value: IslandPreferences
-  disabled: boolean
   set: (patch: Partial<IslandPreferences>) => void
 }) {
   const style = value.islandStyle ?? 'status'
@@ -73,7 +71,6 @@ export function IslandShape({
               type="radio"
               name="island-style"
               checked={style === id}
-              disabled={disabled}
               onChange={() => set({ islandStyle: id })}
             />
             <MiniBar style={id} />

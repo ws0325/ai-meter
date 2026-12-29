@@ -346,10 +346,11 @@ export async function checkScreens(page, state, locale, audit) {
   const index = ['en', 'ja', 'ko'].indexOf(locale)
   const tr = (key) => (index < 0 ? key : catalog[key][index])
   const group = (key) => page.getByRole('group', { name: tr(key), exact: true })
+  const path = '**/api/island-preferences'
   const click = async (locator) => {
-    const saved = page.waitForResponse((r) => r.url().endsWith('/api/island-preferences'), { timeout: 3000 })
-    await locator.click()
-    await saved
+    const [saved] = await Promise.all([page.waitForResponse(path, { timeout: 3000 }), locator.click()])
+    assert.ok(saved.ok())
+    await saved.finished()
     await page.locator('.m-shapes input:enabled').first().waitFor({ state: 'attached', timeout: 3000 })
   }
   const button = (label, index) => group(label).locator('button').nth(index)
@@ -393,7 +394,7 @@ export async function checkScreens(page, state, locale, audit) {
     assert.equal(await button(key, 0).getAttribute('aria-pressed'), 'true')
   await audit('island with two screens')
   const defaults = page.getByRole('combobox', { name: tr('默认工具') })
-  await defaults.selectOption('codex')
+  await Promise.all([page.waitForResponse(path, { timeout: 3000 }), defaults.selectOption('codex')])
   await page.waitForFunction(() => document.querySelector('main select:enabled')?.value === 'codex', null, {
     timeout: 2000,
   })
@@ -405,9 +406,86 @@ export async function checkScreens(page, state, locale, audit) {
     islandNoNotchPosition: 'center',
     islandDisplayTarget: 'auto',
   })
-  await click(page.locator('.m-shapes label').nth(1))
-  assert.equal(state.islandPreferences.islandStyle, 'icon')
-  await click(page.locator('.m-shapes label').nth(2))
+  // Keep the first write in flight while clicking all three styles. A slow
+  // response must not disable the choices or replace the latest selection.
+  const styles = page.locator('.m-shapes label')
+  const selected = () => page.locator('.m-shapes input:checked + .m-mini').getAttribute('data-style')
+  const first = Promise.withResolvers()
+  const last = Promise.withResolvers()
+  const failure = Promise.withResolvers()
+  const posted = []
+  let reads = 0
+  let active = 0
+  let peak = 0
+  const countReads = (request) => {
+    if (request.url().endsWith('/api/state')) reads++
+  }
+  const complete = (response) => {
+    if (response.request().method() === 'POST' && response.url().endsWith('/api/island-preferences')) active--
+  }
+  const hold = async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    posted.push(route.request().postDataJSON().islandStyle)
+    peak = Math.max(peak, ++active)
+    if (posted.length === 1) await first.promise
+    else if (posted.length === 2) await last.promise
+    else {
+      await failure.promise
+      return route.fulfill({ status: 400, json: { error: 'test failure' } })
+    }
+    return route.fallback()
+  }
+  page.on('request', countReads)
+  page.on('response', complete)
+  await page.route(path, hold)
+  try {
+    await Promise.all([page.waitForRequest(path, { timeout: 3000 }), styles.nth(1).click()])
+    assert.equal(await selected(), 'icon')
+    // Hover should never hide the selected outline. With Reduce Motion it is immediate.
+    const outline = await styles.nth(1).evaluate((label) => {
+      const ring = getComputedStyle(label, '::after')
+      return [label.matches(':hover'), ring.opacity, ring.transitionDuration, ring.pointerEvents]
+    })
+    assert.deepEqual(outline, [true, '1', '0s', 'none'])
+    assert.equal(await page.locator('.m-shapes input:disabled').count(), 0)
+    await styles.nth(0).click()
+    assert.equal(await selected(), 'status')
+    await styles.nth(2).click()
+    assert.equal(await selected(), 'pure')
+    assert.equal(await page.locator('.m-shapes input:disabled').count(), 0)
+    assert.deepEqual(posted, ['icon'])
+    const queued = page.waitForRequest(path, { timeout: 3000 })
+    first.resolve()
+    await queued
+    assert.equal(state.islandPreferences.islandStyle, 'icon')
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    assert.equal(await selected(), 'pure')
+    assert.equal(await page.locator('.m-shapes input:disabled').count(), 0)
+    const saved = page.waitForResponse(path, { timeout: 3000 })
+    last.resolve()
+    await (await saved).finished()
+    assert.equal(state.islandPreferences.islandStyle, 'pure')
+    assert.deepEqual(posted, ['icon', 'pure'])
+    // A failed write restores the last successful choice, including after a
+    // burst. Neither successful nor failed style changes reload the dashboard.
+    await Promise.all([page.waitForRequest(path, { timeout: 3000 }), styles.nth(0).click()])
+    assert.equal(await selected(), 'status')
+    failure.resolve()
+    await page.getByText(tr('未能保存更改，请重试'), { exact: true }).waitFor({ timeout: 3000 })
+    assert.equal(await selected(), 'pure')
+    assert.equal(state.islandPreferences.islandStyle, 'pure')
+    assert.deepEqual(posted, ['icon', 'pure', 'status'])
+    assert.equal(peak, 1)
+    assert.equal(active, 0)
+    assert.equal(reads, 0)
+  } finally {
+    first.resolve()
+    last.resolve()
+    failure.resolve()
+    page.off('request', countReads)
+    page.off('response', complete)
+    await page.unroute(path, hold)
+  }
   await click(button('显示器', 1))
   await click(button('无刘海屏幕', 1))
   await click(button('显示时机', 1))

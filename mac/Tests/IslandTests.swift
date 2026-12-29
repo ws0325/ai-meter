@@ -878,9 +878,15 @@ import SwiftUI
     send([session(.codex, .stopped)])
     send([thinking])
     precondition(owner.currentFrame == first)
-    bar.setIslandPreferences(.init(style: .icon))
+    var receivedEdits = 0
+    bar.islandPreferencesChanged = { _ in receivedEdits += 1 }
+    bar.receiveIslandPreferences(.init(style: .icon))
+    bar.receiveIslandPreferences(.init(style: .icon))
+    precondition(receivedEdits == 1)
     precondition(model.wings == [34] && owner.currentFrame == notch.rect(.idle, wings: [34]))
-    bar.setIslandPreferences(.init())
+    bar.receiveIslandPreferences(.init())
+    precondition(receivedEdits == 2)
+    bar.islandPreferencesChanged = nil
     send([thinking])
     precondition(abs(owner.currentFrame.width - notch.cutout - 90) <= 1)
     AppLanguage.language = "zh-Hans"

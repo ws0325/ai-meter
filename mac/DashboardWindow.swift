@@ -54,7 +54,7 @@ import WebKit
       gradient.endPoint = CGPoint(x: 0.5, y: 0)
       ink.layer?.addSublayer(gradient)
     }
-    wash.colors = [0.92, 0.86, 0.70, 0.32].map { NSColor(white: 0, alpha: $0).cgColor }
+    wash.colors = [0.936, 0.888, 0.760, 0.456].map { NSColor(white: 0, alpha: $0).cgColor }
     wash.locations = [0, 0.44, 0.76, 1]
     highlight.colors = [
       NSColor(white: 1, alpha: 0), NSColor(white: 1, alpha: 0.22),

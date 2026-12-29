@@ -53,8 +53,10 @@ try {
   const lines = createInterface({ input: p.stdout })
   const url = new URL((await once(lines, 'line'))[0])
   let pushed = false
+  const edits = []
   lines.on('line', (line) => {
     if (line === 'island-changed') pushed = true
+    if (line.startsWith('island-preferences ')) edits.push(JSON.parse(line.slice('island-preferences '.length)))
   })
   const post = async (op, b = {}) => {
     const r = await fetch(url.origin + '/api/' + op, {
@@ -100,6 +102,8 @@ try {
   const pinned = { ...display, ...selection }
   assert.deepEqual((await post('state')).islandPreferences, pinned)
   assert.deepEqual((await post('status')).islandPreferences, pinned)
+  for (let i = 0; !edits.length && i < 25; i++) await delay(20)
+  assert.deepEqual(edits, [pinned], 'The Mac should receive the saved style without a full state refresh')
   writeFileSync(session, task('task_started'))
   assert.equal((await waitFor(['Codex'])).liveSessions[0]?.state, 'thinking')
   // Manual refresh and file notifications race on both desktop services.

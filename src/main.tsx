@@ -27,7 +27,7 @@ import {
   full,
   unique,
 } from './core'
-import { adapters, readIssue, sessionRunning, sessionTiming, type State, type Usage } from '../shared/types'
+import { adapters, readIssue, sessionRunning, sessionTiming, type IslandPreferences, type State, type Usage } from '../shared/types'
 import { Detail, Select, Modal, Field, form, windowLabel } from './ui'
 import { AccountOverview, AccountSlot, QuotaSwitch } from './accounts'
 import { groups, groupOf, routeOf, isPane, macDetailsPage, type Pane } from './navigation'
@@ -86,12 +86,16 @@ function App() {
     [custom, range] = useState(['', ''])
   const data = useRef<State | undefined>(undefined),
     loading = useRef<Promise<void> | undefined>(undefined)
+  const islandWrite = useRef<{ next: IslandPreferences; done: Promise<boolean> } | null>(null)
   const refresh = useCallback(async () => {
     if (loading.current) return loading.current
     const prev = data.current
     const task = (async () => {
       try {
         const s = await api<State>('state', { epoch: prev?.epoch, version: prev?.version })
+        // A scan that started before a style edit may return its old preferences.
+        if (data.current && prev?.islandPreferences !== data.current.islandPreferences)
+          s.islandPreferences = data.current.islandPreferences
         if (!s.full && prev) {
           s.events = s.events.length ? s.events.concat(prev.events) : prev.events
           for (const k of [
@@ -368,7 +372,39 @@ function App() {
     showMenu('')
     nav.go(i, pane)
   }
+  // Keep the writer alive across page changes. Only the newest selection needs
+  // to follow an in-flight write. The server pushes each saved value to AppKit.
+  function saveIsland(next: IslandPreferences): Promise<boolean> {
+    const active = islandWrite.current
+    if (active) {
+      active.next = next
+      return active.done
+    }
+    const batch = { next, done: Promise.resolve(false) }
+    islandWrite.current = batch
+    batch.done = (async () => {
+      let saved: IslandPreferences | undefined
+      for (;;) {
+        const requested = batch.next
+        try {
+          await api('island-preferences', requested)
+          saved = requested
+        } catch (e) {
+          if (batch.next === requested) notify((e as Error).message)
+        }
+        if (batch.next !== requested) continue
+        islandWrite.current = null
+        if (saved && data.current) {
+          data.current = { ...data.current, islandPreferences: saved }
+          update(data.current)
+        }
+        return saved === requested
+      }
+    })()
+    return batch.done
+  }
   async function act(op: string, b?: any, message?: string) {
+    if (macDesktop && op === 'island-preferences') return saveIsland(b)
     try {
       // General forms may predate a swatch click. Only the swatch writer
       // changes the accent, even if the user also changes currency immediately.

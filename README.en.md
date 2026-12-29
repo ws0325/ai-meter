@@ -9,10 +9,10 @@
 
 <p align="center">See what Claude Code, Codex and Gemini are doing, how much quota is left and when it resets. All in your Mac’s notch.</p>
 
-<p align="center"><a href="https://github.com/ws0325/quotawink/releases/download/v2.0.0/QuotaWink-2.0.0-macOS-arm64.dmg"><img src="docs/images/get-mac-en.svg" width="192" height="44" alt="Download for Mac"></a></p>
+<p align="center"><a href="https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg"><img src="docs/images/get-mac-en.svg" width="192" height="44" alt="Download for Mac"></a></p>
 
 <p align="center"><sub>macOS 14+ · Apple silicon</sub><br>
-  <a href="https://github.com/ws0325/quotawink/releases/tag/v2.0.0">2.0.0 Release notes</a> &nbsp;·&nbsp; <a href="docs/GUIDE.en.md">User guide</a></p>
+  <a href="https://github.com/ws0325/quotawink/releases/tag/v2.0.1">2.0.1 Release notes</a> &nbsp;·&nbsp; <a href="docs/GUIDE.en.md">User guide</a></p>
 
 <p align="center"><img src="docs/images/quotawink-quota-en.png" width="640" alt="Quota usage and reset times for Claude Code, Codex and Gemini"></p>
 
@@ -65,7 +65,7 @@ Click a bar to select a day, then choose a tool in the legend to trace the spike
 
 ## Install and update
 
-**[QuotaWink 2.0.0 · Mac ↓](https://github.com/ws0325/quotawink/releases/download/v2.0.0/QuotaWink-2.0.0-macOS-arm64.dmg)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.0/SHA256SUMS-2.0.0.txt)
+**[QuotaWink 2.0.1 · Mac ↓](https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.1/SHA256SUMS-2.0.1.txt)
 
 Drag QuotaWink to Applications. Click the eyes in the menu bar. Already installed? Right-click the icon and choose **Check for Updates…**.
 

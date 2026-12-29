@@ -531,6 +531,14 @@ final class MeterBar: NSObject, ObservableObject {
     }
   }
   func openIslandSettings() { openWindow("island-settings") }
+  // The dashboard already saved this selection. Do not echo it back to the
+  // service or let a status request started before the edit undo it.
+  func receiveIslandPreferences(_ value: IslandPreferences) {
+    guard !stopped, !savingPreferences else { return }
+    if polling { pollAgain = true }
+    let next = value.normalized()
+    if next != islandPreferences { applyPreferences(next) }
+  }
   func setIslandPreferences(_ value: IslandPreferences) {
     let next = value.normalized()
     guard next != islandPreferences else { return }

@@ -40,10 +40,10 @@ Mac 请下载 QuotaWink，Windows 继续使用 Argus AI Usage。两者可以沿�
 
 | 电脑 | 如何确认 | 下载正式版 |
 | --- | --- | --- |
-| Mac | 在「关于本机」确认搭载 Apple 芯片，系统为 macOS 14 或更高版本。 | [QuotaWink-2.0.0-macOS-arm64.dmg](https://github.com/ws0325/quotawink/releases/download/v2.0.0/QuotaWink-2.0.0-macOS-arm64.dmg) |
+| Mac | 在「关于本机」确认搭载 Apple 芯片，系统为 macOS 14 或更高版本。 | [QuotaWink-2.0.1-macOS-arm64.dmg](https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg) |
 | Windows | 在系统设置中搜索「系统类型」，确认是 64 位操作系统、基于 x64 的处理器。 | [Argus-AI-Usage-1.8.3-Windows-x64.exe](https://github.com/ws0325/quotawink/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe) |
 
-从 1.6.0 起仅更新上述两种安装包。Intel Mac、32 位 Windows 和 Windows ARM64 的旧安装包仍可在 [1.5.6 历史发行版](https://github.com/ws0325/quotawink/releases/tag/v1.5.6) 找到。安装时无需另下 `appcast.xml`、`windows.json` 或校验清单。手动校验可下载 [Mac SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.0/SHA256SUMS-2.0.0.txt) 或 [Windows SHA-256](https://github.com/ws0325/quotawink/releases/download/v1.8.3/SHA256SUMS-1.8.3.txt)。
+从 1.6.0 起仅更新上述两种安装包。Intel Mac、32 位 Windows 和 Windows ARM64 的旧安装包仍可在 [1.5.6 历史发行版](https://github.com/ws0325/quotawink/releases/tag/v1.5.6) 找到。安装时无需另下 `appcast.xml`、`windows.json` 或校验清单。手动校验可下载 [Mac SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.1/SHA256SUMS-2.0.1.txt) 或 [Windows SHA-256](https://github.com/ws0325/quotawink/releases/download/v1.8.3/SHA256SUMS-1.8.3.txt)。
 
 ## 从 Argus AI Usage 升级
 

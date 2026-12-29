@@ -614,7 +614,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       DispatchQueue.main.async { self?.receive(bytes) }
     }
   }
-  // The first line carries the private loopback URL. Subsequent lines only invalidate the status.
+  // The first line carries the private loopback URL. Later lines are local UI events.
   private func receive(_ bytes: Data) {
     guard !closing, service != nil else { return }
     channel.append(bytes)
@@ -622,6 +622,14 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       let raw = String(decoding: channel[..<end], as: UTF8.self)
       channel.removeSubrange(...end)
       if address != nil {
+        let prefix = "island-preferences "
+        if raw.hasPrefix(prefix),
+          let prefs = try? JSONDecoder().decode(
+            IslandPreferences.self, from: Data(raw.utf8.dropFirst(prefix.utf8.count)))
+        {
+          bar?.receiveIslandPreferences(prefs)
+          continue
+        }
         if raw == "first-scan" && !smoke { reopen() }
         if raw == "changed" || raw == "island-changed" {
           bar?.poll(afterChange: true)

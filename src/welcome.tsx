@@ -92,6 +92,8 @@ export function IslandIntro({
 }) {
   const [demo, show] = useState<number>()
   const [pending, setPending] = useState<IslandPreferences>()
+  const latest = useRef<IslandPreferences | undefined>(undefined)
+  const locked = !!pending && !enabled
   const [failed, setFailed] = useState(false)
   const choice = pending ?? islandChoice(v.state.islandPreferences)
   const { islandSlotCount: slots, islandMode: mode, islandPinnedProviders: pinned } = choice
@@ -103,17 +105,22 @@ export function IslandIntro({
   const visible = mode === 'pinned' ? pinned : active
   const singleDefault = mode === 'smart' && !!enabled
   const update = async (patch: Partial<IslandPreferences>) => {
-    if (pending) return
-    const next = islandChoice({ ...choice, ...patch })
+    if (locked) return
+    const next = islandChoice({ ...(latest.current ?? choice), ...patch })
+    latest.current = next
     show(undefined)
     setPending(next)
-    saving(true)
+    if (!enabled) saving(true)
     setFailed(false)
     try {
-      setFailed(!(await v.act('island-preferences', next)))
+      const ok = await v.act('island-preferences', next)
+      if (latest.current === next) setFailed(!ok)
     } finally {
-      setPending(undefined)
-      saving(false)
+      if (latest.current === next) {
+        latest.current = undefined
+        setPending(undefined)
+        if (!enabled) saving(false)
+      }
     }
   }
   const provider = (index: number) => (
@@ -121,7 +128,7 @@ export function IslandIntro({
       {singleDefault ? '' : index === 0 ? tr('左侧') : tr('右侧')}
       <select
         aria-label={singleDefault ? tr('默认工具') : index === 0 ? tr('左侧') : tr('右侧')}
-        disabled={!!pending}
+        disabled={locked}
         value={pinned[index]}
         onChange={(e) => {
           const next = islandProviders.find((id) => id === e.currentTarget.value)
@@ -182,7 +189,7 @@ export function IslandIntro({
     const settings = (
       <>
         {enabled}
-        {enabled && <IslandShape value={choice} disabled={!!pending} set={(patch) => void update(patch)} />}
+        {enabled && <IslandShape value={choice} set={(patch) => void update(patch)} />}
         <div className="m-rule">
           <span>
             <b>{tr('显示时机')}</b>
@@ -202,7 +209,7 @@ export function IslandIntro({
               { id: 'live', label: tr('仅运行时') },
               { id: 'pinned', label: tr('始终显示') },
             ]}
-            disabled={!!pending}
+            disabled={locked}
             set={(islandMode) => void update({ islandMode })}
           />
         </div>
@@ -214,7 +221,7 @@ export function IslandIntro({
             label={tr('同时显示')}
             value={String(slots)}
             items={['1', '2'].map((id) => ({ id, label: id }))}
-            disabled={!!pending}
+            disabled={locked}
             set={(n) => void update({ islandSlotCount: n === '1' ? 1 : 2 })}
           />
         </div>
@@ -231,7 +238,7 @@ export function IslandIntro({
                     type="button"
                     className="icon"
                     aria-label={tr('交换左右位置')}
-                    disabled={!!pending}
+                    disabled={locked}
                     onClick={() => void update({ islandPinnedProviders: [...pinned].reverse() })}
                   >
                     <ArrowLeftRight size={16} />
@@ -251,7 +258,7 @@ export function IslandIntro({
         {enabled ? (
           <Card>
             {settings}
-            <IslandScreens value={choice} disabled={!!pending} set={(patch) => void update(patch)} />
+            <IslandScreens value={choice} disabled={locked} set={(patch) => void update(patch)} />
           </Card>
         ) : (
           <div className="m-guide-island">{settings}</div>
@@ -284,7 +291,7 @@ export function IslandIntro({
             key={value}
             data-mode={value}
             aria-pressed={mode === value}
-            disabled={!!pending}
+            disabled={locked}
             onClick={() => {
               if (mode === value) return
               void update({ islandMode: value })
@@ -311,7 +318,7 @@ export function IslandIntro({
             key={n}
             type="button"
             aria-pressed={slots === n}
-            disabled={!!pending}
+            disabled={locked}
             onClick={() => void update({ islandSlotCount: n })}
           >
             {n === 1 ? tr('1 个') : tr('2 个')}
@@ -334,7 +341,7 @@ export function IslandIntro({
               <button
                 type="button"
                 className="icon"
-                disabled={!!pending}
+                disabled={locked}
                 aria-label={tr('交换左右位置')}
                 title={tr('交换左右位置')}
                 onClick={() => void update({ islandPinnedProviders: [...pinned].reverse() })}

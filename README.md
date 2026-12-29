@@ -9,10 +9,10 @@
 
 <p align="center">在 Mac 刘海看 Claude Code、Codex 和 Gemini 的任务进度、剩余额度和重置时间。</p>
 
-<p align="center"><a href="https://github.com/ws0325/quotawink/releases/download/v2.0.0/QuotaWink-2.0.0-macOS-arm64.dmg"><img src="docs/images/get-mac-zh-CN.svg" width="164" height="44" alt="下载 Mac 版"></a></p>
+<p align="center"><a href="https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg"><img src="docs/images/get-mac-zh-CN.svg" width="164" height="44" alt="下载 Mac 版"></a></p>
 
 <p align="center"><sub>macOS 14+ · Apple silicon</sub><br>
-  <a href="https://github.com/ws0325/quotawink/releases/tag/v2.0.0">2.0.0 更新说明</a> &nbsp;·&nbsp; <a href="docs/GUIDE.zh-CN.md">使用指南</a></p>
+  <a href="https://github.com/ws0325/quotawink/releases/tag/v2.0.1">2.0.1 更新说明</a> &nbsp;·&nbsp; <a href="docs/GUIDE.zh-CN.md">使用指南</a></p>
 
 <p align="center"><img src="docs/images/quotawink-quota-zh-CN.png" width="640" alt="三款工具的已用额度、五小时窗口与每周重置时间"></p>
 
@@ -65,7 +65,7 @@
 
 ## 安装与更新
 
-**[QuotaWink 2.0.0 · Mac ↓](https://github.com/ws0325/quotawink/releases/download/v2.0.0/QuotaWink-2.0.0-macOS-arm64.dmg)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.0/SHA256SUMS-2.0.0.txt)
+**[QuotaWink 2.0.1 · Mac ↓](https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.1/SHA256SUMS-2.0.1.txt)
 
 拖到「应用程序」，打开后点菜单栏里的小眼睛。已有旧版可右键点图标，选「检查更新…」。
 

@@ -71,7 +71,9 @@ html[data-platform='mac'] .m-halo[data-state='stopped'] > i {
   gap: 12px;
   margin-top: 12px;
 }
-.m-shapes label {
+html[data-platform='mac'] .m-shapes label {
+  --mini-height: 72px;
+  --mini-radius: 14px;
   position: relative;
   display: block;
   min-width: 0;
@@ -85,18 +87,34 @@ html[data-platform='mac'] .m-halo[data-state='stopped'] > i {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  height: 72px;
+  height: var(--mini-height, 72px);
   margin-bottom: 8px;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--mini-radius, 14px);
   background: linear-gradient(100deg, #28507f, #57519a 55%, #96607c);
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.14);
 }
 .m-shapes label:hover .m-mini {
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.4);
 }
-.m-shapes :checked + .m-mini {
+/* Keep the selection above hover and fade only the outline, never the preview. */
+html[data-platform='mac'] .m-shapes label::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--mini-height);
+  border-radius: var(--mini-radius);
+  pointer-events: none;
   box-shadow: 0 0 0 2px var(--ui-accent);
+  opacity: 0;
+}
+html[data-platform='mac'] .m-shapes label:has(:checked)::after {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-platform='mac'] .m-shapes label::after {
+    transition: opacity 120ms var(--ease);
+  }
 }
 .m-shapes :focus-visible + .m-mini {
   outline: 2px solid #fff;

@@ -2,6 +2,13 @@
 
 这里记录每次改动的起因、用户能看到的变化，以及验证到哪一步。历史版本根据仓库标签和提交整理。点击版本号可以查看当时的安装包，点击「代码变化」可以查看具体修改。
 
+## [2.0.1](https://github.com/ws0325/quotawink/releases/tag/v2.0.1) · 2026-12-29 · Mac 界面改进
+
+**Apple 芯片 · macOS 14 或更高版本 · 构建 28**　[下载 DMG](https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg) · [代码变化](https://github.com/ws0325/quotawink/compare/v2.0.0...v2.0.1)
+
+- 在「设置 → 灵动岛」连续选择「标准」「简洁」「隐藏」时，选中框立即跟随点击。保存期间仍可切换，最后一次选择生效。保存失败时恢复上次成功保存的样式。
+- 主窗口透过的背景光减少约 20%，让背后窗口的文字更淡。保留上深下透的渐变，灵动岛的玻璃不变。
+
 ## [2.0.0](https://github.com/ws0325/quotawink/releases/tag/v2.0.0) · 2026-12-29 · Mac 版更名为 QuotaWink
 
 **Apple 芯片 · macOS 14 或更高版本 · 构建 27**　[下载 DMG](https://github.com/ws0325/quotawink/releases/download/v2.0.0/QuotaWink-2.0.0-macOS-arm64.dmg) · [代码变化](https://github.com/ws0325/quotawink/compare/v1.9.0...v2.0.0)

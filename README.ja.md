@@ -9,10 +9,10 @@
 
 <p align="center">Claude Code、Codex、Gemini の進み具合とリセットまでの時間を、Mac のノッチで確認できます。</p>
 
-<p align="center"><a href="https://github.com/ws0325/quotawink/releases/download/v2.0.0/QuotaWink-2.0.0-macOS-arm64.dmg"><img src="docs/images/get-mac-ja.svg" width="218" height="44" alt="Mac 版をダウンロード"></a></p>
+<p align="center"><a href="https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg"><img src="docs/images/get-mac-ja.svg" width="218" height="44" alt="Mac 版をダウンロード"></a></p>
 
 <p align="center"><sub>macOS 14+ · Apple silicon</sub><br>
-  <a href="https://github.com/ws0325/quotawink/releases/tag/v2.0.0">2.0.0 リリースノート</a> &nbsp;·&nbsp; <a href="docs/GUIDE.ja.md">使い方</a></p>
+  <a href="https://github.com/ws0325/quotawink/releases/tag/v2.0.1">2.0.1 リリースノート</a> &nbsp;·&nbsp; <a href="docs/GUIDE.ja.md">使い方</a></p>
 
 <p align="center"><img src="docs/images/quotawink-quota-ja.png" width="640" alt="Claude Code、Codex、Gemini の使用率と次回のリセット時刻"></p>
 
@@ -65,7 +65,7 @@ Claude Code にリファクタリング、Codex にテスト、Gemini に差分�
 
 ## インストールと更新
 
-**[QuotaWink 2.0.0 · Mac ↓](https://github.com/ws0325/quotawink/releases/download/v2.0.0/QuotaWink-2.0.0-macOS-arm64.dmg)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.0/SHA256SUMS-2.0.0.txt)
+**[QuotaWink 2.0.1 · Mac ↓](https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.1/SHA256SUMS-2.0.1.txt)
 
 アプリケーションフォルダにドラッグして起動し、メニューバーの目のアイコンをクリックします。旧版はアイコンを右クリックし、アップデートを確認してください。
 

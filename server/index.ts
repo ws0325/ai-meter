@@ -575,6 +575,10 @@ if (!isMainThread) {
         const preferences = islandSchema.parse(b)
         store.set('islandPreferences', preferences)
         islandPreferences = preferences
+        // Send just the validated preferences. A full invalidation would reload
+        // both the dashboard ledger and the menu bar for every style click.
+        if (host && process.env.AIMETER_PARENT && macDesktop)
+          process.stdout.write('island-preferences ' + JSON.stringify(preferences) + '\n')
         return { ok: true }
       }
       case 'island': {
@@ -933,6 +937,7 @@ if (!isMainThread) {
       ![
         'state',
         'status',
+        'island-preferences',
         'refresh-linked',
         'sync',
         'windows-tools',

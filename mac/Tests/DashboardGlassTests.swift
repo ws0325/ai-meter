@@ -111,11 +111,21 @@ private final class StripePaper: NSView {
         name, on, off, change * 100))
       return expected.contains(on) && expected.contains(off) && change <= 0.1
     }
-    let middle = check("44%", active.middle, inactive.middle, 0.09...0.18)
-    let bottom = check("bottom", active.bottom, inactive.bottom, 0.5...1)
+    // Darken the background by 20% of the light that previously passed
+    // through each stop. Keep the edge highlight out of this comparison.
+    let gradients = glass.subviews.flatMap { $0.layer?.sublayers ?? [] }.compactMap { $0 as? CAGradientLayer }
+    guard let wash = gradients.first(where: { $0.mask == nil }),
+      let colors = wash.colors as? [CGColor], colors.count == 4
+    else { return false }
+    let previousAlpha: [CGFloat] = [0.92, 0.86, 0.70, 0.32]
+    let ratios = zip(colors, previousAlpha).map { (1 - $0.alpha) / (1 - $1) }
+    print("Dashboard transmission ratios", ratios.map { String(format: "%.3f", $0) })
+    let middle = check("44%", active.middle, inactive.middle, 0.072...0.144)
+    let bottom = check("bottom", active.bottom, inactive.bottom, 0.40...0.80)
     glass.applyReducedTransparency(true)
     let opaque = try await measure(false, reduced: true)
     print(String(format: "Reduced transparency stripe differences %.3f and %.3f", opaque.middle, opaque.bottom))
-    return middle && bottom && max(opaque.middle, opaque.bottom) < 0.02
+    return ratios.allSatisfy { abs($0 - 0.8) < 0.0001 }
+      && middle && bottom && max(opaque.middle, opaque.bottom) < 0.02
   }
 }
