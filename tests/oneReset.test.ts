@@ -197,6 +197,7 @@ test('One Reset keeps source opt-in, cooldown, retries, caches and reads separat
   assert.equal(state().feeds.claude.failed, true)
   assert.equal(state().feeds.claude.latest?.id, 'october-reset')
   assert.equal(state().feeds.gemini.unread, true)
+  assert.equal(feeds.gemini.takeConfirmation(), '456')
   assert.equal(feeds.gemini.takeConfirmation(), undefined)
   assert.equal(client().state().unread, true)
   tick()
@@ -560,4 +561,125 @@ test('AGY schedule requires a future target, not a promise timestamp or a predic
     assert.equal(state.next?.effectiveAt, hasTime ? Date.parse('2026-10-14T21:00:00Z') : undefined)
     tick()
   }
+})
+
+test('verified recovery is acknowledged once across restarts and replays', async (t) => {
+  const { resetInbox, needsResetCheck } = await import('../server/resetInbox')
+  const dir = mkdtempSync(join(tmpdir(), 'reset-inbox-'))
+  const db = openStore(join(dir, 'db'))
+  t.after(() => {
+    db.db.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const read = (percent: number, reset = now + 100000) => ({
+    linked: true,
+    verified: true,
+    checked: now,
+    message: '',
+    windows: [
+      {
+        id: 'weekly',
+        minutes: 10080,
+        platform: 'Codex',
+        name: 'weekly',
+        origin: '账号' as const,
+        at: now,
+        reset,
+        percent,
+      },
+    ],
+  })
+  const queue = resetInbox(db)
+  queue.observe('codex', read(72), read(68))
+  queue.observe('codex', read(72), { ...read(0), verified: false })
+  assert.deepEqual(queue.list(), [])
+  queue.observe('codex', read(72), read(0))
+  const [event] = resetInbox(db).list()
+  assert.equal(event.before, 72)
+  assert.equal(event.after, 0)
+  queue.ack([event.id])
+  resetInbox(db).observe('codex', read(72), read(0))
+  resetInbox(db).observe('codex', read(72), { ...read(0), checked: now + 500 })
+  assert.deepEqual(resetInbox(db).list(), [])
+  queue.observe('claude', read(5), read(6, now + 200000))
+  assert.equal(queue.list().length, 1)
+  assert.equal(needsResetCheck(read(1, now), undefined, now), true)
+  assert.equal(needsResetCheck(read(5), undefined, now), false)
+  assert.equal(
+    needsResetCheck(
+      read(5),
+      { ...gemini(), url: gemini().source.url, confirmed: true, announcedAt: now + 1 },
+      now + 5,
+    ),
+    true,
+  )
+})
+
+test('a confirmed Claude reset is claimed just once, independent of its read state', async (t) => {
+  const { client, responses, tick } = fixture(t)
+  const f = client().feeds.claude
+  f.setEnabled(true)
+  responses.set(endpoints.claude, () => Response.json(claudeData(claude())))
+  await f.refresh()
+  tick()
+  responses.set(endpoints.claude, () =>
+    Response.json(claudeData(claude('new', { date_published: '2026-10-14T14:02:00Z' }))),
+  )
+  const fresh = await f.refresh()
+  assert.deepEqual(fresh.noticeKeys, ['done:new'])
+  f.markRead('new')
+  assert.equal(client().feeds.claude.takeConfirmation(), 'new')
+  assert.equal(f.takeConfirmation(), undefined)
+})
+
+test('refresh-linked checks expired or superseded accounts even when background polling is off', async (t) => {
+  const { store } = fixture(t)
+  const { accountManager } = await import('../server/accounts')
+  const { resetInbox, needsResetCheck } = await import('../server/resetInbox')
+  const inbox = resetInbox(store)
+  const time = Date.now()
+  store.set('quotaMinutes', 0)
+  const seen: string[] = []
+  const reading = (id: string, reset: number) => ({
+    checked: time - 5000,
+    linked: true,
+    verified: true,
+    message: '',
+    windows: [
+      {
+        id,
+        minutes: 300,
+        name: id,
+        platform: id,
+        origin: '账号' as const,
+        percent: 72,
+        at: time - 5000,
+        reset,
+      },
+    ],
+  })
+  const links = {
+    codex: reading('codex', time - 1000),
+    claude: reading('claude', time + 50000),
+    gemini: reading('gemini', time + 30000),
+  }
+  store.set('accounts', links)
+  const accounts = accountManager(
+    store,
+    async (p) => {
+      seen.push(p)
+      return [{ ...links[p].windows[0], at: time, percent: 0, reset: time + 60000 }]
+    },
+    inbox.observe,
+  )
+  const event = { id: 'test', url: '', announcedAt: time - 500, confirmed: true }
+  const refresh = () =>
+    accounts.refresh(true, (p) =>
+      needsResetCheck(accounts.links()[p], p === 'claude' ? event : { ...event, byTime: true }, Date.now()),
+    )
+  await Promise.all([refresh(), refresh()])
+  assert.deepEqual(seen.sort(), ['claude', 'codex'])
+  assert.equal(inbox.list().length, 2)
+  await refresh()
+  assert.equal(seen.length, 2)
 })

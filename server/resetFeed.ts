@@ -10,6 +10,7 @@ import {
   specialistEvent,
   withdrawnClaudePost,
   tiboDeadline,
+  officialDeadline,
   publicTimes,
 } from './resetSources'
 import {
@@ -24,7 +25,7 @@ import {
 } from '../shared/resetFeed'
 export type { ResetFeedState, ResetEvent } from '../shared/resetFeed'
 
-const userAgent = `ArgusAIUsage/${manifest.version} (+https://github.com/ws0325/argus-ai-usage)`
+const userAgent = `ArgusAIUsage/${manifest.version} (+https://github.com/ws0325/quotawink)`
 const interval = 15 * 60_000
 const maxBytes = 1_048_576
 const etag = /^(?:W\/)?"[\x21\x23-\x7e]{1,160}"$/
@@ -55,6 +56,9 @@ const saved = z.strictObject({
   nextCheckAt: millis.optional(),
   unread: z.boolean(),
   pendingConfirmation: z.boolean().optional(),
+  confirmationId: z.string().max(128).optional(),
+  noticeKeys: z.array(z.string()).optional(),
+  readKeys: z.array(z.string()).optional(),
   failures: z.int().min(0).max(6),
   etag: z.string().regex(etag).optional(),
   useRestNext: z.boolean().optional(),
@@ -105,14 +109,16 @@ function latestEvent(value: unknown, now: number, records: ResetEvent[]) {
     if (
       e.group !== 'reset' ||
       e.type !== 'reset' ||
-      e.preview === true ||
-      e.banked_grant === true ||
+      e.banked_grant ||
       e.reset_kind === 'banked' ||
       e.announcement_state === 'prediction'
     )
       continue
+    const hint = e.preview === true || e.announcement_state === 'hinted'
+    const live = e.source === 'live' && e.scope === 'global'
+    if (hint && !live) continue
     if (
-      (e.announcement_state !== 'announced' && e.announcement_state !== 'none') ||
+      (!hint && e.announcement_state !== 'announced' && e.announcement_state !== 'none') ||
       typeof e.url !== 'string' ||
       typeof e.id !== 'string' ||
       !isResetPost(e.id, e.url) ||
@@ -123,6 +129,22 @@ function latestEvent(value: unknown, now: number, records: ResetEvent[]) {
     }
     const announcedAt = Date.parse(e.announced_at)
     if (!Number.isFinite(announcedAt) || announcedAt <= 0 || announcedAt > now) continue
+    if (live && (hint || e.official_window != null) && e.observation_result !== 'reset_observed') {
+      const base = { id: e.id, url: e.url, announcedAt, confirmed: false }
+      const deadline = officialDeadline(e.official_window, announcedAt)
+      const target = deadline
+        ? { ...base, effectiveAt: deadline, confirmed: true, byTime: true }
+        : e.official_window == null
+          ? tiboDeadline(e.summary, base)
+          : undefined
+      if (target) {
+        records.push(target)
+        latest = mergePost(latest, target)
+        continue
+      }
+      if (hint || e.announcement_state !== 'announced') continue
+    }
+    if (hint && !(e.announcement_state === 'announced' && e.observation_result === 'reset_observed')) continue
     const effectiveAt = iso.safeParse(e.effective_at).success ? Date.parse(e.effective_at) : undefined
     const observedAt =
       e.announcement_state === 'announced' &&
@@ -284,20 +306,24 @@ async function mcpTimeline(
       last && [e.announced_at, e.effective_at].some((at) => typeof at === 'string' && Date.parse(at) === last)
     return {
       ...e,
-      announcement_state: e.announcement_state ?? (verified ? 'announced' : 'none'),
+      announcement_state: verified ? 'announced' : (e.announcement_state ?? 'none'),
       ...(verified ? { observation_result: 'reset_observed', observed_at: stamp } : {}),
     }
   })
   const promise = details?.official_signal
   if (
-    promise?.signal_type === 'promise' &&
+    (promise?.signal_type === 'promise' || promise?.signal_type === 'dated_commitment') &&
     promise.kind === 'signal' &&
     typeof promise.tweet_id === 'string' &&
     typeof promise.url === 'string' &&
     isResetPost(promise.tweet_id, promise.url) &&
     iso.safeParse(promise.at).success
   ) {
+    const deadline = officialDeadline(promise.window, Date.parse(String(promise.at)), true)
     events.push({
+      ...(promise.window != null
+        ? { official_window: { end_at: deadline && new Date(deadline).toISOString() } }
+        : {}),
       type: 'reset',
       group: 'reset',
       source: 'live',
@@ -367,12 +393,20 @@ export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, option
   const save = (record: Saved) => store.set(key, record)
   let active: AbortController | undefined
   let flight: Promise<ResetFeedState> | undefined
+  // Upgrade unread data from clients which stored only the latest post.
+  function pendingKeys(s: Saved) {
+    if (!s.unread) return []
+    if (s.noticeKeys) return s.noticeKeys
+    const id = s.latest?.id
+    return id && s.next?.id === id ? ['next:' + id] : id && s.previous?.id === id ? ['done:' + id] : []
+  }
   function state(): ResetFeedState {
     const s = load()
     return {
       enabled: s.enabled,
       source: resetSources[provider].url,
       unread: s.enabled && s.unread,
+      ...(s.enabled && s.unread ? { noticeKeys: pendingKeys(s) } : {}),
       failed: s.enabled && s.failures > 0,
       ...(s.enabled
         ? {
@@ -404,14 +438,17 @@ export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, option
       stop()
       // Forget the previous baseline when disabled. Keep the rate limit
       // across toggles and restarts, including a server-specified Retry-After.
-      save({ enabled, unread: false, failures: 0, nextCheckAt: s.nextCheckAt })
+      save({ enabled, unread: false, failures: 0, nextCheckAt: s.nextCheckAt, readKeys: s.readKeys })
     })
     return state()
   }
   function markRead(id: string) {
     store.tx(() => {
       const s = load()
-      if (s.enabled && s.latest?.id === id && s.unread) save({ ...s, unread: false })
+      if (s.enabled && s.latest?.id === id && s.unread) {
+        const readKeys = [...new Set([...(s.readKeys ?? []), ...pendingKeys(s)])].slice(-32)
+        save({ ...s, unread: false, readKeys, noticeKeys: [] })
+      }
     })
     return state()
   }
@@ -420,9 +457,11 @@ export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, option
   function takeConfirmation() {
     return store.tx(() => {
       const s = load()
-      if (!s.enabled || !s.pendingConfirmation || !s.latest?.confirmed || s.failures) return
+      if (!s.enabled || !s.pendingConfirmation || !s.previous?.confirmed || s.failures) return
+      const id = s.confirmationId ?? s.latest?.id
+      if (id !== s.previous.id) return
       save({ ...s, pendingConfirmation: false })
-      return s.latest.id
+      return id
     })
   }
   async function request(s: Saved, controller: AbortController) {
@@ -434,6 +473,17 @@ export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, option
         const current = load()
         if (!current.enabled || current.nextCheckAt !== s.nextCheckAt) return
         const result = fn(current)
+        // A revalidated scheduled instant may become effective even on HTTP 304.
+        if (
+          !result.failures &&
+          result.previous &&
+          result.previous.id === current.next?.id &&
+          !current.next.byTime &&
+          result.previous.id !== current.previous?.id
+        ) {
+          result.pendingConfirmation = true
+          result.confirmationId = result.previous.id
+        }
         if (!result.failures && result.nextCheckAt) result.nextCheckAt = pollTime(result, result.nextCheckAt)
         save(result)
       })
@@ -574,6 +624,33 @@ export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, option
           !!latest &&
           current.checkedAt !== undefined &&
           (old ? later(latest, old) : orderTime(latest) > current.checkedAt)
+        const previous = times.previous
+        // The newest post may already be about tomorrow while today's reset
+        // lands in the same reply. Process both transitions independently.
+        const landed =
+          previous &&
+          previous.id !== current.previous?.id &&
+          current.checkedAt !== undefined &&
+          (current.previous
+            ? later(previous, current.previous)
+            : orderTime(previous) > current.checkedAt ||
+              (current.pendingConfirmation && old?.id === previous.id))
+        const announced =
+          times.next &&
+          times.next.id !== current.next?.id &&
+          current.checkedAt !== undefined &&
+          (notify || (times.next.byTime && times.next.id === old?.id && !current.schedule))
+        const noticeKeys = [
+          ...pendingKeys(current),
+          ...(landed && (current.unread || old?.id !== previous.id || current.schedule?.id === previous.id)
+            ? ['done:' + previous.id]
+            : []),
+          ...(announced ? ['next:' + times.next!.id] : []),
+        ].filter(
+          (key) =>
+            !current.readKeys?.includes(key) &&
+            (key === 'done:' + previous?.id || key === 'next:' + times.next?.id),
+        )
         return {
           ...current,
           checkedAt: now(),
@@ -582,8 +659,14 @@ export function createResetFeed(store: Pick<Store, 'get' | 'set' | 'tx'>, option
           etag: useMCP ? s.etag : tag && etag.test(tag) ? tag : undefined,
           latest,
           ...times,
-          unread: !latest ? false : changed ? notify : current.unread,
-          pendingConfirmation: provider === 'codex' && (changed ? notify : current.pendingConfirmation),
+          unread: !!latest && (noticeKeys.length > 0 || (changed ? notify : current.unread)),
+          noticeKeys: [...new Set(noticeKeys)],
+          confirmationId: landed
+            ? previous.id
+            : notify && !latest?.confirmed
+              ? latest?.id
+              : current.confirmationId,
+          pendingConfirmation: !!landed || !!current.pendingConfirmation || !!(notify && !latest?.confirmed),
         }
       })
     } catch {

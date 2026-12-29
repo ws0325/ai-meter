@@ -22,6 +22,7 @@ export function tourChoice(
   const initial = tourPair(saved?.islandPinnedProviders)
   if (initial.every((id, index) => id === pair[index])) return
   return {
+    ...saved,
     islandMode: saved?.islandMode === 'pinned' ? 'pinned' : 'smart',
     islandSlotCount: 2,
     islandPinnedProviders: pair,

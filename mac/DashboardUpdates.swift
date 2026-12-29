@@ -1,7 +1,7 @@
 import AppKit
 import Sparkle
 
-/// Sparkle owns the 24-hour schedule, verification, progress and relaunch.
+/// Sparkle owns verification, progress, relaunch and its fallback schedule.
 /// Finish a scheduled session immediately so a hidden dashboard can't block
 /// tomorrow's check. A click rechecks the signed release before downloading.
 @MainActor final class DashboardUpdates: SPUStandardUserDriver, SPUUpdaterDelegate {
@@ -9,6 +9,7 @@ import Sparkle
   private weak var model: DashboardModel?
   private weak var updater: SPUUpdater?
   private var requested: Offer?
+  private var dismissedDuringCheck: Offer?
   private static let cacheKey = "dashboardUpdateOffer"
   private struct Reminder: Codable {
     let offer: Offer
@@ -22,6 +23,7 @@ import Sparkle
     self.model = model
     updater = engine
     try engine.start()
+    checkInBackground()
     if engine.automaticallyChecksForUpdates,
       let data = UserDefaults.standard.data(forKey: Self.cacheKey),
       let saved = try? JSONDecoder().decode(Reminder.self, from: data),
@@ -34,7 +36,11 @@ import Sparkle
     }
     model.updateChoice = { [weak self] offer, install in
       guard let self else { return }
-      if !install { clearNotice(); return }
+      if !install {
+        if updater?.sessionInProgress == true { dismissedDuringCheck = offer }
+        clearNotice()
+        return
+      }
       guard let updater, updater.canCheckForUpdates, !updater.sessionInProgress else {
         self.model?.say(tr("暂时无法检查更新"))
         return
@@ -44,6 +50,15 @@ import Sparkle
       updater.checkForUpdates()
     }
     return engine
+  }
+
+  // A manual check may show Sparkle's progress window. Automatic checks
+  // must remain quiet until a new signed release is actually available.
+  func checkInBackground() {
+    guard let updater, updater.automaticallyChecksForUpdates,
+      !updater.sessionInProgress, requested == nil else { return }
+    dismissedDuringCheck = nil
+    updater.checkForUpdatesInBackground()
   }
 
   private var installedBuild: String {
@@ -62,11 +77,12 @@ import Sparkle
     let standard = item.isInformationOnlyUpdate || item.isMajorUpgrade || item.isCriticalUpdate
       || state.stage != .notDownloaded || item.signingValidationStatus != .succeeded
     if !state.userInitiated && !standard {
-      if updater?.automaticallyChecksForUpdates == true {
+      if updater?.automaticallyChecksForUpdates == true, dismissedDuringCheck != offer {
         let reminder = Reminder(offer: offer, installedBuild: installedBuild, date: Date())
         UserDefaults.standard.set(try? JSONEncoder().encode(reminder), forKey: Self.cacheKey)
         model?.updateOffer = offer
       }
+      dismissedDuringCheck = nil
       reply(.dismiss)
       return
     }

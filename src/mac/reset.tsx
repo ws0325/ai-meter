@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { windowLabel } from '../ui'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
+  ArrowRight,
   BellRing,
   Bell,
   CalendarClock,
@@ -13,7 +15,7 @@ import {
 import { resetProviders, resetSources, type ResetEvent, type ResetProvider } from '../../shared/resetFeed'
 import { type View, dayAdd } from '../core'
 import { locale, quotaView, tr } from '../i18n'
-import { publicReset } from './publicReset'
+import { publicReset, displayDeadline } from './publicReset'
 import type { MacPage } from './app'
 import { DisplaySwitch, moment } from './overview'
 import {
@@ -83,7 +85,7 @@ function AccountHero({ v, next, now, alarm }: { v: View; next: Quota; now: numbe
             disabled={checking}
             onClick={() => void v.act('account-check', { provider: next.tool })}
           >
-            {checking ? tr('核实中…') : tr('核实额度')}
+            {checking ? tr('刷新中…') : tr('刷新')}
           </Button>
         </div>
       </div>
@@ -206,7 +208,7 @@ export function ReminderCard({ v, alarm }: { v: View; alarm: Alarm }) {
     >
       {state?.permission === 'denied' && (
         <div className="m-warn">
-          <span>{tr('系统设置里关闭了 Argus 的通知，提醒不会弹出。')}</span>
+          <span>{tr('系统设置里关闭了 QuotaWink 的通知，提醒不会弹出。')}</span>
           <Button small onClick={alarm.settings}>
             {tr('打开系统设置')}
           </Button>
@@ -271,7 +273,8 @@ export function ReminderCard({ v, alarm }: { v: View; alarm: Alarm }) {
 }
 
 function stamp(v: View, post?: ResetEvent) {
-  const at = post?.effectiveAt ?? post?.observedAt ?? post?.announcedAt
+  const raw = post?.effectiveAt ?? post?.observedAt ?? post?.announcedAt
+  const at = raw && post?.byTime ? displayDeadline(raw) : raw
   const day = at ?? (post?.announcedOn ? Date.parse(post.announcedOn) : undefined)
   if (!day) return undefined
   const date = new Intl.DateTimeFormat(locale, {
@@ -281,7 +284,8 @@ function stamp(v: View, post?: ResetEvent) {
   }).format(day)
   if (!at) return date
   const time = v.ctx.clock(at).slice(0, 5)
-  return date + ' ' + (post?.byTime ? tr('{0} 前', time) : time)
+  const dateTime = date + ' ' + time
+  return post?.byTime ? tr('{0} 前', dateTime) : dateTime
 }
 
 function Notice({ v, id, now }: { v: View; id: ResetProvider; now: number }) {
@@ -394,7 +398,7 @@ function Hero({ v, now, alarm }: { v: View; now: number; alarm: Alarm }) {
   const subscribed = enabled || others?.claude.enabled || others?.gemini.enabled
   const date = (at: number) => moment(v, at)
   const at = counting ? event.due : done || elapsed ? event.time : undefined
-  const when = at && (counting && event.target.byTime ? tr('{0} 前', date(at)) : date(at))
+  const when = counting && event.target.byTime ? stamp(v, event.target) : at && date(at)
   const zone =
     at &&
     new Intl.DateTimeFormat('en', { timeZone: v.state.prefs.zone, timeZoneName: 'shortOffset' })
@@ -447,6 +451,9 @@ function Hero({ v, now, alarm }: { v: View; now: number; alarm: Alarm }) {
               : (when ?? (enabled ? tr('尚未公布') : tr('关注 Tibo 的重置预告'))))}
           {zone && !changed && !elapsed && <small>{zone}</small>}
         </strong>
+        {counting && event.lastResetAt && (
+          <span className="last-reset">{tr('{0} 已重置', moment(v, event.lastResetAt))}</span>
+        )}
         <p>
           {elapsed
             ? tr('预告时间已到，个人额度以账号为准。')
@@ -564,7 +571,7 @@ export function Reset({ v, all, open }: MacPage) {
                   </Button>
                 }
               >
-                {tr('连接 Claude Code、Codex 或 Gemini 账号并核实后，这里会显示每个额度窗口的重置倒计时。')}
+                {tr('连接 Claude Code、Codex 或 Gemini 账号后，这里会显示每项额度的重置倒计时')}
               </Blank>
             </Card>
           )}
@@ -572,5 +579,190 @@ export function Reset({ v, all, open }: MacPage) {
         </>
       )}
     </>
+  )
+}
+
+function ResetTool({ title, detail }: { title: string; detail: string }) {
+  return (
+    <div className="reset-tool">
+      <Mark name={title} size={24} />
+      <b>{title}</b>
+      <small>{detail}</small>
+    </div>
+  )
+}
+
+// A single dialog stays mounted as account checks settle. Only acknowledge
+// the IDs actually displayed, so a newer event arriving in flight survives.
+export function ResetInbox({ v, open, blocked }: Pick<MacPage, 'v' | 'open'> & { blocked: boolean }) {
+  const [visible, show] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [checking, check] = useState<ResetProvider>()
+  const sheet = useRef<HTMLDialogElement>(null)
+  const state = v.state.oneReset
+  const now = useNow(60000)
+  const groups = resetProviders.flatMap((provider) => {
+    const feed = state?.feeds[provider]
+    const personal = state?.recoveries?.filter((r) => r.provider === provider) ?? []
+    const keys = feed?.enabled && feed.unread && feed.latest ? (feed.noticeKeys ?? []) : []
+    const done = keys.includes('done:' + feed?.previous?.id) ? feed?.previous : undefined
+    const next = feed?.next
+    const forecast =
+      next?.effectiveAt &&
+      next.effectiveAt > now &&
+      (personal.length || done || keys.includes('next:' + next.id))
+        ? next
+        : undefined
+    if (!personal.length && !done && !forecast) return []
+    const ids = personal.map((r) => r.id)
+    if (keys.length && feed?.latest && (done || forecast))
+      ids.push(provider + ':' + feed.latest.id, ...keys.map((k) => provider + ':' + k))
+    return [{ provider, personal, done, forecast, ids }]
+  })
+  const ids = groups.flatMap((g) => g.ids)
+  const key = ids.join('|')
+  const pending = groups.some((g) => v.state.checking?.includes(g.provider))
+  useEffect(() => {
+    if (!key) {
+      show(false)
+      return
+    }
+    if (blocked || visible) return
+    let timer: ReturnType<typeof setTimeout>
+    const foreground = () => !document.hidden && document.documentElement.dataset.windowKey !== 'false'
+    const offer = () => {
+      clearTimeout(timer)
+      if (foreground())
+        timer = setTimeout(
+          () => {
+            if (foreground() && !document.querySelector('dialog[open]')) show(true)
+          },
+          pending ? 1800 : 350,
+        )
+    }
+    offer()
+    window.addEventListener('argus-window-focus', offer)
+    document.addEventListener('visibilitychange', offer)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('argus-window-focus', offer)
+      document.removeEventListener('visibilitychange', offer)
+    }
+  }, [blocked, key, visible, pending])
+  useLayoutEffect(() => {
+    const dialog = sheet.current
+    if (!dialog) return
+    dialog.showModal()
+    dialog.querySelector('h2')?.focus({ preventScroll: true })
+    return () => dialog.close()
+  }, [visible])
+  if (!visible || !groups.length) return null
+  async function acknowledge(view = false) {
+    if (saving) return
+    setSaving(true)
+    const saved = await v.act('reset-ack', { ids })
+    setSaving(false)
+    if (saved && view) open('reset')
+  }
+  const verified = groups.some((g) => g.personal.length)
+  const manual = groups.some((g) => g.personal.some((r) => r.manual))
+  const unverified = groups.some((g) => !g.personal.length)
+  return (
+    <dialog
+      ref={sheet}
+      className="m-reset-sheet"
+      aria-labelledby="reset-sheet-title"
+      aria-describedby="reset-sheet-summary"
+      onCancel={(e) => {
+        e.preventDefault()
+        void acknowledge()
+      }}
+      onClick={(e) => {
+        if (e.target === sheet.current) void acknowledge()
+      }}
+    >
+      <div className="m-reset-inbox">
+        <div className="reset-header">
+          <h2 id="reset-sheet-title" tabIndex={-1}>
+            {verified ? tr('额度已重置') : tr('重置提醒')}
+          </h2>
+          <p id="reset-sheet-summary">
+            {verified
+              ? manual
+                ? tr('已更新账号余量')
+                : tr('已自动更新账号余量')
+              : tr('来自已关注的公开重置公告')}
+          </p>
+        </div>
+        <div className="reset-list" aria-live="polite">
+          {groups.map(({ provider, personal, done, forecast }) => {
+            const title = resetSources[provider].title
+            const busy = checking === provider || v.state.checking?.includes(provider)
+            const at = done?.effectiveAt ?? done?.observedAt ?? done?.announcedAt
+            const when = at && v.ctx.day(at) === v.today ? moment(v, at) : stamp(v, done)
+            return (
+              <section key={provider} aria-label={title}>
+                {personal.map((r) => (
+                  <div className="reset-row" key={r.id}>
+                    <ResetTool title={title} detail={tr('{0}额度', windowLabel(r.minutes))} />
+                    <div className="reset-result">
+                      <div
+                        className="reset-comparison"
+                        role="img"
+                        aria-label={tr('已用 {0}% → {1}%', r.before, r.after)}
+                      >
+                        <span>{r.before}%</span>
+                        <ArrowRight size={15} strokeWidth={1.5} aria-hidden="true" />
+                        <strong>{r.after}%</strong>
+                      </div>
+                      <small>{r.manual ? tr('已更新') : tr('已自动更新')}</small>
+                    </div>
+                  </div>
+                ))}
+                {!personal.length && (
+                  <div className="reset-row">
+                    <ResetTool
+                      title={title}
+                      detail={done ? (when ? tr('{0} 已重置', when) : tr('公开重置')) : tr('下一次重置')}
+                    />
+                    <Button
+                      small
+                      disabled={busy || !!checking || saving}
+                      onClick={async () => {
+                        check(provider)
+                        try {
+                          await v.act('account-check', { provider })
+                        } finally {
+                          check(undefined)
+                        }
+                      }}
+                    >
+                      {busy ? tr('刷新中…') : tr('刷新')}
+                    </Button>
+                  </div>
+                )}
+                {forecast?.effectiveAt && (
+                  <time dateTime={new Date(forecast.effectiveAt).toISOString()}>
+                    <span>{tr('下一轮 · {0}', stamp(v, forecast)!)}</span>
+                    <span>
+                      {tr('剩 {0}', remaining(forecast.effectiveAt - now).replace(/(\D)(?=\d)/, '$1 '))}
+                    </span>
+                  </time>
+                )}
+              </section>
+            )
+          })}
+        </div>
+        {unverified && <p className="reset-note">{tr('公开公告不代表个人额度已重置。')}</p>}
+        <footer>
+          <Button disabled={saving} onClick={() => void acknowledge(true)}>
+            {tr('查看 One Reset')}
+          </Button>
+          <Button main disabled={saving} onClick={() => void acknowledge()}>
+            {tr('知道了')}
+          </Button>
+        </footer>
+      </div>
+    </dialog>
   )
 }

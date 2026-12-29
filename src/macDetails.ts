@@ -1,3 +1,5 @@
+import { displayModel } from '../shared/modelNames'
+import { usageName } from '../shared/plans'
 import type { Row, View } from './core'
 import { tr } from './i18n'
 
@@ -38,6 +40,8 @@ export function filterValue(id: string, r: Row, names?: View['state']['names']) 
 }
 
 export function filterLabel(id: string, value: string) {
+  if (id === 'client' || id === 'platform') return usageName(value)
+  if (id === 'model' && value !== ':') return displayModel(value.startsWith('::') ? value.slice(1) : value)
   if (id !== 'project' && !Object.hasOwn(missing, id)) return value
   if (value === ':') return id === 'project' ? tr('未归类') : tr(missing[id as keyof typeof missing])
   if (value.startsWith(projectPrefix)) return tr('项目 ') + value.slice(projectPrefix.length)
@@ -80,7 +84,7 @@ export function detailsScope(
             active.every(([id, value]) => filterValue(id, r, source.state?.names) === value) &&
             (!needle ||
               missingMatches.some((id) => !r[id]) ||
-              [r.platform, r.model, r.projectName, r.session, r.client, r.provider, r.vendor].some((x) =>
+              [r.platform, r.model, displayModel(r.model), r.modelLabel, r.projectName, r.session, r.client, r.provider, r.vendor].some((x) =>
                 x?.toLowerCase().includes(needle),
               )),
         )

@@ -5,6 +5,7 @@ type EventSource = Pick<Usage, 'source' | 'device'>
 
 // Count actual local ledger rows, not log files, desktop index entries, or data from another device.
 function toolFor(source: string): TourTool | undefined {
+  if (source === 'antigravity') return 'gemini'
   if (source === 'archive') return 'codex'
   if (source === 'claudeDesktop' || source === 'orcaClaude') return 'claude'
   if (islandProviders.includes(source as TourTool)) return source as TourTool

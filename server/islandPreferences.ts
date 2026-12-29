@@ -4,6 +4,9 @@ import { islandProviders, type IslandPreferences } from '../shared/types'
 export const islandSchema = z
   .strictObject({
     islandSlotCount: z.union([z.literal(1), z.literal(2)]),
+    islandStyle: z.enum(['icon', 'status', 'pure']).default('status'),
+    islandNoNotchPosition: z.enum(['center', 'menuBar']).default('center'),
+    islandDisplayTarget: z.enum(['auto', 'main']).default('auto'),
     islandMode: z.enum(['smart', 'live', 'pinned']),
     islandPinnedProviders: z.array(z.enum(islandProviders)).min(1).max(2),
   })
@@ -22,10 +25,10 @@ export function initialIslandPreferences(native: string | undefined, stored: unk
     }
   }
   return (
-    islandSchema.safeParse(stored).data ?? {
+    islandSchema.safeParse(stored).data ?? islandSchema.parse({
       islandSlotCount: 2,
       islandMode: 'smart',
       islandPinnedProviders: ['claude', 'codex'],
-    }
+    })
   )
 }

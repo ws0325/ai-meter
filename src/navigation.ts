@@ -245,9 +245,9 @@ const menuTerms = [
   '灵动岛',
   '刘海',
   'Dynamic Island',
-  '智能混合',
-  '纯固定锁定',
-  '仅实时浮现',
+  '智能',
+  '始终显示',
+  '仅运行时',
 ]
 // Search fixed labels only. No account data, paths, credentials or ledger values.
 const fold = (value: string) =>

@@ -33,7 +33,7 @@ async function device(id, amount) {
       LOCALAPPDATA: home,
       OneDrive: folder,
       OneDriveConsumer: folder,
-      AI_METER_HOME: join(home, 'db'),
+      ARGUS_OFFLINE_PRICES: '1', AI_METER_HOME: join(home, 'db'),
       AIMETER_PARENT: String(process.pid),
       AIMETER_DESKTOP: '1',
     },

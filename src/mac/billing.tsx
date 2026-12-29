@@ -1,21 +1,28 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import type { Cloud, Expense } from '../../shared/types'
+import { billName } from '../../shared/plans'
+import type { MissingPrice } from '../billState'
 import { ExpenseForm, RemoveExpense } from '../billing'
 import { BudgetForm } from '../budgets'
 import { apiOptions, AuthDialog, CloudDetail } from '../connections'
 import { full, sum } from '../core'
 import { tr } from '../i18n'
+import { PriceForm } from '../manage'
 import { macBilling } from '../macAccounts'
 import { macBudgets } from '../macUsage'
 import type { MacPage } from './app'
 import { Amount, Blank, Button, Card, Mark, Ticks } from './parts'
 
-export function Bills({ v, period }: MacPage) {
+export function Bills({ v, period, platform }: MacPage & { platform?: string }) {
   const [editing, edit] = useState<Partial<Expense>>()
-  const [confirming, confirmPlan] = useState(false)
+  const [price, setPrice] = useState<MissingPrice>()
+  const [expanded, expand] = useState(false)
   const [removing, remove] = useState<Expense>()
-  const data = useMemo(() => macBilling(v, 4)!, [v.state, v.rows, v.expenses, v.from, v.to, v.today])
+  const data = useMemo(
+    () => macBilling(v, 4, platform)!,
+    [v.state, v.rows, v.expenses, v.from, v.to, v.today, platform],
+  )
   const bills = new Map(v.state.expenses.map((x) => [x.id, x]))
   const paid = data.metrics[0].value
   return (
@@ -28,7 +35,9 @@ export function Bills({ v, period }: MacPage) {
               ? tr('部分记录缺少汇率，实际支出可能不完整。')
               : paid === '—'
                 ? tr('{0}暂无实付记录。', period)
-                : tr('{0}实际付了 {1}。', period, paid)}
+                : data.plans.length
+                  ? tr('{0} 个订阅在用，{1}合计 {2}。', data.plans.length, period, paid)
+                  : tr('{0}实际付了 {1}。', period, paid)}
           </p>
         </div>
         <Button main icon={<Plus />} onClick={() => edit({ kind: '订阅' })}>
@@ -38,7 +47,7 @@ export function Bills({ v, period }: MacPage) {
       <Card className="m-usage">
         <div className="m-stats">
           {data.metrics.map((x, i) => (
-            <div key={x.title}>
+            <div key={x.title} title={x.tooltip}>
               <span>
                 {x.title}
                 {i === 3 && <em>{tr('估算')}</em>}
@@ -52,36 +61,13 @@ export function Bills({ v, period }: MacPage) {
       <Card title={tr('订阅值不值')}>
         {data.suggestions.map((x) => (
           <div className="m-entry m-suggestion" key={x.platform}>
-            <Mark name={x.platform} />
+            <Mark name={billName(x)} />
             <div>
-              <b>
-                {x.platform} · {x.plan}
-              </b>
-              <small>
-                {x.amount
-                  ? tr('标准月费 US${0} · 从 {1} 起算', x.amount, x.day)
-                  : tr('已识别套餐，请确认实付金额与周期')}
-              </small>
+              <b>{billName(x)}</b>
+              <small>{tr('已识别套餐，请确认实付金额与周期')}</small>
             </div>
-            {x.amount && (
-              <Button
-                small
-                disabled={confirming}
-                onClick={async () => {
-                  if (confirming) return
-                  confirmPlan(true)
-                  try {
-                    await v.act('expense', x, tr('账单已保存'))
-                  } finally {
-                    confirmPlan(false)
-                  }
-                }}
-              >
-                {tr('确认登记')}
-              </Button>
-            )}
-            <Button small disabled={confirming} onClick={() => edit(x)}>
-              {x.amount ? tr('自定义') : tr('填写实付')}
+            <Button small onClick={() => edit(x)}>
+              {tr('填写实付')}
             </Button>
           </div>
         ))}
@@ -93,9 +79,7 @@ export function Bills({ v, period }: MacPage) {
               <button type="button" title={tr('编辑付款')} onClick={() => edit(original)}>
                 <Mark name={x.name} />
                 <span>
-                  <b>
-                    {x.name} · {x.plan}
-                  </b>
+                  <b>{x.name}</b>
                   <small>{x.period}</small>
                 </span>
               </button>
@@ -117,7 +101,15 @@ export function Bills({ v, period }: MacPage) {
                   </div>
                 ))}
               </div>
-              <strong title={tr('等效倍数')}>{x.multiple}</strong>
+              <div className="m-plan-state" data-state={x.status} title={x.tooltip}>
+                <strong>{x.multiple}</strong>
+                {x.note && <small>{x.note}</small>}
+                {x.price && (
+                  <Button small onClick={() => setPrice(x.price)}>
+                    {tr('填写单价')}
+                  </Button>
+                )}
+              </div>
               {x.due && (
                 <Button
                   small
@@ -140,40 +132,50 @@ export function Bills({ v, period }: MacPage) {
               <span key={name}>{name}</span>
             ))}
           </div>
-          {data.rows.map((x) => (
-            <div key={x.id} className="m-entry">
-              <span>{x.day}</span>
-              <b>
-                {x.name}
-                {x.plan && ' · ' + x.plan}
-              </b>
-              <span>{x.kind}</span>
-              <span>{x.original}</span>
-              <b title={x.rate}>{x.paid}</b>
-              <div className="m-tools m-edit">
-                <button
-                  className="icon"
-                  type="button"
-                  aria-label={tr('编辑')}
-                  onClick={() => edit(bills.get(x.id))}
-                >
-                  <Pencil />
-                </button>
-                <button
-                  className="icon"
-                  type="button"
-                  aria-label={tr('删除')}
-                  onClick={() => remove(bills.get(x.id))}
-                >
-                  <Trash2 />
-                </button>
-              </div>
-            </div>
-          ))}
+          {data.rows
+            .slice(0, expanded ? undefined : data.rows.length - data.outsideCount + 12)
+            .map((x, i) => (
+              <Fragment key={x.id}>
+                {!x.inside && data.rows[i - 1]?.inside !== false && (
+                  <small className="m-earlier">{tr('这个时段以外的付款')}</small>
+                )}
+                <div className="m-entry">
+                  <span>{x.day}</span>
+                  <b>{x.name}</b>
+                  <span>{x.kind}</span>
+                  <span>{x.original}</span>
+                  <b title={x.rate}>{x.paid}</b>
+                  <div className="m-tools m-edit">
+                    <button
+                      className="icon"
+                      type="button"
+                      aria-label={tr('编辑')}
+                      onClick={() => edit(bills.get(x.id))}
+                    >
+                      <Pencil />
+                    </button>
+                    <button
+                      className="icon"
+                      type="button"
+                      aria-label={tr('删除')}
+                      onClick={() => remove(bills.get(x.id))}
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
+                </div>
+              </Fragment>
+            ))}
         </div>
+        {!expanded && data.outsideCount > 12 && (
+          <Button small onClick={() => expand(true)}>
+            {tr('显示全部 {0} 笔', data.outsideCount)}
+          </Button>
+        )}
         {!data.rows.length && <Blank title={tr('暂无手动付款或账单导入记录')} />}
       </Card>
       {editing && <ExpenseForm v={v} initial={editing} close={() => edit(undefined)} />}
+      {price && <PriceForm v={v} item={price} close={() => setPrice(undefined)} />}
       {removing && <RemoveExpense v={v} remove={removing} close={() => remove(undefined)} />}
     </>
   )

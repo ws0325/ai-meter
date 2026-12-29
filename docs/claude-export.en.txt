@@ -1,4 +1,4 @@
-Export verified historical token usage for this Claude Code session in a format Argus AI Usage can import.
+Export verified historical token usage for this Claude Code session in a format QuotaWink can import.
 
 Inspect only the original usage records available for this session, including any surviving pre-compaction records. Do not access other sessions or credentials, edit the project, switch branches, commit to Git, or upload to another service. If the original per-request message.usage is unavailable, explain what is missing and stop. Do not estimate from context size, quota percentages, bills or conversation length. Do not fabricate data or examples.
 

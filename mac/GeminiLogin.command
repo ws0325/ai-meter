@@ -9,4 +9,9 @@ if ! command -v agy >/dev/null; then
   '먼저 Antigravity CLI를 설치하세요.'
   exit 1
 fi
+if [[ -n "$ARGUS_PROFILE_DIR" ]]; then
+  argus_check_profile gemini || exit 1
+  export HOME="$ARGUS_PROFILE_DIR"
+  exec agy --no-server login
+fi
 exec agy login

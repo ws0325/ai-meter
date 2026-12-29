@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if ($env:OS -ne 'Windows_NT' -or $env:RUNNER_ARCH -ne 'X64' -or $env:GITHUB_ACTIONS -ne 'true' -or
     $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP -or
-    $env:GITHUB_REPOSITORY -ne 'ws0325/argus-ai-usage' -or $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') {
+    $env:GITHUB_REPOSITORY -ne 'ws0325/quotawink' -or $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') {
   throw 'This test requires a manually dispatched, disposable GitHub-hosted Windows VM.'
 }
 $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AIMeter'
@@ -13,7 +13,7 @@ function Get-Argus { Get-Process -Name 'Argus AI Usage' -ErrorAction SilentlyCon
 if ((Test-Path $reg) -or (Test-Path $app) -or (Get-Argus)) { throw 'Expected a clean runner' }
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$base = 'https://github.com/ws0325/argus-ai-usage/releases'
+$base = 'https://github.com/ws0325/quotawink/releases'
 # Production always checks latest. Never install a different target by accident.
 $feedPath = Join-Path $env:RUNNER_TEMP 'argus-production-windows.json'
 Invoke-WebRequest "$base/latest/download/windows.json" -UseBasicParsing -TimeoutSec 40 -OutFile $feedPath

@@ -27,7 +27,7 @@ try {
   }
   const args = process.argv.slice(2)
   const executable =
-    args.find((arg) => !arg.startsWith('--')) || 'release/Argus AI Usage.app/Contents/MacOS/Argus AI Usage'
+    args.find((arg) => !arg.startsWith('--')) || 'release/QuotaWink.app/Contents/MacOS/QuotaWink'
   const arch = args.find((arg) => arg.startsWith('--arch='))?.split('=')[1]
   if (arch && !['arm64', 'x86_64'].includes(arch)) throw Error('Unsupported architecture')
   const hosted = process.env.RUNNER_ENVIRONMENT === 'github-hosted' && args.includes('--fixture')

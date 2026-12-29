@@ -5,10 +5,9 @@ import {
   useState,
   type CSSProperties,
   type ReactNode,
-  type PointerEvent,
 } from 'react'
 import { ArrowDown, ArrowUp, Bell, BellRing } from 'lucide-react'
-import { compact, full } from '../core'
+import { compact } from '../core'
 import { tr } from '../i18n'
 import { Logo } from '../ui'
 import { tone } from './quota'
@@ -380,139 +379,7 @@ export function seriesColors(names: string[], other = tr('其他')) {
   return colors
 }
 
-function scale(max: number, whole: boolean) {
-  const raw = Math.max(max, whole ? 1 : 1e-6) / 3
-  const unit = 10 ** Math.floor(Math.log10(raw))
-  const step = ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((n) => n * unit >= raw) ?? 10) * unit
-  return whole ? Math.ceil(step) : step
-}
-
-export type Metric = 0 | 1 | 2
-export function Columns({
-  ticks,
-  series,
-  metric,
-  format,
-  height = 210,
-}: {
-  ticks: { id: string; label: string }[]
-  series: { name: string; points: number[][] }[]
-  metric: Metric
-  format: (n: number) => string
-  height?: number
-}) {
-  const [at, hover] = useState<number>()
-  const area = useRef<HTMLDivElement>(null)
-  const colors = seriesColors(series.map((s) => s.name))
-  // The stack keeps one order, so neighbours stay easy to tell apart.
-  const order = [...series].sort((a, b) => colors.get(a.name)!.localeCompare(colors.get(b.name)!))
-  const totals = ticks.map((_, i) => series.reduce((n, s) => n + (s.points[i]?.[metric] ?? 0), 0))
-  const step = scale(Math.max(...totals, 0), metric !== 2)
-  const top = step * 3
-  const every = Math.max(1, Math.ceil(ticks.length / 7))
-  const point = (e: PointerEvent) => {
-    const box = area.current!.getBoundingClientRect()
-    const i = Math.floor(((e.clientX - box.left) / box.width) * ticks.length)
-    hover(i >= 0 && i < ticks.length ? i : undefined)
-  }
-  const index = at != null && at < ticks.length ? at : undefined
-  return (
-    <figure className="m-chart" style={{ '--h': height + 'px' } as CSSProperties}>
-      <div className="grid" aria-hidden="true">
-        {[3, 2, 1, 0].map((n) => (
-          <span key={n} style={{ bottom: (n / 3) * 100 + '%' }}>
-            {format(n * step)}
-          </span>
-        ))}
-      </div>
-      <div
-        className="cols"
-        ref={area}
-        data-active={index != null || undefined}
-        onPointerMove={point}
-        onPointerLeave={() => hover(undefined)}
-      >
-        {ticks.map((t, i) => (
-          <button
-            key={t.id}
-            type="button"
-            data-on={i === index || undefined}
-            onFocus={() => hover(i)}
-            onBlur={() => hover(undefined)}
-            aria-label={
-              t.label +
-              ' · ' +
-              format(totals[i]) +
-              (series.length > 1
-                ? ' · ' + order.map((s) => s.name + ' ' + format(s.points[i]?.[metric] ?? 0)).join(' · ')
-                : '')
-            }
-          >
-            <span className="m-stack" style={{ '--i': i } as CSSProperties}>
-              {order.map((s) => {
-                const value = s.points[i]?.[metric] ?? 0
-                return value ? (
-                  <i
-                    key={s.name}
-                    style={{ height: (value / top) * 100 + '%', background: colors.get(s.name) }}
-                  />
-                ) : null
-              })}
-            </span>
-          </button>
-        ))}
-      </div>
-      <div className="axis" aria-hidden="true">
-        {ticks.map((t, i) => (
-          <span key={t.id} data-on={i === index || undefined}>
-            {i % every === 0 || i === index ? t.id : ''}
-          </span>
-        ))}
-      </div>
-      {index != null && (
-        <div
-          className="m-tip"
-          role="status"
-          data-end={index > ticks.length / 2 || undefined}
-          style={{ '--x': (index + 0.5) / ticks.length } as CSSProperties}
-        >
-          <span>{ticks[index].label}</span>
-          <strong>{format(totals[index])}</strong>
-          {series.length > 1 &&
-            [...order]
-              .reverse()
-              .map((s) => [s, s.points[index]?.[metric] ?? 0] as const)
-              .filter(([, value]) => value)
-              .map(([s, value]) => (
-                <div key={s.name}>
-                  <i style={{ background: colors.get(s.name) }} />
-                  <span>{s.name}</span>
-                  <b>{format(value)}</b>
-                </div>
-              ))}
-        </div>
-      )}
-    </figure>
-  )
-}
-
-export function Legend({ names }: { names: string[] }) {
-  const colors = seriesColors(names)
-  if (names.length < 2) return null
-  return (
-    <div className="m-legend">
-      {names.map((name) => (
-        <span key={name}>
-          <i style={{ background: colors.get(name) }} />
-          {name}
-        </span>
-      ))}
-    </div>
-  )
-}
-
 export const tokens = (n: number) => compact(n)
-export const count = (n: number) => full(Math.round(n))
 
 export function Blank({
   icon,

@@ -8,9 +8,10 @@ import { basename, join, resolve } from 'node:path'
 import { tsImport } from 'tsx/esm/api'
 assert.equal(process.platform, 'darwin')
 const welcome = process.argv[3] === '--show-welcome'
-assert.equal(process.argv.length, welcome ? 4 : 3)
+const island = process.argv[3] === '--island-sequence'
+assert.equal(process.argv.length, welcome || island ? 4 : 3)
 const binary = resolve(process.argv[2])
-assert.ok(binary.endsWith('/Argus AI Usage.app/Contents/MacOS/Argus AI Usage'))
+assert.ok(binary.endsWith('/QuotaWink.app/Contents/MacOS/QuotaWink'))
 process.umask(0o077)
 const home = mkdtempSync('/private/tmp/argus-ai-usage-interactive-')
 try {
@@ -74,8 +75,8 @@ try {
   writeFileSync(join(home, '.argus-ui-fixture'), basename(home), { flag: 'wx', mode: 0o600 })
   const { status, error } = spawnSync(
     binary,
-    ['--smoke-test', '--interactive', ...(welcome ? ['--show-welcome'] : [])],
-    { stdio: 'inherit' },
+    ['--smoke-test', '--interactive', ...(welcome || island ? [process.argv[3]] : [])],
+    { stdio: 'inherit', timeout: island ? 45000 : undefined },
   )
   if (error) throw error
   assert.equal(status, 0, 'Interactive test did not close normally')

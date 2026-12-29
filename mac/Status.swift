@@ -40,15 +40,18 @@ struct MeterSummary: Decodable {
   struct PlanValue: Decodable {
     let multiple: Double
     let saved: Double
+    var excluded: Int? = nil
+    var partial: Bool? = nil
+    var ratio: String {
+      multiple.formatted(.number.locale(Locale(identifier: "en_US")).precision(.fractionLength(0...2)))
+    }
   }
   var planValue: PlanValue? = nil
-  // Calendar dates use the ledger's timezone, not the Mac's local timezone.
   struct UsageActivity: Decodable {
     struct Tool: Decodable {
-      let platform, lastUsed: String
+      let platform: String
       var primaryModel: String? = nil
     }
-    let since, today: String
     let tools: [Tool]
   }
   var usageActivity: UsageActivity? = nil
@@ -92,6 +95,12 @@ struct MeterSummary: Decodable {
     let origin: String?
     let reset: Double
     let at: Double
+    var account: String? = nil
+    var accountKey: String {
+      guard origin == "账号", let account, account.utf8.count == 12,
+        account.allSatisfy({ "abcdef0123456789".contains($0) }) else { return platform }
+      return platform + "|" + account
+    }
   }
   let deviceCount: Int?
   let busy: Bool
@@ -127,7 +136,7 @@ struct MeterSummary: Decodable {
       }
     }
     var priority: Int { running || self == .awaiting ? 2 : 1 }
-    var showsRate: Bool { self == .streaming || self == .completed || self == .waiting || self == .stopped }
+    var showsRate: Bool { running }
     var breath: Double? {
       switch self {
       case .streaming: return 0.92
@@ -236,19 +245,27 @@ struct MeterSummary: Decodable {
     let unit = currency == "CNY" ? "¥" : currency == "MYR" ? "RM " : "$"
     return unit + String(format: value > 0 && value < 0.01 ? "%.4f" : "%.2f", value)
   }
-  func compactMoney(_ n: Double?) -> String {
+  func compactMoney(_ n: Double?, digits: Int = 0) -> String {
     guard let value = n, abs(value) >= 1000 else { return money(n) }
     let unit = currency == "CNY" ? "¥" : currency == "MYR" ? "RM " : "$"
     return unit + value.formatted(
-      .number.locale(Locale(identifier: "en_US")).precision(.fractionLength(0)))
+      .number.locale(Locale(identifier: "en_US")).precision(.fractionLength(digits)))
   }
   var planCaption: String? {
     guard let planValue, planValue.multiple.isFinite, planValue.multiple >= 0 else { return nil }
     if planValue.multiple < 1 {
       return tr("本月回本进度 {0}", "\(min(99, Int(planValue.multiple * 100)))%")
     }
-    let ratio = planValue.multiple.formatted(.number.precision(.fractionLength(0...2)))
-    return tr("本月订阅价值 {0}× · 省 {1}", ratio, compactMoney(planValue.saved))
+    return tr("本月订阅价值 {0}× · 省 {1}", planValue.ratio, compactMoney(planValue.saved, digits: 2))
+  }
+  var planHelp: String? {
+    guard let planValue, planValue.multiple.isFinite, planValue.multiple >= 0 else { return nil }
+    var notes = [String]()
+    if planValue.partial == true { notes.append(tr("至少 {0}×", planValue.ratio)) }
+    if let count = planValue.excluded, count > 0 {
+      notes.append(tr("{0} 个订阅暂无等效，未计入", count))
+    }
+    return notes.isEmpty ? nil : notes.joined(separator: "\n")
   }
   func clock(_ ms: Double, date: Bool = false) -> String {
     if ms == 0 { return tr("待同步") }
@@ -295,7 +312,7 @@ final class MeterBar: NSObject, ObservableObject {
   var languageChanged: (() -> Void)?
   func applyLanguage(_ language: String?) {
     if AppLanguage.select(language) {
-      button?.setAccessibilityLabel(tr("Argus AI Usage 用量"))
+      button?.setAccessibilityLabel(tr("QuotaWink 用量"))
       languageChanged?()
     }
   }
@@ -408,16 +425,25 @@ final class MeterBar: NSObject, ObservableObject {
       item.isVisible = true
     }
     if let button = self.button {
-      let mark = NSImage(size: NSSize(width: 19, height: 18), flipped: false) { _ in
-        let path = NSBezierPath()
-        path.lineWidth = 3.3
-        path.lineCapStyle = .round
-        for (x, y) in [(2.6, 11.8), (8.0, 15.3), (13.4, 9.3)] {
-          path.move(to: NSPoint(x: x, y: 3.2))
-          path.line(to: NSPoint(x: x + (y - 3.2) * 0.4, y: y))
-        }
-        NSColor.black.setStroke()
-        path.stroke()
+      // QuotaWink menu bar mark. Template image: a pill with two eyes cut out.
+      // The right eye is a disc closed to 56 % by a flat lid. Coordinates are y-down (flipped: true).
+      let mark = NSImage(size: NSSize(width: 24, height: 18), flipped: true) { _ in
+        let path = NSBezierPath(
+          roundedRect: NSRect(x: 1, y: 2.5, width: 22, height: 13), xRadius: 6.5, yRadius: 6.5)
+        path.windingRule = .evenOdd
+        path.appendOval(in: NSRect(x: 3.3, y: 5.3, width: 7.4, height: 7.4))
+        let center = NSPoint(x: 17, y: 9), radius: CGFloat = 3.7
+        let lid = center.y + radius - 2 * radius * 0.56
+        let half = (radius * radius - (lid - center.y) * (lid - center.y)).squareRoot()
+        let angle = asin((lid - center.y) / radius) * 180 / .pi
+        let eye = NSBezierPath()
+        eye.move(to: NSPoint(x: center.x + half, y: lid))
+        // Through the bottom of the disc, from the right end of the lid to the left end.
+        eye.appendArc(withCenter: center, radius: radius, startAngle: angle, endAngle: 180 - angle)
+        eye.close()
+        path.append(eye)
+        NSColor.black.setFill()
+        path.fill()
         return true
       }
       mark.isTemplate = true
@@ -426,7 +452,7 @@ final class MeterBar: NSObject, ObservableObject {
       button.target = self
       button.action = #selector(toggle)
       button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-      button.setAccessibilityLabel(tr("Argus AI Usage 用量"))
+      button.setAccessibilityLabel(tr("QuotaWink 用量"))
     }
     if let settings {
       NotificationCenter.default.addObserver(
@@ -498,7 +524,7 @@ final class MeterBar: NSObject, ObservableObject {
           let alert = NSAlert()
           alert.messageText = tr("菜单栏暂时没有可用位置")
           alert.informativeText = tr(
-            "已请求系统显示 Argus AI Usage。请在系统设置的「菜单栏」中打开 Argus AI Usage，并检查屏幕顶部是否有足够空间。")
+            "已请求系统显示 QuotaWink。请在系统设置的「菜单栏」中打开 QuotaWink，并检查屏幕顶部是否有足够空间。")
           alert.runModal()
         }
       }
@@ -618,7 +644,7 @@ final class MeterBar: NSObject, ObservableObject {
     }
     menu.addItem(.separator())
     menu.addItem(
-      withTitle: tr("退出 Argus AI Usage"), action: #selector(NSApplication.terminate(_:)),
+      withTitle: tr("退出 QuotaWink"), action: #selector(NSApplication.terminate(_:)),
       keyEquivalent: "q"
     ).target = NSApp
     return menu
@@ -689,8 +715,12 @@ final class MeterBar: NSObject, ObservableObject {
   func refreshForIsland() {
     guard !stopped, !test else { return }
     poll()
-    // The service checks only due accounts and pushes any resulting changes.
-    if summary?.checking != true { net.dataTask(with: request("refresh-linked")).resume() }
+    // The service coalesces per provider. A busy account must not block the others.
+    net.dataTask(with: request("refresh-linked")).resume()
+  }
+  func refreshRates(daily: Bool) {
+    guard !stopped, !test else { return }
+    net.dataTask(with: request(daily ? "daily-fx" : "auto-fx")).resume()
   }
   private func request(_ op: String) -> URLRequest {
     var r = URLRequest(url: URL(string: "/api/" + op, relativeTo: server)!.absoluteURL)
@@ -813,27 +843,28 @@ final class MeterBar: NSObject, ObservableObject {
       let awaiting = sessions.contains { $0.state == .awaiting }
       if (alert || awaiting) && mode < 3 { label += " •" }
       b.toolTip =
-        tr("Argus AI Usage · 今日 API 等效 ") + s.money(day.amount) + " · "
+        tr("QuotaWink · 今日 API 等效 ") + s.money(day.amount) + " · "
         + (day.rows > 0 ? MeterSummary.compact(day.tokens) : "—") + " Token"
         + (alert ? tr(" · 额度提醒") : "")
       if awaiting {
         var seen = Set<String>()
         let lines = sessions.compactMap { item -> String? in
-          let label = item.provider + " " + item.statusText
+          let label = item.providerName + " " + item.statusText
           return seen.insert(label).inserted ? label : nil
         }
         b.toolTip = (b.toolTip ?? "") + "\n" + lines.joined(separator: " · ")
       }
       for w in s.windows.filter({ $0.origin == "账号" }).prefix(4) {
+        let platform = IslandNames.shared?.quota[w.platform] ?? w.platform
         b.toolTip =
-          (b.toolTip ?? "") + "\n" + w.platform + " · " + w.label + " "
+          (b.toolTip ?? "") + "\n" + platform + " · " + w.label + " "
           + s.quotaDisplay.label(w.percent) + " · "
           + tr("{0} 重置", s.clock(w.reset, date: true))
       }
     }
     if failed {
       label = "!"
-      b.toolTip = tr("Argus AI Usage · 同步异常")
+      b.toolTip = tr("QuotaWink · 同步异常")
     }
     let hint = tr("点按展开或收起刘海，右键打开菜单栏偏好")
     b.toolTip = (b.toolTip.map { $0 + "\n" } ?? "") + hint

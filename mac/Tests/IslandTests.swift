@@ -31,12 +31,12 @@ import SwiftUI
   static let external = IslandPlacement(
     frame: CGRect(x: -1440, y: 220, width: 1440, height: 900),
     visible: CGRect(x: -1440, y: 220, width: 1440, height: 875), inset: 0,
-    left: nil, right: nil, anchor: CGRect(x: -89, y: 1095, width: 65, height: 25))
+    left: nil, right: nil, anchor: CGRect(x: -89, y: 1095, width: 65, height: 25), position: .menuBar)
 
   static func fixture(
     _ sample: Int = 7, verified: Bool = true, linked: Bool = true,
     resetShift: Double = 0, offset: Double = 0, missing: Bool = false, gemini: Bool = false,
-    geminiPlan: String? = "AI Pro"
+    geminiPlan: String? = "AI Pro", account: String? = nil
   ) -> MeterSummary {
     let values: [[Double]] = [
       [12, 15, 19, 22, 28, 31, 39, 46], [31, 32, 33, 34, 36, 37, 40, 42],
@@ -45,7 +45,7 @@ import SwiftUI
     let at = ms - Double(7 - sample) * 300000
     let accounts = ([IslandProvider.claude, .codex] + (gemini ? [.gemini] : [])).map {
       MeterSummary.Account(
-        platform: $0.displayName, linked: linked, checked: at,
+        platform: $0.accountPlatform, linked: linked, checked: at,
         verified: verified && linked, message: nil)
     }
     var windows: [MeterSummary.Limit] = []
@@ -57,10 +57,10 @@ import SwiftUI
         .init(
           name: name, plan: i < 2 ? "Max" : "Pro", platform: name, minutes: span,
           percent: values[i][sample] + offset, origin: "账号",
-          reset: ms + resets[i] * 1000 + resetShift, at: at))
+          reset: ms + resets[i] * 1000 + resetShift, at: at, account: account))
     }
     if gemini {
-      let name = IslandProvider.gemini.displayName
+      let name = IslandProvider.gemini.accountPlatform
       for minutes in [300, 10080] {
         windows.append(
           .init(
@@ -232,8 +232,7 @@ import SwiftUI
     }
     advance(0.58)
     precondition(!view.isAnimating && view.contentCount == 1 && view.viewport == model.bounds)
-    precondition(widths.contains { $0 > 242 && $0 < 500 })
-    precondition(zip(widths, widths.dropFirst()).allSatisfy { $0 <= $1 + 0.5 })
+    precondition(!widths.isEmpty && widths.allSatisfy { abs($0 - model.bounds.width) < 0.5 })
     print("Motion hover widths", widths.map { Int($0.rounded()) })
     try save("peek")
     morph(.expanded)
@@ -287,6 +286,25 @@ import SwiftUI
     precondition(!view.isAnimating && view.viewport == model.bounds && window.frame == model.bounds)
     print("Retargeted", before!.height, after!.height, "single completion", completions - count)
     try save("closed")
+    model.sessions = [session(.codex, .thinking), session(.claude, .streaming)]
+    model.active = [.codex, .claude]
+    morph(.idle, animated: false)
+    advance(0.1)
+    model.active = [.claude]
+    let began = CACurrentMediaTime()
+    morph(.idle)
+    precondition(view.exitFade?.duration == 0.12 && view.entryFade?.duration == 0.18)
+    precondition((view.entryFade?.beginTime ?? 0) - began >= 0.12)
+    precondition(view.isAnimating && view.contentCount == 2)
+    advance(0.8)
+    precondition(!view.isAnimating && view.contentCount == 1 && view.viewport.maxX == notch.edge)
+    model.active = [.codex, .claude]
+    morph(.idle, animated: false)
+    model.active = [.claude]
+    morph(.idle, animated: false)
+    precondition(view.exitFade == nil && view.entryFade == nil && !view.isAnimating)
+    precondition(view.contentCount == 1 && view.viewport.maxX == notch.edge)
+    print("Verified 120 ms fade-out, 180 ms fade-in and immediate reduced-motion promotion")
     morph(.idle, hide: true)
     advance(0.8)
     precondition(view.contentCount == 0 && !view.isAnimating)
@@ -392,9 +410,9 @@ import SwiftUI
         advance(after + 8_000)
         precondition(model.sessions.first?.state == .waiting)
       }
-      precondition(owner.nextExpiry == ms + end)
+      precondition(owner.nextExpiry == nil && !owner.hasScheduledWork)
       advance(end - 1)
-      precondition(model.hasCompactPanel)
+      precondition(!model.hasCompactPanel && !owner.hasAttachedContent)
       precondition(model.sessions.first?.state == (final == .completed ? .waiting : .stopped))
       precondition(model.sessions.first?.elapsed(at: now) == 1 + after / 1000)
       advance(end)
@@ -421,7 +439,7 @@ import SwiftUI
       data.liveSessions = [session(.claude, end, until: ms + 6_000)]
       bar.summary = data
       precondition(model.sessions.first?.state == end)
-      precondition(owner.nextExpiry == ms + (end == .completed ? 8_000 : 180_000))
+      precondition(owner.nextExpiry == (end == .completed ? ms + 8_000 : nil))
       precondition(model.sessions.first?.elapsed(at: now.addingTimeInterval(1)) == 1)
       advance(end == .completed ? 360_000 : 180_000)
       precondition(model.active.isEmpty && owner.nextExpiry == nil)
@@ -447,15 +465,18 @@ import SwiftUI
     now = clock
     data.liveSessions = [work(.streaming, 25_000)]
     bar.summary = data
-    precondition(owner.nextExpiry == ms + 3_500 && model.sessions.first?.headline == "57 tok/s")
+    precondition(owner.nextExpiry == ms + 3_500 && model.sessions.first?.headline == tr("生成中"))
+    precondition(model.sessions.first?.rateText == tr("平均 {0} tok/s", "57"))
     advance(3_499)
     precondition(model.sessions.first?.state == .streaming)
     advance(3_500)
     precondition(model.sessions.first?.state == .thinking && owner.nextExpiry == ms + 25_000)
     precondition(model.sessions.first?.headline == tr("思考中"))
+    precondition(model.sessions.first?.rateText == tr("平均 {0} tok/s", "57"))
     precondition(model.sessions.first?.elapsed(at: now) == 4.5)
     advance(25_000)
     precondition(model.sessions.first?.state == .stopped)
+    precondition(model.sessions.first?.rateText == nil)
     advance(205_000)
     precondition(model.sessions.isEmpty && owner.nextExpiry == nil)
     // The shortest deadline wins even if that provider does not fit on the wings.
@@ -470,19 +491,40 @@ import SwiftUI
     advance(3_500)
     precondition(owner.nextExpiry == ms + 11_500)
     precondition(model.session(for: .gemini)?.state == .completed)
-    precondition(model.session(for: .codex)?.state == .completed)
+    precondition(model.session(for: .codex)?.state == .completed && model.active == seats)
     advance(11_500)
+    precondition(model.active == [.claude] && owner.currentFrame.maxX == notch.edge)
     precondition(owner.nextExpiry == ms + 25_000 && model.session(for: .gemini)?.state == .waiting)
     advance(25_000)
-    precondition(model.session(for: .claude)?.state == .stopped && owner.nextExpiry == ms + 205_000)
-    // The right-hand tool becomes the only one running at 3.5 s. Its rank
-    // changes, but neither wing should switch sides or be presented again.
-    precondition(model.active == seats && owner.presentationCount == presentations)
+    precondition(model.session(for: .claude)?.state == .stopped && owner.nextExpiry == nil)
+    precondition(model.active.isEmpty && owner.presentationCount > presentations)
     advance(205_000)
-    precondition(owner.nextExpiry == ms + 363_500 && model.session(for: .claude) == nil)
+    precondition(owner.nextExpiry == nil && model.session(for: .claude) == nil)
     advance(363_500)
     precondition(model.sessions.isEmpty && owner.nextExpiry == nil)
-    print("Verified legacy heartbeats, open turns, terminal events and independent leases")
+    // A wake recomputes absolute deadlines. It must neither drop an open
+    // turn after a short sleep nor restart an expired notice after a long one.
+    func sleepUntil(_ seconds: Double) {
+      owner.workspaceChanged(Notification(name: NSWorkspace.willSleepNotification))
+      precondition(!owner.hasScheduledWork && !owner.hasAttachedContent)
+      now = clock.addingTimeInterval(seconds)
+      owner.workspaceChanged(Notification(name: NSWorkspace.didWakeNotification))
+    }
+    now = clock
+    data.liveSessions = [work(.thinking, 600_000)]
+    bar.summary = data
+    sleepUntil(120)
+    precondition(model.active == [.codex] && owner.nextExpiry == ms + 600_000)
+    sleepUntil(601)
+    precondition(model.active.isEmpty && model.sessions.first?.state == .stopped)
+    precondition(!owner.hasAttachedContent && owner.nextExpiry == nil)
+    now = clock
+    data.liveSessions = [session(.codex, .streaming)]
+    bar.summary = data
+    sleepUntil(12)
+    precondition(model.active.isEmpty && model.sessions.first?.state == .waiting)
+    precondition(!owner.hasAttachedContent && owner.nextExpiry == nil)
+    print("Verified legacy heartbeats, open turns, sleep duration, terminal events and independent leases")
   }
 
   // One turn from the question to the end of its stay, as the wing words it.
@@ -517,24 +559,27 @@ import SwiftUI
       return (model.sessions.first?.state, model.sessions.first?.headline)
     }
     let thinking = tr("思考中")
-    // 57 tok/s is left over from the last answer. It must not hide the state.
-    precondition(at(0, [sample(.thinking, at: 0, rate: 57)]) == (.thinking, thinking))
+    precondition(at(0, [sample(.thinking, at: 0, rate: nil)]) == (.thinking, thinking))
+    precondition(model.sessions.first?.rateText == nil)
     try render("thinking-wing", bar, model, at: now)
     let frame = owner.currentFrame
-    let shown = owner.presentationCount
     // A cloud model can reason for 25 s without touching the disk.
     precondition(at(24_999) == (.thinking, thinking))
     precondition(
       at(24_999, [sample(.streaming, at: 24_999, rate: nil)]) == (.streaming, tr("生成中")))
     precondition(
-      at(25_100, [sample(.streaming, at: 25_100, rate: 48)]) == (.streaming, "48 tok/s"))
+      at(25_100, [sample(.streaming, at: 25_100, rate: 48)]) == (.streaming, tr("生成中")))
+    precondition(model.sessions.first?.rateText == tr("平均 {0} tok/s", "48"))
+    precondition(owner.currentFrame.width >= frame.width && owner.currentFrame.maxX == frame.maxX)
     try render("streaming-wing", bar, model, at: now)
-    precondition(at(28_599) == (.streaming, "48 tok/s"))
+    precondition(at(28_599) == (.streaming, tr("生成中")))
     precondition(at(28_600) == (.completed, tr("已完成")))
+    precondition(model.sessions.first?.rateText == nil)
     precondition(at(36_599) == (.completed, tr("已完成")))
     precondition(at(36_600) == (.waiting, tr("待命中")))
+    precondition(model.sessions.first?.rateText == nil)
     precondition(at(388_599) == (.waiting, tr("待命中")))
-    precondition(owner.currentFrame == frame && owner.presentationCount == shown)
+    precondition(owner.currentFrame == notch.hoverZone && !owner.hasAttachedContent)
     precondition(at(388_600) == (nil, nil) && !owner.hasAttachedContent)
     print("Verified thinking, streaming, completed for 8 s and standby for the rest of 6 minutes")
   }
@@ -563,16 +608,19 @@ import SwiftUI
     ]
     data.liveSessions = [sample(.thinking)]
     bar.summary = data
-    let frame = owner.currentFrame, shown = owner.presentationCount
+    var width = owner.currentFrame.width
     for (state, title, speed) in working {
       let item = sample(state)
       bar.summary?.liveSessions = [item]
       precondition(item.statusText == tr(title) && title.count == 3)
-      precondition(item.headline == (state == .streaming ? "57 tok/s" : tr(title)))
-      precondition(state.showsRate == (state == .streaming))
+      precondition(item.headline == tr(title) && model.words(.codex) == item.headline)
+      let spoken = IslandView(data: bar, model: model, testTime: clock).spokenSummary(clock)
+      precondition(spoken == item.providerName + " " + tr(title), spoken)
+      precondition(state.showsRate && item.rateText == tr("平均 {0} tok/s", "57"))
       precondition(state.running && state.priority == 2 && state.breath == speed)
       precondition(item.elapsed(at: clock.addingTimeInterval(1)) == 3)
-      precondition(owner.currentFrame == frame && owner.presentationCount == shown)
+      precondition(owner.currentFrame.maxX == notch.edge && owner.currentFrame.width >= width)
+      width = owner.currentFrame.width
       try render(state.rawValue + "-single", bar, model)
     }
     let compact = sample(.compacting)
@@ -583,8 +631,9 @@ import SwiftUI
     data.liveSessions = [wait]
     bar.summary = data
     precondition(!wait.state.running && !wait.state.showsRate && wait.state.priority == 2)
+    precondition(wait.rateText == nil)
     precondition(wait.state.breath == nil && wait.headline == tr("待确认"))
-    precondition(owner.currentFrame == frame && owner.presentationCount == shown)
+    precondition(owner.currentFrame.maxX == notch.edge && owner.currentFrame.width >= width)
     try render("awaiting-single", bar, model)
     for offset in [0.0, 8, 359.999] {
       owner.updateTools(data, now: clock.addingTimeInterval(offset))
@@ -617,65 +666,542 @@ import SwiftUI
     print("Verified silent approval, pause/resume, status priority, menu hints and frozen dimensions")
   }
 
-  // Measure the drawn pixels. Reading the constants back would not notice a
-  // ring that is only mounted while a tool is idle.
+  static let states: [MeterSummary.SessionState] = [
+    .thinking, .planning, .executing, .streaming, .compacting, .awaiting, .completed, .waiting, .stopped,
+  ]
+
+  // A resident "completed" tool is a short notice, never a new arrival.
+  static func seatTests() {
+    typealias Tool = IslandProvider
+    typealias Session = MeterSummary.LiveSession
+    let c = session(.claude, .thinking)
+    let x = session(.codex, .executing)
+    let g = session(.gemini, .thinking)
+    func check(
+      _ arrivals: [Session], _ previous: [Tool], _ expected: [Tool],
+      _ settings: IslandPreferences = .init(), line: UInt = #line
+    ) {
+      var sample = fixture(gemini: true)
+      sample.liveSessions = arrivals
+      let seats = Tool.top(sample, at: clock, preferences: settings, keeping: previous)
+      precondition(seats == expected, "\(seats) instead of \(expected)", line: line)
+    }
+    check([c], [], [.claude])
+    check([c, x], [], [.codex, .claude])
+    check([x, c], [.claude], [.claude, .codex])
+    check([session(.codex, .streaming), c], [.claude, .codex], [.claude, .codex])
+    check([session(.claude, .completed, ago: 7_999), x], [.claude, .codex], [.claude, .codex])
+    check([session(.claude, .completed, ago: 8_000), x], [.claude, .codex], [.codex])
+    check([session(.claude, .waiting), x], [.claude, .codex], [.codex])
+    check([session(.claude, .stopped), x], [.claude, .codex], [.codex])
+    check([session(.claude, .awaiting), x], [.claude, .codex], [.claude, .codex])
+    check([c, x], [.codex], [.codex, .claude])
+    check([c, x, g], [.claude, .codex], [.claude, .codex])
+    check([session(.gemini, .completed, ago: 1_000), x], [.codex], [.codex])
+    check([session(.claude, .waiting)], [.claude], [])
+    check([], [.claude], [], .init(mode: .live))
+    check([], [], [.claude, .codex], .init(mode: .pinned))
+    check([c, x], [.claude], [.claude], .init(slotCount: 1))
+    check([session(.claude, .waiting), g, x], [.claude, .codex], [.codex, .gemini])
+    for state in states { check([session(.claude, state)], [], state.priority == 2 ? [.claude] : []) }
+    print("Verified 16 seat scenarios, promotion into a full pair and all nine states")
+  }
+
+  static func hoverResizeTests() {
+    let language = AppLanguage.language
+    defer { AppLanguage.language = language }
+    AppLanguage.language = "en"
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    var point = NSPoint.zero
+    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { clock },
+      pointerPressed: { false }, pointerLocation: { point })
+    defer { owner.stop() }
+    var data = fixture()
+    func send(_ sessions: [MeterSummary.LiveSession]) {
+      data.liveSessions = sessions
+      bar.summary = data
+    }
+    func move(_ inside: Bool) {
+      point = inside ? NSPoint(x: notch.hoverZone.midX, y: notch.hoverZone.midY) : .zero
+      let event = NSEvent.enterExitEvent(with: inside ? .mouseEntered : .mouseExited,
+        location: owner.testPanel.convertPoint(fromScreen: point), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: owner.testPanel.windowNumber,
+        context: nil, eventNumber: 1, trackingNumber: 0, userData: nil)!
+      if inside { owner.mouseEntered(with: event) } else { owner.mouseExited(with: event) }
+    }
+    let thinking = session(.codex, .thinking)
+    send([thinking])
+    let closed = owner.currentFrame
+    move(true)
+    send([session(.codex, .compacting, rate: 218)])
+    precondition(owner.currentFrame.width > closed.width && owner.model.phase == .idle)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.13))
+    precondition(owner.model.phase == .preview, "Longer state label cancelled hover entry")
+    let preview = owner.currentFrame
+    move(false)
+    send([thinking, session(.claude, .streaming, rate: 86)])
+    precondition(owner.currentFrame.width > preview.width && owner.model.phase == .preview)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.21))
+    precondition(owner.model.phase == .idle, "Adding a wing cancelled hover exit")
+    // A new screen or the loss of the last wing invalidates pending entry.
+    move(true)
+    precondition(owner.hasScheduledWork)
+    owner.relocate()
+    precondition(!owner.hasScheduledWork)
+    move(true)
+    precondition(owner.hasScheduledWork)
+    send([session(.codex, .stopped), session(.claude, .stopped)])
+    precondition(!owner.hasScheduledWork && !owner.hasAttachedContent)
+    move(true)
+    precondition(!owner.hasScheduledWork, "Stationary pointer reopened an empty island")
+    print("Verified hover entry and exit across state changes and a second wing")
+  }
+
+  static func layoutTests() throws {
+    let original = AppLanguage.language
+    defer { AppLanguage.language = original }
+    AppLanguage.language = "zh-Hans"
+    let flat = IslandPlacement(
+      frame: external.frame, visible: CGRect(x: -1440, y: 220, width: 1440, height: 876),
+      inset: 0, left: nil, right: nil, anchor: nil)
+    let hidden = IslandPlacement(
+      frame: external.frame, visible: external.frame, inset: 0, left: nil, right: nil, anchor: nil)
+    precondition(flat.isVirtualNotch && !flat.statusAnchored && flat.topBand == 22)
+    precondition(hidden.hiddenBar && hidden.menuBarHeight == 26)
+    precondition(flat.hoverZone.width == 160 && flat.hoverZone.midX == flat.frame.midX)
+    precondition(notch.hoverZone.maxX == 956 && notch.hoverZone.width == 185)
+    precondition(IslandMetrics.wing(nil) == 34 && IslandMetrics.wing("思考中") == 76)
+    precondition(abs(IslandMetrics.wing("Thinking") - 90) <= 1)
+    precondition(IslandMetrics.wing("コンテキスト圧縮中") == 116)
+    let cases: [([CGFloat], CGFloat)] = [([34], 26), ([34, 34], 48), ([76], 72), ([76, 76], 140)]
+    for (wings, width) in cases {
+      let camera = notch.rect(.idle, wings: wings)
+      precondition(camera.width == notch.cutout + wings.reduce(0, +))
+      precondition(camera.maxX == notch.edge + (wings.count == 1 ? 0 : wings[1]))
+      for lines in [1, 2] {
+        let hover = notch.rect(.preview, wings: wings, lines: lines)
+        precondition(camera.minX == hover.minX && camera.maxX == hover.maxX)
+        precondition(camera.maxY == hover.maxY && hover.height == camera.height + CGFloat(10 + lines * 22))
+      }
+      for place in [flat, hidden] {
+        let pill = place.rect(.idle, wings: wings)
+        precondition(pill.height <= place.menuBarHeight && pill.midX == place.frame.midX)
+        if place.hiddenBar {
+          precondition(pill.maxY == place.frame.maxY - 2 && pill.minY >= place.frame.maxY - 26)
+        } else {
+          precondition(pill.minY >= place.visible.maxY && pill.midY == place.frame.maxY - 12)
+          precondition(abs(pill.width - width) <= 1, "\(pill) wanted \(width)")
+        }
+        let hover = place.rect(.preview, wings: wings)
+        let opened = place.rect(.expanded, wings: wings)
+        precondition(hover.width == 236 && opened.width == 640 && place.header == 36)
+        precondition(hover.midX == pill.midX && opened.maxY == pill.maxY && hover.maxY == pill.maxY)
+      }
+    }
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { clock })
+    defer { owner.stop() }
+    let model = owner.model
+    let panel = owner.testPanel
+    var data = fixture(gemini: true)
+    let thinking = session(.codex, .thinking)
+    let writing = session(.claude, .streaming, rate: 86)
+    func send(_ sessions: [MeterSummary.LiveSession]) {
+      data.liveSessions = sessions
+      bar.summary = data
+    }
+    func rest() {
+      precondition(!owner.hasAttachedContent && !owner.hasScheduledWork && owner.nextExpiry == nil)
+      precondition(panel.ignoresMouseEvents && panel.contentView?.trackingAreas.count == 1)
+      precondition(panel.contentView?.subviews.isEmpty == true && panel.frame == model.placement.hoverZone)
+      precondition(model.phase == .idle && model.shown.isEmpty && model.wings.isEmpty)
+    }
+    for style in IslandStyle.allCases {
+      bar.setIslandPreferences(.init(pinned: [.codex, .claude], style: style))
+      send([])
+      rest()
+      owner.preview()
+      precondition(model.phase == .preview && model.shown == [.codex] && !panel.ignoresMouseEvents)
+      precondition(model.lines == (style == .icon ? 1 : 2))
+      precondition(owner.handle(event()) && model.phase == .expanded)
+      owner.collapse()
+      rest()
+      send([thinking])
+      if style == .pure { rest() }
+      else {
+        precondition(owner.hasAttachedContent && model.wings == [style == .icon ? 34 : 76])
+        precondition(owner.currentFrame.maxX == notch.edge)
+        try render("notch-\(style)-one", bar, model)
+      }
+      let closed = owner.currentFrame
+      owner.preview()
+      if style != .pure { precondition(owner.currentFrame.width == closed.width) }
+      try render("notch-\(style)-one-preview", bar, model)
+      owner.collapse()
+      send([thinking, writing])
+      if style == .pure { rest() }
+      else {
+        precondition(model.wings == (style == .icon ? [34, 34] : [76, 76]))
+        try render("notch-\(style)-two", bar, model)
+      }
+      owner.preview()
+      precondition(model.lines == 2 && model.shown == [.codex, .claude])
+      try render("notch-\(style)-two-preview", bar, model)
+      owner.collapse()
+      send([session(.codex, .completed, ago: 7_999), writing])
+      precondition(model.active == [.codex, .claude])
+      send([session(.codex, .completed, ago: 8_000), writing])
+      precondition(model.active == [.claude] && panel.frame.maxX == notch.edge)
+      send([session(.claude, .stopped), session(.codex, .waiting)])
+      rest()
+      bar.showIsland()
+      precondition(model.phase == .expanded && model.page == .quota && owner.hasAttachedContent)
+      bar.toggle()
+      rest()
+      bar.setIslandPreferences(.init(mode: .live, style: style))
+      owner.preview()
+      rest()
+    }
+    // A longer state may need more space, but returning to thinking cannot shrink
+    // the same turn. A stop followed by a new turn may reuse the session key.
+    bar.setIslandPreferences(.init())
+    AppLanguage.language = "en"
+    send([thinking])
+    let first = owner.currentFrame
+    send([session(.codex, .compacting, rate: 218)])
+    let wider = owner.currentFrame
+    precondition(wider.width > first.width && wider.maxX == first.maxX)
+    send([thinking])
+    precondition(owner.currentFrame == wider)
+    send([session(.codex, .stopped)])
+    send([thinking])
+    precondition(owner.currentFrame == first)
+    bar.setIslandPreferences(.init(style: .icon))
+    precondition(model.wings == [34] && owner.currentFrame == notch.rect(.idle, wings: [34]))
+    bar.setIslandPreferences(.init())
+    send([thinking])
+    precondition(abs(owner.currentFrame.width - notch.cutout - 90) <= 1)
+    AppLanguage.language = "zh-Hans"
+    send([session(.codex, .stopped)])
+    send([thinking])
+    var screens = [flat, notch]
+    owner.testDisplays = { IslandPlacement.select(screens, main: 0, status: 1, target: bar.islandPreferences.display) }
+    owner.displayChanged(disconnected: false)
+    precondition(model.placement == notch)
+    bar.setIslandPreferences(.init(display: .main))
+    precondition(model.placement == flat && owner.currentFrame.midX == flat.frame.midX)
+    try render("pill-status-one", bar, model)
+    send([thinking, writing])
+    try render("pill-status-two", bar, model)
+    bar.setIslandPreferences(.init(style: .icon, display: .main))
+    precondition(panel.frame.width == 48)
+    try render("pill-icon-two", bar, model)
+    owner.preview()
+    precondition(panel.frame.width == 236)
+    try render("pill-icon-two-preview", bar, model)
+    owner.expand()
+    precondition(panel.frame.width == 640 && panel === owner.testPanel)
+    owner.collapse()
+    bar.setIslandPreferences(.init())
+    screens = [flat]
+    owner.displayChanged(disconnected: true)
+    precondition(model.placement == flat && panel === owner.testPanel && panel.frame.minY >= flat.visible.maxY)
+    screens = [hidden]
+    owner.displayChanged(disconnected: false)
+    precondition(model.placement == hidden && panel.frame.minY >= hidden.frame.maxY - 26)
+    screens = [hidden, notch]
+    owner.displayChanged(disconnected: false)
+    precondition(model.placement == notch && panel === owner.testPanel)
+    precondition(IslandPlacement.select([flat, hidden], main: nil, status: 1, target: .auto) == hidden)
+    precondition(IslandPlacement.select([], main: nil, status: nil, target: .main) == nil)
+    owner.testDisplays = nil
+    print("Verified independent wings, 8 s promotion, empty hot zone, styles, pill, full-screen and display changes")
+  }
+
+  private final class MenuFixture: NSView {
+    var clicks = 0
+    var drags = 0
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { clicks += 1 }
+    override func mouseDragged(with event: NSEvent) { drags += 1 }
+  }
+
+  // Opt in to real cursor movement. The menu is a window in the middle of
+  // this process's own fixture. All clicks and drags stay in this process and
+  // go only to the window hit by the system, never to the actual menu bar.
+  static func pointerTests() {
+    let screen = NSScreen.screens.first!.frame
+    let base = CGRect(x: screen.midX - 350, y: screen.midY - 230, width: 700, height: 310).integral
+    let menu = MenuFixture(frame: CGRect(origin: .zero, size: base.size))
+    let paper = NSPanel(
+      contentRect: base, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    paper.contentView = menu
+    paper.backgroundColor = .windowBackgroundColor
+    paper.level = .statusBar
+    paper.orderFrontRegardless()
+    let original = NSEvent.mouseLocation
+    func move(_ pt: NSPoint) {
+      let destination = CGPoint(x: pt.x, y: screen.maxY - pt.y)
+      precondition(CGWarpMouseCursorPosition(destination) == .success)
+    }
+    defer {
+      paper.orderOut(nil)
+      move(original)
+    }
+    func drain(_ wait: Double) {
+      let end = Date().addingTimeInterval(wait)
+      while end.timeIntervalSinceNow > 0 {
+        if let event = NSApp.nextEvent(
+          matching: .any, until: Date().addingTimeInterval(0.005), inMode: .default, dequeue: true) {
+          NSApp.sendEvent(event)
+        }
+      }
+    }
+    for hardware in [false, true] {
+      let height: CGFloat = hardware ? 32 : 24
+      let area = CGRect(x: base.minX, y: base.minY, width: base.width, height: base.height - 40)
+      let visible = CGRect(x: area.minX, y: area.minY, width: area.width, height: area.height - height)
+      let left = CGRect(x: area.minX, y: visible.maxY, width: area.width / 2 - 92, height: height)
+      let right = left.offsetBy(dx: left.width + 184, dy: 0)
+      let place = IslandPlacement(
+        frame: area, visible: visible, inset: hardware ? height : 0,
+        left: hardware ? left : nil, right: hardware ? right : nil, anchor: nil)
+      let bar = MeterBar(
+        server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+      bar.setIslandPreferences(.init(mode: .live, style: .pure))
+      let owner = MeterIsland(bar: bar, placement: place, test: true, clock: { clock })
+      defer { owner.stop() }
+      let zone = place.hoverZone
+      let outside = NSPoint(x: zone.maxX + 54, y: zone.midY)
+      let inside = NSPoint(x: zone.midX, y: zone.midY)
+      let below = NSPoint(x: zone.midX, y: zone.minY - 32)
+      move(outside)
+      owner.testPanel.orderFrontRegardless()
+      drain(0.15)
+      let count = menu.clicks
+      for target in [outside, inside, below] {
+        move(target)
+        drain(0.1)
+        precondition(abs(NSEvent.mouseLocation.x - target.x) <= 1 && abs(NSEvent.mouseLocation.y - target.y) <= 1)
+        precondition(owner.model.phase == .idle && !owner.hasScheduledWork)
+        let hit = NSWindow.windowNumber(at: target, belowWindowWithWindowNumber: 0)
+        precondition(hit == paper.windowNumber, "Hot zone intercepted a menu item")
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+          let event = NSEvent.mouseEvent(
+            with: type, location: paper.convertPoint(fromScreen: target), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: hit, context: nil,
+            eventNumber: 1, clickCount: 1, pressure: 1)!
+          NSApp.sendEvent(event)
+        }
+      }
+      precondition(menu.clicks == count + 3 && menu.drags == menu.clicks)
+      bar.setIslandPreferences(.init(style: .pure))
+      move(inside)
+      drain(0.04)
+      precondition(owner.model.phase == .idle)
+      drain(0.13)
+      precondition(owner.model.phase == .preview && !owner.testPanel.ignoresMouseEvents)
+      move(NSPoint(x: outside.x + 120, y: outside.y))
+      drain(0.08)
+      precondition(owner.model.phase == .preview)
+      drain(0.14)
+      precondition(owner.model.phase == .idle && owner.testPanel.ignoresMouseEvents)
+      precondition(!owner.hasScheduledWork && !owner.hasAttachedContent)
+    }
+    print("Verified actual pointer movement, delayed hover, system hit tests and local menu clicks and drags")
+  }
+
+  // Measure SwiftUI's actual layout. A long plan name must give way to its
+  // own column limit, never to a badge sharing the gauge's horizontal space.
+  static func quotaLayoutTests() {
+    let language = AppLanguage.language
+    defer { AppLanguage.language = language }
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    let model = IslandModel(placement: notch, preferences: nil)
+    model.linked = [.claude, .codex, .gemini]
+    model.phase = .expanded
+    let plan = "Google AI Ultra for Business – Enterprise Edition"
+    bar.summary = fixture(gemini: true, geminiPlan: plan)
+    precondition(IslandProvider.gemini.plan(bar.summary, at: clock) == plan)
+    let area = CGRect(origin: .zero, size: model.bounds.size)
+    let window = NSWindow(contentRect: area, styleMask: .borderless, backing: .buffered, defer: false)
+    let host = NSHostingView(rootView: IslandView(data: bar, model: model, testTime: clock))
+    host.sizingOptions = []
+    window.contentView = host
+    host.frame = area
+    defer { window.contentView = nil }
+    for name in ["zh-Hans", "en", "ja", "ko"] {
+      AppLanguage.language = name
+      for state in states {
+        model.sessions = model.linked.map { session($0, state, rate: 1234) }
+        precondition(model.sessions.allSatisfy { $0.headline == $0.statusText })
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
+        let markers = columns(host)
+        func rects(_ key: String) -> [CGRect] {
+          markers.filter { $0.period == key }.map { $0.convert($0.bounds, to: nil) }
+            .filter { !$0.isEmpty }.sorted { $0.midY > $1.midY }
+        }
+        let gauges = rects("quota-gauge")
+        let chips = rects("quota-state")
+        let names = rects("quota-name")
+        let label = "\(name), \(state), chips \(chips), gauges \(gauges), titles \(names)"
+        precondition(gauges.count == 6 && names.count == 3, label)
+        precondition(chips.count == (state.priority == 2 ? 3 : 0), label)
+        for (i, chip) in chips.enumerated() {
+          precondition(chip.height == 20 && chip.maxY <= names[i].minY + 0.5, label)
+          precondition(gauges.allSatisfy { !$0.intersects(chip) && !$0.intersects(names[i]) }, label)
+          precondition(chip.maxX < gauges.map(\.minX).min()!, label)
+        }
+      }
+    }
+    print("Verified chip and gauge frames with long plans, all nine states and four languages")
+  }
+
+  static func sessionRateTests() {
+    let language = AppLanguage.language
+    defer { AppLanguage.language = language }
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+    bar.summary = fixture(offset: 14)
+    let model = IslandModel(placement: notch, preferences: nil)
+    model.phase = .expanded
+    model.page = .live
+    let area = CGRect(origin: .zero, size: model.bounds.size)
+    let window = NSWindow(contentRect: area, styleMask: .borderless, backing: .buffered, defer: false)
+    let host = NSHostingView(rootView: IslandView(data: bar, model: model, testTime: clock))
+    host.sizingOptions = []
+    window.contentView = host
+    host.frame = area
+    defer { window.contentView = nil }
+    for (name, prefix) in [("zh-Hans", "平均"), ("en", "Avg"), ("ja", "平均"), ("ko", "평균")] {
+      AppLanguage.language = name
+      for (rate, label) in [(0.04, "<0.1"), (1.0, "1.0"), (9.89, "9.9"), (10.3, "10"), (47.9, "48")] {
+        precondition(session(.codex, .thinking, rate: rate).rateText == "\(prefix) \(label) tok/s")
+      }
+      for rate in [0.0, -1, .nan, .infinity] {
+        precondition(session(.codex, .thinking, rate: rate).rateText == nil)
+      }
+      for state in states {
+        for rate in [1234.0, nil] {
+          let item = MeterSummary.LiveSession(
+            provider: "Codex", model: "gpt-5.4", state: state, tokensPerSecond: rate,
+            sessionTokens: 987_654_321, elapsedSeconds: 3666, updatedAt: ms)
+          let visible = state.running && rate != nil
+          precondition(item.headline == item.statusText && !item.headline.contains("tok/s"))
+          precondition(item.rateText == (visible ? "\(prefix) 1,234 tok/s" : nil))
+          model.sessions = [item]
+          host.layoutSubtreeIfNeeded()
+          host.displayIfNeeded()
+          let frames = columns(host).filter { $0.period.hasPrefix("session-") }
+            .map { ($0.period, $0.convert($0.bounds, to: host)) }.sorted { $0.1.minX < $1.1.minX }
+          let label = "\(name), \(state), \(frames)"
+          let keys = ["session-state"] + (visible ? ["session-rate"] : []) + ["session-quota", "session-tokens"]
+          precondition(frames.map { $0.0 } == keys, label)
+          precondition(frames.allSatisfy { !$0.1.isEmpty && host.bounds.contains($0.1) }, label)
+          for (a, b) in zip(frames, frames.dropFirst()) {
+            precondition(a.1.maxX + 4 <= b.1.minX && abs(a.1.midY - b.1.midY) < 2, label)
+          }
+        }
+      }
+    }
+    print("Verified state, average speed, quota and token frames in four languages and nine states")
+  }
+
+  static func haloTests() {
+    let view = IslandHaloView(frame: CGRect(x: 0, y: 0, width: 22, height: 22))
+    func animations(in layer: CALayer) -> [CAAnimation] {
+      let own = (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) }
+      return own + (layer.sublayers ?? []).flatMap(animations)
+    }
+    let periods: [MeterSummary.SessionState: Double] = [
+      .thinking: 3.4, .planning: 5, .executing: 1.5, .streaming: 3.6, .compacting: 2.6,
+      .awaiting: 2.8, .completed: 1.6,
+    ]
+    for size: CGFloat in [18, 22] {
+      IslandHaloView.prepare(size: size)
+      for still in [false, true] {
+        for state in states.map(Optional.some) + [nil] {
+          view.show(state, size: size, still: still)
+          let all = animations(in: view.layer!)
+          let loops = all.filter { $0.repeatCount == .infinity }
+          let expected = !still && state?.running == true ? 2 : 0
+          precondition(loops.count == expected && view.endlessAnimations == expected)
+          precondition(all.allSatisfy { ($0 as? CAPropertyAnimation)?.keyPath == "opacity" })
+          if still { precondition(all.isEmpty) }
+          if let state, let length = periods[state], !still {
+            let curves = all.compactMap { $0 as? CAKeyframeAnimation }
+            precondition(curves.count == 2 && curves.allSatisfy { $0.duration == length })
+          }
+          if state == .waiting || state == nil {
+            precondition(view.layer!.sublayers?.isEmpty != false && all.isEmpty)
+          }
+        }
+      }
+    }
+    print("Verified stationary halo, timing, layer teardown, no loops at rest or with Reduce Motion")
+  }
+
+  // A layer-backed ring has its own compositor tests. Compare the actual
+  // foreground glyph and its position across all working states at both scales.
   static func markTests(placement: IslandPlacement, scale: Int) {
     let bar = MeterBar(
       server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
     let owner = MeterIsland(bar: bar, placement: placement, test: true, clock: { clock })
     defer { owner.stop() }
-    let model = owner.model
     var data = fixture(gemini: true)
-    let states: [MeterSummary.SessionState] = [
-      .thinking, .planning, .executing, .streaming, .compacting, .awaiting, .completed, .waiting, .stopped,
-    ]
     for tool in IslandProvider.allCases {
       bar.setIslandPreferences(.init(slotCount: 1, mode: .pinned, pinned: [tool]))
+      var baseline: [UInt8]?
       for state in states.map(Optional.some) + [nil] {
-        data.liveSessions = state.map {
-          [
-            .init(
-              provider: tool.rawValue, model: "", state: $0, tokensPerSecond: 57,
-              sessionTokens: 50, elapsedSeconds: 3, updatedAt: ms, until: ms + 900_000,
-              sessionKey: "mark")
-          ]
-        }
+        data.liveSessions = state.map { [session(tool, $0)] } ?? []
         bar.summary = data
-        // The mark ends 8 pt before the camera, independently of screen scale.
-        let rep = bitmap(bar, model, scale: scale)
-        let camera = placement.center - placement.cutout / 2 - owner.currentFrame.minX
-        let end = Int((camera - 8) * CGFloat(scale))
-        let center = (x: end - 12 * scale, y: rep.pixelsHigh / 2)
-        var ring = (min: Int.max, max: Int.min)
-        var reach = 0.0
-        var knotPixels = 0
-        for x in (end - 26 * scale)..<(end + 4 * scale) {
-          for y in (4 * scale)..<(rep.pixelsHigh - 4 * scale) {
-            guard let pixel = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
-              max(pixel.redComponent, pixel.greenComponent, pixel.blueComponent)
-                * pixel.alphaComponent > 0.1
-            else { continue }
-            ring = (min(ring.min, x), max(ring.max, x))
-            let distance = hypot(Double(x - center.x) + 0.5, Double(y - center.y) + 0.5) / Double(scale)
-            if distance < 9.5 { reach = max(reach, distance) }
-            if tool == .codex && distance < 7 {
-              let channels = [pixel.redComponent, pixel.greenComponent, pixel.blueComponent]
-              precondition(channels.max()! - channels.min()! < 0.025, "Tinted Codex artwork")
-              knotPixels += 1
+        let rep = bitmap(bar, owner.model, scale: scale)
+        let camera = placement.edge - placement.cutout - owner.currentFrame.minX
+        let xCenter = Int(camera - 4 - 11) * scale
+        let yCenter = rep.pixelsHigh / 2
+        var pixels = [UInt8]()
+        var lit = 0
+        let label = "\(tool.name) \(state?.rawValue ?? "idle") @\(scale)x"
+        for x in (-7 * scale)..<(7 * scale) {
+          for y in (-7 * scale)..<(7 * scale) {
+            guard hypot(Double(x) + 0.5, Double(y) + 0.5) < Double(7 * scale) else { continue }
+            let pixel = rep.colorAt(x: xCenter + x, y: yCenter + y)!.usingColorSpace(.deviceRGB)!
+            let channels = [pixel.redComponent, pixel.greenComponent, pixel.blueComponent]
+            pixels += channels.map { UInt8(clamping: Int(($0 * 255).rounded())) }
+            if channels.max()! > 0.1 { lit += 1 }
+            if tool == .codex {
+              precondition(channels.max()! - channels.min()! < 0.025, "Tinted knot: \(label)")
             }
           }
         }
-        let label = "\(tool.name) \(state?.rawValue ?? "idle") @\(scale)x"
+        precondition(lit > 4 * scale * scale, "Missing mark: \(label)")
         if tool == .codex {
-          precondition(knotPixels >= 30 * scale * scale && knotPixels < 106 * scale * scale,
-            "Missing or solid Blossom mark: \(label) \(knotPixels)")
+          precondition((30 * scale * scale ..< 151 * scale * scale).contains(lit),
+            "Missing or solid blossom: \(label) \(lit)")
         }
-        precondition(ring == (end - 24 * scale, end - 1), "The ring moved: \(label) \(ring)")
-        precondition(
-          reach > 3 && reach <= 6.5, "The mark crowds its ring: \(label) \(reach)")
+        if state?.running == true {
+          precondition(baseline == nil || pixels == baseline, "Mark changed: \(label)")
+          baseline = pixels
+        }
       }
     }
-    print("Verified a constant 24 pt ring and at least 3.5 pt around every mark at \(scale)x")
+    print("Verified seven marks with constant pixels and 4 pt camera clearance at \(scale)x")
+  }
+
+  static func session(
+    _ tool: IslandProvider, _ state: MeterSummary.SessionState, ago: Double = 0, rate: Double? = 57,
+    key: String? = nil
+  ) -> MeterSummary.LiveSession {
+    let at = ms - ago
+    let until = state.running ? at + 600_000 : at
+    return .init(
+      provider: tool.rawValue, model: "", state: state, tokensPerSecond: rate,
+      sessionTokens: 50, elapsedSeconds: 3, updatedAt: at, until: until,
+      activeUntil: until, leaseUntil: until + 360_000, sessionKey: key ?? tool.key)
   }
 
   static func residencyTests() throws {
@@ -719,8 +1245,7 @@ import SwiftUI
       precondition(owner.hasAttachedContent && owner.currentFrame == frame)
       precondition(owner.presentationCount == presentations)
     }
-    // A burst of token increments and both cooling boundaries must leave the
-    // displayed panel in place, including its backing content.
+    // Token increments must leave the panel and its backing content in place.
     var updates = 0
     let observation = model.objectWillChange.sink { updates += 1 }
     for n in 1...8 {
@@ -740,25 +1265,25 @@ import SwiftUI
     precondition(model.sessions.first?.state == .completed)
     advance(8_900)
     let waiting = model.sessions[0]
-    precondition(waiting.state == .waiting && owner.nextExpiry == ms + 360_900)
+    precondition(waiting.state == .waiting && owner.nextExpiry == nil)
+    precondition(waiting.leaseEnd == ms + 360_900)
     precondition(waiting.elapsed(at: now) == 17 && waiting.sessionTokens == 12_345)
     precondition(waiting.tokensPerSecond == 57.2 && waiting.model == finished.model)
     precondition(waiting.sessionKey == finished.sessionKey)
-    try render("waiting-wing", bar, model, at: now)
-    assertStill()
+    precondition(!owner.hasAttachedContent && !owner.hasScheduledWork)
     advance(360_899)
-    assertStill()
+    precondition(!owner.hasAttachedContent && model.active.isEmpty)
     // A new turn supersedes the old lease even one millisecond before expiry.
     advance(360_899, [sample(.thinking, at: 360_899)])
     advance(360_900)
     precondition(model.sessions.first?.state == .thinking && owner.nextExpiry == ms + 385_899)
-    assertStill()
+    precondition(model.active == [.codex] && owner.hasAttachedContent)
     advance(361_000, [sample(.stopped, at: 361_000)])
-    precondition(model.sessions.first?.state == .stopped && owner.nextExpiry == ms + 541_000)
-    try render("paused-wing", bar, model, at: now)
+    precondition(model.sessions.first?.state == .stopped && owner.nextExpiry == nil)
+    precondition(model.sessions.first?.leaseEnd == ms + 541_000)
     advance(540_999)
     precondition(model.sessions.first?.state == .stopped)
-    assertStill()
+    precondition(!owner.hasAttachedContent && model.active.isEmpty)
     advance(541_000)
     precondition(model.sessions.isEmpty && !owner.hasAttachedContent && owner.nextExpiry == nil)
 
@@ -766,9 +1291,9 @@ import SwiftUI
     // must not turn it back into an ordinary user interruption.
     advance(550_000, [sample(.thinking, at: 550_000)])
     advance(551_000, [sample(.stopped, at: 551_000, lease: 12_000)])
-    precondition(model.sessions.first?.state == .stopped && owner.nextExpiry == ms + 563_000)
+    precondition(model.sessions.first?.state == .stopped && model.sessions.first?.leaseEnd == ms + 563_000)
     advance(562_999)
-    precondition(owner.hasAttachedContent)
+    precondition(!owner.hasAttachedContent && owner.nextExpiry == nil)
     advance(563_000, [])
     precondition(!owner.hasAttachedContent && owner.nextExpiry == nil)
     // A process can disappear while the Mac sleeps. The first snapshot
@@ -781,9 +1306,10 @@ import SwiftUI
     advance(600_000, [sample(.streaming, at: 600_000, key: "b")])
     let first = owner.presentationCount
     advance(600_100, [])
-    advance(644_999, [])
     precondition(owner.hasAttachedContent && owner.presentationCount == first)
-    precondition(model.sessions.first?.state == .waiting && owner.nextExpiry == ms + 645_000)
+    advance(644_999, [])
+    precondition(!owner.hasAttachedContent && owner.nextExpiry == nil)
+    precondition(model.sessions.first?.state == .waiting && model.sessions.first?.leaseEnd == ms + 645_000)
     advance(645_000)
     precondition(model.sessions.isEmpty && !owner.hasAttachedContent && owner.nextExpiry == nil)
 
@@ -791,9 +1317,9 @@ import SwiftUI
     // measured from the reveal, not the backend timestamp or the latest poll.
     let late = sample(.waiting, at: 287_000, key: "late")
     advance(646_000, [late])
-    precondition(model.sessions.first?.state == .waiting && owner.nextExpiry == ms + 691_000)
+    precondition(model.sessions.first?.state == .waiting && model.sessions.first?.leaseEnd == ms + 691_000)
     advance(690_999, [late])
-    precondition(owner.hasAttachedContent && owner.nextExpiry == ms + 691_000)
+    precondition(!owner.hasAttachedContent && owner.nextExpiry == nil)
     advance(691_000)
     precondition(!owner.hasAttachedContent && owner.nextExpiry == nil)
 
@@ -801,7 +1327,7 @@ import SwiftUI
     // old status replay cannot resurrect a removed card. Fresh activity can.
     let pair = [sample(.completed, at: 700_000), sample(.completed, at: 700_000, key: "b")]
     advance(700_000, pair)
-    owner.expand()
+    owner.expand(manual: true)
     model.dismiss(model.sessions[0])
     precondition(model.sessions.count == 2, "Only waiting cards can be dismissed")
     model.page = .live
@@ -832,15 +1358,15 @@ import SwiftUI
     advance(709_300, [sample(.streaming, at: 709_300, key: "b"), nextLeft])
     precondition(model.sessions.map(\.sessionKey) == ["a", "b"])
     print(
-      "Verified cooling without re-presentation, renewal, process exit, 45 s lock and dismissal")
+      "Verified seat release, independent session leases, renewal, process exit, 45 s minimum and dismissal")
   }
 
   static func smartTests() throws {
     let smart = IslandPreferences()
     precondition(smart.mode == .smart && smart.pinned == [.claude, .codex])
-    precondition(smart.slots(for: []) == smart.pinned)
-    precondition(smart.slots(for: [.codex]) == smart.pinned)
-    precondition(smart.slots(for: [.gemini]) == [.claude, .gemini])
+    precondition(smart.slots(for: []).isEmpty)
+    precondition(smart.slots(for: [.codex]) == [.codex])
+    precondition(smart.slots(for: [.gemini]) == [.gemini])
     precondition(smart.slots(for: [.gemini, .gemini, .codex, .claude]) == [.gemini, .codex])
     precondition(smart.slots(for: [.kimi, .opencode, .claude]) == [.kimi, .opencode])
     let suite = "local.argus.smart." + UUID().uuidString
@@ -851,8 +1377,14 @@ import SwiftUI
     precondition(IslandPreferences.saved(in: defaults)?.mode == .live)
     let fallback = try JSONDecoder().decode(IslandPreferences.self, from: Data("{}".utf8))
     precondition(fallback == smart)
-    for mode in IslandMode.allCases {
-      let sample = IslandPreferences(mode: mode, pinned: [.codex, .gemini])
+    let legacy = try JSONDecoder().decode(IslandPreferences.self, from:
+      Data(#"{"islandMode":"live","islandSlotCount":2,"islandPinnedProviders":["claude","codex"]}"#.utf8))
+    precondition(legacy.style == .status && legacy.noNotch == .center && legacy.display == .auto)
+    precondition(legacy == IslandPreferences.saved(in: defaults))
+    for (index, mode) in IslandMode.allCases.enumerated() {
+      let sample = IslandPreferences(
+        mode: mode, pinned: [.codex, .gemini], style: IslandStyle.allCases[index],
+        noNotch: .menuBar, display: .main)
       sample.save(in: defaults)
       precondition(IslandPreferences.saved(in: defaults) == sample)
       let payload = try JSONEncoder().encode(sample)
@@ -903,14 +1435,17 @@ import SwiftUI
     var data = fixture(gemini: true)
     data.liveSessions = []
     bar.summary = data
-    precondition(model.pages == [.quota, .usage, .live] && model.active == smart.pinned)
-    precondition(owner.nextExpiry == nil && model.hasCompactPanel && model.page == .quota)
-    try render("smart-idle", bar, model)
+    precondition(model.pages == [.quota, .usage, .live] && model.active.isEmpty)
+    precondition(owner.nextExpiry == nil && !model.hasCompactPanel && model.page == .quota)
+    owner.preview()
+    precondition(model.shown == [.claude] && model.phase == .preview)
+    try render("smart-rest-hover", bar, model)
     owner.expand()
     try render("smart-quota", bar, model)
     let opened = owner.presentationCount
     let pose = IslandPose(model)
     var fills = Set<String>()
+    var marks = [Int: [UInt8]]()
     for id in DashboardAccent.presets.keys.sorted() {
       bar.applyAccent(id)
       precondition(owner.presentationCount == opened && IslandPose(model) == pose)
@@ -921,28 +1456,33 @@ import SwiftUI
       let chip = rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
       fills.insert([chip.redComponent, chip.greenComponent, chip.blueComponent]
         .map { String(Int($0 * 255)) }.joined(separator: ","))
+      // Test the actual title pixels, including the smaller, half-closed right eye.
+      for scale in [1, 2] {
+        let image = scale == 2 ? rep : bitmap(bar, model, scale: 1)
+        let left = Int(model.placement.inset) * scale
+        let middle = Int(model.placement.topBand / 2) * scale
+        var pixels = [UInt8]()
+        var eyes = [0, 0], dark = 0, blue = 0
+        for x in 0..<(16 * scale) {
+          for y in (-8 * scale)..<(8 * scale) {
+            let p = image.colorAt(x: left + x, y: middle + y)!.usingColorSpace(.sRGB)!
+            let (r, g, b) = (p.redComponent, p.greenComponent, p.blueComponent)
+            pixels += [r, g, b].map { UInt8(clamping: Int(($0 * 255).rounded())) }
+            if r > 0.8 && (0.6...0.9).contains(g) && b < 0.5 { eyes[x / (8 * scale)] += 1 }
+            if x / scale == 8 && abs(y) <= scale && max(r, g, b) < 0.12 { dark += 1 }
+            if b > 0.75 && r < 0.3 && g < 0.6 { blue += 1 }
+          }
+        }
+        precondition(eyes.min()! > 0 && dark > 0 && blue == 0,
+          "Header mark at \(scale)x: eyes \(eyes), center \(dark), old blue \(blue)")
+        precondition(marks[scale] == nil || marks[scale] == pixels, "Accent changed the brand mark")
+        marks[scale] = pixels
+      }
       try render("accent-" + id, bar, model)
     }
     precondition(fills.count == 6, "An accent is missing from the selected chip")
     print("Verified six accent fills, persisted selection and stable island geometry")
     bar.applyAccent("amber")
-    // Sample only the title mark. Other controls can legitimately use the orange accent.
-    for scale in [1, 2] {
-      let image = bitmap(bar, model, scale: scale)
-      let left = Int(model.placement.inset) * scale
-      let middle = Int(model.placement.topBand / 2) * scale
-      var blue = 0
-      var white = 0
-      for x in left..<(left + 16 * scale) {
-        for y in (middle - 8 * scale)..<(middle + 8 * scale) {
-          guard let p = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-          if p.blueComponent > 0.75 && p.redComponent < 0.3 && p.greenComponent < 0.6 { blue += 1 }
-          if min(p.redComponent, p.greenComponent, p.blueComponent) > 0.8 { white += 1 }
-        }
-      }
-      precondition(blue > 60 * scale * scale && white > 8 * scale * scale,
-        "Expected the blue and white Argus mark at \(scale)x, got \(blue) blue and \(white) white pixels")
-    }
     model.page = .live
     try render("smart-empty", bar, model)
     owner.collapse()
@@ -951,17 +1491,17 @@ import SwiftUI
       tokensPerSecond: 83, sessionTokens: 12_500, elapsedSeconds: 42, updatedAt: ms)
     data.liveSessions = [guest]
     bar.summary = data
-    precondition(model.active == [.claude, .gemini] && model.session(for: .gemini) == guest)
+    precondition(model.active == [.gemini] && model.session(for: .gemini) == guest)
     precondition(bar.islandPreferences == smart && owner.nextExpiry == ms + 3_500)
     try render("smart-takeover", bar, model)
     owner.expand()
     owner.togglePin()
     precondition(model.panelPinned && bar.islandPreferences == smart,
       "Pinning the panel must not change the tool mode")
-    precondition(model.active == [.claude, .gemini] && model.sessions == [guest])
+    precondition(model.active == [.gemini] && model.sessions == [guest])
     precondition(owner.liveActivity.sessions == [guest])
     owner.togglePin()
-    precondition(!model.panelPinned && bar.islandPreferences == smart && model.active == [.claude, .gemini])
+    precondition(!model.panelPinned && bar.islandPreferences == smart && model.active == [.gemini])
     owner.collapse()
     // A running session never takes the place of the gauges. It has its own
     // tab, and the panel always opens on quota, wherever it was closed.
@@ -969,10 +1509,12 @@ import SwiftUI
     precondition(model.page == .quota && model.quotaProviders == [.claude, .codex, .gemini])
     precondition(owner.handle(key(8)) && model.chart == .history)
     try render("smart-details", bar, model)
-    precondition(owner.handle(key(123)) && model.page == .quota)
-    precondition(owner.handle(key(124)) && model.page == .usage && !owner.handle(key(8)))
-    precondition(owner.handle(key(124)) && model.page == .live && !owner.handle(key(8)))
-    precondition(owner.handle(key(124)) && model.page == .live)
+    // Only a click changes the page. Arrow keys and scrolling never do.
+    precondition(!owner.handle(key(123)) && !owner.handle(key(124)) && model.page == .quota)
+    model.page = .usage
+    precondition(!owner.handle(key(8)) && !owner.handle(key(123)) && model.page == .usage)
+    model.page = .live
+    precondition(!owner.handle(key(8)) && !owner.handle(key(124)) && model.page == .live)
     owner.collapse()
     owner.expand()
     precondition(model.page == .quota)
@@ -992,11 +1534,11 @@ import SwiftUI
     precondition(owner.nextExpiry == ms + 363_500)
     now = clock.addingTimeInterval(363.499)
     owner.updateTools(data, now: now)
-    precondition(model.active == [.claude, .gemini])
+    precondition(model.active.isEmpty)
     precondition(owner.currentFrame == expandedFrame && owner.presentationCount == presentations)
     now = clock.addingTimeInterval(363.5)
     owner.updateTools(data, now: now)
-    precondition(model.active == smart.pinned && owner.nextExpiry == nil)
+    precondition(model.active.isEmpty && owner.nextExpiry == nil)
     // The last session is gone, but the reader stays on the tab they chose.
     precondition(model.page == .live && model.running == nil)
     precondition(owner.liveActivity.sessions.isEmpty)
@@ -1004,7 +1546,7 @@ import SwiftUI
     model.page = .usage
     try render("smart-usage", bar, model)
     owner.collapse()
-    owner.expand()
+    owner.expand(manual: true)
     precondition(model.page == .quota)
     owner.collapse()
 
@@ -1018,7 +1560,7 @@ import SwiftUI
     ]
     bar.summary = data
     precondition(
-      model.active == [.claude, .qwen] && model.quotaProviders == [.claude, .codex, .gemini])
+      model.active == [.qwen] && model.quotaProviders == [.claude, .codex, .gemini])
     bar.setIslandPreferences(.init(mode: .smart, pinned: [.codex, .claude]))
     data.liveSessions! += [
       .init(
@@ -1046,12 +1588,12 @@ import SwiftUI
         tokensPerSecond: nil, sessionTokens: guest.sessionTokens, elapsedSeconds: 42, updatedAt: ms)
     ]
     bar.summary = data
-    precondition(model.active == [.gemini] && owner.nextExpiry == ms + 180_000)
+    precondition(model.active.isEmpty && owner.nextExpiry == nil && !owner.hasAttachedContent)
     now = clock.addingTimeInterval(180)
     owner.updateTools(data, now: now)
-    precondition(model.active == [.codex] && model.phase == .idle && owner.nextExpiry == nil)
-    precondition(owner.currentFrame == notch.rect(.idle, count: 1))
-    print("Verified smart slot takeover, restoration, old preferences, three tabs and quota colors")
+    precondition(model.active.isEmpty && model.phase == .idle && owner.nextExpiry == nil)
+    precondition(owner.currentFrame == notch.hoverZone)
+    print("Verified smart seats, hidden rest, legacy preferences, three tabs and quota colors")
   }
 
   // The wings hold one or two tools. The open panel lists all of them, is as
@@ -1068,7 +1610,7 @@ import SwiftUI
         .init(
           provider: $0.rawValue, model: "", state: .thinking, tokensPerSecond: nil,
           sessionTokens: 50, elapsedSeconds: 3, updatedAt: ms, until: ms + 900_000,
-          sessionKey: $0.key)
+          sessionKey: nil)
       }
     }
     // Two accounts keep the height of two session cards.
@@ -1087,6 +1629,8 @@ import SwiftUI
     remaining.quotaDisplay = .remaining
     let chips = model.quotaProviders.compactMap { IslandQuotaChip($0, summary: data, at: now) }
     precondition(chips.map(\.id) == model.quotaProviders)
+    precondition(chips[2].help.hasPrefix("Gemini · ") && !chips[2].help.contains("Antigravity"))
+    precondition(chips[2].accessibilityLabel == "Gemini " + chips[2].label)
     precondition(chips.map(\.compactLabel) == ["46%", "86%", "26%"])
     let codex = IslandQuotaChip(.codex, summary: remaining, at: now)!
     precondition(codex.compactLabel == "14%" && codex.label == tr("剩余") + " 14%")
@@ -1103,7 +1647,7 @@ import SwiftUI
     for tools in [[IslandProvider.gemini], [.qwen, .gemini], [.opencode], [.codex, .claude], []] {
       data.liveSessions = working(tools)
       bar.summary = data
-      precondition(model.active.count == 2)
+      precondition(model.active.count == min(2, tools.count))
       precondition(model.quotaProviders == [.claude, .codex, .gemini])
       for page in model.pages {
         model.page = page
@@ -1129,12 +1673,12 @@ import SwiftUI
     // Closing goes back to one or two tools. A new account does not touch them.
     owner.collapse()
     let closed = owner.presentationCount
-    precondition(owner.currentFrame == notch.rect(.idle) && model.active.count == 2)
+    precondition(owner.currentFrame == model.bounds && model.active.count == 2)
     bar.summary = fixture()
     data.liveSessions = []
     bar.summary = data
-    precondition(owner.currentFrame == notch.rect(.idle) && model.rows == 3)
-    precondition(owner.presentationCount <= closed + 1)
+    precondition(owner.currentFrame == notch.hoverZone && !owner.hasAttachedContent && model.rows == 3)
+    precondition(owner.presentationCount == closed + 2)
     // With the island turned off, the menu still opens the complete list.
     bar.islandEnabled = false
     bar.summary = fixture()
@@ -1146,12 +1690,41 @@ import SwiftUI
     bar.islandEnabled = true
     // Plans use the provider's own names. A missing one is left out, never guessed.
     precondition(IslandProvider.claude.plan(data, at: clock) == "Max")
-    precondition(IslandProvider.codex.plan(data, at: clock) == "Pro")
+    precondition(IslandProvider.codex.plan(data, at: clock) == "Pro 200")
     let named: [(String?, String?)] = [
-      ("pro", "Pro"), ("max", "Max"), ("prolite", "Pro Lite"), ("plus", "Plus"),
+      ("pro", "Pro 200"), ("promax", "Pro 500"), ("prolite", "Pro 100"), ("plus", "Plus"),
+      ("pro_lite", "Pro 100"), ("pro-max", "Pro 500"), ("campus beta", "campus beta"),
       ("AI Pro", "AI Pro"), ("education", "Edu"), ("unknown", nil), (" ", nil), (nil, nil),
     ]
-    for (raw, name) in named { precondition(IslandProvider.planName(raw) == name) }
+    for (raw, name) in named { precondition(IslandProvider.codex.planName(raw) == name) }
+    precondition(IslandProvider.claude.planName("pro") == "Pro")
+    precondition(IslandProvider.claude.planName("max 5x") == "Max 5x")
+    precondition(IslandProvider.claude.planName("promax") == "promax")
+    precondition(IslandProvider.kimi.planName("Allegretto") == "Allegretto")
+    precondition(IslandProvider.gemini.accountPlatform == "Gemini · Antigravity")
+    precondition(IslandProvider.gemini.name == "Gemini" && IslandProvider.gemini.rawValue == "Gemini CLI")
+    precondition(IslandProvider.claude.name == "Claude Code" && IslandProvider.claude.key == "claude")
+    precondition(IslandProvider.allCases.map(\.key) ==
+      ["claude", "codex", "gemini", "qwen", "kimi", "zcode", "opencode"])
+    let agent = MeterSummary.LiveSession(
+      provider: "Gemini · Antigravity", model: "gemini-pro-agent", state: .thinking,
+      tokensPerSecond: nil, sessionTokens: 15, elapsedSeconds: 2, updatedAt: ms)
+    precondition(agent.providerName == "Antigravity" && agent.tool == .gemini)
+    precondition(agent.title == "gemini-3.1-pro-preview" && agent.modelHelp == "gemini-pro-agent")
+    precondition(agent.model == "gemini-pro-agent" && agent.provider == "Gemini · Antigravity")
+    precondition(liveFixture().liveSessions![1].providerName == "Gemini CLI")
+    precondition(IslandNames.model("google/Gemini-Pro-Agent-high") == agent.title)
+    precondition(IslandNames.model("models/gemini-pro-agent-high-20261227") == agent.title)
+    precondition(IslandNames.model("gemini-pro-agent-20260229") == "gemini-pro-agent-20260229")
+    precondition(IslandNames.model("gemini-pro-agent-1") == "gemini-pro-agent-1")
+    precondition(IslandNames.model("gemini-5-Pro") == "gemini-5-Pro")
+    var internalName = fixture(gemini: true)
+    internalName.liveSessions = [agent]
+    bar.summary = internalName
+    owner.expand(manual: true)
+    model.page = .live
+    try render("public-model", bar, model)
+    owner.collapse()
     var recorded = MeterSummary.Account(
       platform: "Gemini · Antigravity", linked: true, checked: ms, verified: true, message: nil)
     let silent = { (account: MeterSummary.Account) -> String? in
@@ -1204,42 +1777,31 @@ import SwiftUI
         accounts: base.accounts, activeTools: [])
     }
     model.active = [.claude, .codex]
-    precondition(model.usageRanking(usage(0)).recent == [.codex, .claude])
-    precondition(
-      model.usageRanking(usage(4)).recent == [.codex, .claude, .opencode, .gemini, .kimi, .zcode])
-    precondition(model.usageRanking(usage(4)).older.isEmpty)
+    precondition(model.usageRanking(usage(0)).tools == [.codex, .claude, .gemini])
     var sample = usage(4)
-    sample.usageActivity = .init(since: "2027-02-09", today: "2027-02-15", tools: [
-      .init(platform: "Codex", lastUsed: "2027-02-09"),
-      .init(platform: "Claude Code", lastUsed: "2027-02-15"),
-      .init(platform: "OpenCode", lastUsed: "2027-02-08", primaryModel: "DeepSeek"),
-      .init(platform: "Gemini CLI", lastUsed: "2027-02-11"),
-      .init(platform: "Kimi Code", lastUsed: "2027-02-10"),
-      .init(platform: "ZCode", lastUsed: "2027-02-02", primaryModel: "GLM"),
+    sample.usageActivity = .init(tools: [
+      .init(platform: "OpenCode", primaryModel: "DeepSeek"),
+      .init(platform: "ZCode", primaryModel: "GLM"),
+      .init(platform: "Gemini CLI", primaryModel: agent.model),
     ])
     let rank = model.usageRanking(sample)
-    precondition(rank.recent == [.codex, .claude, .gemini, .kimi])
-    precondition(rank.older == [.opencode, .zcode] && rank.olderTokens == 89_200_000)
+    precondition(rank.tools == [.codex, .claude, .opencode, .gemini, .kimi, .zcode])
     precondition(IslandProvider.opencode.usageModel(sample) == "DeepSeek")
+    precondition(rank.note(.gemini, sample) == tr("主要用 {0}", agent.title))
     precondition(IslandProvider.claude.usageModel(sample) == nil)
     // Freeze when the panel opens, even before the user switches to usage.
     bar.summary = sample
     owner.expand(manual: true)
     var newer = usage(4, openTokens: 13_000_000_000)
-    newer.usageActivity = .init(since: "2027-02-09", today: "2027-02-15", tools:
-      sample.usageActivity!.tools.filter { $0.platform != "OpenCode" }
-        + [.init(platform: "OpenCode", lastUsed: "2027-02-15", primaryModel: "DeepSeek")])
+    newer.usageActivity = sample.usageActivity
     bar.summary = newer
     model.page = .usage
     let held = model.usageRanking(newer)
-    precondition(held.recent == rank.recent && held.older == rank.older)
-    precondition(held.olderTokens == 13_001_200_000)
-    model.showOlderUsage = true
+    precondition(held.tools == rank.tools)
     owner.collapse()
     owner.expand(manual: true)
     let refreshed = model.usageRanking(newer)
-    precondition(!model.showOlderUsage && refreshed.older == [.zcode])
-    precondition(refreshed.recent == [.opencode, .codex, .claude, .gemini, .kimi])
+    precondition(refreshed.tools == [.opencode, .codex, .claude, .gemini, .kimi, .zcode])
     owner.collapse()
     for count in [0, 1, 2, 3, 4] {
       bar.summary = usage(count)
@@ -1253,53 +1815,55 @@ import SwiftUI
       "Verified the complete account list, fixed rows, panel height and one or two closed tools")
   }
 
-  static func usageDisclosureTests() throws {
+  static func monthlyUsageTests() throws {
     let sample = fixture(gemini: true)
-    let periods = sample.periods.enumerated().map { index, period in
-      let today = MeterSummary.Platform(platform: "Qwen Code", model: nil, rows: 2,
-        priced: 2, tokens: 14_000_000_000, amount: 11792.16)
-      let earlier = ["OpenCode", "ZCode"].map {
-        MeterSummary.Platform(platform: $0, model: nil, rows: 1, priced: 1,
-          tokens: 160_000_000, amount: 32)
+    func ranked(_ gemini: Double) -> MeterSummary {
+      let entries: [(IslandProvider, Double)] = [
+        (.opencode, 124_000_000), (.gemini, gemini), (.claude, 2_112_000_000), (.codex, 4_022_000_000),
+      ]
+      let periods = sample.periods.enumerated().map { index, period in
+        let groups = entries.filter { $0.1 > 0 && (index == 2 || $0.0 != .opencode) }.map {
+          MeterSummary.Platform(platform: $0.0.rawValue, model: nil, rows: 1, priced: 1,
+            tokens: $0.1, amount: 32)
+        }
+        return MeterSummary.Period(name: period.name, amount: Double(groups.count * 32),
+          tokens: groups.reduce(0) { $0 + $1.tokens }, rows: groups.count, priced: groups.count, groups: groups)
       }
-      let groups = period.groups + [today] + (index == 2 ? earlier : [])
-      return MeterSummary.Period(name: period.name,
-        amount: groups.reduce(0) { $0 + ($1.amount ?? 0) },
-        tokens: groups.reduce(0) { $0 + $1.tokens }, rows: groups.reduce(0) { $0 + $1.rows },
-        priced: groups.reduce(0) { $0 + $1.priced }, groups: groups)
+      return MeterSummary(quotaDisplay: .used, deviceCount: 1, busy: false, failed: false,
+        currency: "CNY", zone: sample.zone, at: ms, lastClaude: nil, claudeEnabled: true,
+        threshold: 80, periods: periods, windows: sample.windows, checking: false,
+        accounts: sample.accounts)
     }
-    var data = MeterSummary(quotaDisplay: .used, deviceCount: 1, busy: false, failed: false,
-      currency: "CNY", zone: sample.zone, at: ms, lastClaude: nil, claudeEnabled: true,
-      threshold: 80, periods: periods, windows: sample.windows, checking: false,
-      accounts: sample.accounts)
-    data.usageActivity = .init(since: "2026-12-21", today: "2026-12-27", tools: [
-      .init(platform: "Codex", lastUsed: "2026-12-25"),
-      .init(platform: "Claude Code", lastUsed: "2026-12-26"),
-      .init(platform: "Qwen Code", lastUsed: "2026-12-27", primaryModel: "DeepSeek"),
-      .init(platform: "OpenCode", lastUsed: "2026-12-10", primaryModel: "GPT"),
-      .init(platform: "ZCode", lastUsed: "2026-12-01", primaryModel: "GLM"),
-    ])
+    var data = ranked(200_000_000)
+    data.planValue = .init(multiple: 19_421.03 / 756.33, saved: 18_664.70)
+    precondition(data.planCaption == tr("本月订阅价值 {0}× · 省 {1}", "25.68", "¥18,664.70"))
+    let order = IslandUsageRanking(data)
+    precondition(order.tools == [.codex, .claude, .gemini, .opencode])
+    precondition(order.tools.map { $0.group(data.periods.last)?.tokens ?? 0 } ==
+      [4_022_000_000, 2_112_000_000, 200_000_000, 124_000_000])
+    precondition(IslandUsageRanking(ranked(124_000_000)).tools == order.tools)
+    let noGemini = ranked(0)
+    let empty = IslandUsageRanking(noGemini)
+    precondition(empty.tools == [.codex, .claude, .opencode, .gemini])
+    precondition(empty.noUsage == [.gemini])
+    precondition(empty.note(.gemini, noGemini) == tr("本月没有本机用量"))
+    precondition(IslandUsageRanking(fixture(linked: false, gemini: true)).tools == [.codex, .claude])
     let bar = MeterBar(
       server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
     bar.summary = data
     let owner = MeterIsland(bar: bar, placement: notch, test: true, clock: { clock })
     owner.expand(manual: true)
     let model = owner.model
-    model.page = .usage
-    let order = model.usageRanking(data)
-    precondition(order.recent == [.qwen, .codex, .claude] && order.older == [.opencode, .zcode])
-    precondition(order.olderCaption?.contains("{") == false)
-    if AppLanguage.language == "zh-Hans" {
-      precondition(order.olderCaption == "另外 2 个工具 · 本月 3.2 亿")
-    }
-    precondition(IslandUsageRanking(sample).olderCaption == nil)
     let bounds = model.bounds
-    try render("usage-recent", bar, model)
-    model.showOlderUsage = true
-    try render("usage-older", bar, model)
+    model.page = .usage
+    try render("usage-month", bar, model)
+    owner.collapse()
+    bar.summary = noGemini
+    owner.expand(manual: true)
+    model.page = .usage
+    try render("usage-connected", bar, model)
     precondition(model.bounds == bounds)
     owner.collapse()
-    precondition(!model.showOlderUsage)
   }
 
   static func panelPinTests() throws {
@@ -1359,7 +1923,7 @@ import SwiftUI
     pointer(false)
     precondition(!owner.watchingEscape)
     let count = reads
-    escapeDown = true // The editor, not Argus, has the keyboard.
+    escapeDown = true // The editor, not QuotaWink, has the keyboard.
     tick()
     precondition(model.panelPinned && !owner.watchingEscape && reads == count,
       "Escape outside should not be checked and must leave the panel pinned")
@@ -1440,6 +2004,42 @@ import SwiftUI
     @objc(_hasActiveAppearance) func activeAppearance() -> Bool { true }
     @objc(_hasKeyAppearance) func keyAppearance() -> Bool { true }
   }
+  private final class PrintedPage: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+      NSColor.white.setFill()
+      bounds.fill()
+      let text = String(repeating: "工作记录与图表。A white page of sample text. ", count: 6) as NSString
+      for y in stride(from: 0, to: Int(bounds.height), by: 16) {
+        text.draw(at: CGPoint(x: -(y % 61), y: y), withAttributes: [
+          .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.black,
+        ])
+      }
+    }
+  }
+
+  // Work in sRGB on unprinted strips between the plan and the first gauge.
+  // Comparing the 5th and 95th percentiles ignores occasional border pixels.
+  static func cardContrast(_ shot: NSBitmapImageRep, top: CGFloat) {
+    func spread(x: Range<Int>, y: Range<Int>) -> Double {
+      var luma = [Double]()
+      for row in y {
+        for column in x {
+          let color = shot.colorAt(x: column, y: row)!.usingColorSpace(.sRGB)!
+          luma.append(0.2126 * color.redComponent + 0.7152 * color.greenComponent + 0.0722 * color.blueComponent)
+        }
+      }
+      luma.sort()
+      return luma[luma.count * 95 / 100] - luma[luma.count * 5 / 100]
+    }
+    let step = Int((IslandMetrics.card + IslandMetrics.group) * 2)
+    let starts = (0..<3).map { Int(top * 2) + $0 * step }
+    let cards = starts.map { spread(x: 368..<456, y: ($0 + 18)..<($0 + 94)) }
+    let gaps = starts.dropFirst().map { spread(x: 120..<1160, y: ($0 - 12)..<($0 - 4)) }
+    print("Key window, text contrast through cards", cards, "and clear gaps", gaps)
+    precondition(cards.allSatisfy { $0 <= 0.04 }, "A card reveals too much text")
+    precondition(gaps.allSatisfy { $0 > 0.04 }, "Gaps lost their clear backdrop")
+  }
+
   /// Sharp stripes, so that any frosting in front of them shows.
   private final class StripedView: NSView {
     override func draw(_ dirtyRect: NSRect) {
@@ -1542,6 +2142,12 @@ import SwiftUI
         try shot.representation(using: .png, properties: [:])!.write(
           to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
       }
+      if name == "glass-text" {
+        precondition(panel.isKeyWindow && panel.canBecomeKey)
+        precondition(panel.firstResponder === panel, "The freshly opened glass focused a button")
+        cardContrast(shot, top: gap - IslandMetrics.card)
+        return 0
+      }
       if name == "glass-idle" {
         let center = shot.pixelsWide / 2
         precondition(shot.pixelsHigh == Int(placement.topBand * 2))
@@ -1607,6 +2213,14 @@ import SwiftUI
     precondition(!pinned.isKeyWindow && !pinned.canBecomeKey && !pinned.isMainWindow)
     precondition(pinnedClear >= clear * 0.90, "Pinned glass turned gray without focus: \(pinnedClear)")
     print("Verified pinned glass without keyboard focus", pinnedClear)
+    // Measure the shipping window while it actually has keyboard focus.
+    // The backing page and all its contents are synthetic.
+    owner.togglePin()
+    paper.contentView = PrintedPage(frame: CGRect(origin: .zero, size: paper.frame.size))
+    paper.display()
+    pinned.makeKey()
+    _ = try await sharpness("glass-text", on: pinned)
+    pinned.resignKey()
   }
 
   static func liveTests() throws {
@@ -1634,7 +2248,7 @@ import SwiftUI
     precondition(IslandProvider.top(data, at: clock, preferences: .init(slotCount: 1)) == [.claude])
     precondition(
       IslandProvider.top(data, at: clock.addingTimeInterval(62), preferences: .init(mode: .live))
-        .count == 2)
+        .isEmpty)
     precondition(
       IslandProvider.top(data, at: clock.addingTimeInterval(385), preferences: .init(mode: .live))
         .isEmpty)
@@ -1691,7 +2305,7 @@ import SwiftUI
     var same = data
     same.liveSessions = [data.liveSessions![0], data.liveSessions![0], data.liveSessions![2]]
     bar.summary = same
-    precondition(model.active == [.claude, .codex] && model.sessions.count == 3)
+    precondition(model.active == [.claude] && model.sessions.count == 3)
     var only = data
     only.liveSessions = [data.liveSessions![0]]
     bar.summary = only
@@ -1716,11 +2330,11 @@ import SwiftUI
     liveTime = clock
     model.placement = external
     bar.summary = data
-    precondition(model.hasCompactPanel && owner.currentFrame == external.rect(.idle))
+    precondition(model.hasCompactPanel && owner.currentFrame == external.rect(.idle, wings: model.wings))
     bar.setIslandPreferences(.init(slotCount: 1, mode: .pinned, pinned: [.opencode]))
     bar.summary = idle
     precondition(
-      model.active == [.opencode] && owner.currentFrame == external.rect(.idle, count: 1))
+      model.active == [.opencode] && owner.currentFrame == external.rect(.idle, wings: [34]))
     print(
       "Verified slot limits, pin/unpin, settings, simultaneous sessions, state ranking, expiry and Gemini quotas"
     )
@@ -1886,16 +2500,182 @@ import SwiftUI
     return view.subviews.flatMap { columns($0) }
   }
 
-  // Drive the actual SwiftUI disclosure with local mouse events. Assigning the
-  // binding before mounting the host misses the first-click transition from
-  // a fixed stack to a newly created scroll view.
-  static func usageExpansionTests() {
+  static func navigationTests() {
+    let base = fixture(resetShift: Date().timeIntervalSince1970 * 1000 - ms, gemini: true)
+    let tools = IslandProvider.allCases.map {
+      MeterSummary.Platform(platform: $0.rawValue, model: nil, rows: 1, priced: 1, tokens: 32, amount: 1)
+    }
+    let periods = base.periods.map {
+      MeterSummary.Period(name: $0.name, amount: 7, tokens: 224, rows: 7, priced: 7, groups: tools)
+    }
+    var data = MeterSummary(
+      quotaDisplay: .used, deviceCount: 1, busy: false, failed: false, currency: "USD", zone: "UTC",
+      at: ms, lastClaude: nil, claudeEnabled: nil, threshold: 80, periods: periods,
+      windows: base.windows, checking: false, accounts: base.accounts)
+    func session(_ provider: String) -> MeterSummary.LiveSession {
+      .init(provider: provider, model: "test-model", state: .thinking, tokensPerSecond: nil,
+        sessionTokens: 20, elapsedSeconds: 3, updatedAt: ms, until: ms + 60_000, sessionKey: provider)
+    }
+    let providers = [
+      "Claude Code", "Codex", "Gemini CLI", "Gemini · Antigravity",
+      "Qwen Code", "Kimi Code", "ZCode", "OpenCode",
+    ]
+    let sessions = providers.map(session)
+    precondition(sessions.compactMap(\.sessionTarget) == providers.map { "session:" + $0 })
+    for invalid in ["claude", "codex", "Gemini", "Antigravity", "Codex\nextra", "unknown"] {
+      precondition(session(invalid).sessionTarget == nil)
+    }
+    data.liveSessions = sessions
+    var opened = [String]()
+    let bar = MeterBar(
+      server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { opened.append($0) })
+    bar.summary = data
+    bar.serviceStopped()
+    let outside = IslandPlacement(frame: notch.frame.offsetBy(dx: -20_000, dy: -20_000),
+      visible: notch.visible.offsetBy(dx: -20_000, dy: -20_000), inset: 0,
+      left: nil, right: nil, anchor: nil)
+    let owner = MeterIsland(bar: bar, placement: outside, test: true, clock: { clock })
+    defer { owner.stop() }
+    owner.expand(manual: true)
+    let panel = owner.testPanel
+    let model = owner.model
+    // One point at the edge intersects a screen so AppKit drives scroll
+    // animations. A completely offscreen window has no display link.
+    let edge = NSScreen.screens.min { $0.frame.minX < $1.frame.minX }!.frame
+    panel.ignoresMouseEvents = true
+    panel.hasShadow = false
+    panel.setFrameOrigin(CGPoint(x: edge.minX - panel.frame.width + 1, y: edge.midY))
+    panel.orderBack(nil)
+    panel.makeKey()
+    let host = panel.contentView!
+    func settle(_ duration: Double = 0.06) {
+      host.layoutSubtreeIfNeeded()
+      RunLoop.main.run(until: Date().addingTimeInterval(duration))
+      host.layoutSubtreeIfNeeded()
+    }
+    func press(_ code: UInt16, _ characters: String) {
+      for type in [NSEvent.EventType.keyDown, .keyUp] {
+        panel.sendEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+          context: nil, characters: characters, charactersIgnoringModifiers: characters,
+          isARepeat: false, keyCode: code)!)
+      }
+      settle()
+    }
+    func scroll(_ dx: Int32, _ dy: Int32, phase: CGScrollPhase? = nil) {
+      let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy,
+        wheel2: dx, wheel3: 0)!
+      cg.timestamp = DispatchTime.now().uptimeNanoseconds
+      if let phase {
+        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+      }
+      // A local, windowless NSEvent. sendEvent interprets its location
+      // in panel coordinates and does not post anything to other apps.
+      cg.location = CGPoint(x: host.bounds.midX, y: NSScreen.screens[0].frame.maxY - host.bounds.midY)
+      panel.sendEvent(NSEvent(cgEvent: cg)!)
+      settle(0.12)
+    }
+    func click(_ point: CGPoint, distance: CGFloat = 0, flags: NSEvent.ModifierFlags = []) {
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+        if type == .leftMouseDragged && distance == 0 { continue }
+        let point = type == .leftMouseDown ? point : CGPoint(x: point.x + distance, y: point.y)
+        panel.sendEvent(NSEvent.mouseEvent(
+          with: type, location: point, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: panel.windowNumber, context: nil, eventNumber: 1,
+          clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!)
+      }
+      settle(distance == 0 ? 0.45 : 0.08)
+    }
+
+    // Let Tab find each real SwiftUI button. With Full Keyboard Access on,
+    // other controls are in the loop too. Only Space should activate the tab.
+    model.page = .live
+    settle(0.45)
+    precondition(panel.firstResponder === panel, "An island opened by mouse must not focus a tab")
+    let tabY = host.bounds.height - outside.header - IslandMetrics.gap - IslandMetrics.bar / 2
+    var centers = [CGPoint]()
+    for _ in 0..<24 {
+      let previous = model.page
+      press(48, "\t")
+      precondition(previous == model.page)
+      guard let focus = panel.firstResponder as? NSView else { continue }
+      let rect = focus.convert(focus.bounds, to: nil)
+      guard abs(rect.midY - tabY) < 1, rect.midX < host.bounds.midX,
+        centers.last?.x != rect.midX else { continue }
+      press(49, " ")
+      precondition(model.page == model.pages[centers.count])
+      centers.append(CGPoint(x: rect.midX, y: rect.midY))
+      if centers.count == model.pages.count { break }
+    }
+    precondition(centers.count == 3, "Tab must reach all three pages")
+
+    let middle = CGPoint(x: host.bounds.midX, y: host.bounds.midY)
+    for (page, point) in zip(model.pages, centers) {
+      click(point)
+      precondition(model.page == page)
+      precondition(panel.firstResponder === panel, "Clicking a tab left a keyboard focus ring")
+      let list = findScroll(in: host)
+      precondition((list == nil) == (page == .quota))
+      let bounds = list?.contentView.bounds
+      let frame = panel.frame
+      let chart = model.chart
+      func unchanged() {
+        precondition(model.phase == .expanded && model.page == page && model.chart == chart)
+        precondition(panel.frame == frame && opened.isEmpty)
+        precondition(list?.contentView.bounds == bounds)
+      }
+      press(123, "\u{F702}")
+      unchanged()
+      press(124, "\u{F703}")
+      unchanged()
+      for direction: Int32 in [-1, 1] {
+        scroll(direction * 120, 0)
+        unchanged()
+        scroll(direction * 6, 0, phase: .began)
+        scroll(direction * 90, 0, phase: .changed)
+        unchanged()
+        scroll(0, 0, phase: .ended)
+        unchanged()
+        // Start and end inside one button, so a drag must also cancel a click.
+        click(middle, distance: CGFloat(direction) * 96)
+        unchanged()
+      }
+      if let list {
+        scroll(0, -48)
+        precondition(list.contentView.bounds.minY > 0 && list.contentView.bounds.minX == 0)
+        scroll(0, 48)
+        settle(0.20)
+        precondition(list.contentView.bounds.minY == 0 && model.page == page)
+      } else {
+        press(8, "c")
+        precondition(model.chart != chart)
+        let second = model.chart
+        click(middle, flags: .command)
+        precondition(model.chart != second)
+      }
+    }
+    let top = tabY - IslandMetrics.bar / 2 - IslandMetrics.group - IslandMetrics.card / 2
+    // The labelled quota and live-activity chips are still deliberate shortcuts.
+    click(CGPoint(x: host.bounds.maxX - outside.inset - 28, y: tabY))
+    precondition(model.page == .quota)
+    click(CGPoint(x: outside.inset + 62, y: top - 10))
+    precondition(model.page == .live)
+    owner.togglePin()
+    click(CGPoint(x: middle.x, y: top))
+    click(CGPoint(x: middle.x, y: top - IslandMetrics.card - IslandMetrics.group))
+    precondition(opened == ["session:Claude Code", "session:Codex"] && model.page == .live && model.panelPinned)
+    owner.togglePin()
+    press(53, "\u{1B}")
+    precondition(model.phase == .idle)
+    print("Verified tab clicks and keyboard navigation, horizontal drags, scrolling and session targets")
+  }
+
+  // Mount both a short and a scrolling list for each account count.
+  static func monthlyLayoutTests() {
     var issues = [String]()
     for accounts in 2...3 {
-      for recent in 1...3 {
-        for older in [false, true] {
-          let all = IslandProvider.allCases
-          let tools = older ? all : Array(all.prefix(recent))
+      for count in 1...IslandProvider.allCases.count {
+          let tools = Array(IslandProvider.allCases.prefix(count))
           let sample = fixture(gemini: accounts == 3)
           let groups = tools.map {
             MeterSummary.Platform(platform: $0.rawValue, model: nil, rows: 1, priced: 1, tokens: 32, amount: 1)
@@ -1904,22 +2684,20 @@ import SwiftUI
             MeterSummary.Period(name: $0.name, amount: Double(tools.count), tokens: Double(tools.count * 32),
               rows: tools.count, priced: tools.count, groups: groups)
           }
-          var data = MeterSummary(
+          let data = MeterSummary(
             quotaDisplay: .used, deviceCount: 1, busy: false, failed: false, currency: "USD",
             zone: "UTC", at: ms, lastClaude: nil, claudeEnabled: nil, threshold: 80, periods: periods,
             windows: sample.windows, checking: false, accounts: sample.accounts)
-          data.usageActivity = .init(since: "2026-12-21", today: "2026-12-27", tools:
-            tools.enumerated().map { i, tool in
-              .init(platform: tool.rawValue, lastUsed: i < recent ? "2026-12-27" : "2026-12-10")
-            })
           let bar = MeterBar(
             server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
           bar.summary = data
           let model = IslandModel(placement: notch, preferences: nil)
           model.linked = accounts == 3 ? [.claude, .codex, .gemini] : [.claude, .codex]
           model.phase = .expanded
-          model.page = .usage
-          precondition(model.rows == accounts && model.usageRanking(data).recent.count == recent)
+          let transition = accounts == 3 && count == 4
+          model.page = transition ? .quota : .usage
+          let expected = Array(IslandProvider.allCases.prefix(max(accounts, count)))
+          precondition(model.rows == accounts && model.usageRanking(data).tools == expected)
           let rect = CGRect(origin: .zero, size: model.bounds.size)
           let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
           let host = NSHostingView(rootView: IslandView(data: bar, model: model, testTime: clock))
@@ -1938,43 +2716,41 @@ import SwiftUI
             columns(host).filter { $0.period == periods[0].name }
           }
           settle()
-          let tag = "\(accounts) accounts, \(recent) recent, older=\(older)"
+          if transition {
+            model.page = .usage
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            settle()
+            if let path = ProcessInfo.processInfo.environment["AI_METER_ISLAND_RENDERS"],
+              let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+              host.cacheDisplay(in: host.bounds, to: rep)
+              try! rep.representation(using: .png, properties: [:])!.write(
+                to: URL(fileURLWithPath: path).appendingPathComponent("after-switch.png"))
+            }
+          }
+          let tag = "\(accounts) accounts, \(count) used"
           let header = cells().first { $0.header }!
           let headerY = header.convert(header.bounds, to: host).midY
           let top = notch.topBand + IslandMetrics.gap + IslandMetrics.bar + IslandMetrics.group
           if abs(headerY - top - 12) > 0.5 { issues.append("Header at \(headerY) instead of \(top + 12): \(tag)") }
-          guard older else { continue }
-          // With many recent tools scroll to the button first, like the user.
-          if let scroll = findScroll(in: host), let document = scroll.documentView {
+          let mounted = cells().filter { !$0.header }
+          if mounted.count != expected.count { issues.append("Missing monthly rows: \(tag)") }
+          if count == IslandProvider.allCases.count {
+            guard let scroll = findScroll(in: host), let document = scroll.documentView else {
+              issues.append("No scrolling for all tools: \(tag)")
+              continue
+            }
             document.scrollToVisible(CGRect(x: 0, y: document.bounds.maxY - 1, width: 1, height: 1))
             settle()
+            let visible = scroll.contentView.convert(scroll.contentView.bounds, to: host)
+            let last = mounted.map { $0.convert($0.bounds, to: host).midY }.max()!
+            if last + 21 > visible.maxY - 11.5 || last - 21 < visible.minY - 0.5 {
+              issues.append("Monthly list clips its last row: \(tag)")
+            }
           }
-          let lastY = cells().filter { !$0.header }.map { $0.convert($0.bounds, to: host).midY }.max()!
-          let point = host.convert(CGPoint(x: rect.midX, y: lastY + 42), to: nil)
-          for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
-          }
-          settle()
-          guard model.showOlderUsage, let scroll = findScroll(in: host) else {
-            issues.append("Disclosure failed to open: \(tag), lastY \(lastY), point \(point)")
-            continue
-          }
-          let rows = cells().filter { !$0.header }
-            .map { $0.convert($0.bounds, to: host).midY }.sorted()
-          guard rows.count == tools.count else { issues.append("Missing rows: \(tag)"); continue }
-          let visible = scroll.contentView.convert(scroll.contentView.bounds, to: host)
-          // Each row is 42 pt. The last 12 pt of the viewport fade out.
-          let center = rows[recent]
-          if center - 21 < visible.minY - 0.5 || center + 21 > visible.maxY - 12 + 0.5 {
-            issues.append("First older row at \(center) clipped in \(visible) after first click: \(tag)")
-          }
-        }
       }
     }
     precondition(issues.isEmpty, issues.joined(separator: "\n"))
-    print("Verified stable usage header and first disclosure click in six live panel configurations")
+    print("Verified monthly usage order, stable header and scroll reachability in 14 live panel configurations")
   }
 
   static func scrollLayoutTests() {
@@ -2054,7 +2830,7 @@ import SwiftUI
         left: CGRect(x: 0, y: 0, width: 771.5, height: inset),
         right: CGRect(x: 956.5, y: 0, width: 771.5, height: inset), anchor: nil)
       for count in [1, 2] {
-        let idle = fullScreen.rect(.idle, count: count)
+        let idle = fullScreen.rect(.idle, wings: Array(repeating: 34, count: count))
         precondition(idle.height == inset && idle.minY == screen.maxY - inset,
           "Folded panel protrudes below the hardware band")
       }
@@ -2063,15 +2839,20 @@ import SwiftUI
     dashboardLifecycle()
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.accessory)
+    if ProcessInfo.processInfo.environment["ARGUS_TEST_POINTER"] == "1" {
+      NSApp.finishLaunching()
+      pointerTests()
+    }
+    navigationTests()
     scrollLayoutTests()
-    usageExpansionTests()
+    monthlyLayoutTests()
     let glassModel = IslandModel(placement: notch, preferences: nil)
     let glassView = IslandGlass(frame: .zero)
     let closed = glassView.appearance(for: IslandPose(glassModel))
     precondition(closed.hidden && closed.rim == 0 && closed.black == 1)
     glassModel.phase = .preview
     let hover = glassView.appearance(for: IslandPose(glassModel))
-    precondition(!hover.hidden && hover.rim > 0 && hover.rim < 1)
+    precondition(hover.hidden && hover.rim == 0 && hover.black == 1)
     glassModel.phase = .expanded
     let open = glassView.appearance(for: IslandPose(glassModel))
     precondition(!open.hidden && open.rim == 1 && (0.52...0.58).contains(open.floor))
@@ -2085,6 +2866,17 @@ import SwiftUI
       with: #""accounts":[], "planValue":{"multiple":2,"saved":11792.16}"#)
     var valueSample = try JSONDecoder().decode(MeterSummary.self, from: Data(updated.utf8))
     precondition(valueSample.planCaption?.contains("¥11,792") == true)
+    precondition(valueSample.planHelp == nil)
+    let mixed = updated.replacingOccurrences(of: #""saved":11792.16"#,
+      with: #""saved":600,"excluded":1,"partial":true"#)
+    let decoded = try JSONDecoder().decode(MeterSummary.self, from: Data(mixed.utf8))
+    let excluded = tr("{0} 个订阅暂无等效，未计入", 1)
+    precondition(decoded.planCaption == tr("本月订阅价值 {0}× · 省 {1}", "2", "¥600.00"))
+    precondition(decoded.planHelp == tr("至少 {0}×", "2") + "\n" + excluded)
+    valueSample.planValue = .init(multiple: 2, saved: 600, excluded: 1)
+    precondition(valueSample.planHelp == excluded)
+    valueSample.planValue = .init(multiple: 0.54, saved: 0, excluded: 0, partial: true)
+    precondition(valueSample.planHelp == tr("至少 {0}×", "0.54"))
     precondition(valueSample.compactMoney(11792.16).hasSuffix("11,792"))
     precondition(valueSample.compactMoney(-1000.45).hasSuffix("-1,000"))
     precondition(valueSample.compactMoney(12.34).hasSuffix("12.34"))
@@ -2094,34 +2886,25 @@ import SwiftUI
     precondition(valueSample.planCaption?.contains("3,200") == true)
     glassModel.active = [.qwen]
     glassModel.preferencesConfig = .init(mode: .live, pinned: [.qwen])
-    precondition(!glassModel.usageRanking(valueSample).recent.contains(.qwen))
+    precondition(!glassModel.usageRanking(valueSample).tools.contains(.qwen))
     glassModel.preferencesConfig = .init(slotCount: 1, mode: .smart, pinned: [.qwen])
-    precondition(glassModel.usageRanking(valueSample).recent.isEmpty)
-    // On Monday the first of the month, last week's tools have no period
-    // totals. The activity dates, in the ledger's timezone, still include them.
-    let monthStartJSON = oldSummary.replacingOccurrences(of: #""accounts":[]"#, with: #"""
-      "accounts":[], "usageActivity":{"since":"2027-01-26","today":"2027-02-01","tools":[
-        {"platform":"Qwen Code","lastUsed":"2027-01-26","primaryModel":"DeepSeek"},
-        {"platform":"Kimi Code","lastUsed":"2027-01-25"},
-        {"platform":"Gemini CLI","lastUsed":"2027-02-02"}]}
-      """#)
-    let monthStart = try JSONDecoder().decode(MeterSummary.self, from: Data(monthStartJSON.utf8))
-    precondition(glassModel.usageRanking(monthStart).recent == [.qwen])
-    precondition(glassModel.usageRanking(monthStart).older.isEmpty)
-    precondition(IslandProvider.qwen.usageModel(monthStart) == "DeepSeek")
+    precondition(glassModel.usageRanking(valueSample).tools.isEmpty)
     try resetMenu()
     let iconFolder =
       ProcessInfo.processInfo.environment["ARGUS_TEST_RESOURCES"]
-      ?? "release/Argus AI Usage.app/Contents/Resources"
+      ?? "release/QuotaWink.app/Contents/Resources"
     let appIcon = NSImage(contentsOfFile: "\(iconFolder)/AppIcon.icns")
       ?? NSImage(contentsOfFile: "public/mark.svg")
     appIcon?.setName("AppIcon")
+    let brand = NSImage(contentsOfFile: "\(iconFolder)/brand-mark.png")
+      ?? NSImage(contentsOfFile: "design/brand/mark-small.svg")
+    brand?.setName("brand-mark")
     for icon in ["claude", "gemini", "kimi", "qwen", "opencode"] {
       if let image = NSImage(contentsOfFile: "\(iconFolder)/\(icon).png") {
         image.setName(icon)
       }
     }
-    try usageDisclosureTests()
+    try monthlyUsageTests()
     try panelPinTests()
     heartbeatTests()
     try turnTests()
@@ -2132,6 +2915,12 @@ import SwiftUI
       frame: screen, visible: notch.visible, inset: 32,
       left: CGRect(x: 0, y: 1085, width: 771, height: 32),
       right: CGRect(x: 957, y: 1085, width: 771, height: 32), anchor: nil)
+    seatTests()
+    hoverResizeTests()
+    try layoutTests()
+    quotaLayoutTests()
+    sessionRateTests()
+    haloTests()
     markTests(placement: wholePixelNotch, scale: 1)
     markTests(placement: notch, scale: 2)
     try residencyTests()
@@ -2142,7 +2931,7 @@ import SwiftUI
     precondition(external.statusAnchored && !external.hasNotch)
     for phase in [IslandPhase.idle, .preview, .expanded] {
       let slot = notch.rect(phase)
-      precondition(slot.maxY == 1117 && slot.midX == 864 && slot.width > 185 && slot.height >= 32)
+      precondition(slot.maxY == 1117 && slot.width > 185 && slot.height >= 32)
       let flat = external.rect(phase)
       precondition(flat.maxY == 1091 && external.frame.contains(flat))
     }
@@ -2156,7 +2945,8 @@ import SwiftUI
     precondition(limits.count == 2 && limits[0].minutes == 300 && limits[1].minutes == 10080)
     let expected = ["zh-Hans": "120亿", "en": "12B", "ja": "120億", "ko": "120억"]
     precondition(MeterSummary.compact(12_000_000_000) == expected[AppLanguage.language])
-    precondition(limits[0].shortReset(clock) == tr("{0}时", 1) + tr("{0}分", 25))
+    precondition(limits[0].shortReset(clock, compact: true) == tr("{0}时", 1) + tr("{0}分", 25))
+    precondition(limits[0].shortReset(clock) == tr("{0}小时", 1) + tr("{0}分", 25))
     precondition(
       AppLanguage.language == "zh-Hans" || tr("今日") != "今日" || AppLanguage.language == "ja")
 
@@ -2178,6 +2968,12 @@ import SwiftUI
     precondition(past.points(for: limits[0]).isEmpty)
     past.observe(fixture(linked: false), now: clock)
     precondition(past.points(for: fixture(resetShift: 1000).windows[0]).isEmpty)
+    // Same provider, window and reset, but a different default account.
+    let changed = fixture(offset: -40, account: "abc123456789")
+    past.observe(fixture(6), now: clock)
+    past.observe(changed, now: clock)
+    precondition(past.points(for: changed.windows[2]).map(\.used) == [46])
+    precondition(past.points(for: fixture().windows[2]).isEmpty)
     print(
       "Verified exact resets, remaining/used values, rejected accounts, duplicate/corrected samples and cycle clearing"
     )
@@ -2208,7 +3004,7 @@ import SwiftUI
     bar.summary = sample
     precondition(model.active == [.claude] && model.hasCompactPanel)
     precondition(owner.hasAttachedContent)
-    precondition(model.bounds.minX == 651 && model.bounds.maxX > 956.5)
+    precondition(model.bounds.minX == 737 && model.bounds.maxX == 956)
     try render("solo", bar, model)
     owner.preview()
     try render("solo-hover", bar, model)
@@ -2229,9 +3025,9 @@ import SwiftUI
       .init(platform: "Codex", until: ms + 20000),
     ]
     bar.summary = sample
-    precondition(model.active == [.codex, .claude])
+    precondition(model.active == [.gemini, .codex])
     owner.updateTools(sample, now: clock.addingTimeInterval(21))
-    precondition(model.active == [.claude, .gemini])
+    precondition(model.active == [.gemini, .claude])
     owner.updateTools(sample, now: clock.addingTimeInterval(52))
     precondition(model.active == [.gemini])
     sample.activeTools = [.init(platform: "Qwen Code", until: ms + 30000)]
@@ -2242,7 +3038,7 @@ import SwiftUI
     for i in 0...7 { model.history.observe(fixture(i), now: clock) }
     try render("compact", bar, model)
     owner.preview()
-    precondition(model.phase == .preview && owner.currentFrame == notch.rect(.preview))
+    precondition(model.phase == .preview && owner.currentFrame == notch.rect(.preview, wings: model.wings))
     try render("hover", bar, model)
     precondition(
       owner.handle(event()) && model.phase == .expanded
@@ -2254,11 +3050,11 @@ import SwiftUI
       model.chart = style
       try render(style.rawValue, bar, model)
     }
-    precondition(owner.handle(key(124)) && model.page == .usage)
+    model.page = .usage
     try render("usage-cost", bar, model)
     bar.summary = fixture(missing: true)
     try render("missing-price", bar, model)
-    precondition(owner.handle(key(123)) && model.page == .quota)
+    model.page = .quota
     bar.summary = fixture(linked: false)
     try render("unlinked", bar, model)
     bar.summary = data
@@ -2304,7 +3100,7 @@ import SwiftUI
       try result?.get()
     }
     precondition(bar.island == nil && !owner.hasAttachedContent)
-    let quit = menu.item(withTitle: tr("退出 Argus AI Usage"))
+    let quit = menu.item(withTitle: tr("退出 QuotaWink"))
     precondition(quit?.target === NSApp && quit?.action == #selector(NSApplication.terminate(_:)))
     precondition(bar.rendered)
     bar.refreshing = true

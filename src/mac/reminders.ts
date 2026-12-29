@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
+import type { WindowInfo } from '../../shared/types'
+
+export function reminderKey(w: Pick<WindowInfo, 'platform' | 'name' | 'minutes' | 'account' | 'origin'>) {
+  const id = w.origin === '账号' && w.account && /^[a-f0-9]{12}$/.test(w.account) ? w.account + '|' : ''
+  return w.platform + '|' + id + w.name + '|' + w.minutes
+}
 
 // Reminders belong to the Mac itself: notifications have to arrive on time
 // while this page is closed. The page only shows and changes the settings.

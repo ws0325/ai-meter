@@ -1,6 +1,6 @@
 // Standalone developer tool. Build on a Mac with the Xcode command line tools.
 // clang -O2 -Wall -Wextra scripts/mac-performance.c -o /tmp/argus-perf
-// /tmp/argus-perf "$(pgrep -x 'Argus AI Usage')" 180 > run.csv
+// /tmp/argus-perf "$(pgrep -x 'QuotaWink')" 180 > run.csv
 // No credentials, application API or access to the usage database are required.
 #include <dlfcn.h>
 #include <errno.h>
@@ -63,9 +63,9 @@ static int sample(pid_t root, Sample *s) {
         char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
         if (proc_pidpath(pid, path, sizeof(path)) <= 0) return 0;
         if (pid == root) {
-            if (!ends(path, "/Argus AI Usage.app/Contents/MacOS/Argus AI Usage")) return 0;
+            if (!ends(path, "/QuotaWink.app/Contents/MacOS/QuotaWink")) return 0;
             ++shell;
-        } else if (ends(path, "/Argus AI Usage.app/Contents/MacOS/node")) {
+        } else if (ends(path, "/QuotaWink.app/Contents/MacOS/node")) {
             ++backend;
         } else if (strstr(path, "/com.apple.WebKit.")) {
             ++s->web;
@@ -124,7 +124,7 @@ int main(int argc, char **argv) {
     }
     Sample prev = {0};
     if (!sample((pid_t)pid, &prev)) {
-        fprintf(stderr, "Cannot locate a running Argus with its local service.\n");
+        fprintf(stderr, "Cannot locate a running QuotaWink with its local service.\n");
         return 1;
     }
     double start = prev.seconds, cpu = 0, joules = 0, area = 0, peak = prev.mib;

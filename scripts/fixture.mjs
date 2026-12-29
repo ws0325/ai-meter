@@ -120,14 +120,15 @@ export const state = {
       kind: '订阅',
       platform: 'Claude Code',
       plan: 'Pro',
-      day: '2026-12-18',
+      day: '2026-12-08',
+      renew: '2027-01-08',
       amount: 20,
       currency: 'USD',
     },
     {
       id: 'plus',
       kind: '订阅',
-      platform: 'Codex',
+      platform: 'ChatGPT',
       plan: 'Plus',
       day: '2026-12-22',
       amount: 20,
@@ -157,8 +158,8 @@ const session = (sessionKey, provider, model, kind, more) => ({
   updatedAt: now,
   ...more,
 })
-// Leave a deliberately stale rate on every sample. Waiting has already
-// exceeded the normal eight-second completion notice and must stay frozen.
+// Include tiny, decimal and grouped values, and leave a stale rate on every
+// inactive sample. Waiting has already exceeded the eight-second notice.
 export const sessionStates = [
   'awaiting',
   'planning',
@@ -185,7 +186,7 @@ export const sessionStates = [
       until: now + 350000,
       elapsedSeconds: 5,
       sessionTokens: 1280,
-      tokensPerSecond: 57,
+      tokensPerSecond: { planning: 0.03, executing: 3, compacting: 1234, streaming: 47.9 }[state] ?? 57,
     },
   )
 })
@@ -322,5 +323,55 @@ export const macState = (language = 'zh-Hans') => {
       { id: 'p0', currency: 'CNY', amount: 600 },
       { id: 'p1', currency: 'CNY', amount: 260 },
     ],
+  }
+}
+
+// One full Codex and Gemini card, plus a single Claude account, using only
+// the same synthetic windows as the regular Mac fixture.
+export function macProfiles(locale) {
+  const { accounts } = macState(locale)
+  const names = {
+    'zh-Hans': ['主号', '工作', '备用', '个人', '工作室', '家庭共享'],
+    en: ['Main', 'Work', 'Backup', 'Personal', 'Studio', 'Family shared'],
+    ja: ['メイン', '仕事', '予備', '個人', 'スタジオ', '家族で共有'],
+    ko: ['메인', '업무', '예비', '개인', '스튜디오', '가족 공유'],
+  }[locale]
+  const pool = (provider, rows) => ({
+    slots: rows.map(([id, label, short, week, minutes, weekly], i) => {
+      const primary = !i
+      const reading = structuredClone(accounts[provider])
+      reading.message = ''
+      reading.checked = now - 240000
+      reading.windows.forEach((w, index) => {
+        w.id += id
+        if (!primary) w.account = id
+        w.percent = index ? week : short
+        w.reset = now + (index ? weekly : minutes) * 60000
+        if (provider === 'gemini') w.plan = 'AI Pro'
+      })
+      return { id, label, primary, isSystem: primary, createdAt: now - 1000000 + i, reading }
+    }),
+    primaryId: 'default',
+    multiAccountSupported: true,
+    summary: {
+      totalCount: rows.length,
+      verifiedCount: rows.length,
+      availableCount: rows.length > 1 ? 2 : 1,
+      exhaustedCount: provider === 'codex' ? 1 : 0,
+      bestSlotId: rows.at(-1)[0],
+    },
+  })
+  return {
+    claude: pool('claude', [['default', names[0], 38, 78, 136, 3252]]),
+    codex: pool('codex', [
+      ['default', names[0], 42, 24, 81, 6122],
+      ['a1b2c3d4e5f6', names[1], 91, 67, 46, 4480],
+      ['b1b2c3d4e5f6', names[2], 6, 12, 290, 8890],
+    ]),
+    gemini: pool('gemini', [
+      ['default', names[3], 12, 41, 214, 7830],
+      ['c1b2c3d4e5f6', names[4], 68, 88, 122, 2210],
+      ['d1b2c3d4e5f6', names[5], 3, 9, 268, 9010],
+    ]),
   }
 }

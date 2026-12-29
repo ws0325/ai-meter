@@ -1,10 +1,40 @@
-# Argus AI Usage · 第三方声明
+# QuotaWink · 第三方声明
 
-Argus AI Usage © 2026 ws0325。项目使用 GNU AGPL v3（AGPL-3.0-only），许可全文见随应用提供的 LICENSE.txt。第三方组件沿用各自的许可。
+QuotaWink © 2026 ws0325。项目使用 GNU AGPL v3（AGPL-3.0-only），许可全文见随应用提供的 LICENSE.txt。第三方组件沿用各自的许可。
+
+Antigravity 计数字段参考 clocwork 与 tokscale。测试样本来自 [clocwork](https://github.com/nicktoumpelis/clocwork)，MIT License，Copyright (c) 2026 Nick Toumpelis。完整许可随样本保留在 tests/antigravity-samples/LICENSE。
 
 OpenAI Blossom 标志归 OpenAI 所有，仅用于识别 OpenAI、ChatGPT 与 Codex。白色矢量图来自 [OpenAI 官方品牌资源](https://openai.com/brand/)，不属于本项目的授权范围。
 
 macOS 应用内含 Node.js 24.24.0，随附许可位于 Contents/Resources/Node-LICENSE.txt。应用图标为本项目设计，服务标识仅用于识别对应软件和服务，商标归原权利人。
+
+## 模型名称和价格数据
+
+模型内部名称与公开型号的对应关系参考 [junhoyeo/tokscale](https://github.com/junhoyeo/tokscale/blob/main/LICENSE)。缺价时下载的补充报价来自 [models.dev](https://github.com/anomalyco/models.dev/blob/dev/LICENSE)。
+
+MIT License
+
+Copyright (c) 2025 Junho Yeo (tokscale)
+Copyright (c) 2025 models.dev
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 
 ## react 19.3.1
 

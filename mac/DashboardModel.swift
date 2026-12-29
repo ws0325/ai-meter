@@ -68,6 +68,15 @@ import WebKit
   func open(_ page: DashboardPage, tab: String? = nil) {
     open(DashboardPlace(page: page, tab: tab ?? tabs[page]))
   }
+  // Deliver the destination and client together. This also handles a second
+  // click while already on Live, without reopening the login sheet.
+  func focusSession(_ provider: String) {
+    guard connected, !shared.modal, !provider.isEmpty else { return }
+    revealActivity = false
+    place = DashboardPlace(page: .live, tab: nil)
+    asked = shared.route == place.route ? nil : place.route
+    deliver("focusSession", provider)
+  }
   func openSearchResult(_ result: DashboardSearch.Result) {
     open(result.place)
     guard connected, result.place.route == "0",

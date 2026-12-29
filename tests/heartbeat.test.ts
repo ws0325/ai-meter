@@ -123,26 +123,29 @@ test('Codex 整条落盘的新格式：推理算思考、工具算执行、记�
   }
   item(0, { type: 'task_started', turn_id: 'private' }, 'event_msg')
   item(1000, { type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: 'private' })
-  assert.deepEqual(seen(1000), ['thinking', 26_000])
+  assert.deepEqual(seen(1000), ['thinking', 601_000])
   message(2000, 'assistant')
-  assert.deepEqual(seen(2000), ['streaming', 27_000])
-  assert.deepEqual(seen(5499), ['streaming', 27_000])
+  assert.deepEqual(seen(2000), ['streaming', 602_000])
+  assert.deepEqual(seen(5499), ['streaming', 602_000])
   // The answer item is already whole. Silence after it means the next step.
-  assert.deepEqual(seen(5500), ['thinking', 27_000])
+  assert.deepEqual(seen(5500), ['thinking', 602_000])
   item(6000, { type: 'custom_tool_call', status: 'completed', id: 'ctc_1', name: 'exec' })
   assert.deepEqual(seen(40_000), ['executing', 606_000])
   item(41_000, { type: 'custom_tool_call_output', call_id: 'call_1', output: 'private' })
   tokens(41_001, 'step-1')
-  assert.deepEqual(seen(41_001), ['thinking', 66_001])
+  assert.deepEqual(seen(41_001), ['thinking', 641_001])
+  // Only 6.001 seconds of model work so far. The tool ran from 6s to 41s.
+  assert.equal(live.liveSessions(enabled, at + 41_001)[0].tokensPerSecond, 40_000 / 6001)
   message(42_000, 'developer')
   message(42_100, 'user')
   item(42_200, { type: 'agent_message', id: 'am_1', author: 'private', recipient: 'private' })
-  assert.deepEqual(seen(42_200), ['thinking', 66_001])
+  assert.deepEqual(seen(42_200), ['thinking', 641_001])
   message(43_000, 'assistant')
   tokens(43_001, 'step-2')
-  assert.deepEqual(seen(43_001), ['streaming', 68_001])
+  assert.deepEqual(seen(43_001), ['streaming', 643_001])
   item(43_100, { type: 'task_complete', turn_id: 'private' }, 'event_msg')
   const [done] = live.liveSessions(enabled, at + 43_100)
+  assert.equal(done.tokensPerSecond, 80_000 / 8001)
   assert.deepEqual(
     [done.state, done.elapsedSeconds, done.sessionTokens, done.activeUntil - at],
     ['completed', 43.1, 280, 43_100],
@@ -227,7 +230,8 @@ test('长时间阅读后同一会话续期，保留模型，Token、耗时和速
       ...base,
       at: next + 500,
       ended: true,
-      sample: { id: 'r2', total: 30, generated: 5 },
+      // A client may reuse an identifier. A fresh turn has no previous counters.
+      sample: { id: 'r1', total: 30, generated: 5 },
     },
     next + 500,
   )
@@ -366,3 +370,60 @@ test(
     }
   },
 )
+
+test('delayed Codex end frames still retire an open task on wake without reviving history', (t) => {
+  const at = Date.now()
+  let now = at
+  t.mock.method(Date, 'now', () => now)
+  for (const type of ['task_complete', 'turn_aborted']) {
+    now = at
+    const main = new LocalActivity(at)
+    const worker = new LocalActivity(at)
+    const send = (session: string, type: string, offset: number) =>
+      worker.codex(session, JSON.stringify({
+        timestamp: new Date(at + offset).toISOString(), type: 'event_msg', payload: { type },
+      }))
+    const sync = () => {
+      for (const e of worker.drain()) main.record(e)
+      return main.liveSessions(enabled, now)
+    }
+    send('open', 'task_started', 0)
+    assert.equal(sync()[0].state, 'thinking')
+    now += 62_000
+    send('open', type, 1000)
+    send('other', type, 1000)
+    const result = sync()
+    assert.equal(result.length, 1)
+    assert.equal(result[0].state, type === 'task_complete' ? 'waiting' : 'stopped')
+    assert.equal(result[0].activeUntil, at + 1000)
+  }
+})
+
+test('an explicit Codex task keeps a quiet thought visible, never renewed by reads', (t) => {
+  const at = Date.now()
+  let clock = at
+  t.mock.method(Date, 'now', () => clock)
+  for (const end of ['task_complete', 'turn_aborted', undefined]) {
+    const live = new LocalActivity(at)
+    const msg = (ms: number, type: string) => {
+      clock = at + ms
+      live.codex(
+        'one',
+        JSON.stringify({ timestamp: new Date(at + ms).toISOString(), type: 'event_msg', payload: { type } }),
+      )
+    }
+    msg(0, 'task_started')
+    const state = (ms: number) => live.liveSessions(enabled, at + ms)[0]
+    assert.equal(state(120000).state, 'thinking')
+    assert.equal(state(120000).activeUntil, at + 600000)
+    if (end) {
+      msg(125000, end)
+      assert.equal(state(125000).state, end === 'task_complete' ? 'completed' : 'stopped')
+      msg(126000, 'turn_started')
+      assert.equal(state(126000).activeUntil, at + 151000)
+    } else {
+      assert.equal(state(599999).state, 'thinking')
+      assert.equal(state(600000).state, 'stopped')
+    }
+  }
+})

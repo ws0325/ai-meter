@@ -60,6 +60,23 @@ function pair(t: TestContext) {
     )
   return { a, b, folder, shared, link, sync, add }
 }
+test('QuotaWink sees the same folder and totals as a peer configured with the 1.8.3 name', (t) => {
+  const { a, b, folder, shared, link, sync, add } = pair(t)
+  mkdirSync(shared)
+  configure(b, { enabled: true, service: 'custom', folder: shared })
+  add(b, 'windows', 45)
+  exchange(b, false, 'Windows')
+  link(a)
+  add(a, 'mac', 50)
+  sync()
+  assert.deepEqual(readdirSync(folder), ['Argus AI Usage Sync'])
+  assert.ok(!readdirSync(shared).includes('QuotaWink Sync'))
+  for (const store of [a, b]) {
+    const today = statusProvider(store)(Date.parse(at)).periods[0]
+    assert.equal(today.tokens, 101)
+    assert.equal(today.rows, 2)
+  }
+})
 test('两台设备只交换用量，合并同一请求，改小 Token 重算费用，无变化不重写', (t) => {
   const { a, b, folder, link, shared, sync, add } = pair(t)
   add(a, 'same', 100)
@@ -188,7 +205,7 @@ test('在另一台设备导入已同步的修订版本，仍能替换原值', (t
     )
   assert.equal(add(a, 'a', 11).duplicates, 1)
 })
-test('Argus joins an existing AI Meter Sync folder, including pre-upgrade device preferences', (t) => {
+test('QuotaWink joins an existing AI Meter Sync folder, including pre-upgrade device preferences', (t) => {
   const { a, b, folder, shared, link, sync, add } = pair(t)
   const legacy = join(folder, 'AI Meter Sync')
   mkdirSync(legacy)
@@ -613,5 +630,42 @@ test('Windows 本机 OneDrive 增量未就绪时仍能接收其他设备，恢�
   for (const s of [a, b]) {
     assert.equal(syncState(s).error, undefined)
     assert.equal(s.data(0, true).events.length, 4)
+  }
+})
+
+test('补上 Antigravity 显示标签前后，实际同步文件和对端读回的原名相同', (t) => {
+  for (const modelLabel of [undefined, 'gemini-4-hydrogen']) {
+    const { a, b, folder, link, sync } = pair(t)
+    a.write({
+      id: 'test-reply',
+      request: 'test-reply',
+      timestamp: Date.parse(at),
+      source: 'antigravity',
+      device: a.device,
+      platform: 'Gemini · Antigravity',
+      client: 'Gemini · Antigravity',
+      model: 'gemini-pro-agent',
+      modelLabel,
+      confidence: '记录',
+      total: 102000,
+      input: 100000,
+      output: 2000,
+      read: 50000,
+    })
+    link(a)
+    link(b)
+    sync()
+    const dir = join(folder, readdirSync(folder)[0])
+    const records = readdirSync(dir).flatMap(
+      (file) => JSON.parse(gunzipSync(readFileSync(join(dir, file))).toString()).rows,
+    )
+    assert.equal(records.length, 1)
+    const peer = b.data(0, true).events
+    assert.equal(peer.length, 1)
+    for (const row of [records[0], peer[0]]) {
+      assert.equal(row.platform, 'Gemini · Antigravity')
+      assert.equal(row.model, 'gemini-pro-agent')
+      assert.equal('modelLabel' in row, false)
+    }
   }
 })

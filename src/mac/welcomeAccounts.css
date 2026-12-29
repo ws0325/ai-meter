@@ -25,14 +25,16 @@ html[data-platform='mac'] .tour-tiles > div[data-off='true'] .logo {
   opacity: 0.55;
 }
 html[data-platform='mac'] .tour-tiles b {
-  font-size: 13px;
+  font-size: var(--fs-body);
   font-weight: 600;
   margin-top: 6px;
+  line-height: var(--lh-body);
 }
 html[data-platform='mac'] :is(.tour-tools, .tour-links) small {
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
   color: var(--ink-2);
   overflow-wrap: anywhere;
+  line-height: var(--lh-meta);
 }
 html[data-platform='mac'] .tour-folder {
   display: flex;
@@ -54,7 +56,8 @@ html[data-platform='mac'] .tour-links > div {
   gap: 12px;
   min-height: 44px;
   padding: 6px 0;
-  font-size: 14px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
 }
 html[data-platform='mac'] .tour-links > div + div {
   border-top: 0.5px solid var(--line);
@@ -76,11 +79,13 @@ html[data-platform='mac'] :is(.tour-connecting, .tour-links small) {
 }
 html[data-platform='mac'] .tour-connecting {
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
 }
 html[data-platform='mac'] .tour-ok {
   color: var(--good);
-  font-size: 13px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
 }
 html[data-platform='mac'] :is(.tour-ok, .tour-connecting) svg {
   flex-shrink: 0;
@@ -90,10 +95,11 @@ html[data-platform='mac'] .tour-go {
   padding: 0 16px;
   border-radius: 14px;
   background: rgb(255 255 255 / 0.12);
-  font-size: 13px;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--ink);
   flex: none;
+  line-height: var(--lh-body);
 }
 html[data-platform='mac'] .tour-go:hover:not(:disabled) {
   background: rgb(255 255 255 / 0.18);

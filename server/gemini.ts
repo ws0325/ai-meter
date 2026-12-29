@@ -1,15 +1,15 @@
 // Antigravity owns sign-in and quota retrieval. No prompts, package imports
 // or credential files. Only Gemini windows and their optional tier leave here.
 import { execFile } from 'node:child_process'
-import { constants } from 'node:fs'
+import { constants, lstatSync, realpathSync } from 'node:fs'
 import { access, mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { z } from 'zod'
-import { quotaPlatforms, type WindowInfo } from '../shared/types'
+import { quotaPlatforms, unsafeAccountLabel, type WindowInfo } from '../shared/types'
 import { cliEnv } from './desktop'
-import { hash } from './parse'
 import { probeGeminiPlan } from './geminiPlan'
+import { clientFingerprint, profileLocation, windowIdentity } from './profiles'
 
 export const geminiErrors = {
   missing: '未找到 Antigravity CLI，请安装并登录后重试',
@@ -32,7 +32,7 @@ const response = z.object({
   command: z.object({ data: z.object({ groups: z.array(z.unknown()).max(64) }) }),
 })
 
-export function geminiLimits(value: unknown, at = Date.now()): WindowInfo[] {
+export function geminiLimits(value: unknown, at = Date.now(), slotId = 'default'): WindowInfo[] {
   const result = response.safeParse(value)
   if (!result.success) return []
   const platform = quotaPlatforms.gemini
@@ -47,7 +47,7 @@ export function geminiLimits(value: unknown, at = Date.now()): WindowInfo[] {
       const reset = Date.parse(reset_time)
       if (!Number.isFinite(reset) || reset <= at) continue
       windows.set(id, {
-        id: hash('account.gemini', id),
+        ...windowIdentity(slotId, 'account.gemini', id),
         name: platform,
         platform,
         origin: '账号',
@@ -83,19 +83,35 @@ export async function findGemini(env: NodeJS.ProcessEnv = cliEnv): Promise<Clien
   throw Error(geminiErrors.missing)
 }
 
+// A sign-in suggestion in a general error is not evidence of isolation.
+// Only an explicit signed-out response from a failed usage command qualifies.
+class SignedOut extends Error {}
+function signedOut(out: string, err: string) {
+  // Accept one line on one stream, with at most its terminal line ending.
+  // Trimming both streams would hide additional (even empty) lines.
+  if (out && err) return false
+  const line = (err || out).replace(/\r?\n$/, '')
+  if (line === 'not signed in') return true
+  if (/keychain|credential[ _-]*store|network|proxy|version/i.test(line)) return false
+  const command = /^(?:Error: )?not signed in; run '([^'\s]{1,128}) login' to sign in$/.exec(line)?.[1]
+  // Accept an executable or a path (including a Windows drive), never a flag or URL.
+  return !!command && /^(?!-)(?:[A-Za-z]:[\\/])?[\p{L}\p{M}\p{N}_./\\+~-]*agy$/u.test(command)
+}
+
 // Never surface a command line, a profile or the client's raw response.
 function diagnostic(text: string, fallback: string) {
   if (/\b429\b|too many requests|rate.?limit|resource.exhausted/i.test(text)) return geminiErrors.limit
+  if (/unknown (?:command|flag)|unrecognized (?:argument|option)|flag provided but not defined/i.test(text))
+    return geminiErrors.version
+  if (/network|connection|ECONN|ENOTFOUND|unavailable|proxy|\b50[0234]\b/i.test(text))
+    return geminiErrors.network
+  if (/keychain|credential store/i.test(text)) return fallback
   if (
     /\b401\b|unauthenticated|not (?:logged|signed) in|log[ -]?in|sign[ -]?in|auth(?:entication)? required|invalid_grant/i.test(
       text,
     )
   )
     return geminiErrors.login
-  if (/unknown (?:command|flag)|unrecognized (?:argument|option)|flag provided but not defined/i.test(text))
-    return geminiErrors.version
-  if (/network|connection|ECONN|ENOTFOUND|unavailable|proxy|\b50[0234]\b/i.test(text))
-    return geminiErrors.network
   return fallback
 }
 
@@ -106,13 +122,31 @@ export type PlanRequest = {
   signal: AbortSignal
   remember: (stamp: PlanCheck) => void
 }
-let supported: { identity: string; plan: boolean } | undefined
+async function fingerprint(tool: Client) {
+  const version = await clientFingerprint(tool)
+  if (!version) throw Error(geminiErrors.missing)
+  return version
+}
+export async function geminiVersion(env = cliEnv) {
+  try {
+    // The previous rule rejected the CLI's own sign-in hint. Re-enable the
+    // Add action once on upgrade, even for an unchanged executable.
+    return '2:' + (await fingerprint(await findGemini(env)))
+  } catch {
+    return ''
+  }
+}
+let supported: { identity: string; plan: boolean; isolated: boolean } | undefined
 export async function readGemini(
   client?: Client,
   timeout = 20000,
   env: NodeJS.ProcessEnv = cliEnv,
   request?: PlanRequest,
+  profileHome?: string,
+  signal = request?.signal,
 ): Promise<WindowInfo[]> {
+  signal?.throwIfAborted()
+  const slotId = profileHome ? profileLocation('gemini', profileHome).id : 'default'
   const tool = client ?? (await findGemini(env))
   const cwd = await mkdtemp(join(tmpdir(), 'argus-agy-'))
   const deadline = Date.now() + timeout
@@ -135,17 +169,28 @@ export async function readGemini(
     ]) {
       if (env[name]) isolated[name] = env[name]
     }
+    if (profileHome) {
+      isolated.HOME = isolated.USERPROFILE = profileHome
+      isolated.APPDATA = join(profileHome, 'AppData', 'Roaming')
+      isolated.LOCALAPPDATA = join(profileHome, 'AppData', 'Local')
+    }
     const run = (help: boolean) =>
       new Promise<{ out: string; err: string }>((resolve, reject) => {
+        signal?.throwIfAborted()
+        if (profileHome) profileLocation('gemini', profileHome)
         const remaining = deadline - Date.now()
         if (remaining <= 0) return reject(Error(geminiErrors.timeout))
         const child = execFile(
           tool.file,
-          [...(tool.args ?? []), ...(help ? ['--help'] : ['usage', '--json'])],
+          [
+            ...(tool.args ?? []),
+            ...(help ? ['--help'] : [...(profileHome ? ['--no-server'] : []), 'usage', '--json']),
+          ],
           {
             cwd,
             env: isolated,
             shell: false,
+            signal,
             windowsHide: true,
             timeout: remaining,
             killSignal: 'SIGKILL',
@@ -157,30 +202,34 @@ export async function readGemini(
             if (error.code === 'ENOENT') return reject(Error(geminiErrors.missing))
             if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return reject(Error(geminiErrors.format))
             if (error.killed) return reject(Error(geminiErrors.timeout))
-            reject(Error(diagnostic(err + '\n' + out, help ? geminiErrors.version : geminiErrors.format)))
+            if (help) return reject(Error(geminiErrors.version))
+            if (typeof error.code === 'number' && error.code > 0 && signedOut(out, err))
+              return reject(new SignedOut(geminiErrors.login))
+            reject(Error(diagnostic((err + '\n' + out).trim(), geminiErrors.format)))
           },
         )
         child.stdin?.end()
       })
     // Older clients might interpret "usage" as a prompt. Verify the exact
     // subcommand in help (printed on stderr), and re-check after upgrades.
-    const fingerprint = async () => {
-      const s = await stat(tool.file).catch(() => undefined)
-      if (!s?.isFile()) throw Error(geminiErrors.missing)
-      return JSON.stringify([tool.file, tool.args, s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs])
-    }
-    const identity = await fingerprint()
+    const identity = await fingerprint(tool)
     if (supported?.identity !== identity || tool.args?.length) {
       const { out, err } = await run(true)
       const help = out + '\n' + err
-      if (!/^[ \t]*usage[ \t]+Show account quota usage\b/im.test(help) || (await fingerprint()) !== identity)
+      if (
+        !/^[ \t]*usage[ \t]+Show account quota usage\b/im.test(help) ||
+        (await fingerprint(tool)) !== identity
+      )
         throw Error(geminiErrors.version)
+      const hasIsolation = /^[ \t]*--no-server(?:\s|$)/m.test(help)
       supported = {
         identity,
-        plan: /^[ \t]*--settings(?:\s|=|$)/m.test(help) && /^[ \t]*--no-server(?:\s|$)/m.test(help),
+        isolated: hasIsolation,
+        plan: /^[ \t]*--settings(?:\s|=|$)/m.test(help) && hasIsolation,
       }
     }
     const capabilities = supported
+    if (profileHome && !capabilities.isolated) throw Error(geminiErrors.version)
     const { out, err } = await run(false)
     let value: unknown
     try {
@@ -188,7 +237,7 @@ export async function readGemini(
     } catch {
       throw Error(diagnostic(err || out, geminiErrors.format))
     }
-    const windows = geminiLimits(value)
+    const windows = geminiLimits(value, Date.now(), slotId)
     if (!windows.length) {
       if (response.safeParse(value).success) throw Error(geminiErrors.empty)
       throw Error(diagnostic(err || out, geminiErrors.format))
@@ -196,7 +245,7 @@ export async function readGemini(
     if (process.platform === 'darwin' && capabilities.plan && request && !request.signal.aborted) {
       // Key by the same binary fingerprint as the help gate. No executable
       // path is written to the ledger, and no extra CLI is run per refresh.
-      const version = hash(identity)
+      const version = identity
       const last = request.previous
       const now = Date.now()
       if (
@@ -206,9 +255,11 @@ export async function readGemini(
         now - last.checked > 86400_000
       ) {
         try {
-          if ((await fingerprint()) !== identity) return windows
+          if ((await fingerprint(tool)) !== identity || (profileHome && !hasGeminiLogin(profileHome)))
+            return windows
           const plan = await probeGeminiPlan(tool, isolated, request.signal)
-          if (plan) for (const window of windows) window.plan = plan
+          if (plan && !unsafeAccountLabel(plan) && /^[\p{L}\p{N} ._+-]{1,40}$/u.test(plan))
+            for (const window of windows) window.plan = plan
         } catch {
           // Unavailable PTY, unsupported app or missed status callbacks must
           // never invalidate the verified Gemini limits.
@@ -220,4 +271,55 @@ export async function readGemini(
   } finally {
     await rm(cwd, { recursive: true, force: true }).catch(() => {})
   }
+}
+
+// An empty HOME must look signed out. A shared keychain, missing flag,
+// unexpected output or a hidden prompt timing out all fail closed. In
+// particular a successful quota response here belongs to someone else.
+export async function canIsolateGemini(
+  profileHome: string,
+  client?: Client,
+  env = cliEnv,
+  timeout = 5000,
+  signal?: AbortSignal,
+) {
+  try {
+    await readGemini(client, timeout, env, undefined, profileHome, signal)
+  } catch (error) {
+    return error instanceof SignedOut && !signal?.aborted
+  }
+  return false
+}
+
+// Check only metadata at known login locations. Never open an auth file,
+// enumerate a user's HOME or follow a link to a different account.
+export function hasGeminiLogin(profileHome: string) {
+  profileLocation('gemini', profileHome)
+  const root = realpathSync(profileHome)
+  const directories = [
+    '',
+    '.gemini',
+    '.gemini/antigravity',
+    '.gemini/antigravity-cli',
+    '.config/agy',
+    'AppData/Roaming/agy',
+    'AppData/Local/agy',
+  ]
+  for (const folder of directories) {
+    let path = profileHome
+    let safe = true
+    for (const part of folder.split('/').filter(Boolean)) {
+      path = join(path, part)
+      if (!lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) {
+        safe = false
+        break
+      }
+    }
+    if (!safe || realpathSync(path) !== join(root, folder)) continue
+    for (const name of ['oauth_creds.json', 'credentials.json', 'auth.json', 'oauth.json', 'token.json']) {
+      const stat = lstatSync(join(path, name), { throwIfNoEntry: false })
+      if (stat?.isFile() && stat.nlink === 1 && stat.size > 0) return true
+    }
+  }
+  return false
 }

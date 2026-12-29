@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>Argus AI Usage</string>
-<key>CFBundleDisplayName</key><string>Argus AI Usage</string>
+<key>CFBundleName</key><string>QuotaWink</string>
+<key>CFBundleDisplayName</key><string>QuotaWink</string>
 <key>CFBundleIdentifier</key><string>local.aimeter.desktop</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>ja</string><string>ko</string></array>
-<key>CFBundleVersion</key><string>26</string>
-<key>CFBundleShortVersionString</key><string>1.9.0</string>
-<key>CFBundleExecutable</key><string>Argus AI Usage</string>
+<key>CFBundleVersion</key><string>27</string>
+<key>CFBundleShortVersionString</key><string>2.0.0</string>
+<key>CFBundleExecutable</key><string>QuotaWink</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>SUFeedURL</key><string>https://github.com/ws0325/argus-ai-usage/releases/latest/download/appcast.xml</string>
+<key>SUFeedURL</key><string>https://github.com/ws0325/quotawink/releases/latest/download/appcast.xml</string>
 <key>SUPublicEDKey</key><string>VpxCB1z3H5L7Ywr84FYvDLPRlVmfeSsic3N2ndCAHGY=</string>
 <key>SUEnableAutomaticChecks</key><true/>
 <key>SUAutomaticallyUpdate</key><false/>

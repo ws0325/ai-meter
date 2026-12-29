@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { reminding, windowReminders, type Reminders } from '../src/mac/reminders'
+import { reminderKey, reminding, windowReminders, type Reminders } from '../src/mac/reminders'
+
+test('personal reminder mutes follow the default account, preserving old system keys', () => {
+  const limit = { platform: 'Codex', name: 'Codex', minutes: 300, origin: '账号' } as const
+  for (const account of [undefined, 'default', 'AABBCCDDEEFF', 'work', '../aabbccddeeff']) {
+    assert.equal(reminderKey({ ...limit, account }), 'Codex|Codex|300')
+  }
+  for (const account of ['aabbccddeeff', '001122334455']) {
+    assert.equal(reminderKey({ ...limit, account }), `Codex|${account}|Codex|300`)
+    assert.equal(reminderKey({ ...limit, account, origin: '手动' }), 'Codex|Codex|300')
+  }
+})
 
 test('Public notices alone do not light personal quota reminder bells', () => {
   const off: Reminders = {

@@ -1,21 +1,21 @@
-import { execFile } from 'node:child_process'
-import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
-import { userInfo } from 'node:os'
-import { join, resolve } from 'node:path'
+import { execFile, type ChildProcess } from 'node:child_process'
+import { readdirSync } from 'node:fs'
+import { homedir, userInfo } from 'node:os'
+import { resolve } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
-import { hash } from './parse'
+import { profileError, profileLocation, quotaDirectory, windowIdentity, withEmptyProfile } from './profiles'
 import type { ClaudeAuth, WindowInfo } from '../shared/types'
 
 import { cliEnv, cliTool, cliCandidates } from './desktop'
 import type { CliTool } from './windowsTools'
-const home = userInfo().homedir
+const home = homedir()
 // Only these fixed diagnostics may be stored or sent to the dashboard.
 export const claudeErrors = [
-  'Claude 额度核实需要可用的官方命令行',
+  '查看 Claude 额度需要可用的官方命令行',
   '未安装 Claude Code 客户端',
   '无法确认 Claude Code 登录状态',
   '请用 Claude 订阅账号登录官方客户端',
-  'Argus AI Usage 用量查询目录不可用',
+  'QuotaWink 用量查询目录不可用',
   'Claude 查询过于频繁，请稍后再试',
   'Claude 查询超时，请稍后再试',
   'Claude 查询失败，请检查网络及客户端版本',
@@ -38,6 +38,79 @@ const env = {
   DISABLE_AUTOUPDATER: '1',
   DISABLE_TELEMETRY: '1',
 }
+
+// execFile's AbortSignal reports AbortError before the process has exited.
+// Kill it ourselves so the normal close callback releases the queue permit.
+function closeInput(child: ChildProcess, signal?: AbortSignal) {
+  child.stdin?.end()
+  if (!signal) return
+  const cancel = () => child.kill('SIGKILL')
+  if (signal.aborted) cancel()
+  else {
+    signal.addEventListener('abort', cancel, { once: true })
+    child.once('close', () => signal.removeEventListener('abort', cancel))
+  }
+}
+
+function authCommand(
+  tool: CliTool,
+  action: 'logout' | 'status' | 'json' | 'probe',
+  configDir?: string,
+  timeout = 6000,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted()
+  if ((action === 'logout' || action === 'probe') && !configDir) throw Error(profileError)
+  const slot = configDir !== undefined ? profileLocation('claude', configDir) : undefined
+  const args = action === 'json' || action === 'probe' ? ['status', '--json'] : [action]
+  return new Promise<{ code?: number | string; out: string; err: string }>((resolve) => {
+    const child = execFile(
+      tool.file,
+      [...tool.args, 'auth', ...args],
+      {
+        cwd: action === 'probe' ? configDir : slot ? quotaDirectory(slot.root, slot.id) : home,
+        env: configDir ? { ...env, CLAUDE_CONFIG_DIR: configDir } : env,
+        windowsHide: true,
+        timeout: Math.min(timeout, 6000),
+        killSignal: 'SIGKILL',
+        maxBuffer: 65536,
+        encoding: 'utf8',
+      },
+      (error, out, err) => resolve({ code: error ? error.code : 0, out, err }),
+    )
+    closeInput(child, signal)
+  })
+}
+
+// Unlike the general CLI diagnostic, isolation must not fall back to text,
+// scrape JSON out of an error or try a different executable. Claude may
+// return exit code 1 when explicitly reporting a signed-out account.
+async function confirmedSignedOut(tool: CliTool, configDir: string, probe = false) {
+  const { code, out, err } = await authCommand(tool, probe ? 'probe' : 'json', configDir)
+  if (err.trim() || (code !== 0 && code !== 1)) return false
+  try {
+    return JSON.parse(out)?.loggedIn === false
+  } catch {
+    return false
+  }
+}
+export async function canIsolateClaude(tool: CliTool | undefined, configDir: string) {
+  if (!tool) return false
+  profileLocation('claude', configDir)
+  if (readdirSync(configDir).length) return false
+  return confirmedSignedOut(tool, configDir, true)
+}
+export async function logoutClaude(tool: CliTool, configDir: string) {
+  // Existing accounts may predate the isolation check. The selected CLI
+  // can also have changed since sign-in. Verify this exact client now, in
+  // the same queue slot. authCommand revalidates the target after the await.
+  const { root } = profileLocation('claude', configDir)
+  const isolated = await withEmptyProfile(root, 'claude', (_, dir) => canIsolateClaude(tool, dir))
+  if (!isolated) return false
+  const { code } = await authCommand(tool, 'logout', configDir)
+  return code === 0 && confirmedSignedOut(tool, configDir)
+}
+
 export function decodeAuth(stdout: string, dir: string): ClaudeAuth {
   const checked = Date.now()
   try {
@@ -63,43 +136,32 @@ export async function checkClaude(
   dir: string,
   tools: Iterable<CliTool> = cliCandidates('claude'),
   timeout = 12000,
+  configDir?: string,
+  signal?: AbortSignal,
 ): Promise<ClaudeAuth> {
   const deadline = Date.now() + timeout
   let found = false
   for (const path of tools) {
     found = true
     for (const json of [true, false]) {
+      signal?.throwIfAborted()
       const remaining = deadline - Date.now()
       if (remaining <= 0) break
-      const { auth, unsupported } = await new Promise<{ auth: ClaudeAuth; unsupported: boolean }>((done) => {
-        const child = execFile(
-          path.file,
-          [...path.args, 'auth', 'status', ...(json ? ['--json'] : [])],
-          {
-            cwd: home,
-            env,
-            windowsHide: true,
-            timeout: Math.min(remaining, 6000),
-            killSignal: 'SIGKILL',
-            maxBuffer: 65536,
-            encoding: 'utf8',
-          },
-          (error, out, err) => {
-            const auth = decodeAuth(error && error.code !== 1 ? '' : out, dir)
-            done({
-              auth,
-              unsupported:
-                /unknown (?:option|argument)|unrecognized (?:option|argument)|unexpected argument/i.test(err),
-            })
-          },
-        )
-        child.stdin?.end()
-      })
+      const { code, out, err } = await authCommand(
+        path,
+        json ? 'json' : 'status',
+        configDir,
+        remaining,
+        signal,
+      )
+      signal?.throwIfAborted()
+      const auth = decodeAuth(code === 0 || code === 1 ? out : '', dir)
       if (auth.state !== 'unknown') {
         verifiedTools.set(auth, path)
         return auth
       }
-      if (!unsupported) break
+      if (!/unknown (?:option|argument)|unrecognized (?:option|argument)|unexpected argument/i.test(err))
+        break
     }
   }
   return { state: found ? 'unknown' : 'missing', checked: Date.now() }
@@ -159,7 +221,12 @@ function reportedReset(value: string, now: number) {
   }
 }
 
-export function claudeLimits(stdout: string, at = Date.now(), plan?: string): WindowInfo[] {
+export function claudeLimits(
+  stdout: string,
+  at = Date.now(),
+  plan?: string,
+  slotId = 'default',
+): WindowInfo[] {
   const records = new Map<string, WindowInfo>()
   const lines = stripVTControlCharacters(stdout)
     .replace(/\r\n?/g, '\n')
@@ -181,10 +248,10 @@ export function claudeLimits(stdout: string, at = Date.now(), plan?: string): Wi
     const minutes = m[1].toLowerCase() === 'session' ? 300 : 10080
     const detail = m[2]?.toLowerCase().replace(/ only$/, '')
     const model = detail && detail !== 'all models' ? detail[0].toUpperCase() + detail.slice(1) : undefined
-    const id = hash('account.claude.cli', minutes, model || 'all')
+    const identity = windowIdentity(slotId, 'account.claude.cli', minutes, model || 'all')
     const percent = m[4].toLowerCase() === 'used' ? +m[3] : Number((100 - Number(m[3])).toFixed(2))
-    records.set(id, {
-      id,
+    records.set(identity.id, {
+      ...identity,
       platform: 'Claude Code',
       name: model || 'Claude Code',
       minutes,
@@ -200,27 +267,27 @@ export function claudeLimits(stdout: string, at = Date.now(), plan?: string): Wi
 
 // The official CLI owns the session. No provider credentials or project settings enter the helper.
 // This is the CLI's built-in local command, with closed stdin and no interactive fallback.
-export async function readClaude(auth: ClaudeAuth, root: string): Promise<WindowInfo[]> {
+export async function readClaude(
+  auth: ClaudeAuth,
+  root: string,
+  configDir?: string,
+  signal?: AbortSignal,
+): Promise<WindowInfo[]> {
+  signal?.throwIfAborted()
   const path = verifiedTools.get(auth) ?? cli()
   if (!path || auth.state === 'missing')
     throw Error(
-      process.platform === 'win32' ? 'Claude 额度核实需要可用的官方命令行' : '未安装 Claude Code 客户端',
+      process.platform === 'win32' ? '查看 Claude 额度需要可用的官方命令行' : '未安装 Claude Code 客户端',
     )
   if (auth.state === 'unknown') throw Error('无法确认 Claude Code 登录状态')
   if (auth.state !== 'signedIn' || auth.method !== 'claude.ai')
     throw Error('请用 Claude 订阅账号登录官方客户端')
-  const cwd = join(root, 'Quota')
+  const slotId = configDir ? profileLocation('claude', configDir).id : 'default'
+  let cwd: string
   try {
-    mkdirSync(cwd, { recursive: true, mode: 0o700 })
-    const st = lstatSync(cwd)
-    if (
-      !st.isDirectory() ||
-      (process.platform !== 'win32' && (st.uid !== userInfo().uid || (st.mode & 0o077) !== 0)) ||
-      realpathSync(cwd) !== join(realpathSync(root), 'Quota')
-    )
-      throw Error()
+    cwd = quotaDirectory(root, slotId)
   } catch {
-    throw Error('Argus AI Usage 用量查询目录不可用')
+    throw Error('QuotaWink 用量查询目录不可用')
   }
   return new Promise((done, fail) => {
     const child = execFile(
@@ -241,7 +308,7 @@ export async function readClaude(auth: ClaudeAuth, root: string): Promise<Window
       ],
       {
         cwd,
-        env,
+        env: configDir ? { ...env, CLAUDE_CONFIG_DIR: configDir } : env,
         windowsHide: true,
         timeout: 22000,
         killSignal: 'SIGKILL',
@@ -274,11 +341,11 @@ export async function readClaude(auth: ClaudeAuth, root: string): Promise<Window
           return fail(
             Error(error.killed ? 'Claude 查询超时，请稍后再试' : 'Claude 查询失败，请检查网络及客户端版本'),
           )
-        const windows = claudeLimits(out + '\n' + err, Date.now(), auth.plan)
+        const windows = claudeLimits(out + '\n' + err, Date.now(), auth.plan, slotId)
         if (!windows.length) return fail(Error('Claude 未返回有效额度和重置时间，请检查官方用量页'))
         done(windows)
       },
     )
-    child.stdin?.end()
+    closeInput(child, signal)
   })
 }

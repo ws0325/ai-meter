@@ -14,10 +14,13 @@ import { randomUUID } from 'node:crypto'
 import { type Adapter, type Source, type Usage, type WindowInfo, type LiveSession } from '../shared/types'
 import { callSignal, calls } from './sessionSignals'
 import { indexMetadata, logMetadata } from './logMetadata'
-import { claudeState, recentMillis, type LocalActivity } from './activity'
-import { discoversLogs, logRoots, logRootState } from './windowsLogs'
+import { claudeState, recentMillis, type LocalActivity, type ToolEdge } from './activity'
+import { antigravityReaderVersion, readAntigravity, databaseStamp } from './antigravityUsage'
+import { quotaPlatforms, vendorOf } from '../shared/types'
+import { safeConversationDir, discoversLogs, logRoots, logRootState } from './windowsLogs'
 import { scanOrca } from './orca'
 import { type Store } from './store'
+import { insideProfiles } from './profiles'
 import { hash, normalize, anon, stamp, type Cursor } from './parse'
 
 export const liveScanBatch = { minimumFiles: 128, limit: 8 } as const
@@ -30,6 +33,8 @@ type Checkpoint = {
   inode: number
   state: Cursor
   signature: string
+  readerVersion?: number
+  inferred?: Record<string, string>
   skipped: number
   until?: number
   lastTurn?: number
@@ -131,7 +136,14 @@ function userTurn(d: any) {
     )
   )
 }
-export function files(key: Adapter, dir: string, unavailable?: (error: unknown) => void) {
+export function files(key: Adapter, dir: string, unavailable?: (error: unknown) => void, ledger?: string) {
+  if (ledger && insideProfiles(ledger, dir)) return []
+  if (key === 'antigravity') {
+    if (!safeConversationDir(dir)) return []
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((f) => f.isFile() && !f.name.startsWith('.') && f.name.endsWith('.db'))
+      .map((f) => join(dir, f.name))
+  }
   const found: string[] = []
   const walk = (p: string, depth: number) => {
     if (depth > (key === 'claudeDesktop' ? 2 : 14)) return
@@ -147,6 +159,7 @@ export function files(key: Adapter, dir: string, unavailable?: (error: unknown) 
       if (f.name.startsWith('.') || f.isSymbolicLink()) continue
       const path = join(p, f.name)
       if (f.isDirectory()) {
+        if (ledger && f.name.toLowerCase() === 'profiles' && insideProfiles(ledger, path)) continue
         if (!['node_modules', '.git'].includes(f.name)) walk(path, depth + 1)
         continue
       }
@@ -381,6 +394,7 @@ export function scanSource(
     const list: string[] = []
     let available = false
     for (const root of logRoots(src)) {
+      if (key === 'antigravity' && !safeConversationDir(root)) continue
       const state = logRootState(root)
       if (state !== 'directory') {
         if (state === 'missing' || (automatic && state === 'invalid')) continue
@@ -390,9 +404,12 @@ export function scanSource(
         continue
       }
       available = true
-      if (key === 'orcaClaude') return scanOrca(store, src, force)
+      if (key === 'orcaClaude') {
+        if (insideProfiles(store.dir, root)) continue
+        return scanOrca(store, src, force)
+      }
       try {
-        for (const file of files(key, root, unavailable)) list.push(file)
+        for (const file of files(key, root, unavailable, store.dir)) list.push(file)
       } catch (error) {
         unavailable(error)
       }
@@ -432,8 +449,64 @@ export function scanSource(
         const db = /\.(db|sqlite)$/.test(file),
           doc = file.endsWith('.json')
         const cid = hash(key, file),
-          raw = force ? undefined : get.get(cid)
+          raw = force && key !== 'antigravity' ? undefined : get.get(cid)
         const prev: Checkpoint | undefined = raw ? JSON.parse(String(raw.value)) : undefined
+        if (key === 'antigravity') {
+          const stamp = databaseStamp(file)
+          if (!stamp) continue
+          const readerVersion = antigravityReaderVersion
+          if (prev?.readerVersion === readerVersion && prev.signature === stamp.signature) {
+            skipped += prev.skipped
+            continue
+          }
+          const oldReader = prev?.signature === stamp.signature ? (prev.readerVersion ?? 1) : undefined
+          const { calls, invalid } = readAntigravity(file, oldReader)
+          bytes += stamp.size
+          skipped += invalid
+          added += store.tx(() => {
+            let count = 0,
+              corrected = false
+            // Remember only inferred IDs in this file's checkpoint. A later
+            // generation can make a previously unique code ambiguous.
+            const guesses: Record<string, string> = {}
+            for (const { at, inferred, legacyModel, ...call } of calls) {
+              const u: Usage = {
+                ...call,
+                timestamp: at,
+                source: key,
+                device: store.device,
+                platform: quotaPlatforms.gemini,
+                client: quotaPlatforms.gemini,
+                request: call.id,
+                requests: 1,
+                cached: call.read,
+                session: hash('antigravity', basename(file, '.db')),
+                vendor: vendorOf(call.model),
+                confidence: '记录',
+              }
+              const previous = prev?.inferred?.[call.id] ?? legacyModel
+              const inserted = store.write(u)
+              const changed = !inserted && store.correctGemini(u, stamp.mtime, { previous, inferred })
+              count += inserted
+              if (changed) corrected = true
+              if (inferred && call.model && (inserted || changed || previous === call.model))
+                guesses[call.id] = call.model
+            }
+            if (corrected) store.set('epoch', randomUUID())
+            save.run(
+              cid,
+              JSON.stringify({
+                readerVersion,
+                signature: stamp.signature,
+                skipped: invalid,
+                inferred: guesses,
+              }),
+            )
+            return count
+          })
+          // The metadata watcher alone signals activity. Replays are not live turns.
+          continue
+        }
         const mtime = stat.mtimeMs + (db && existsSync(file + '-wal') ? lstatSync(file + '-wal').mtimeMs : 0)
         const same = prev && prev.inode === stat.ino
         // Restoring a file can preserve both length and mtime. Match the
@@ -489,6 +562,7 @@ export function scanSource(
           gemini = key === 'gemini' ? new Map<string, Usage>() : undefined,
           states = detailed ? new WeakMap<Usage, LiveSession['state']>() : undefined,
           claude = detailed && key === 'claude' ? new Map<string, Usage>() : undefined,
+          claudeEnds = claude ? new WeakMap<Usage, ToolEdge>() : undefined,
           limits = new Map<string, WindowInfo>()
         let appended = !prev && !force,
           toolStarted = false
@@ -565,9 +639,21 @@ export function scanSource(
                 key === 'claude' &&
                 (d.isCompactSummary === true || (d.type === 'system' && d.subtype === 'compact_boundary'))
               if (summary || close) {
-                if (plan != null) activity.record({ ...base, plan })
-                if (summary || !row || force)
-                  activity.record({ ...base, ended: true, state: summary ? 'completed' : state, summary })
+                // A separate mode event would start a new turn before a late
+                // block can correct the request that just finished.
+                const previous = row && claude?.get(row.request ?? row.id)
+                const end: ToolEdge = {
+                  ...base,
+                  ended: true,
+                  state: summary ? 'completed' : state,
+                  summary,
+                  // Only the first block may declare the request's mode.
+                  plan: plan ?? (previous && claudeEnds?.get(previous)?.plan),
+                }
+                if (summary || !row) activity.record(end)
+                // Every block repeats the request's stop reason. Verification
+                // must wait for its final usage before emitting an end.
+                else claudeEnds?.set(row, end)
               } else if (compactEnd) {
                 if (cp.compactStarted) activity.record({ ...base, compactEnd: true, progress: true })
                 cp.compactStarted = undefined
@@ -793,24 +879,33 @@ export function scanSource(
               // reason. The request itself only ends with the last of them.
               const last = claude?.get(request) ?? u
               const state = states?.get(last)
+              const end = claudeEnds?.get(last)
               if (n) {
-                activity.committed(last, { state })
+                activity.committed(last, { state, plan: end?.plan })
                 sent.add(request)
               }
               if (claude && u === last && u.timestamp >= activity.since) {
-                const prevSample = cp.lastClaudeSample
+                // On verification cp also sees the old prefix. Compare an
+                // appended block with the sample published before the scan.
+                const prevSample = force ? timeline?.lastClaudeSample : cp.lastClaudeSample
                 const signature = hash(request, u.total, u.output, u.reasoning, state)
                 if (
                   !sent.has(request) &&
                   appended &&
                   prevSample?.request === request &&
-                  prevSample.signature !== signature &&
-                  u.timestamp >= prevSample.at
+                  (u.timestamp > prevSample.at ||
+                    (u.timestamp === prevSample.at && prevSample.signature !== signature))
                 ) {
-                  // Some streaming clients keep the initial timestamp on all
-                  // partials. Only a changed sample may use the append time.
-                  const at = u.timestamp === prevSample.at ? Math.floor(mtime) : u.timestamp
-                  activity.committed(u, { at, state, followup: true })
+                  // Live increments can share one timestamp. A terminal
+                  // correction must keep the actual end time, or its later
+                  // write time could sort after the start of the next turn.
+                  const terminal = state === 'completed' || state === 'stopped'
+                  const at = !terminal && u.timestamp === prevSample.at ? Math.floor(mtime) : u.timestamp
+                  activity.committed(u, { at, state, plan: end?.plan, followup: true })
+                } else if (force && !sent.has(request)) {
+                  // Already in the ledger, but a newly observed terminal frame
+                  // still has to stop the live turn if no sample carried it.
+                  if (end) activity.record(end)
                 }
                 cp.lastClaudeSample = { request, at: u.timestamp, signature }
               }

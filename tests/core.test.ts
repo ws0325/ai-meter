@@ -388,7 +388,7 @@ test('仅累计值的 Codex 日志使用计数器差分，不虚构请求次数'
   assert.equal(next.requests, undefined)
   assert.equal(usage('codex', snap(502), state), undefined)
 })
-test('Argus retains old desktop ledgers without moving them; clean installs use the new name', (t) => {
+test('QuotaWink reopens both generations of desktop ledger without moving either', (t) => {
   const { root } = fixture(t)
   for (const platform of ['darwin', 'win32', 'linux'] as const) {
     const local = join(root, 'Local')
@@ -401,8 +401,14 @@ test('Argus retains old desktop ledgers without moving them; clean installs use 
     const reopened = openStore(storageRoot(root, platform, local))
     assert.equal(reopened.device, id)
     reopened.db.close()
-    openStore(current).db.close()
+    const published = openStore(current)
+    const publishedId = published.device
+    published.db.close()
     assert.equal(storageRoot(root, platform, local), current)
+    const again = openStore(storageRoot(root, platform, local))
+    assert.equal(again.device, publishedId)
+    assert.notEqual(again.device, id)
+    again.db.close()
   }
 })
 test('Four language billing labels resolve to the same entries and preserve unrecognized rows as invalid', (t) => {

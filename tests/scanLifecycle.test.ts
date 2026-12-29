@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { LocalActivity } from '../server/activity'
+import { sessionShowsRate } from '../shared/types'
 import { files, scanAll, scanSource } from '../server/scan'
 import { openStore } from '../server/store'
 import { watchSources } from '../server/watch'
@@ -155,6 +156,170 @@ const result = (timestamp: number) => ({
   timestamp,
   sessionId: 'private-id',
   message: { role: 'user', content: [{ type: 'tool_result', content: 'private-tool' }] },
+})
+
+for (const [mode, split, force, permissionMode] of [
+  ['一次写入', false, false],
+  ['跨扫描', true, false],
+  ['手动刷新时一次写入', false, true],
+  ['手动刷新时跨扫描追加', true, true],
+  ['跨扫描且附默认模式', true, false, 'default'],
+  ['手动刷新时跨扫描且附默认模式', true, true, 'default'],
+] as const) {
+  test('Claude 同一请求分块' + mode + '，本轮平均速度只在工作中展示', (t) => {
+    const { at, append, scan, sessions, store } = fixture(t, 'claude', 30_000)
+    const assistant = (second: number, type: string, output: number, reason: string) => {
+      const row = block(at + second * 1000, reason, type, reason)
+      row.message.usage.output_tokens = output
+      return reason === 'end_turn' ? { ...row, permissionMode } : row
+    }
+    const read = (second: number) => sessions(at + second * 1000)[0]
+    append(start(at))
+    scan()
+    for (const second of [0, 10]) {
+      const s = read(second)
+      assert.deepEqual([s.state, s.tokensPerSecond, s.sessionTokens], ['thinking', null, 0])
+    }
+    append(assistant(5, 'text', 1500, 'tool_use'))
+    if (split) scan()
+    append(assistant(12, 'tool_use', 1500, 'tool_use'))
+    scan(force)
+    const call = read(12)
+    assert.deepEqual([call.state, call.tokensPerSecond, call.sessionTokens], ['executing', 125, 1600])
+    assert.ok(sessionShowsRate(call.state))
+    append(result(at + 15_000))
+    scan()
+    const back = read(16)
+    assert.deepEqual([back.state, back.tokensPerSecond, back.sessionTokens], ['thinking', 125, 1600])
+    assert.ok(sessionShowsRate(back.state))
+    append(assistant(20, 'thinking', 1100, 'end_turn'))
+    if (split) {
+      scan()
+      const first = read(20)
+      assert.deepEqual(
+        [first.state, first.tokensPerSecond, first.sessionTokens, first.elapsedSeconds],
+        ['completed', 2600 / 17, 2800, 20],
+      )
+    }
+    append(assistant(26, 'text', 1100, 'end_turn'))
+    const ending = scan(force)
+    // The 3 seconds of tool time count towards elapsed but not the average.
+    for (const second of [26, 33, 57, 366]) {
+      const s = read(second)
+      assert.deepEqual(
+        [s.state, s.tokensPerSecond, s.sessionTokens, s.elapsedSeconds],
+        [second < 34 ? 'completed' : 'waiting', 2600 / 23, 2800, 26],
+      )
+      assert.ok(!sessionShowsRate(s.state))
+    }
+    assert.equal(store.all().length, 2)
+    assert.deepEqual(ending.filter((edge) => edge.ended).map((edge) => edge.at - at), [26_000])
+    assert.deepEqual(scan(true), [])
+    assert.deepEqual(sessions(at + 386_000), [])
+  })
+}
+
+for (const force of [false, true]) {
+  for (const [reason, state] of [['end_turn', 'completed'], ['max_tokens', 'stopped']] as const) {
+    test(`Claude ${force ? '手动刷新' : '普通扫描'}时同毫秒更正 ${reason} 不能延长本轮或吞掉下一轮`, (t) => {
+      const { at, file, append, scan, sessions } = fixture(t, 'claude', 30_000)
+      const write = (row: { timestamp: number }, second: number) => {
+        append({ ...row, timestamp: new Date(row.timestamp).toISOString() })
+        const written = new Date(at + second * 1000)
+        utimesSync(file, written, written)
+        scan(force && second >= 26)
+        const [s] = sessions(written.getTime())
+        return [s.state, s.tokensPerSecond, s.sessionTokens, s.elapsedSeconds, s.updatedAt - at]
+      }
+      const request = (second: number, id: string, output: number, stop: string) => {
+        const row = block(at + second * 1000, id, stop === 'tool_use' ? 'tool_use' : 'text', stop)
+        row.message.usage.output_tokens = output
+        return row
+      }
+      write(start(at), 0)
+      write(request(12, 'A', 1500, 'tool_use'), 12)
+      write(result(at + 15_000), 15)
+      assert.deepEqual(write(request(20, 'B', 1300, reason), 20), [state, 2800 / 17, 3000, 20, 20_000])
+      // The log records the correction and the next turn several seconds late.
+      const corrected = write(request(20, 'B', 1100, reason), 26)
+      const next = write(start(at + 22_000), 27)
+      const done = write(request(24, 'C', 200, 'end_turn'), 28)
+      assert.deepEqual([corrected, next, done], [
+        [state, 2600 / 17, 2800, 20, 20_000],
+        ['thinking', null, 0, 0, 22_000],
+        ['completed', 100, 300, 2, 24_000],
+      ])
+    })
+  }
+}
+
+test('Claude 结束帧附规划模式仍待确认，模式与用量只发一条事件', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'claude', 5_000)
+  append(start(at))
+  scan()
+  append({ ...block(at + 2_000, 'a', 'text', 'end_turn'), permissionMode: 'plan' })
+  const edges = scan(true)
+  const [wait] = sessions(at + 2_000)
+  assert.deepEqual([wait.state, wait.sessionTokens, wait.elapsedSeconds], ['awaiting', 500, 2])
+  assert.deepEqual(edges.map((e) => [e.state, e.plan, !!e.sample]), [['completed', true, true]])
+})
+
+test('Claude 同批结束块只有首段带规划模式时，最后一段保留待确认', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'claude', 5_000)
+  append(
+    start(at),
+    { ...block(at + 1_000, 'a', 'thinking', 'end_turn'), permissionMode: 'plan' },
+    block(at + 2_000, 'a', 'text', 'end_turn'),
+  )
+  scan()
+  const [wait] = sessions(at + 2_000)
+  assert.deepEqual([wait.state, wait.sessionTokens, wait.elapsedSeconds], ['awaiting', 500, 2])
+})
+
+test('Claude 结束钩子附默认模式不能重开已结束的轮次', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'claude', 5_000)
+  append(start(at), block(at + 2_000, 'a', 'text', 'end_turn'))
+  scan()
+  const done = sessions(at + 2_000)
+  assert.equal(done[0].state, 'completed')
+  append({ type: 'system', subtype: 'stop_hook_summary', timestamp: at + 3_000, permissionMode: 'default' })
+  scan()
+  assert.deepEqual(sessions(at + 3_000), done)
+})
+
+test('Codex 整段回答落盘 3.5 秒后继续显示本轮平均速度，结束才隐藏', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'codex', 30_000)
+  const event = (second: number, type: string, info?: object) => ({
+    timestamp: at + second * 1000, type: 'event_msg', payload: { type, info },
+  })
+  const read = (ms: number) => sessions(at + ms)[0]
+  append(event(0, 'task_started'))
+  scan()
+  assert.equal(read(10_000).tokensPerSecond, null)
+  append({
+    timestamp: at + 12_000, type: 'response_item', payload: { type: 'message', role: 'assistant' },
+  })
+  scan()
+  assert.equal(read(12_000).tokensPerSecond, null)
+  append(event(12, 'token_count', {
+    total_token_usage: { input_tokens: 100, output_tokens: 1500, total_tokens: 1600 },
+  }))
+  scan()
+  for (const ms of [12_000, 15_499, 15_500, 25_999]) {
+    const s = read(ms)
+    assert.equal(s.state, ms < 15_500 ? 'streaming' : 'thinking')
+    assert.deepEqual([s.tokensPerSecond, s.sessionTokens], [125, 1600])
+    assert.ok(sessionShowsRate(s.state))
+  }
+  append(event(26, 'task_complete'))
+  scan()
+  for (const ms of [26_000, 33_000, 57_000, 366_000]) {
+    const s = read(ms)
+    assert.equal(s.state, ms < 34_000 ? 'completed' : 'waiting')
+    assert.deepEqual([s.tokensPerSecond, s.sessionTokens, s.elapsedSeconds], [125, 1600, 26])
+    assert.ok(!sessionShowsRate(s.state))
+  }
+  assert.deepEqual(scan(true), [])
 })
 
 test('Claude 提问后思考，工具调用期间执行，出现正文才算生成，全程不丢状态', (t) => {

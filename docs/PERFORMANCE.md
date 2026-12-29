@@ -50,12 +50,12 @@ A diagnostic recording tracked the WebKit process exit. For a steady process gro
 
 To reproduce the synthetic idle run, build the app first with `npm run build`, then run `bash scripts/mac-idle.sh 360` in a logged-in graphical session. To compare a previous build, set `ARGUS_IDLE_SERVICE` to the path of its bundled `dist/server.mjs`. The script constructs the logs in a temporary folder. It never scans your personal history.
 
-Use a Mac with Xcode command line tools and supported energy counters. Start one installed copy of Argus. Let the desired view settle before measuring. For the menu bar measurement, close the main window with no pending edits and let the WebKit process count stabilize. To compare like with like, use the same machine, view and activity.
+Use a Mac with Xcode command line tools and supported energy counters. Start one installed copy of QuotaWink. Let the desired view settle before measuring. For the menu bar measurement, close the main window with no pending edits and let the WebKit process count stabilize. To compare like with like, use the same machine, view and activity.
 
 ```sh
 tmpdir="$(mktemp -d)"
 clang -O2 -Wall -Wextra scripts/mac-performance.c -o "$tmpdir/argus-perf"
-"$tmpdir/argus-perf" "$(pgrep -x 'Argus AI Usage')" 180 > "$tmpdir/argus-samples.csv"
+"$tmpdir/argus-perf" "$(pgrep -x 'QuotaWink')" 180 > "$tmpdir/argus-samples.csv"
 ```
 
 The average is printed to the terminal. The CSV contains elapsed time, process counts and resource totals. This developer tool relies on a macOS-specific diagnostic interface for process attribution. It exits with an error if that interface or the required energy counters are unavailable. It is separate from the distributed app.

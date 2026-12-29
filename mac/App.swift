@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import Sparkle
 import SwiftUI
@@ -47,6 +48,9 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
 {
   private var updater: SPUUpdater?
   private var updateDriver: DashboardUpdates?
+  private var checkSchedule = DashboardSchedule()
+  private var checkTimer: Timer?
+  private var clockObservers = Set<AnyCancellable>()
   private var bar: MeterBar?
   private var island: MeterIsland?
   private var window: NSWindow!
@@ -73,7 +77,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
           $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && !$0.isTerminated
         })
     {
-      error(tr("另一个版本正在运行。请先保存并退出旧版，然后再打开 Argus AI Usage。"))
+      error(tr("另一个版本正在运行。请先保存并退出旧版，然后再打开 QuotaWink。"))
       NSApp.terminate(nil)
       return
     }
@@ -102,7 +106,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     check.target = self
     check.isEnabled = updater.canCheckForUpdates
     let automatic = menu.addItem(
-      withTitle: tr("每天自动检查更新"),
+      withTitle: tr("打开时和每天 9:00 自动检查更新"),
       action: #selector(toggleUpdates(_:)), keyEquivalent: "")
     automatic.target = self
     automatic.state = updater.automaticallyChecksForUpdates ? .on : .off
@@ -157,7 +161,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     let main = NSMenu()
     let app = NSMenu()
     app.addItem(
-      withTitle: tr("关于 Argus AI Usage"),
+      withTitle: tr("关于 QuotaWink"),
       action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
       keyEquivalent: "")
     addUpdateItems(app)
@@ -166,12 +170,12 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       self
     app.addItem(.separator())
     app.addItem(
-      withTitle: tr("隐藏 Argus AI Usage"), action: #selector(NSApplication.hide(_:)),
+      withTitle: tr("隐藏 QuotaWink"), action: #selector(NSApplication.hide(_:)),
       keyEquivalent: "h")
     app.addItem(
-      withTitle: tr("退出 Argus AI Usage"), action: #selector(NSApplication.terminate(_:)),
+      withTitle: tr("退出 QuotaWink"), action: #selector(NSApplication.terminate(_:)),
       keyEquivalent: "q")
-    main.addItem(withTitle: "Argus AI Usage", action: nil, keyEquivalent: "").submenu = app
+    main.addItem(withTitle: "QuotaWink", action: nil, keyEquivalent: "").submenu = app
     let edit = NSMenu(title: tr("编辑"))
     for (name, selector, key) in [
       (tr("撤销"), "undo:", "z"), (tr("重做"), "redo:", "Z"), (tr("剪切"), "cut:", "x"),
@@ -226,7 +230,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     main.addItem(withTitle: go.title, action: nil, keyEquivalent: "").submenu = go
     let windows = NSMenu(title: tr("窗口"))
     windows.addItem(
-      withTitle: tr("显示 Argus AI Usage"), action: #selector(reopen), keyEquivalent: "0"
+      withTitle: tr("显示 QuotaWink"), action: #selector(reopen), keyEquivalent: "0"
     )
     .target = self
     windows.addItem(withTitle: tr("定位菜单栏图标"), action: #selector(locateBar), keyEquivalent: "M")
@@ -246,7 +250,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         x: 0, y: 0, width: min(1440, bounds.width * 0.93), height: min(980, bounds.height * 0.91)),
       styleMask: [.closable, .miniaturizable, .titled, .resizable, .fullSizeContentView]
     )
-    window.title = "Argus AI Usage"
+    window.title = "QuotaWink"
     DashboardContainer.prepare(window)
     window.isReleasedWhenClosed = false
     window.delegate = self
@@ -286,7 +290,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
     config.userContentController.addUserScript(WKUserScript(
-      source: "document.documentElement.dataset.hasNotch = '\(hasNotch)'",
+      source: "document.documentElement.dataset.hasNotch = '\(hasNotch)'; \(screenInventory)",
       injectionTime: .atDocumentStart, forMainFrameOnly: true))
     for name in ["icloudStatus", "reminders", "dashboardPreferences", "shareImage", "tourFolder"] {
       config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: name)
@@ -299,6 +303,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     config.userContentController.add(self, name: "quotaChanged")
     config.userContentController.add(self, name: "claudeDesktop")
     config.userContentController.add(self, name: "claudeCLI")
+    config.userContentController.add(self, name: "accountLogin")
     web = WKWebView(frame: .zero, configuration: config)
     DashboardContainer.prepare(web)
     web.pageZoom = CGFloat(zoomPercent) / 100
@@ -317,8 +322,16 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       if !model.shared.modal { model.act("guide") }
       return
     }
+    if pendingTarget.hasPrefix("session:") {
+      guard ready, model.connected, !model.shared.modal else { return }
+      let provider = String(pendingTarget.dropFirst("session:".count))
+      pendingTarget = ""
+      syncPreview = nil
+      model.focusSession(provider)
+      return
+    }
     if pendingTarget == "claude" {
-      // An island click opens the existing login sheet on top of the current page.
+      // The dashboard routes multiple profiles to Accounts, single logins to the sheet.
       guard model.connected, !model.shared.modal else { return }
       pendingTarget = ""
       model.act("claude")
@@ -354,6 +367,13 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       $0.safeAreaInsets.top > 0 && $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil
     }
   }
+  private var screenInventory: String {
+    let screens = NSScreen.screens
+    let flat = screens.contains {
+      $0.safeAreaInsets.top <= 0 || $0.auxiliaryTopLeftArea == nil || $0.auxiliaryTopRightArea == nil
+    }
+    return "window.__argusScreens = {count: \(screens.count), hasFlat: \(flat)};"
+  }
   private func updateTourEnvironment() {
     guard ready, let web else { return }
     let visible = window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
@@ -363,6 +383,17 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       window.dispatchEvent(new Event('argus-tour-environment'))
       """)
   }
+  // WebKit can remain visible behind another app. Only present reset alerts
+  // when the dashboard actually owns keyboard focus.
+  private func updateDashboardFocus() {
+    guard ready, let web else { return }
+    web.evaluateJavaScript("""
+      document.documentElement.dataset.windowKey = '\(window.isKeyWindow)'
+      window.dispatchEvent(new Event('argus-window-focus'))
+      """)
+  }
+  func windowDidBecomeKey(_ notification: Notification) { updateDashboardFocus() }
+  func windowDidResignKey(_ notification: Notification) { updateDashboardFocus() }
   func windowDidChangeScreen(_ notification: Notification) {
     updateTourEnvironment()
   }
@@ -412,6 +443,10 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   @objc func toggleIsland() { bar?.showIsland() }
   @objc func locateBar() { bar?.locate() }
   func applicationDidChangeScreenParameters(_ notification: Notification) {
+    if ready && !closing {
+      web?.evaluateJavaScript(screenInventory + "window.dispatchEvent(new Event('meter-screens'))")
+      updateTourEnvironment()
+    }
     // A disconnected display can take the only menu item with it. Give macOS
     // time to relocate the item before falling back to a reachable Dock icon.
     guard !smoke, !closing else { return }
@@ -434,16 +469,51 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     if bar?.visibleOnScreen == true { NSApp.setActivationPolicy(.accessory) }
     releaseDashboard()
   }
+  // Keep a single wall-clock deadline even when the WebView has been released.
+  private func startDailyChecks() {
+    guard !smoke else { return }
+    let center = NotificationCenter.default
+    Publishers.Merge3(
+      NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification),
+      center.publisher(for: .NSSystemClockDidChange),
+      center.publisher(for: .NSSystemTimeZoneDidChange)
+    ).receive(on: RunLoop.main).sink { [weak self] _ in
+      self?.scheduleChecks()
+    }.store(in: &clockObservers)
+    // Sparkle already checked at launch. The service is now ready for FX.
+    bar?.refreshRates(daily: false)
+    scheduleChecks()
+  }
+  private func scheduleChecks(opening: Bool = false) {
+    guard !smoke, !closing, bar != nil else { return }
+    let now = Date()
+    let daily = checkSchedule.next.map { $0 <= now } ?? false
+    if checkSchedule.advance(at: now, opening: opening) {
+      bar?.refreshRates(daily: daily)
+      updateDriver?.checkInBackground()
+    }
+    checkTimer?.invalidate()
+    guard let next = checkSchedule.next else { return }
+    let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
+      Task { @MainActor in self?.scheduleChecks() }
+    }
+    checkTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+  func windowDidDeminiaturize(_ notification: Notification) {
+    scheduleChecks(opening: true)
+  }
   @objc func reopen() {
     guard !closing, let window else { return }
     if service == nil, bar != nil, web == nil {
       error(tr("本地服务已停止，请退出后重新打开应用。"))
       return
     }
+    if !window.isVisible && !window.isMiniaturized { scheduleChecks(opening: true) }
     dashboard.opened()
     island?.collapseUnlessPinned()
     NSApp.setActivationPolicy(.regular)
-    bar?.poll()
+    bar?.refreshForIsland()
     loadDashboard()
     deliverTarget()
     if window.isMiniaturized { window.deminiaturize(nil) }
@@ -453,6 +523,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
+    if window?.isVisible == true && !window.isMiniaturized { scheduleChecks(opening: true) }
     reopen()
     return true
   }
@@ -461,6 +532,8 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
   }
   func applicationWillTerminate(_ notification: Notification) {
     closing = true
+    checkTimer?.invalidate()
+    clockObservers.removeAll()
     summaryObserver = nil
     reminderQueue?.cancel()
     island?.stop()
@@ -475,7 +548,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
       return
     }
     let alert = NSAlert()
-    alert.messageText = "Argus AI Usage"
+    alert.messageText = "QuotaWink"
     alert.informativeText = text
     alert.runModal()
   }
@@ -508,6 +581,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     if smoke, let dir = ProcessInfo.processInfo.environment["AI_METER_HOME"] {
       env["HOME"] = dir
       env["AI_METER_HOME"] = dir
+      env["ARGUS_OFFLINE_PRICES"] = "1"
     }
     proc.environment = env
     proc.standardOutput = pipe
@@ -574,6 +648,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         })
       self.bar?.addUpdateItems = { [weak self] menu in self?.addUpdateItems(menu) }
       self.bar?.languageChanged = { [weak self] in self?.configureMenu() }
+      self.startDailyChecks()
       // The interactive fixture uses the real panel and an isolated MeterBar.
       // The unattended navigation smoke test never puts an island on screen.
       if !self.smoke || SmokeProfile.interactive,
@@ -594,7 +669,10 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         }
       }
       if self.pendingTarget == "guide" { self.reopen() }
-      else if self.smoke || self.window.isVisible { self.loadDashboard() }
+      else if self.smoke || self.window.isVisible {
+        self.bar?.refreshForIsland()
+        self.loadDashboard()
+      }
     }
   }
   private func local(_ url: URL?) -> Bool {
@@ -666,10 +744,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
 
     var valid: Bool {
       if let early, !ReminderSettings.earlyChoices.contains(early) { return false }
-      return [mute, unmute].compactMap { $0 }.allSatisfy { key in
-        key.utf8.count <= 512 && key.rangeOfCharacter(from: .controlCharacters) == nil
-          && key.components(separatedBy: "|").count == 3
-      }
+      return [mute, unmute].compactMap { $0 }.allSatisfy(ReminderSettings.validWindowKey)
     }
     func apply(_ settings: inout ReminderSettings) {
       if let reset { settings.reset = reset }
@@ -771,7 +846,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         return
       }
       let save = NSSavePanel()
-      save.nameFieldStringValue = "Argus-AI-Usage.png"
+      save.nameFieldStringValue = "QuotaWink.png"
       save.allowedContentTypes = [.png]
       save.beginSheetModal(for: window) { result in
         guard result == .OK, let url = save.url else {
@@ -843,6 +918,7 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     }
     if message.name == "dashboardReady" {
       ready = true
+      updateDashboardFocus()
       updateTourEnvironment()
       deliverTarget()
       flushDashboardChanges()
@@ -854,6 +930,31 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     }
     if message.name == "locateMeter" {
       locateBar()
+      return
+    }
+    if message.name == "accountLogin" {
+      guard !smoke, let fields = message.body as? [String: String] else { return }
+      let failed = { [weak web] in
+        web?.callAsyncJavaScript(
+          "window.dispatchEvent(new CustomEvent('argus-login-failed',{detail:{provider,slotId}}))",
+          arguments: ["provider": fields["provider"] ?? "", "slotId": fields["slotId"] ?? "default"],
+          in: nil, in: .page, completionHandler: nil)
+      }
+      guard let login = DashboardAccountLogin(fields),
+        let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal"),
+        let command = Bundle.main.url(forResource: login.resource, withExtension: "command"),
+        let url = try? login.launcher(for: command) else {
+        failed()
+        return
+      }
+      NSWorkspace.shared.open(
+        [url], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()
+      ) { _, error in
+        if error != nil {
+          if url != command { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+          DispatchQueue.main.async { failed() }
+        }
+      }
       return
     }
     if message.name == "claudeCLI" {
@@ -921,12 +1022,95 @@ final class MeterApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     FileHandle.standardError.write(Data("[smoke] \(stage)\n".utf8))
   }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    guard smoke, !SmokeProfile.interactive else { return }
+    guard smoke else { return }
+    if SmokeProfile.interactive {
+      if CommandLine.arguments.contains("--island-sequence") {
+        Task {
+          guard await verifyIslandSequence() else {
+            smokeTrace("Island sequence failed")
+            exit(1)
+          }
+          smokeTrace("Island sequence complete")
+          NSApp.terminate(nil)
+        }
+      }
+      return
+    }
     smokeTrace("Web view loaded")
     Task {
       do { try await verifyDashboard(webView) }
       catch { self.error("WebKit navigation failed") }
     }
+  }
+
+  // Installed-binary check, reachable only with the one-use synthetic
+  // profile validated at startup. Drive the normal panel and its expiry clock.
+  private func verifyIslandSequence() async -> Bool {
+    for _ in 0..<250 where !ready || bar?.summary == nil {
+      try? await Task.sleep(for: .milliseconds(40))
+    }
+    guard ready, let bar, let island, var summary = bar.summary, let screen = NSScreen.screens.first,
+      let pointer = CGEvent(source: nil)?.location else { return false }
+    let area = island.model.placement.hoverZone
+    defer { CGWarpMouseCursorPosition(pointer) }
+    CGWarpMouseCursorPosition(CGPoint(x: area.midX, y: screen.frame.maxY - area.minY + 120))
+    func session(_ name: String, _ state: MeterSummary.SessionState) -> MeterSummary.LiveSession {
+      let ms = Date().timeIntervalSince1970 * 1000
+      return .init(provider: name, model: "", state: state, tokensPerSecond: nil, sessionTokens: 10,
+        elapsedSeconds: 1, updatedAt: ms, activeUntil: state.running ? ms + 60_000 : ms,
+        sessionKey: name)
+    }
+    func send(_ sessions: [MeterSummary.LiveSession]) {
+      summary.liveSessions = sessions
+      bar.summary = summary
+    }
+    send([])
+    try? await Task.sleep(for: .milliseconds(700))
+    guard !island.hasAttachedContent, !island.hasScheduledWork else { return false }
+    smokeTrace("Rest")
+    let a = session("Codex", .thinking)
+    let b = session("Claude Code", .executing)
+    send([a])
+    try? await Task.sleep(for: .milliseconds(750))
+    guard island.model.active == [.codex], island.hasAttachedContent else { return false }
+    smokeTrace("One")
+    send([b,a])
+    try? await Task.sleep(for: .milliseconds(750))
+    guard island.model.active == [.codex,.claude] else { return false }
+    smokeTrace("Two")
+    send([b,session("Codex",.completed)])
+    try? await Task.sleep(for: .seconds(7))
+    guard island.model.active == [.codex,.claude] else { return false }
+    try? await Task.sleep(for: .seconds(2))
+    guard island.model.active == [.claude] else { return false }
+    smokeTrace("First retired")
+    CGWarpMouseCursorPosition(CGPoint(x: area.midX, y: screen.frame.maxY - area.midY))
+    try? await Task.sleep(for: .milliseconds(900))
+    guard island.model.phase == .preview else { return false }
+    smokeTrace("Hover")
+    bar.showIsland()
+    try? await Task.sleep(for: .milliseconds(900))
+    guard island.model.phase == .expanded else { return false }
+    smokeTrace("Open")
+    bar.showIsland()
+    send([session("Claude Code",.stopped)])
+    try? await Task.sleep(for: .milliseconds(900))
+    guard island.model.phase == .idle, !island.hasAttachedContent, !island.hasScheduledWork else { return false }
+    smokeTrace("Closed without reopening under the pointer")
+    // Invoke the shortcut only in this application's menu. Never send keys
+    // to the user's foreground app or request global event permissions.
+    guard let key = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [.option, .command],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "i", charactersIgnoringModifiers: "i",
+      isARepeat: false, keyCode: UInt16(kVK_ANSI_I)),
+      NSApp.mainMenu?.performKeyEquivalent(with: key) == true,
+      island.model.phase == .expanded else { return false }
+    smokeTrace("Shortcut opened the empty panel")
+    try? await Task.sleep(for: .milliseconds(700))
+    bar.showIsland()
+    try? await Task.sleep(for: .milliseconds(300))
+    return island.model.phase == .idle && !island.hasAttachedContent && !island.hasScheduledWork
   }
 
   // Optional on-device smoke check. A drag event alone does not prove that

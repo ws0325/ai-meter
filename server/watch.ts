@@ -1,11 +1,13 @@
-import { existsSync, lstatSync, watch, type FSWatcher, type Stats } from 'node:fs'
+import { existsSync, lstatSync, realpathSync, watch, type FSWatcher, type Stats } from 'node:fs'
 import { liveTools, recentMillis } from './activity'
-import { discoversLogs, logRoots } from './windowsLogs'
+import { safeConversationDir, discoversLogs, logRoots } from './windowsLogs'
 import { keepNewest, listenToFiles } from './openFiles'
 import { files, liveScanBatch } from './scan'
+import { insideProfiles, sourceLedger } from './profiles'
+import { join, relative, sep } from 'node:path'
 import type { Source, Adapter } from '../shared/types'
 
-const checkMetadata = new Set<Adapter>(['codex', 'claude', 'qwen', 'kimi', 'gemini'])
+const checkMetadata = new Set<Adapter>(['antigravity', 'codex', 'claude', 'qwen', 'kimi', 'gemini'])
 const quietAfter = 5 * 60_000
 type Reading = { stamp: string; latest: number; hot?: number[]; newest?: string[] }
 function signature(info: Stats) {
@@ -15,19 +17,25 @@ function signature(info: Stats) {
 // directory notification. Also cover the SQLite write-ahead log on Mac.
 function reading(src: Source, prioritizeAt?: number): Reading {
   if (!discoversLogs(src)) return readRoot(src, prioritizeAt)
-  const readings = logRoots(src).map((dir) => readRoot({ ...src, dir }))
+  const readings = logRoots(src).map((dir) => readRoot({ ...src, dir }, undefined, sourceLedger.get(src)))
   return { stamp: readings.map((r) => r.stamp).join('|'), latest: Math.max(...readings.map((r) => r.latest)) }
 }
-function readRoot(src: Source, prioritizeAt?: number): Reading {
+function readRoot(src: Source, prioritizeAt?: number, ledger = sourceLedger.get(src)): Reading {
   try {
+    if (src.key === 'antigravity' && !safeConversationDir(src.dir)) return { stamp: 'missing', latest: 0 }
     const root = lstatSync(src.dir, { throwIfNoEntry: false })
     if (!root?.isDirectory()) return { stamp: 'missing', latest: 0 }
     let latest = 0
     const parts = [root.dev + ',' + root.ino]
     let inaccessible = 0
-    const list = files(src.key, src.dir, () => {
-      inaccessible++
-    })
+    const list = files(
+      src.key,
+      src.dir,
+      () => {
+        inaccessible++
+      },
+      ledger,
+    )
     const prioritize =
       prioritizeAt !== undefined &&
       list.length >= liveScanBatch.minimumFiles &&
@@ -207,11 +215,25 @@ export function watchSources(
   }
   function attach(src: Source) {
     const { key, dir } = src
+    const ledger = sourceLedger.get(src)
     try {
+      if (key === 'antigravity' && !safeConversationDir(dir)) return
       if (!lstatSync(dir).isDirectory()) return
-      const w = watch(dir, { recursive: true, persistent: false }, (_, file) => {
+      if (ledger && insideProfiles(ledger, dir)) return
+      // Compare the event name as text only. Never open a path provided
+      // by a filesystem notification.
+      const excluded =
+        ledger && relative(realpathSync(dir), join(realpathSync(ledger), 'profiles')).toLowerCase()
+      const pattern = key === 'antigravity' ? /\.db(?:-wal)?$/i : /\.jsonl?$/i
+      const w = watch(dir, { recursive: key !== 'antigravity', persistent: false }, (_, file) => {
         if (watchers.get(key) !== w || file?.endsWith('-shm')) return
-        if (file && checkMetadata.has(key) && !/\.jsonl?$/i.test(file)) return
+        if (file && checkMetadata.has(key) && !pattern.test(file)) return
+        if (
+          file &&
+          excluded &&
+          (file.toLowerCase() === excluded || file.toLowerCase().startsWith(excluded + sep))
+        )
+          return
         notify(key)
       })
       watchers.set(key, w)

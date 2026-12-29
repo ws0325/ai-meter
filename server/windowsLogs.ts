@@ -26,6 +26,28 @@ export function logRootState(p: string) {
     return code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'unreadable'
   }
 }
+// Like Store installs, these three clients share one switch. A custom
+// directory is exclusive. A disabled source must not be auto-connected.
+export function antigravitySource(src: Source, disabled: boolean, home = homedir()) {
+  const roots = ['antigravity', 'antigravity-cli', 'antigravity-ide'].map((client) =>
+    join(home, '.gemini', client, 'conversations'),
+  )
+  if (!roots.includes(src.dir)) return src
+  const found = roots.find((root) => safeConversationDir(root) && logRootState(root) === 'directory')
+  if (found) src.dir = found
+  src.exists = !!found
+  if (!disabled) locations.set(src, roots)
+  return src
+}
+
+export function safeConversationDir(dir: string) {
+  // Include parent components. Checking just conversations/ follows a linked .gemini.
+  for (let p = dir; ; p = join(p, '..')) {
+    if (logRootState(p) === 'invalid') return false
+    if (join(p, '..') === p) return true
+  }
+}
+
 export function windowsLogSource(src: Source, configured: boolean, home = homedir(), env = process.env) {
   if (configured && !src.enabled) return src
   const key = src.key

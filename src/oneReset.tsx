@@ -147,7 +147,7 @@ export function OneReset({ v, close }: { v: View; close: () => void }) {
               {provider === 'codex'
                 ? 'Codex · Tibo'
                 : provider === 'gemini'
-                  ? 'Gemini · Antigravity'
+                  ? 'Gemini'
                   : 'Claude'}
             </strong>
             <span>{shown ? zone : !feed.enabled ? tr('提醒已关闭') : tr('公开重置公告')}</span>

@@ -205,39 +205,57 @@ function liveStore(t: TestContext) {
   return { store, prefs, add, status: statusProvider(store, true) }
 }
 
-test('灵动岛按统计时区保留最近七个自然日，周一跨月不漏上月工具，旧日期回填不盖过最新日期', (t) => {
+test('灵动岛榜单按统计时区在月初换月，不泄漏模型和账号', (t) => {
   const { store, add, status } = liveStore(t)
-  const midnight = liveAt - 10 * 60000
-  const first = midnight - 6 * 86400000
-  add('recent', 'Qwen Code', 60, first, { model: 'deepseek-v4.1-flash' })
-  add('too-old', 'Codex', 100, first - 1)
-  add('daily', 'Kimi Code', 50, first - 1, { recordedDay: '2027-01-26' })
-  add('zero', 'ZCode', 0)
+  add('previous', 'Qwen Code', 20, liveAt - 86400000, { model: 'deepseek-v4-flash' })
   add('unknown', 'private-alias', 300)
-  add('future', 'Gemini CLI', 100, midnight + 86400000)
-  const activity = status(liveAt).usageActivity
-  assert.ok(activity)
-  assert.equal(activity.today, '2027-02-01')
-  assert.equal(activity.since, '2027-01-26')
-  assert.deepEqual(activity.tools.map((x) => x.platform).sort(), ['Kimi Code', 'Qwen Code'])
-  assert.ok(activity.tools.every((x) => x.lastUsed === '2027-01-26'))
-  assert.equal(activity.tools.find((x) => x.platform === 'Qwen Code')?.primaryModel, 'DeepSeek')
-  assert.doesNotMatch(JSON.stringify(activity), /private-|deepseek-v4/)
-  assert.equal(status(liveAt, []).usageActivity, undefined)
-  // A Windows desktop with its live bar disabled supplies no active list either.
-  assert.equal(statusProvider(store, false)(liveAt).usageActivity, undefined)
-  assert.deepEqual(status(liveAt).usageActivity, activity)
+  add('zero', 'Kimi Code', 0)
+  add('future', 'Gemini CLI', 100, liveAt + 86400000)
+  assert.deepEqual(status(liveAt).usageActivity?.tools, [])
   add('today', 'Qwen Code', 3, liveAt, { model: 'qwen3.7-plus' })
-  add('late-arrival', 'Qwen Code', 800, first + 86400000, { model: 'deepseek-v4-flash' })
-  const qwen = status(liveAt).usageActivity!.tools.find((x) => x.platform === 'Qwen Code')!
-  assert.equal(qwen.lastUsed, '2027-02-01')
-  assert.equal(qwen.primaryModel, undefined)
-  assert.equal(activity.tools.find((x) => x.platform === 'Qwen Code')?.lastUsed, '2027-01-26')
+  add('late', 'Qwen Code', 80, liveAt - 86400000, { model: 'deepseek-v4-flash' })
+  assert.deepEqual(status(liveAt).usageActivity?.tools, [{ platform: 'Qwen Code', primaryModel: undefined }])
+  assert.equal(status(liveAt, []).usageActivity, undefined)
+  assert.equal(statusProvider(store, false)(liveAt).usageActivity, undefined)
   store.set('prefs', { ...defaults, zone: 'UTC' })
   const utc = status(liveAt).usageActivity!
-  assert.equal(utc.today, '2027-01-31')
-  assert.equal(utc.since, '2027-01-25')
   assert.equal(utc.tools.find((x) => x.platform === 'Qwen Code')?.primaryModel, 'DeepSeek')
+  assert.doesNotMatch(JSON.stringify(utc), /private-|deepseek-v4/)
+})
+
+test('本月各工具全部列出，Gemini 双来源合计一次，三期汇总和原账本相符', (t) => {
+  const { store, add, status } = liveStore(t)
+  const now = Date.parse('2026-12-29T05:00Z')
+  const amounts = [4022000000, 2112000000, 140000000, 60000000, 124000000]
+  ;['Codex', 'Claude Code', 'Gemini CLI', 'Gemini · Antigravity', 'OpenCode'].forEach((name, i) =>
+    add('t' + i, name, amounts[i], i === 4 ? now - 18 * 86400000 : now, {
+      model: 'gemini-3.8-flash',
+      input: amounts[i],
+      read: 0,
+      output: 0,
+    }),
+  )
+  const { periods } = status(now)
+  assert.equal(store.all().length, 5)
+  assert.equal(periods[2].groups.length, 4)
+  for (const [i, p] of periods.entries()) {
+    assert.equal(p.tokens, i === 2 ? 6458000000 : 6334000000)
+    assert.equal(
+      p.groups.reduce((n, x) => n + x.tokens, 0),
+      p.tokens,
+    )
+    assert.equal(
+      p.groups.reduce((n, x) => n + x.rows, 0),
+      p.rows,
+    )
+    assert.equal(
+      p.groups.reduce((n, x) => n + x.priced, 0),
+      p.priced,
+    )
+    assert.equal(p.groups.reduce((n, x) => n + (x.amount ?? 0), 0).toFixed(2), p.amount?.toFixed(2))
+    assert.equal(p.groups.find((x) => x.platform === 'Gemini CLI')?.tokens, 200000000)
+  }
+  assert.equal(statusProvider(store, false)(now).periods[2].groups.length, 5)
 })
 
 test('灵动岛只标注本月占比严格过半的外部模型品牌，合并同厂型号并计入未知模型', (t) => {
@@ -248,7 +266,6 @@ test('灵动岛只标注本月占比严格过半的外部模型品牌，合并�
   add('pro', 'Qwen Code', 18, liveAt, { model: 'deepseek-v4.1-pro' })
   add('own', 'Qwen Code', 30, liveAt, { model: 'qwen3.7-plus' })
   add('unknown', 'Qwen Code', 20, liveAt, { vendor: 'private-alias' })
-  assert.equal(read()[0].lastUsed, '2027-02-01')
   assert.equal(read()[0].primaryModel, undefined)
   add('extra', 'Qwen Code', 1, liveAt, { model: 'deepseek-v4-flash' })
   add('open', 'OpenCode', 20, now, { model: 'anthropic/claude-sonnet-5-6' })
@@ -448,7 +465,7 @@ test('Gemini on Mac requires a detected plan, Windows retains its recorded subsc
   assert.deepEqual(plans(), { 'Claude Code': undefined, Codex: undefined, [gemini]: undefined })
   store.set('expenses', [
     bill('old', 'Gemini', day(-80), 'AI Plus'),
-    bill('new', 'Gemini', day(-20), 'AI Pro'),
+    { ...bill('new', 'Gemini', day(-20), 'AI Pro'), renew: day(10) },
     bill('ended', 'Gemini', day(-5), 'AI Ultra', day(-1)),
     bill('blank', 'Gemini', day(-2)),
     bill('other', 'Cursor', day(-1), 'Business'),

@@ -1,3 +1,4 @@
+import { publicReset, displayDeadline } from '../src/mac/publicReset'
 import manifest from '../package.json' with { type: 'json' }
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -101,7 +102,7 @@ for (const byTime of [false, true]) {
     assert.equal(fresh.next, undefined)
     assert.equal(fresh.nextCheckAt, target + interval)
     assert.equal(fresh.unread, false)
-    assert.equal(feed.takeConfirmation(), undefined)
+    assert.equal(feed.takeConfirmation(), byTime ? undefined : upcoming.id)
   })
 }
 
@@ -176,7 +177,7 @@ test('off by default, credentials omitted, fixed origin and no background reques
   assert.equal(options?.redirect, 'error')
   assert.equal(options?.body, undefined)
   assert.deepEqual(options?.headers, {
-    'User-Agent': `ArgusAIUsage/${manifest.version} (+https://github.com/ws0325/argus-ai-usage)`,
+    'User-Agent': `ArgusAIUsage/${manifest.version} (+https://github.com/ws0325/quotawink)`,
     Accept: 'application/json',
   })
   assert.equal(JSON.stringify(db.get('resetFeed-v1', null)).includes('original post'), false)
@@ -705,4 +706,117 @@ test('Mac ignores probability and a promise from the wrong source', async (t) =>
   assert.equal(pending.previous, undefined)
   assert.equal(pending.next, undefined)
   assert.equal(pending.latest, undefined)
+})
+
+for (const transport of ['REST', 'dated_commitment', 'promise']) {
+  test(transport + ' keeps the confirmed reset beside tomorrow’s structured deadline', async (t) => {
+    const { mac, client, next, tick } = fixture(t)
+    const feed = transport === 'REST' ? client() : mac()
+    feed.setEnabled(true)
+    next(batch())
+    await feed.refresh()
+    const now = Date.parse('2026-12-29T02:00:00Z')
+    tick(now - start)
+    const past = post('910', { announced_at: '2026-12-28T23:32:00Z' })
+    const at = '2026-12-29T01:45:00Z'
+    const end = '2026-12-30T07:59:59.999Z'
+    const summary = 'We will reset again tomorrow'
+    if (transport === 'REST') {
+      next(
+        batch(
+          past,
+          post('911', {
+            announced_at: at,
+            summary,
+            preview: true,
+            announcement_state: 'hinted',
+            confirmed: false,
+            source: 'live',
+            scope: 'global',
+            official_window: { end_at: end },
+          }),
+        ),
+      )
+    } else
+      macMCP(next, [past], {
+        last_reset_at: past.announced_at,
+        official_signal: {
+          ...signal,
+          at,
+          summary,
+          signal_type: transport,
+          window: { target_kind: 'deadline', target_at: end },
+        },
+        probabilities: { target_at: '2026-12-29T05:00:00Z' },
+      })
+    const result = await feed.refresh()
+    assert.equal(result.previous?.id, past.id)
+    assert.equal(result.next?.effectiveAt, Date.parse(end))
+    assert.equal(result.next?.byTime, true)
+    const clock = publicReset(result, now)
+    assert.equal(clock.phase, 'countdown')
+    assert.equal(clock.lastResetAt, Date.parse(past.announced_at))
+    assert.equal(displayDeadline(clock.due), Date.parse('2026-12-30T08:00:00Z'))
+    assert.equal(feed.takeConfirmation(), past.id)
+    assert.equal(feed.takeConfirmation(), undefined)
+    assert.equal(feed.markRead(result.latest!.id).unread, false)
+  })
+}
+
+test('a stale structured deadline cannot replay a read notice or masquerade as a grant', async (t) => {
+  const { client, next, tick } = fixture(t)
+  const feed = client()
+  feed.setEnabled(true)
+  next(batch(post('21')))
+  await feed.refresh()
+  tick()
+  const hint = post('22', {
+    preview: true,
+    announcement_state: 'hinted',
+    source: 'live',
+    scope: 'global',
+    announced_at: '2026-01-01T12:05:00Z',
+    official_window: { end_at: '2026-01-02T07:59:59.999Z' },
+  })
+  next(batch(hint))
+  const s = await feed.refresh()
+  assert.deepEqual(s.noticeKeys, ['next:22'])
+  assert.equal(feed.takeConfirmation(), undefined)
+  feed.markRead('22')
+  tick()
+  next(batch(post('21')))
+  await feed.refresh()
+  tick()
+  next(batch(hint))
+  assert.equal((await client().refresh()).unread, false)
+})
+
+test('hints without a trusted future window never convert a prediction into a reset', async (t) => {
+  const { client, next } = fixture(t)
+  const feed = client()
+  feed.setEnabled(true)
+  const hint = {
+    source: 'live',
+    scope: 'global',
+    announcement_state: 'hinted',
+    preview: true,
+    official_window: { end_at: '2026-01-02T00:00:00Z' },
+  }
+  next(
+    batch(
+      ...[
+        { source: 'forecast' },
+        { scope: 'local' },
+        { banked_grant: true },
+        { reset_kind: 'banked' },
+        { official_window: { end_at: '2026-01-01T09:00:00Z' } },
+        { official_window: { end_at: '2026-02-30T00:00:00Z' } },
+        { official_window: null, probabilities: { target_at: '2026-01-02T00:00:00Z' } },
+      ].map((item, i) => post(String(i + 1), { ...hint, ...item })),
+    ),
+  )
+  const state = await feed.refresh()
+  assert.equal(state.failed, false)
+  assert.equal(state.next, undefined)
+  assert.equal(state.previous, undefined)
 })

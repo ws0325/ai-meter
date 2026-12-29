@@ -1,12 +1,50 @@
-# Argus AI Usage 迭代记录
+# QuotaWink 迭代记录
 
 这里记录每次改动的起因、用户能看到的变化，以及验证到哪一步。历史版本根据仓库标签和提交整理。点击版本号可以查看当时的安装包，点击「代码变化」可以查看具体修改。
 
-## [1.9.0](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.9.0) · 2026-12-28 · Mac 上的任务进度与订阅价值
+## [2.0.0](https://github.com/ws0325/quotawink/releases/tag/v2.0.0) · 2026-12-29 · Mac 版更名为 QuotaWink
 
-[Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.9.0/Argus-AI-Usage-1.9.0-macOS-arm64.dmg) · [代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.8.3...v1.9.0) · [使用指南](docs/GUIDE.zh-CN.md)
+**Apple 芯片 · macOS 14 或更高版本 · 构建 27**　[下载 DMG](https://github.com/ws0325/quotawink/releases/download/v2.0.0/QuotaWink-2.0.0-macOS-arm64.dmg) · [代码变化](https://github.com/ws0325/quotawink/compare/v1.9.0...v2.0.0)
 
-**本次只更新 Mac**（构建 26，macOS 14 及以上）。已安装的用户可以右键点菜单栏图标，选择「检查更新…」。Windows x64 仍使用 [1.8.3](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.3)。
+菜单栏里的两只眼睛，对应刘海两侧正在工作的两个工具。Argus AI Usage 的账本、偏好、备份和同步目录都能沿用。Windows x64 仍使用 [Argus AI Usage 1.8.3](https://github.com/ws0325/quotawink/releases/tag/v1.8.3)，这次没有 Windows 更新。
+
+### 写代码时，什么时候需要你接手？
+
+- 收起时只显示工具图标和状态，细环随状态改变亮度。两个工具同时工作时保持左右位置。「智能」和「仅运行时」空闲时让出菜单栏。无刘海的屏幕可选顶部居中或跟随菜单栏图标。
+- 展开「实时会话」能看到本轮耗时、Token 和平均输出速度。只有工作中且有输出记录时才显示速度，待确认、完成、暂停或待命时立即隐藏。「用量与费用」按本月 Token 排序，两个 Gemini 来源合并统计。
+- 通过点击标签或键盘切页。横向滚动保持当前页。⌥⌘I 只在 QuotaWink 位于前台时生效，编辑器里的同名快捷键可以继续用。
+- 修复状态更新打断悬停、收起后重新弹出和唤醒后漏掉 Codex 结束事件。已收到开始信号的 Codex 任务可识别长时间思考，明确结束或退出进程后及时停止计时。
+
+### One Reset 同时告诉你上次和下次
+
+- Tibo 刚重置又承诺次日再重置时，优先倒数下一轮，保留过去 24 小时的上次时间。明确的按日承诺显示为本地时间「某时前」。没有公开承诺时不使用概率预测。
+- Codex、Claude 或 Gemini 的公开重置确认后，自动核实该平台已连接且超过一分钟未检查的账号。打开主窗口或展开灵动岛也会补查到期窗口。
+- 一次提醒合并个人使用率变化、公开事件和下一轮预告。只有账号核实后才确认个人额度恢复。点击「知道了」，重新启动也不会重复提醒。
+
+### 账号分开管理，用量按实际账期计算
+
+- 按 ⌘5 管理账号。支持独立登录的客户端每个平台最多 3 个账号，含系统账号。可分别静音，其他页面只展示默认账号。切换默认账号不会触发重置提醒。
+- 移除额外的 Claude 账号只退出该账号，失败时保留以便重试。Codex 的额外登录单独保存。修正 Gemini 对客户端未登录提示的识别，只有确认可以隔离登录才允许添加。
+- ChatGPT 账单可以匹配 Codex 用量，手动指定的关联优先。新增 Google AI Pro 等套餐识别。实付金额和付款日由用户确认。三份同日购买的 20 美元订阅合计 60 美元，提前不超过 7 天续费仍按同一份处理。
+- 「实际支出」纳入本期仍有效的订阅，「本期付款」按付款日统计。明细可展开全部账单。订阅价值排除按量 API 消费，部分计价标明下限，未计价的订阅仍计入实际支出。
+
+### 查清哪一天、哪个模型用得最多
+
+- 总览柱状图支持悬停预览、点按固定日期、按图例拆分工具。键盘可用方向键、回车和 Esc。明细保留当前筛选，实际支出保留整期金额。小窗口的请求明细改为按行展示。
+- 支持从兼容的 Antigravity 本地数据库统计 Token，修正内部型号映射和 Gemini 3.6、3.8 Flash 报价日期。自动核对公开价格，缺价时从 models.dev 补查，缺价原因单独列出。
+- 每天自动补齐汇率。Frankfurter v2 提供美元兑人民币、马币的历史报价，最新报价查询可回退到 ExchangeRate-API。保留手填记录，中断后继续补齐缺口。
+
+### 升级说明
+
+右键点菜单栏图标，选择「检查更新…」。应用也会在启动、重新打开主窗口和本地时间每天 9 点检查更新，睡眠错过后会补查。新版本可在窗口右下角选择下载或关闭提示。访达若保留旧名，可按[升级指南](docs/GUIDE.zh-CN.md#从-argus-ai-usage-升级)改名。请勿同时运行两份应用。
+
+多账号登录、退出与额度恢复使用模拟客户端验证。Antigravity 读取器使用公开样本和模拟数据库验证。未使用私人账号或真实账本对数。
+
+## [1.9.0](https://github.com/ws0325/quotawink/releases/tag/v1.9.0) · 2026-12-28 · Mac 上的任务进度与订阅价值
+
+[Mac · Apple Silicon DMG](https://github.com/ws0325/quotawink/releases/download/v1.9.0/Argus-AI-Usage-1.9.0-macOS-arm64.dmg) · [代码变化](https://github.com/ws0325/quotawink/compare/v1.8.3...v1.9.0) · [使用指南](docs/GUIDE.zh-CN.md)
+
+**本次只更新 Mac**（构建 26，macOS 14 及以上）。已安装的用户可以右键点菜单栏图标，选择「检查更新…」。Windows x64 仍使用 [1.8.3](https://github.com/ws0325/quotawink/releases/tag/v1.8.3)。
 
 ### 写代码时，留一眼给正在跑的任务
 
@@ -99,9 +137,9 @@
 
 </details>
 
-## [1.8.3](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.3) · 2026-12-28 · 界面强调色与 OpenAI 图标
+## [1.8.3](https://github.com/ws0325/quotawink/releases/tag/v1.8.3) · 2026-12-28 · 界面强调色与 OpenAI 图标
 
-[Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-macOS-arm64.dmg) · [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe) · [代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.8.2...v1.8.3)
+[Mac · Apple Silicon DMG](https://github.com/ws0325/quotawink/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-macOS-arm64.dmg) · [Windows · x64 EXE](https://github.com/ws0325/quotawink/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe) · [代码变化](https://github.com/ws0325/quotawink/compare/v1.8.2...v1.8.3)
 
 ### 一次选色，主窗口和灵动岛一起变
 
@@ -121,12 +159,12 @@
 - 生产构建和 237 项单元测试通过。端到端测试覆盖方向键选色、快速连点、保存失败回退、重载恢复，以及旧设置表单不会覆盖新选择。
 - Mac 本地 Apple Silicon 安装包通过挂载和启动自检。中英日韩四种语言、三档窗口共生成 248 张预览，自动检查未发现横向溢出或文字裁切。
 - 原生测试核对了 1×／2× 图标和六种胶囊填充。聚焦的透明玻璃面板从暖铜切到钴蓝后，选中色像素改变，窗口坐标、大小和内容视图数量保持不变。
-- Windows 在 Chromium 中核对了花结图片解码、四语实时栏 128 帧、软件更新和 One Reset。[GitHub 的 Windows 测试机](https://github.com/ws0325/argus-ai-usage/actions/runs/52266887535)也通过了原生窗口、安装与卸载、旧版迁移、更新后重启和退出测试。
+- Windows 在 Chromium 中核对了花结图片解码、四语实时栏 128 帧、软件更新和 One Reset。[GitHub 的 Windows 测试机](https://github.com/ws0325/quotawink/actions/runs/52266887535)也通过了原生窗口、安装与卸载、旧版迁移、更新后重启和退出测试。
 - 正式发布后，两个安装包和三份配套文件的大小与 SHA-256 均与本地一致。从 Latest 取回两端的签名更新清单，确认 1.8.2 能发现 1.8.3，已安装 1.8.3 的用户不会收到同版更新提示。Mac 构建号为 25。
 
-## [1.8.0](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.8.0) · 2026-12-27
+## [1.8.0](https://github.com/ws0325/quotawink/releases/tag/v1.8.0) · 2026-12-27
 
-[Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-macOS-arm64.dmg) · [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-Windows-x64.exe) · [代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.7.0...v1.8.0)
+[Mac · Apple Silicon DMG](https://github.com/ws0325/quotawink/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-macOS-arm64.dmg) · [Windows · x64 EXE](https://github.com/ws0325/quotawink/releases/download/v1.8.0/Argus-AI-Usage-1.8.0-Windows-x64.exe) · [代码变化](https://github.com/ws0325/quotawink/compare/v1.7.0...v1.8.0)
 
 ### Mac 主窗口
 
@@ -158,9 +196,9 @@
 
 以上问题都先在旧代码上重现，再补成回归检查。Codex 和 Antigravity 对照了真实任务的写入时间。Gemini CLI、Qwen Code 和 Kimi Code 只用模拟记录验证。
 
-## [1.7.0](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.7.0) · 2026-12-27
+## [1.7.0](https://github.com/ws0325/quotawink/releases/tag/v1.7.0) · 2026-12-27
 
-[Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.7.0/Argus-AI-Usage-1.7.0-macOS-arm64.dmg) · [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.7.0/Argus-AI-Usage-1.7.0-Windows-x64.exe) · [代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.6.0...v1.7.0)
+[Mac · Apple Silicon DMG](https://github.com/ws0325/quotawink/releases/download/v1.7.0/Argus-AI-Usage-1.7.0-macOS-arm64.dmg) · [Windows · x64 EXE](https://github.com/ws0325/quotawink/releases/download/v1.7.0/Argus-AI-Usage-1.7.0-Windows-x64.exe) · [代码变化](https://github.com/ws0325/quotawink/compare/v1.6.0...v1.7.0)
 
 ### 灵动岛状态、额度页与排版修正
 
@@ -204,9 +242,9 @@
 
 用中、英、日、韩四种语言的示例数据生成 37 张预览，覆盖浅色、深色、1024 和 760 点宽的窗口。使用临时账本验证 Mac 导航、详细工具与返回路径，未改动已安装版本或真实账本。
 
-## [1.6.0](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.6.0) · 2026-12-27
+## [1.6.0](https://github.com/ws0325/quotawink/releases/tag/v1.6.0) · 2026-12-27
 
-[Mac · Apple Silicon DMG](https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-macOS-arm64.dmg) · [Windows · x64 EXE](https://github.com/ws0325/argus-ai-usage/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-Windows-x64.exe) · [代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.5.6...v1.6.0)
+[Mac · Apple Silicon DMG](https://github.com/ws0325/quotawink/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-macOS-arm64.dmg) · [Windows · x64 EXE](https://github.com/ws0325/quotawink/releases/download/v1.6.0/Argus-AI-Usage-1.6.0-Windows-x64.exe) · [代码变化](https://github.com/ws0325/quotawink/compare/v1.5.6...v1.6.0)
 
 ### 重大更新 · One Reset，重置前用好每一份额度
 
@@ -262,45 +300,45 @@ Windows 实时用量栏位于屏幕左下角、任务栏上方，展开时向右
 
 - **Mac** 继续支持 macOS 14 及以上的 Apple 芯片机型。通用版 1.5.6 在 Apple 芯片上可直接检查更新。手动安装和应用内更新共用同一份签名校验的 DMG。
 - **Windows** 继续支持 Intel 和 AMD 的 x64 电脑。1.5.6 x64 专用版可直接在主窗口更新。旧通用版或 x86 版会按旧文件名查找更新，需要退出后[在原位置安装一次 x64 版](docs/GUIDE.zh-CN.md#获取桌面更新)，保留账本，后续恢复应用内更新。
-- Intel Mac、Windows ARM64 和 32 位 Windows 保留 [1.5.6 历史下载](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6)，停止提供新版本。
+- Intel Mac、Windows ARM64 和 32 位 Windows 保留 [1.5.6 历史下载](https://github.com/ws0325/quotawink/releases/tag/v1.5.6)，停止提供新版本。
 
 **验证范围**　160 项自动化测试通过。最终的 Apple 芯片 DMG 通过只读挂载、主窗口和双向同步测试。Windows x64 客户端通过主窗口与安装测试。旧版 x64 更新器能核实新安装包的签名清单和哈希值。三家公告站点分别实测，Google 官方客户端在 Mac 只读核实。两端界面覆盖中、英、日、韩。测试账本间交换使用临时目录，未计入个人网盘实际传输耗时。
 
 ## 2026-12-27
 
-### [1.5.6](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) · 旧安装位置也能升级
+### [1.5.6](https://github.com/ws0325/quotawink/releases/tag/v1.5.6) · 旧安装位置也能升级
 
-早期 Windows 版本的默认目录和新版不同，更新器可能找不到已安装的应用。现在会识别旧版默认位置并校验安装内容，保留原来的安装目录。[代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.5.5...v1.5.6)
+早期 Windows 版本的默认目录和新版不同，更新器可能找不到已安装的应用。现在会识别旧版默认位置并校验安装内容，保留原来的安装目录。[代码变化](https://github.com/ws0325/quotawink/compare/v1.5.5...v1.5.6)
 
-### [1.5.5](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.5) · 只装桌面应用也能统计
+### [1.5.5](https://github.com/ws0325/quotawink/releases/tag/v1.5.5) · 只装桌面应用也能统计
 
-Windows 增加对 Codex 和 Claude 桌面版内置工具及本机用量目录的识别，登录返回后重新核实额度。只统计本机 Token 时无需另装命令行。主窗口增加退出入口，更新中断后可以重试。[代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.5.4...v1.5.5)
+Windows 增加对 Codex 和 Claude 桌面版内置工具及本机用量目录的识别，登录返回后重新核实额度。只统计本机 Token 时无需另装命令行。主窗口增加退出入口，更新中断后可以重试。[代码变化](https://github.com/ws0325/quotawink/compare/v1.5.4...v1.5.5)
 
-### [1.5.4](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.4) · 少传文件，在应用里完成更新
+### [1.5.4](https://github.com/ws0325/quotawink/releases/tag/v1.5.4) · 少传文件，在应用里完成更新
 
-为减少网盘处理大量小文件的等待，OneDrive 改为合并传输历史和增量记录。同步卡住时也可以断开。Windows 新版本提示移入主窗口，下载并校验完成后可以直接选择「立即重启」。[代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.5.3...v1.5.4)
+为减少网盘处理大量小文件的等待，OneDrive 改为合并传输历史和增量记录。同步卡住时也可以断开。Windows 新版本提示移入主窗口，下载并校验完成后可以直接选择「立即重启」。[代码变化](https://github.com/ws0325/quotawink/compare/v1.5.3...v1.5.4)
 
-### [1.5.3](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.3) · 区分本机写入和对端收到
+### [1.5.3](https://github.com/ws0325/quotawink/releases/tag/v1.5.3) · 区分本机写入和对端收到
 
-文件写入同步文件夹后，网盘可能仍在排队。设备同步分开呈现本机写入、网盘上传和另一台设备的记录，便于判断卡在哪一步。[代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.5.2...v1.5.3)
+文件写入同步文件夹后，网盘可能仍在排队。设备同步分开呈现本机写入、网盘上传和另一台设备的记录，便于判断卡在哪一步。[代码变化](https://github.com/ws0325/quotawink/compare/v1.5.2...v1.5.3)
 
-### [1.5.2](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.2) · Windows 使用独立桌面窗口
+### [1.5.2](https://github.com/ws0325/quotawink/releases/tag/v1.5.2) · Windows 使用独立桌面窗口
 
-仪表盘从浏览器迁入 EXE 自带的 WebView2 窗口，改用进程间私有通道，取消浏览器端口。安装时可选择磁盘与目录，增加网盘路径检测。[代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.5.1...v1.5.2)
+仪表盘从浏览器迁入 EXE 自带的 WebView2 窗口，改用进程间私有通道，取消浏览器端口。安装时可选择磁盘与目录，增加网盘路径检测。[代码变化](https://github.com/ws0325/quotawink/compare/v1.5.1...v1.5.2)
 
-### [1.5.1](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.1) · 合并重复弹窗
+### [1.5.1](https://github.com/ws0325/quotawink/releases/tag/v1.5.1) · 合并重复弹窗
 
-Mac 菜单栏与刘海共用一个用量面板，取消重复的白色弹窗。加入 Mac 与 Windows 的签名更新检查。[代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.5.0...v1.5.1)
+Mac 菜单栏与刘海共用一个用量面板，取消重复的白色弹窗。加入 Mac 与 Windows 的签名更新检查。[代码变化](https://github.com/ws0325/quotawink/compare/v1.5.0...v1.5.1)
 
-### [1.5.0](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.0) · Argus AI Usage 正式版
+### [1.5.0](https://github.com/ws0325/quotawink/releases/tag/v1.5.0) · Argus AI Usage 正式版
 
-AI Meter 更名为 Argus AI Usage。Mac 加入按工具显示的实时刘海，仪表盘将相关功能归入同一入口。提供中、英、日、韩界面和首次使用指引。[代码变化](https://github.com/ws0325/argus-ai-usage/compare/v1.4.1...v1.5.0)
+AI Meter 更名为 Argus AI Usage。Mac 加入按工具显示的实时刘海，仪表盘将相关功能归入同一入口。提供中、英、日、韩界面和首次使用指引。[代码变化](https://github.com/ws0325/quotawink/compare/v1.4.1...v1.5.0)
 
 ## 2026-12-26
 
-- [1.4.1](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.4.1)　提供 macOS 和 Windows 通用安装包，减少选错处理器架构的问题。
-- [1.4.0](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.4.0)　加入 Windows 托盘、首次启动历史补扫和可选的跨设备同步。
+- [1.4.1](https://github.com/ws0325/quotawink/releases/tag/v1.4.1)　提供 macOS 和 Windows 通用安装包，减少选错处理器架构的问题。
+- [1.4.0](https://github.com/ws0325/quotawink/releases/tag/v1.4.0)　加入 Windows 托盘、首次启动历史补扫和可选的跨设备同步。
 
 ## 2026-12-25
 
-- [1.3.3](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.3.3)　每月重复导入时，完全相同的请求跳过，同一请求修正了 Token 就替换并重新计价。中文界面改用万、亿等单位。
+- [1.3.3](https://github.com/ws0325/quotawink/releases/tag/v1.3.3)　每月重复导入时，完全相同的请求跳过，同一请求修正了 Token 就替换并重新计价。中文界面改用万、亿等单位。

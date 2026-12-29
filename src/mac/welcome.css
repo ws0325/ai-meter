@@ -1,15 +1,9 @@
 /* WKWebView spans the detail pane. Leave the native toolbar and sidebar
    visible but inactive. Keep the stage and actions outside the scroller. */
-html[data-platform='mac'] dialog.m-tour[open] {
-  display: grid;
-  grid-template-rows: 196px minmax(0, 1fr) auto;
-  grid-template-columns: minmax(0, 1fr);
+/* Share the neutral shell and rim with One Reset. Each owns its own layout. */
+html[data-platform='mac'] dialog:is(.m-tour, .m-reset-sheet)[open] {
   inset: 0;
   margin: auto;
-  width: 640px;
-  height: 520px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(100dvh - 32px);
   border: 0;
   padding: 0;
   border-radius: 28px;
@@ -40,6 +34,15 @@ html[data-platform='mac'] dialog.m-tour[open] {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+}
+html[data-platform='mac'] dialog.m-tour[open] {
+  display: grid;
+  grid-template-rows: 196px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  width: 640px;
+  height: 520px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
   & .m-tour-content {
     overflow: auto;
     overscroll-behavior: contain;
@@ -55,9 +58,9 @@ html[data-platform='mac'] dialog.m-tour[open] {
     padding-top: 20px;
   }
   & .m-tour-copy :is(h2, .m-tour-out > div) {
-    font-size: 24px;
-    font-weight: 700;
-    line-height: 30px;
+    font-size: var(--fs-title);
+    font-weight: 600;
+    line-height: var(--lh-title);
     letter-spacing: -0.02em;
     margin: 0;
     outline: none;
@@ -66,8 +69,8 @@ html[data-platform='mac'] dialog.m-tour[open] {
   }
   & .m-tour-copy p {
     margin: 6px 0 0;
-    font-size: 14px;
-    line-height: 20px;
+    font-size: var(--fs-note);
+    line-height: var(--lh-note);
     color: var(--ink-2);
   }
   & .m-tour-out {
@@ -101,8 +104,9 @@ html[data-platform='mac'] dialog.m-tour[open] {
     flex: 0 1 180px;
   }
   & .m-tour-sides small {
-    font-size: 12px;
+    font-size: var(--fs-note);
     color: var(--ink-3);
+    line-height: var(--lh-note);
   }
   & .m-tour-sides label > span {
     position: relative;
@@ -113,10 +117,11 @@ html[data-platform='mac'] dialog.m-tour[open] {
     padding: 0 14px;
     border-radius: 14px;
     background: var(--lift);
-    font-size: 14px;
+    font-size: var(--fs-body);
     font-weight: 500;
     white-space: nowrap;
     color: var(--ink);
+    line-height: var(--lh-body);
   }
   & .m-tour-sides label > span > svg:last-of-type {
     margin-left: auto;
@@ -161,17 +166,18 @@ html[data-platform='mac'] dialog.m-tour[open] {
     border-radius: 18px;
     padding: 0 12px;
     color: var(--ink-2);
-    font-size: 14px;
+    font-size: var(--fs-body);
     background: none;
     white-space: nowrap;
     margin-left: auto;
+    line-height: var(--lh-body);
   }
   & .m-tour-footer button:last-child {
     margin-left: 0;
     width: 104px;
     background: var(--ui-accent);
     color: #0b0b0d;
-    font-weight: 650;
+    font-weight: 600;
   }
   & .m-tour-footer button:not(:last-child):hover,
   & .m-tour-sides button:hover {
@@ -210,9 +216,10 @@ html[data-platform='mac'] dialog.m-tour[open] {
     max-width: 100%;
     height: 28px;
     border: 0;
-    font-size: 12px;
+    font-size: var(--fs-note);
     color: var(--ink-2);
     background-color: transparent;
+    line-height: var(--lh-note);
   }
   &[data-paused='true'] :is(.m-tour-copy > div, .spin svg) {
     animation-play-state: paused;

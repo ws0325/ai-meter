@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { openStore, defaults } from '../server/store'
 import { statusProvider } from '../server/status'
-import { covers, cycleEnd, planAccumulator, suggestedPlan } from '../shared/planValue'
+import { activePlans, covers, cycleEnd, planAccumulator, suggestedPlan } from '../shared/planValue'
 import { type Expense, type Usage } from '../shared/types'
+import { spending } from '../shared/spending'
 import { rhythm, heatLayout, shareData, heatOpacities, type RhythmRow } from '../src/macRhythm'
 
 const today = '2026-12-10'
@@ -47,7 +48,7 @@ test('Only subscription payments and in-cycle matching API estimates count, once
   assert.equal(covers({ ...plan, account: 'secret' }, row(), today), false)
   assert.equal(covers({ ...plan, client: 'Other' }, row(), today), false)
   const b = planAccumulator(
-    [metered, plan, { ...plan, id: 'old', day: '2026-11-28' }],
+    [metered, plan, { ...plan, id: 'old', day: '2026-11-28', renew: '2026-12-01' }],
     today,
     (x) => x.amount,
   )!
@@ -58,9 +59,9 @@ test('Only subscription payments and in-cycle matching API estimates count, once
   b.add(row(), today, undefined)
   assert.equal(b.value(), undefined)
   b.add(row(), plan.day, 5)
-  assert.deepEqual(b.value(), { multiple: 0.25, saved: 0 })
+  assert.deepEqual(b.value(), { multiple: 0.25, saved: 0, partial: true })
   b.add(row(), today, 35)
-  assert.deepEqual(b.value(), { multiple: 2, saved: 20 })
+  assert.deepEqual(b.value(), { multiple: 2, saved: 20, partial: true })
   const overlapping = planAccumulator([plan, { ...plan, plan: 'Pro', id: '2' }], today, (x) => x.amount)!
   overlapping.add(row(), today, 60)
   assert.deepEqual(overlapping.value(), { multiple: 1.5, saved: 20 })
@@ -131,16 +132,17 @@ test('Incremental island value invalidates on bill changes, price changes and ro
   assert.equal(read(), undefined)
 })
 
-test('Paid account suggestions require confirmation, no guessed Max or Pro Lite pricing', () => {
+test('Paid account suggestions never supply a list price or assume a billing currency', () => {
   for (const [platform, name] of [
     ['Claude Code', 'pro'],
     ['Codex', 'plus'],
   ]) {
     const x = suggestedPlan(platform, name, today, [metered])!
-    assert.equal(x.amount, 20)
+    assert.equal(x.amount, undefined)
     assert.equal(x.day, '2026-12-01')
     assert.equal(x.kind, '订阅')
-    assert.equal(x.currency, 'USD')
+    assert.equal('currency' in x, false)
+    assert.equal(x.client, platform)
   }
   assert.equal(suggestedPlan('Codex', 'plus', today, [plan]), undefined)
   assert.equal(
@@ -242,4 +244,30 @@ test('Share projection by date range never forwards labels, money is opt-in', ()
   }
   const unknown = shareData([row(today, { model: 'private-model' })], today, 'week')
   assert.equal(unknown.models[0].name, 'other')
+})
+
+test('parallel subscriptions are separate, including when renewed together or slightly early', () => {
+  const plans = ['a', 'b', 'c'].map((id) => ({ ...plan, id }))
+  const total = spending(
+    { state: { expenses: plans }, from: '2026-12-01', to: today, ctx: { convert: (x) => x } },
+    {},
+  )
+  assert.equal(total.total, 60)
+  const v = planAccumulator(plans, today, (x) => x.amount)!
+  v.add(row(), today, 120)
+  assert.deepEqual(v.value(), { multiple: 2, saved: 60 })
+  for (const [start, count] of [
+    ['29', 1],
+    ['27', 1],
+    ['22', 1],
+    ['21', 2],
+  ] as const) {
+    const next = { ...plan, id: 'next', day: '2026-12-' + start, renew: '2027-01-29' }
+    assert.equal(activePlans([next, plan], plan.day, next.day).length, count)
+    assert.equal(
+      activePlans([...plans.map((p) => ({ ...next, id: 'new-' + p.id })), ...plans], plan.day, next.day)
+        .length,
+      3 * count,
+    )
+  }
 })

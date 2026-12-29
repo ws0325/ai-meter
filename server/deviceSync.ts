@@ -1,4 +1,5 @@
 import { transferGithub, SyncIssue, type GitHubAPI } from './githubSync'
+import { overlapsProfiles } from './profiles'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -95,6 +96,7 @@ function directory(folder: string, db: string, name?: DeviceSync['syncName'], pr
       ? 'AI Meter Sync'
       : 'Argus AI Usage Sync')
   const path = direct ? root : join(root, syncName)
+  if (overlapsProfiles(db, path)) throw Error('请选择单独的同步目录')
   if (!existsSync(path)) mkdirSync(path, { recursive: true, mode: 0o700 })
   if (!lstatSync(path).isDirectory() || realpathSync(path) !== path)
     throw Error('同步子目录不可用，请检查路径')
@@ -368,10 +370,16 @@ export async function exchangeDesktop(s: Store, force = false, os: string = syst
     if (!/^[a-f0-9-]{36}$/.test(key)) throw Error()
     const dir = join(s.dir, 'github-' + key)
     if (!existsSync(dir)) mkdirSync(dir, { mode: 0o700 })
-    if (!lstatSync(dir).isDirectory()) throw Error()
+    const check = () => {
+      run.check()
+      if (!lstatSync(dir).isDirectory() || realpathSync(dir) !== join(realpathSync(s.dir), 'github-' + key))
+        throw Error()
+    }
+    check()
     publish(s, dir, readdirSync(dir), os, run)
     const local = readdirSync(dir).filter((name) => namePattern.exec(name)?.[1] === s.device)
-    const files = await transferGithub(config.github, dir, s.device, local, namePattern, request, run.check)
+    const files = await transferGithub(config.github, dir, s.device, local, namePattern, request, check)
+    check()
     receive(s, dir, files, config, force, run)
     if (!config.error) config.checked = Date.now()
   } catch (e) {

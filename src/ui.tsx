@@ -1,10 +1,13 @@
+import { planName, quotaName, usageName } from '../shared/plans'
+import { displayModel } from '../shared/modelNames'
+import { isCatalogPrice } from '../shared/pricing'
 import { quotaView, tr } from './i18n'
 import { useEffect, useRef, type ReactNode, type FormEvent } from 'react'
 import { X, ChevronDown, Inbox, Box, ArrowRight, ChevronRight } from 'lucide-react'
 import { type Row, type View, compact, full, countdown } from './core'
 import blossom from './assets/openai-blossom.svg'
 const icons = import.meta.glob<string>(
-  '../node_modules/@lobehub/icons-static-svg/icons/{claude-color,gemini-color,deepseek-color,qwen-color,kimi-color,opencode,zhipu-color,openrouter-color,minimax-color,doubao-color,grok,siliconcloud-color,cursor,mistral-color}.svg',
+  '../node_modules/@lobehub/icons-static-svg/icons/{claude-color,gemini-color,antigravity-color,deepseek-color,qwen-color,kimi-color,opencode,zhipu-color,openrouter-color,minimax-color,doubao-color,grok,siliconcloud-color,cursor,githubcopilot,mistral-color}.svg',
   { eager: true, query: '?url', import: 'default' },
 )
 export function Logo({ name, size = 22 }: { name: string; size?: number }) {
@@ -15,35 +18,39 @@ export function Logo({ name, size = 22 }: { name: string; size?: number }) {
         <img src={blossom} alt="" />
       </span>
     )
-  const key = /claude|anthropic/.test(lower)
-    ? 'claude-color'
-    : /zcode|glm|智谱/.test(lower)
-      ? 'zhipu-color'
-      : /qwen|百炼|阿里/.test(lower)
-        ? 'qwen-color'
-        : /gemini|google/.test(lower)
-          ? 'gemini-color'
-          : /opencode/.test(lower)
-            ? 'opencode'
-            : /deepseek/.test(lower)
-              ? 'deepseek-color'
-              : /kimi|月之暗面/.test(lower)
-                ? 'kimi-color'
-                : /openrouter/.test(lower)
-                  ? 'openrouter-color'
-                  : /minimax/.test(lower)
-                    ? 'minimax-color'
-                    : /doubao|豆包|火山/.test(lower)
-                      ? 'doubao-color'
-                      : /silicon/.test(lower)
-                        ? 'siliconcloud-color'
-                        : /grok/.test(lower)
-                          ? 'grok'
-                          : /cursor/.test(lower)
-                            ? 'cursor'
-                            : /mistral/.test(lower)
-                              ? 'mistral-color'
-                              : ''
+  const key = /antigravity/.test(lower)
+    ? 'antigravity-color'
+    : /github copilot/.test(lower)
+      ? 'githubcopilot'
+      : /claude|anthropic/.test(lower)
+        ? 'claude-color'
+        : /zcode|glm|智谱/.test(lower)
+          ? 'zhipu-color'
+          : /qwen|百炼|阿里/.test(lower)
+            ? 'qwen-color'
+            : /gemini|google/.test(lower)
+              ? 'gemini-color'
+              : /opencode/.test(lower)
+                ? 'opencode'
+                : /deepseek/.test(lower)
+                  ? 'deepseek-color'
+                  : /kimi|月之暗面/.test(lower)
+                    ? 'kimi-color'
+                    : /openrouter/.test(lower)
+                      ? 'openrouter-color'
+                      : /minimax/.test(lower)
+                        ? 'minimax-color'
+                        : /doubao|豆包|火山/.test(lower)
+                          ? 'doubao-color'
+                          : /silicon/.test(lower)
+                            ? 'siliconcloud-color'
+                            : /grok/.test(lower)
+                              ? 'grok'
+                              : /cursor/.test(lower)
+                                ? 'cursor'
+                                : /mistral/.test(lower)
+                                  ? 'mistral-color'
+                                  : ''
   const src = key && Object.entries(icons).find(([p]) => p.endsWith('/' + key + '.svg'))?.[1]
   return src ? (
     <img
@@ -61,7 +68,7 @@ export function Brand({ name }: { name: string }) {
   return (
     <span className="brand">
       <Logo name={name} />
-      {tr(name)}
+      {tr(usageName(name))}
     </span>
   )
 }
@@ -115,7 +122,7 @@ export function Select({
       <select aria-label={tr(label)} value={value} onChange={(e) => set(e.target.value)}>
         {items.map((x) => (
           <option key={x} value={x}>
-            {tr(x)}
+            {tr(usageName(x))}
           </option>
         ))}
       </select>
@@ -234,6 +241,8 @@ export function Table({ cols, children }: { cols: string[]; children: ReactNode 
 export function Activity({ v, rows, small = false }: { v: View; rows: Row[]; small?: boolean }) {
   if (!rows.length) return <Empty />
   const { ctx } = v
+  // A narrow Mac detail sheet puts the numeric columns below the model.
+  const caption = (key: string) => (!small && v.state.os === 'Mac' ? tr(key) : undefined)
   return (
     <Table
       cols={
@@ -259,7 +268,7 @@ export function Activity({ v, rows, small = false }: { v: View; rows: Row[]; sma
             <span className="brand">
               <Logo name={r.client} />
               <span className="ell" title={r.model}>
-                {r.model || r.client}
+                {displayModel(r.model, ctx.quote(r)?.price.model) || usageName(r.client)}
               </span>
             </span>
           </td>
@@ -271,14 +280,18 @@ export function Activity({ v, rows, small = false }: { v: View; rows: Row[]; sma
           </td>
           {!small && (
             <>
-              <td>{compact(r.input)}</td>
-              <td>{compact(r.read)}</td>
-              <td>{compact(r.output)}</td>
+              <td data-label={caption('输入')}>{compact(r.input)}</td>
+              <td data-label={caption('缓存读')}>{compact(r.read)}</td>
+              <td data-label={caption('输出')}>{compact(r.output)}</td>
             </>
           )}
-          <td title={full(r.total)}>{compact(r.total)}</td>
-          {!small && <td>{r.duration == null ? '—' : full(r.duration / 1000) + 's'}</td>}
-          <td>{ctx.fmt(r.equiv, 4)}</td>
+          <td data-label={caption('总 Token')} title={full(r.total)}>
+            {compact(r.total)}
+          </td>
+          {!small && (
+            <td data-label={caption('时长')}>{r.duration == null ? '—' : full(r.duration / 1000) + 's'}</td>
+          )}
+          <td data-label={caption('等效费用')}>{ctx.fmt(r.equiv, 4)}</td>
           <td>
             <button className="icon tiny" aria-label={tr('用量详情')}>
               <ChevronRight />
@@ -313,10 +326,10 @@ export function Detail({ row: r, v, close }: { row: Row; v: View; close: () => v
               tr('记录时间'),
               r.recordedDay ? r.recordedDay + tr(' · 来源仅提供日期') : v.ctx.when(r.timestamp),
             ],
-            [tr('模型'), r.model],
+            [tr('模型'), r.model && <span title={r.model}>{displayModel(r.model, q?.price.model)}</span>],
             [tr('模型厂商'), r.vendor],
             [tr('服务商'), r.provider],
-            [tr('平台'), r.platform],
+            [tr('平台'), usageName(r.platform)],
             [
               tr('来源'),
               (r.source === 'orcaClaude' ? tr('Orca · Claude 用量历史') : r.source) +
@@ -359,7 +372,11 @@ export function Detail({ row: r, v, close }: { row: Row; v: View; close: () => v
                 ],
               ]}
             />
-            {q.estimatedFrom ? (
+            {isCatalogPrice(q.price) ? (
+              <p>
+                {tr('公开价格库')} · {tr('按 {0} 估算', q.price.model)}
+              </p>
+            ) : q.estimatedFrom ? (
               <p>{tr('按 {0} 估算', q.estimatedFrom)}</p>
             ) : (
               q.approx && <p>{tr('缓存细分或高峰日历不完整，采用近似计价。')}</p>
@@ -399,13 +416,11 @@ export function Limits({ v, mini = false }: { v: View; mini?: boolean }) {
         return (
           <div key={w.id} className={'limit ' + (expired ? 'expired' : '')}>
             <div className="between">
-              <Brand name={w.platform} />
+              <Brand name={quotaName(w.platform)} />
               <span className="tag">
                 {w.name !== w.platform && w.origin === '账号'
-                  ? w.name
-                  : w.plan === 'prolite'
-                    ? 'Pro Lite'
-                    : w.plan || w.name}
+                  ? quotaName(w.name)
+                  : planName(w.plan, w.platform) || quotaName(w.name)}
               </span>
             </div>
             <div className="between">

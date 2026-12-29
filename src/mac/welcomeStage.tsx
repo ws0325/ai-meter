@@ -189,8 +189,8 @@ export function WelcomeStage(props: StageProps) {
             <Logo name={tourNames[id]} size={25} />
           </span>
         ))}
-        <span key={'speed-' + tools.join('-')} className="m-tour-speed">
-          48 tok/s
+        <span key={'state-' + tools.join('-')} className="m-tour-speed">
+          {tr('生成中')}
         </span>
         {right !== undefined && (
           <span key={'percent-' + tools.join('-')} className="m-tour-percent">

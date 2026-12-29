@@ -1,3 +1,4 @@
+import { usageName } from '../shared/plans'
 import type { Row } from './core'
 import { builtPrices } from '../shared/pricing'
 import type { PlanValue } from '../shared/planValue'
@@ -74,7 +75,7 @@ export function rhythm(rows: RhythmRow[], today: string) {
     current = tokens ? current + 1 : 0
     best = Math.max(current, best)
     const main = [...platforms].sort((a, b) => b[1] - a[1])[0]?.[0]
-    return { day, tokens, amount, main, level: shades[i] }
+    return { day, tokens, amount, main: main && usageName(main), level: shades[i] }
   })
   const peak = days.reduce((a, b) => (a.tokens >= b.tokens ? a : b))
   return { days, current, best, parallel, peak }

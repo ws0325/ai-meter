@@ -13,6 +13,7 @@ export const adapters = {
     format: 'Code · 本机会话索引',
   },
   orcaClaude: { name: 'Orca', path: 'Library/Application Support/orca', format: 'Claude · 历史补录' },
+  antigravity: { name: 'Gemini · Antigravity', path: '.gemini/antigravity/conversations', format: 'SQLite' },
   gemini: { name: 'Gemini CLI', path: '.gemini/tmp', format: 'JSON / JSONL' },
   qwen: { name: 'Qwen Code', path: '.qwen/projects', format: 'JSONL' },
   kimi: { name: 'Kimi Code', path: '.kimi/sessions', format: 'wire.jsonl' },
@@ -47,10 +48,16 @@ export type ClaudeAuth = {
   differentDir?: boolean
 }
 export const islandProviders = ['claude', 'codex', 'gemini', 'qwen', 'kimi', 'zcode', 'opencode'] as const
+export type IslandStyle = 'icon' | 'status' | 'pure'
+export type IslandNoNotchPosition = 'center' | 'menuBar'
+export type IslandDisplayTarget = 'auto' | 'main'
 export type IslandPreferences = {
   islandSlotCount: 1 | 2
   islandMode: 'smart' | 'live' | 'pinned'
   islandPinnedProviders: (typeof islandProviders)[number][]
+  islandStyle?: IslandStyle
+  islandNoNotchPosition?: IslandNoNotchPosition
+  islandDisplayTarget?: IslandDisplayTarget
 }
 // All intervals are milliseconds. These values describe local display policy,
 // independent of the rolling minute used by traffic and usage statistics.
@@ -89,8 +96,8 @@ export const sessionRunning = (state: SessionState) =>
   state === 'compacting'
 export const sessionPriority = (state: SessionState) =>
   sessionRunning(state) || state === 'awaiting' ? 2 : 1
-export const sessionShowsRate = (state: SessionState) =>
-  state === 'streaming' || state === 'completed' || state === 'waiting' || state === 'stopped'
+// The stored turn average survives completion, but is only shown during work.
+export const sessionShowsRate = sessionRunning
 export type LiveSession = {
   // Ephemeral display identity. Never a provider session id or a file path.
   sessionKey: string
@@ -115,6 +122,8 @@ export type Usage = {
   provider?: string
   client: string
   model?: string
+  /** Normalised, validated public model identifier from local tool metadata. */
+  modelLabel?: string
   vendor?: string
   account?: string
   device: string
@@ -254,6 +263,7 @@ export type DeviceSync = {
   peers: { device: string; os: string; updated: number }[]
 }
 export type State = Data & {
+  priceRefresh?: { running: boolean; due: boolean }
   islandPreferences?: IslandPreferences
   liveSessions?: LiveSession[]
   language?: Language
@@ -275,12 +285,16 @@ export type State = Data & {
   gateway?: { url: string; target: string; active: number }
   lastSync?: number
   claudeAuth?: ClaudeAuth
+  /** Local CLI diagnostics for cloud handoff only, independent of the default plan. */
+  claudeLocalAuth?: Omit<ClaudeAuth, 'plan'>
   accounts?: AccountLinks
   oneReset?: OneResetState
   previousClaude?: WindowInfo[]
   quotaMinutes?: number
   windowsLive?: boolean
   quotaDisplay: QuotaDisplay
+  accountProfiles?: AccountProfilePools
+  checkingSlots?: string[]
   checking?: QuotaProvider[]
   full: boolean
 }
@@ -341,3 +355,32 @@ export type AccountReading = {
   verified: boolean
 }
 export type AccountLinks = Partial<Record<QuotaProvider, AccountReading>>
+
+export const MAX_ACCOUNTS_PER_PROVIDER = 3
+// Labels may be shown on the Accounts page. Keep identifying details out of storage.
+export const unsafeAccountLabel = (s: string) =>
+  /[\\/@\p{Cc}]/u.test(s) || /^(?:sk-|Bearer |www\.)/i.test(s.trim())
+export type AccountSlot = {
+  id: string
+  label: string
+  isSystem?: boolean
+  // A failed refresh must not make a previously linked Claude account disposable.
+  everConnected?: boolean
+  primary: boolean
+  createdAt: number
+  reading: AccountReading
+}
+export type ProviderPoolSummary = {
+  totalCount: number
+  verifiedCount: number
+  availableCount: number
+  exhaustedCount: number
+  bestSlotId?: string
+}
+export type ProviderProfilePool = {
+  primaryId: string
+  slots: AccountSlot[]
+  summary: ProviderPoolSummary
+  multiAccountSupported: boolean
+}
+export type AccountProfilePools = Partial<Record<QuotaProvider, ProviderProfilePool>>

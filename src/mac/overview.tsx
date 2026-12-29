@@ -6,29 +6,12 @@ import type { View } from '../core'
 import { locale, quotaView, tr } from '../i18n'
 import { detailsScope, filterLabel, initialDetails } from '../macDetails'
 import { deviceName } from '../devices'
+import { UsageChart } from './usageChart'
 import { Usage } from './usage'
 import { Rhythm } from './rhythm'
 import { macOverview } from '../macOverview'
-import {
-  Amount,
-  Blank,
-  Button,
-  Card,
-  Change,
-  Columns,
-  Countdown,
-  Dial,
-  Legend,
-  Mark,
-  Num,
-  Segmented,
-  Ticks,
-  count,
-  tokens,
-  useNow,
-  type Metric,
-} from './parts'
-import { publicReset } from './publicReset'
+import { Button, Countdown, Dial, Mark, Num, Segmented, Ticks, useNow } from './parts'
+import { publicReset, displayDeadline } from './publicReset'
 import { dayName, remaining, tone, tools, upcoming, type Quota, type Tool } from './quota'
 import type { MacPage } from './app'
 
@@ -41,7 +24,7 @@ function headline(v: View, list: Tool[], now: number) {
   const linked = list.filter((t) => t.linked)
   if (!linked.length) return tr('连接账号后，这里会显示额度和重置时间。')
   const windows = upcoming(list, now)
-  if (!windows.length) return tr('额度等待核实。')
+  if (!windows.length) return tr('未更新')
   const worst = [...windows].sort((a, b) => b.percent - a.percent)[0]
   const name = worst.name + ' ' + worst.label
   if (worst.percent >= 85) return tr('{0}已用 {1}%，{2} 重置。', name, worst.percent, moment(v, worst.reset))
@@ -123,10 +106,10 @@ function Tools({ v, list, open }: { v: View; list: Tool[]; open: MacPage['open']
               ) : (
                 <em>
                   {t.checking
-                    ? tr('核实中…')
+                    ? tr('刷新中…')
                     : t.windows.length
-                      ? tr('{0} 核实', clock(v, t.checked))
-                      : tr('等待核实')}
+                      ? tr('{0} 更新', clock(v, t.checked))
+                      : tr('未更新')}
                 </em>
               )}
             </span>
@@ -135,7 +118,7 @@ function Tools({ v, list, open }: { v: View; list: Tool[]; open: MacPage['open']
             {t.windows.length ? (
               t.windows.map((w) => <Gauge key={w.key} v={v} w={w} now={now} />)
             ) : (
-              <span className="none">{tr('打开账号页查看原因，或重新核实。')}</span>
+              <span className="none">{tr('前往“账号”查看原因或刷新')}</span>
             )}
           </span>
           <ChevronRight className="go" aria-hidden="true" />
@@ -184,13 +167,16 @@ function NextReset({ v, open }: { v: View; open: MacPage['open'] }) {
       <span className="when">
         {counting
           ? reset.target.byTime
-            ? tr('{0} 前', moment(v, reset.due))
+            ? tr('{0} 前', moment(v, displayDeadline(reset.due)))
             : moment(v, reset.due)
           : reset.phase === 'elapsed'
             ? tr('按预告时间，等待确认')
             : reset.phase === 'confirmed'
               ? moment(v, reset.time)
               : tr('公开重置公告')}
+        {counting && reset.lastResetAt && (
+          <span className="last-reset">{tr('{0} 已重置', moment(v, reset.lastResetAt))}</span>
+        )}
       </span>
     </button>
   )
@@ -231,16 +217,7 @@ export function Overview({ v, all, scope, open, page = 0 }: MacPage & { page?: n
   ]
     .filter(Boolean)
     .join(' · ')
-  const [metric, choose] = useState<Metric>(0)
-  const money = (n: number) => v.ctx.fmt(n)
-  const formats: ((n: number) => string)[] = [tokens, count, money]
-  // Tokens, cost, requests and money actually paid. The last has no daily curve.
-  const stats: { metric?: Metric; i: number }[] = [
-    { metric: 0, i: 0 },
-    { metric: 2, i: 1 },
-    { metric: 1, i: 2 },
-    { i: 3 },
-  ]
+  const filter = useMemo(() => ({}), [scope.device, scope.platform, view.query, view.values])
   return (
     <>
       <div className="m-title">
@@ -252,7 +229,13 @@ export function Overview({ v, all, scope, open, page = 0 }: MacPage & { page?: n
         <NextReset v={v} open={open} />
       </div>
 
-      <Card className="m-usage">
+      <UsageChart
+        v={v}
+        data={data}
+        filter={filter}
+        hasRows={!!selected.rows.length}
+        billing={() => open('billing')}
+      >
         {selected.filtered && (
           <Button
             small
@@ -265,49 +248,7 @@ export function Overview({ v, all, scope, open, page = 0 }: MacPage & { page?: n
             <X aria-hidden="true" />
           </Button>
         )}
-        <div className="m-stats" role="group" aria-label={tr('用量统计')}>
-          {stats.map(({ metric: m, i }) => {
-            const x = data.metrics[i]
-            return (
-              <button
-                key={i}
-                type="button"
-                title={x.hint}
-                aria-pressed={m == null ? undefined : m === metric}
-                onClick={() => (m == null ? open('billing') : choose(m))}
-              >
-                <span>
-                  {x.title}
-                  {i === 1 && <em>{tr('估算')}</em>}
-                </span>
-                <Amount text={x.value} />
-                {m == null ? (
-                  <small className={data.planNote ? 'm-value-note' : undefined}>
-                    {x.note}
-                    <ChevronRight />
-                  </small>
-                ) : x.change == null ? (
-                  <small>{tr('没有上期可比')}</small>
-                ) : (
-                  <small>
-                    {tr('较上期')} <Change value={x.change} />
-                  </small>
-                )}
-              </button>
-            )
-          })}
-        </div>
-        {data.series.length ? (
-          <>
-            <Columns ticks={data.ticks} series={data.series} metric={metric} format={formats[metric]} />
-            <Legend names={data.series.map((s) => s.name)} />
-          </>
-        ) : (
-          <Blank title={selected.rows.length ? tr('仅有按日汇总的记录') : tr('所选时段暂无记录')}>
-            {data.notice}
-          </Blank>
-        )}
-      </Card>
+      </UsageChart>
 
       <Usage v={v} page={page || 2} view={details} set={set} scope={selected}>
         {data.gaps && (

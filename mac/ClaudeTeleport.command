@@ -19,8 +19,8 @@ if [[ "$(/usr/bin/git rev-parse --is-inside-work-tree 2>/dev/null)" != true ]]; 
   '선택한 폴더가 Git 작업 트리가 아니므로 취소했습니다.'
   exit 1
 fi
-argus_label '请在 Claude 官方会话列表选择要接回的会话。Argus AI Usage 仅核对落盘的用量。' \
-  'Select a session in Claude. Argus AI Usage reads the usage saved locally.' \
-  'Claude でセッションを選択してください。Argus AI Usage はローカルに記録された使用量を確認します。' \
-  'Claude에서 세션을 선택하세요. Argus AI Usage는 로컬에 저장된 사용량을 확인합니다.'
+argus_label '请在 Claude 官方会话列表选择要接回的会话。QuotaWink 仅核对落盘的用量。' \
+  'Select a session in Claude. QuotaWink reads the usage saved locally.' \
+  'Claude でセッションを選択してください。QuotaWink はローカルに記録された使用量を確認します。' \
+  'Claude에서 세션을 선택하세요. QuotaWink는 로컬에 저장된 사용량을 확인합니다.'
 exec claude --teleport

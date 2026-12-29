@@ -1,3 +1,4 @@
+import { drawMark } from './share-mark'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Copy, Download } from 'lucide-react'
 import { accents } from '../../shared/accents'
@@ -50,18 +51,8 @@ function draw(canvas: HTMLCanvasElement, report: ShareData, accent: string, curr
     ctx.textAlign = right ? 'right' : 'left'
     ctx.fillText(value, x, y, max)
   }
-  // The official vector from public/mark.svg, kept inline so drawing and
-  // copying are synchronous with a user gesture even on a cold start.
-  ctx.save()
-  ctx.translate(58, 45)
-  ctx.scale(0.75, 0.75)
-  rect(0, 0, 64, 64, 15, '#1364EC')
-  ctx.lineWidth = 8
-  ctx.lineCap = 'round'
-  ctx.strokeStyle = white
-  ctx.stroke(new Path2D('M14 45 23 23M29 45 41 16M44 45 50 31'))
-  ctx.restore()
-  text('Argus AI Usage', 122, 79, 29, 650)
+  drawMark(ctx, 58, 45, 48)
+  text('QuotaWink', 122, 79, 29, 650)
   text(report.start + '  –  ' + report.today, 1142, 78, 23, 500, muted, 510, true)
   text(tr('Token 总量'), 60, 166, 23, 500, muted)
   text(compact(report.tokens), 56, 262, 96, 700, white, 490)
@@ -134,7 +125,7 @@ async function exportImage(canvas: HTMLCanvasElement, op: 'copy' | 'save') {
   if (op === 'copy') throw new Error('Clipboard')
   const link = document.createElement('a')
   link.href = URL.createObjectURL(await pngBlob(canvas))
-  link.download = 'Argus-AI-Usage.png'
+  link.download = 'QuotaWink.png'
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
   return true

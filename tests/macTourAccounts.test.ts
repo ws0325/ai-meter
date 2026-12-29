@@ -31,7 +31,7 @@ test('Mac tour hands off only explicit sign-in failures to the matching official
   assert.equal(tourLogin('gemini', '请先在 Antigravity CLI 中登录 Google 账号或重新授权'), 'gemini-login')
   for (const id of ['claude', 'codex', 'gemini'] as const) {
     assert.equal(tourLogin(id, '未找到 Antigravity CLI，请安装并登录后重试'), undefined)
-    assert.equal(tourLogin(id, '无法核实账号额度，请检查登录及网络'), undefined)
+    assert.equal(tourLogin(id, '无法刷新账号额度，请检查登录及网络'), undefined)
     assert.equal(tourLogin(id, 'Codex 额度已更新'), undefined)
   }
   assert.equal(tourLogin('claude', 'Codex 尚未登录或登录已过期，请用 ChatGPT 账号登录'), undefined)

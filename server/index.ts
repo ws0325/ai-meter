@@ -1,7 +1,8 @@
 import { geminiPlans, quotaProviders } from '../shared/types'
-import { mergePrices } from './priceUpdates'
+import { createPriceRefresh } from './priceRefresh'
 import { resolveAccent } from '../shared/accents'
 import { resetProviders } from '../shared/resetFeed'
+import { resetInbox, needsResetCheck } from './resetInbox'
 import { createOneReset } from './resetFeed'
 import { languages, type Language } from '../shared/locale'
 import { Worker, isMainThread, parentPort } from 'node:worker_threads'
@@ -25,10 +26,11 @@ import { budget, expense, price, quota, fx, prefs, mergeBackup, importFile } fro
 import { directoryKeys, readIssue, type Adapter, type State } from '../shared/types'
 import { query } from './cloud'
 import { launch, readBody } from './gateway'
-import { official, fxToday } from './publicRates'
+import { createFxRefresh } from './publicRates'
 import { hash } from './parse'
 import { statusProvider } from './status'
-import { accountManager, visibleWindows, migrateAccounts, nextCheck } from './accounts'
+import { accountManager, visibleWindows, migrateAccounts } from './accounts'
+import { slotIdSchema, slotLabelSchema, providerSchema, slotSchema, insideProfiles } from './profiles'
 import {
   configure,
   configureGithub,
@@ -40,7 +42,7 @@ import {
 } from './deviceSync'
 import { githubAccess, githubCLI, verifyGithub } from './githubSync'
 import { loginTool, firstScan, systemName } from './desktop'
-import { checkClaude } from './claude'
+import { findGemini, geminiErrors } from './gemini'
 import { windowsTool } from './windowsTools'
 type ScanResult = ReturnType<typeof scanAll> | null
 if (!isMainThread) {
@@ -111,7 +113,8 @@ if (!isMainThread) {
   // Antigravity is independent of the legacy CLI's .gemini/tmp log source.
   // Respect explicit opt-out even when only the newer client is installed.
   const observeGemini = () =>
-    (macDesktop || windowsDesktop) && store.get<{ enabled?: boolean }>('src:gemini', {}).enabled !== false
+    (macDesktop || windowsDesktop) &&
+    store.get<{ enabled?: boolean }>('src:antigravity', {}).enabled !== false
   const liveEnabled = (key: Adapter) => (key === 'gemini' && observeGemini()) || enabled(key)
   let islandPreferences =
     process.platform === 'darwin'
@@ -121,7 +124,15 @@ if (!isMainThread) {
         )
       : undefined
   migrateAccounts(store)
-  const accounts = accountManager(store)
+  const inbox = macDesktop ? resetInbox(store) : undefined
+  const accounts = accountManager(store, undefined, inbox?.observe)
+  function dismissRecoveries(provider: string) {
+    const ids = inbox
+      ?.list()
+      .filter((e) => e.provider === provider)
+      .map((e) => e.id)
+    if (ids?.length) inbox?.ack(ids)
+  }
   let connectionChange = 0
   let drive: ReturnType<typeof watchExchange>
   function changed() {
@@ -131,10 +142,8 @@ if (!isMainThread) {
   let accountTimer: NodeJS.Timeout | undefined
   function scheduleAccounts() {
     clearTimeout(accountTimer)
-    const links = accounts.links()
-    const interval = accounts.interval()
     const now = Date.now()
-    const at = Math.min(...quotaProviders.map((key) => nextCheck(links[key], interval, now)))
+    const at = accounts.nextAt(now)
     if (Number.isFinite(at)) accountTimer = setTimeout(pollAccounts, Math.max(250, at - now)).unref()
   }
   function pollAccounts() {
@@ -149,6 +158,12 @@ if (!isMainThread) {
     )
   }
   pollAccounts()
+  void accounts
+    .retryAfterUpgrade()
+    .then((retry) => {
+      if (retry) changed()
+    })
+    .catch(() => {})
   const resets = createOneReset(store, { alignCodexResets: macDesktop })
   let feedTimer: NodeJS.Timeout | undefined
   function scheduleFeed(retry = 0) {
@@ -168,12 +183,10 @@ if (!isMainThread) {
             if (!s.enabled || (s.nextCheckAt ?? 0) > Date.now()) return
             const fresh = await feed.refresh()
             if (fresh.enabled && host && process.env.AIMETER_PARENT) process.stdout.write('changed\n')
-            // Only a new, confirmed Tibo announcement can trigger a lookup.
-            // Never write announcement data into personal quota windows.
-            if (k !== 'codex' || !feed.takeConfirmation() || !accounts.interval()) return
-            const a = accounts.links().codex
-            if (a?.linked && Date.now() - a.checked > 60_000) {
-              await accounts.check('codex')
+            // Only a landed event can trigger a check. A promise is not a grant.
+            if (!feed.takeConfirmation()) return
+            const updated = await accounts.refreshProvider(k, false)
+            if (updated.length) {
               scheduleAccounts()
               changed()
             }
@@ -190,6 +203,17 @@ if (!isMainThread) {
   const preferences = () => {
     const stored = store.get('prefs', defaults)
     return { ...stored, accentColor: resolveAccent(stored.accentColor) }
+  }
+  const fetchRates = createFxRefresh(
+    store,
+    () => new Intl.DateTimeFormat('sv-SE', { timeZone: preferences().zone }).format(Date.now()),
+    changed,
+  )
+  const prices = createPriceRefresh(store, { changed })
+  function backgroundPrices(trigger: 'auto' | 'scan') {
+    // Isolated desktop previews, smoke tests and test workers use a synthetic ledger.
+    if (process.env.ARGUS_OFFLINE_PRICES === '1' || process.env.NODE_TEST_CONTEXT) return
+    void prices.refresh(trigger).catch(() => {})
   }
   type Resolve = (result: ScanResult) => void
   let current: Resolve[] = [],
@@ -212,6 +236,7 @@ if (!isMainThread) {
     failed = !result
     for (const complete of current) complete(result)
     current = []
+    if (result) backgroundPrices('scan')
     changed()
     if (queued.length) startScan()
     else if (worker) releaseAfter(macDesktop && startupScan ? 12000 : 55000)
@@ -304,7 +329,7 @@ if (!isMainThread) {
       claudeMissing ? '未找到 Claude 日志目录' : claude && 'Claude 新增 ' + claudeAdded + ' 条',
       claude && '最近用量 ' + time,
       errors.length ? errors.length + ' 个来源读取异常' : '',
-      checks.length ? '账号额度核实 ' + checks.filter((a) => a.verified).length + '/' + checks.length : '',
+      checks.length ? '账号额度更新 ' + checks.filter((a) => a.verified).length + '/' + checks.length : '',
     ]
       .filter(Boolean)
       .join(' · ')
@@ -339,6 +364,7 @@ if (!isMainThread) {
   }
   schedule()
   sync()
+  backgroundPrices('auto')
   function scheduleDevices() {
     drive?.stop()
     drive = watchExchange(store, () => sync(false, new Set()))
@@ -396,11 +422,16 @@ if (!isMainThread) {
             full = b.epoch !== epoch || b.version > version || !Number.isSafeInteger(b.version)
           const data = store.data(full ? 0 : b.version, full || b.version > 0),
             links = accounts.links()
+          const systemClaude = accounts.primaryId('claude') === 'default'
+          const auth = store.get<State['claudeAuth']>('claudeAuth', undefined)
           return {
             ...data,
+            priceRefresh: prices.state(),
             windows: visibleWindows(data.windows, links),
             accounts: links,
-            oneReset: resets.state(),
+            accountProfiles: accounts.pools(),
+            checkingSlots: accounts.busySlots(),
+            oneReset: { ...resets.state(), recoveries: inbox?.list() },
             windowsLive: windowsDesktop && !!activity,
             // Only the Mac dashboard can join samples to locally named, anonymized projects.
             liveSessions: activity?.liveSessions(liveEnabled, Date.now(), macDesktop) ?? [],
@@ -432,7 +463,11 @@ if (!isMainThread) {
             welcome: store.get('welcome', false),
             firstScan: store.get('firstScan', undefined),
             lastSync: store.get('lastSync', 0),
-            claudeAuth: store.get('claudeAuth', undefined),
+            // A system CLI plan cannot fill in a missing plan on another login.
+            claudeAuth: systemClaude ? auth : undefined,
+            claudeLocalAuth: !systemClaude && auth
+              ? { state: auth.state, method: auth.method, checked: auth.checked, differentDir: auth.differentDir }
+              : undefined,
             sources: store.sources(),
             gateway: gateway?.info(),
           } satisfies State
@@ -495,6 +530,26 @@ if (!isMainThread) {
       case 'reset-feed': {
         resets.feeds[z.enum(resetProviders).parse(b.provider)].setEnabled(z.boolean().parse(b.enabled))
         scheduleFeed()
+        return { ok: true }
+      }
+      case 'reset-ack': {
+        if (!inbox) throw Error('macOS only')
+        const ids = z.array(z.string().max(160)).max(128).parse(b.ids)
+        inbox.ack(ids)
+        for (const k of resetProviders) {
+          const feed = resets.feeds[k]
+          const s = feed.state()
+          if (
+            s.unread &&
+            s.latest &&
+            ids.includes(k + ':' + s.latest.id) &&
+            (s.noticeKeys ?? []).every((key) => ids.includes(k + ':' + key))
+          ) {
+            feed.markRead(s.latest.id)
+            // Only this in-flight default account may share the public acknowledgement.
+            accounts.acknowledge(k)
+          }
+        }
         return { ok: true }
       }
       case 'reset-read': {
@@ -583,48 +638,137 @@ if (!isMainThread) {
         )
           throw Error('请在终端登录')
         if (b.provider === 'gh') {
+          z.strictObject({ provider: z.literal('gh') }).parse(b)
           const file = githubCLI()
           if (!file) throw Error('请先安装 GitHub CLI，然后登录 GitHub')
           process.stdout.write('login ' + JSON.stringify({ file, provider: 'gh', args: [] }) + '\n')
-          return { message: '请在浏览器完成 GitHub 登录，然后核实私人仓库' }
+          return { message: '请在浏览器完成 GitHub 登录，然后检查私人仓库' }
         }
-        const provider = z.enum(['claude', 'codex']).parse(b.provider)
-        const tool = await loginTool(provider)
-        if (!tool)
-          throw Error(
-            provider === 'codex'
-              ? 'Codex 额度核实需要可用的官方命令行'
-              : 'Claude 额度核实需要可用的官方命令行',
-          )
+        const { provider, slotId } = slotSchema.partial({ slotId: true }).parse(b)
+        accounts.home(provider, slotId ?? 'default')
+        const tool = provider === 'gemini' ? await findGemini() : await loginTool(provider)
+        if (!tool) {
+          const missing = {
+            codex: '查看 Codex 额度需要可用的官方命令行',
+            claude: '查看 Claude 额度需要可用的官方命令行',
+            gemini: geminiErrors.missing,
+          }
+          throw Error(missing[provider])
+        }
+        if (provider === 'claude' && slotId && slotId !== 'default') {
+          const selected = { file: tool.file, args: tool.args ?? [] }
+          if (!(await accounts.claudeLoginCheck(slotId, selected))) throw Error('暂不支持多账号')
+        }
         // File and arguments come solely from local discovery and a fixed command per provider.
-        process.stdout.write('login ' + JSON.stringify({ ...tool, provider }) + '\n')
-        return { message: '请在官方页面完成登录，然后点击「连接并核实」或「刷新额度」' }
+        accounts.home(provider, slotId ?? 'default')
+        process.stdout.write(
+          'login ' + JSON.stringify({ file: tool.file, args: tool.args ?? [], provider, slotId }) + '\n',
+        )
+        return { message: '请在官方页面完成登录，然后点击“连接账号”或“刷新额度”' }
+      }
+      case 'account-slot-add': {
+        const { provider, label } = z
+          .strictObject({ provider: providerSchema, label: slotLabelSchema })
+          .parse(b)
+        return accounts.add(provider, label)
+      }
+      case 'account-slot-login-check': {
+        const { slotId } = slotSchema
+          .extend({ provider: z.literal('claude') })
+          .refine((slot) => slot.slotId !== 'default')
+          .parse(b)
+        return { multiAccountSupported: await accounts.claudeLoginCheck(slotId) }
+      }
+      case 'account-slot-rename': {
+        const { provider, slotId, label } = slotSchema.extend({ label: slotLabelSchema }).parse(b)
+        accounts.rename(provider, slotId, label)
+        return { ok: true }
+      }
+      case 'account-slot-primary':
+      case 'account-slot-remove': {
+        const { provider, slotId } = slotSchema.parse(b)
+        const previous = accounts.primaryId(provider)
+        const ids = inbox
+          ?.list()
+          .filter((e) => e.provider === provider)
+          .map((e) => e.id)
+        try {
+          if (op === 'account-slot-primary') {
+            accounts.home(provider, slotId)
+            accounts.primary(provider, slotId)
+          } else await accounts.remove(provider, slotId)
+        } finally {
+          // A poll may have skipped this account during logout. A failed
+          // removal must restore its original refresh schedule as well.
+          scheduleAccounts()
+        }
+        const removed = op === 'account-slot-remove' && slotId === previous
+        if (ids?.length && (removed || previous !== accounts.primaryId(provider))) inbox?.ack(ids)
+        return { ok: true }
+      }
+      case 'account-slot-check': {
+        const { provider, slotId, afterLogin } = z
+          .strictObject({
+            provider: providerSchema,
+            slotId: slotIdSchema.optional(),
+            afterLogin: z.boolean().optional(),
+          })
+          .parse(b)
+        const previous = accounts.primaryId(provider)
+        if (slotId) accounts.home(provider, slotId)
+        const pending = slotId
+          ? accounts.checkSlot(provider, slotId, afterLogin)
+          : accounts.refreshProvider(provider)
+        changed()
+        const result = await pending
+        scheduleAccounts()
+        if (afterLogin && previous === slotId && previous === accounts.primaryId(provider))
+          dismissRecoveries(provider)
+        if (
+          provider === 'gemini' &&
+          slotId &&
+          slotId !== 'default' &&
+          accounts.pools().gemini?.multiAccountSupported === false
+        )
+          return { provider, multiAccountSupported: false }
+        return Array.isArray(result) ? { updated: result.length } : { message: result.message }
+      }
+      case 'account-slot-plan': {
+        const { slotId, plan } = slotSchema
+          .extend({ provider: z.literal('gemini'), plan: z.enum(geminiPlans) })
+          .parse(b)
+        if (!accounts.setManualPlan(plan, slotId)) throw Error('账号状态已变化，请刷新')
+        return { message: '已保存' }
       }
       case 'gemini-plan': {
         if (!macDesktop) throw Error('macOS only')
         const plan = z.enum(geminiPlans).parse(b.plan)
-        if (!accounts.setManualPlan(plan)) return { message: '账号状态已变化，请重新核实' }
+        if (!accounts.setManualPlan(plan)) return { message: '账号状态已变化，请刷新' }
         return { message: '已保存' }
       }
       case 'account-check': {
         const provider = z.enum(quotaProviders).parse(b.provider)
         if (b.disconnect === true) {
           accounts.disconnect(provider)
+          if (accounts.primaryId(provider) === 'default') dismissRecoveries(provider)
           scheduleAccounts()
-          return { message: '已停止核实，不会退出原账号' }
+          return { message: '已停止刷新，不会退出原账号' }
         }
         const result = await accounts.check(provider, process.platform === 'win32' && b.afterLogin === true)
         scheduleAccounts()
         return { message: result.message }
       }
       case 'refresh-linked': {
-        const results = await accounts.refresh(true)
+        const { feeds } = resets.state()
+        const results = await accounts.refresh(true, (k, slot) =>
+          needsResetCheck(slot.reading, feeds[k].previous, Date.now(), slot.primary),
+        )
         scheduleAccounts()
         if (results.length) changed()
         return { updated: results.length }
       }
       case 'claude-status': {
-        const result = await checkClaude(store.sources().find((s) => s.key === 'claude')!.dir)
+        const result = await accounts.claudeStatus()
         store.set('claudeAuth', result)
         return {
           message:
@@ -653,7 +797,8 @@ if (!isMainThread) {
             .parse(b.dir)
             .replace(/^~\//, homedir() + '/'),
         )
-        if ([homedir(), '/'].includes(dir)) throw Error('请选择具体日志目录')
+        if ([homedir(), '/'].includes(dir) || insideProfiles(store.dir, dir))
+          throw Error('请选择具体日志目录')
         const enabled = z.boolean().parse(b.enabled)
         activity?.clear(key)
         store.set('src:' + key, { dir, enabled })
@@ -726,18 +871,6 @@ if (!isMainThread) {
       case 'fx':
         put('fx', fx.parse({ ...b, id: b.day, source: '手动' }))
         break
-      case 'update-fx': {
-        const entry = await fxToday()
-        if (!store.data(store.version()).fx.some((x) => x.day === entry.day)) put('fx', entry)
-        return { message: '汇率日期 ' + entry.day }
-      }
-      case 'update-prices': {
-        const fresh = await official()
-        // Take the snapshot after the fetch so an intervening edit wins.
-        const { prices, updated, checked } = mergePrices(store.data(store.version()).prices, fresh.prices)
-        if (updated) store.set('prices', prices)
-        return { checked, updated, failed: fresh.failed }
-      }
       case 'remove': {
         const k = z.enum(['expenses', 'windows', 'prices', 'cloud', 'fx', 'budgets']).parse(b.kind)
         const records = store.data(store.version())[k]
@@ -758,14 +891,17 @@ if (!isMainThread) {
           gateway = undefined
         } else if (!gateway)
           gateway = await launch(b.target, store.device, (usage) => {
-            if (store.write(usage)) changed()
+            if (store.write(usage)) {
+              backgroundPrices('scan')
+              changed()
+            }
           })
         break
       }
       case 'import':
         return importFile(store, z.string().parse(b.content), b.format, b.commit === true)
       case 'backup':
-        return { format: 'argus-ai-usage-v1', prefs: preferences(), ...store.data() }
+        return { format: 'argus-ai-usage-v1', prefs: preferences(), ...store.backupData() }
       case 'restore':
         return { message: '合并完成，新增 ' + mergeBackup(store, b) + ' 条用量' }
       default:
@@ -785,8 +921,25 @@ if (!isMainThread) {
         : '操作失败，请检查数据格式或网络连接'
   }
   async function dispatch(op: string, payload: unknown) {
+    if (op === 'update-prices') return prices.refresh('manual')
+    // Both desktops already issue these on opening, on wake and at local 09:00.
+    // Keep the two requests independent: FX failure must not delay price updates.
+    if (op === 'auto-fx' || op === 'daily-fx') backgroundPrices('auto')
+    if (op === 'auto-fx' || op === 'daily-fx' || op === 'update-fx') return fetchRates(op)
     const result = await action(op, payload)
-    if (!['state', 'status', 'refresh-linked', 'sync', 'windows-tools', 'icloud-local'].includes(op))
+    if (op === 'restore' || (op === 'import' && (payload as { commit?: boolean }).commit === true))
+      backgroundPrices('scan')
+    if (
+      ![
+        'state',
+        'status',
+        'refresh-linked',
+        'sync',
+        'windows-tools',
+        'icloud-local',
+        'account-slot-login-check',
+      ].includes(op)
+    )
       changed()
     return result
   }

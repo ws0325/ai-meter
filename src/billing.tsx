@@ -1,209 +1,37 @@
-import { ModalActions } from './ui'
 import { tr } from './i18n'
-import { useState } from 'react'
+import { cycleEnd } from '../shared/planValue'
+import { planSuggestions } from './planSummary'
+import { billName, paidFor, paidUsage, usageName } from '../shared/plans'
+import { billState, type MissingPrice } from './billState'
+import { PriceForm } from './manage'
+import { Fragment, useState } from 'react'
 import { Plus, Coins, Wallet, CreditCard, ArrowUpRight, Pencil, Trash2 } from 'lucide-react'
-import { kinds, currencies, type Expense, adapters } from '../shared/types'
+import type { Expense } from '../shared/types'
 import {
   type View,
-  type Row,
+  paymentCount,
   sum,
   compact,
-  unique,
   pct,
-  group,
+  spending,
   summarize,
   costKind,
   paidValue,
   money,
 } from './core'
-import { Panel, Empty, Table, Modal, form, Field, Brand } from './ui'
+import { Panel, Empty, Table, Modal, Brand } from './ui'
 import { KPI, palette } from './dashboard'
-export const tools = [
-  'ChatGPT',
-  'Claude',
-  'Gemini',
-  'DeepSeek',
-  'OpenAI',
-  'OpenRouter',
-  '百炼',
-  '智谱',
-  'Kimi',
-  'MiniMax',
-  'Cursor',
-  'GitHub Copilot',
-]
-export function suggestions(v: View) {
-  return unique([
-    ...Object.values(adapters).map((x) => x.name),
-    ...tools,
-    ...v.all.map((r) => r.platform),
-    ...v.state.expenses.map((x) => x.platform),
-  ])
-}
-export const possibleClients: Record<string, string> = {
-  ChatGPT: 'Codex',
-  Claude: 'Claude Code',
-  Gemini: 'Gemini CLI',
-  智谱: 'ZCode',
-  百炼: 'Qwen Code',
-  Kimi: 'Kimi Code',
-}
-const optional = (s?: string) => s?.trim() || undefined
-export function ExpenseForm({
-  v,
-  initial,
-  close,
-}: {
-  v: View
-  initial: Partial<Expense>
-  close: () => void
-}) {
-  const [kind, choose] = useState(initial.kind || '订阅'),
-    [platform, set] = useState(initial.platform || '')
-  const [client, pick] = useState(initial.client || '')
-  const clients = unique([...Object.values(adapters).map((x) => x.name), ...v.all.map((x) => x.client)])
-  const accounts = unique(v.all.filter((x) => x.client === (client || platform)).map((r) => r.account))
-  return (
-    <Modal
-      title={initial.id ? tr('编辑账单') : kind === '订阅' ? tr('添加订阅付款') : tr('添加收支记录')}
-      close={close}
-    >
-      <form
-        className="pad stack"
-        onSubmit={form(async (o) => {
-          if (
-            await v.act(
-              'expense',
-              {
-                ...o,
-                id: initial.id,
-                amount: +o.amount,
-                renew: optional(o.renew),
-                end: optional(o.end),
-                client: optional(o.client),
-                account: optional(o.account),
-                plan: optional(o.plan),
-              },
-              tr('账单已保存'),
-            )
-          )
-            close()
-        })}
-      >
-        <div className="pair">
-          <Field title={tr('费用类别')}>
-            <select name="kind" value={kind} onChange={(e) => choose(e.target.value as Expense['kind'])}>
-              {kinds.map((k) => (
-                <option key={k} value={k}>
-                  {tr(k)}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field title={tr('平台')}>
-            <input
-              required
-              name="platform"
-              list="platformNames"
-              placeholder={tr('如 Claude Code')}
-              value={platform}
-              onChange={(e) => {
-                set(e.target.value)
-                pick(possibleClients[e.target.value] || '')
-              }}
-            />
-          </Field>
-        </div>
-        <datalist id="platformNames">
-          {suggestions(v).map((x) => (
-            <option key={x}>{x}</option>
-          ))}
-        </datalist>
-        <div className="pair">
-          <Field title={kind === '订阅' ? tr('本次实付金额') : tr('金额（正数）')}>
-            <input type="number" step="any" min="0" name="amount" required defaultValue={initial.amount} />
-          </Field>
-          <Field title={tr('原始币种')}>
-            <select name="currency" defaultValue={initial.currency || v.state.prefs.currency}>
-              {currencies.map((x) => (
-                <option key={x}>{x}</option>
-              ))}
-            </select>
-          </Field>
-        </div>
-        <Field title={kind === '订阅' ? tr('付款 / 本期开始日') : tr('入账日期')}>
-          <input type="date" name="day" max={v.today} required defaultValue={initial.day || v.today} />
-        </Field>
-        {kind === '订阅' && (
-          <>
-            <div className="pair">
-              <Field title={tr('方案名称')}>
-                <input name="plan" placeholder={tr('如 Pro')} defaultValue={initial.plan} />
-              </Field>
-              <Field title={tr('续费日期')}>
-                <input name="renew" type="date" defaultValue={initial.renew} />
-              </Field>
-            </div>
-            <Field title={tr('用于比较的客户端')}>
-              <select name="client" value={client} onChange={(e) => pick(e.target.value)}>
-                <option value="">
-                  {tr('同名平台 ·')} {platform || tr('请选择平台')}
-                </option>
-                {clients.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
-            </Field>
-            <Field title={tr('提前终止日（可选）')}>
-              <input type="date" name="end" defaultValue={initial.end} />
-            </Field>
-          </>
-        )}
-        <Field title={tr('账户标识（留空匹配该工具全部账户）')}>
-          <input
-            name="account"
-            list="accounts"
-            defaultValue={initial.account}
-            placeholder={tr('选择日志中的匿名账户或填入别名')}
-          />
-        </Field>
-        <datalist id="accounts">
-          {accounts.map((a) => (
-            <option key={a}>{a}</option>
-          ))}
-        </datalist>
-        <p>
-          {kind === '订阅'
-            ? tr('只记本次实际付款，不自动续记。等效费用按真实 Token 另算，不设订阅金额上限。')
-            : tr('充值和赠送单列。请勿再录入用量文件中已包含的实际消费。')}
-        </p>
-        <ModalActions close={close}>
-          <button className="primary">{tr('保存账单')}</button>
-        </ModalActions>
-      </form>
-    </Modal>
-  )
-}
-function matches(r: Row, x: Expense) {
-  return (
-    (x.client ? r.client === x.client : r.platform === x.platform) && (!x.account || x.account === r.account)
-  )
-}
-function nextMonth(day: string) {
-  const d = new Date(day)
-  d.setUTCDate(1)
-  d.setUTCMonth(d.getUTCMonth() + 1)
-  return d.toISOString().slice(0, 10)
-}
+import { ExpenseForm } from './expenseForm'
+export { ExpenseForm, suggestions } from './expenseForm'
 export function Billing({ v }: { v: View }) {
   const [edit, open] = useState<Partial<Expense>>(),
     [remove, ask] = useState<Expense>()
-  const subs = v.state.expenses.filter((e) => e.kind === '订阅').sort((a, b) => b.day.localeCompare(a.day))
-  const subRows = v.expenses.filter((e) => e.kind === '订阅'),
-    subPaid = sum(subRows, (e) => paidValue(e, v.ctx)),
-    data = summarize(v.rows)
-  const ledger = sum(v.expenses.filter(costKind), (e) => paidValue(e, v.ctx)),
-    paid = ledger != null || data.paid != null ? (ledger ?? 0) + (data.paid ?? 0) : undefined
+  const [expanded, expand] = useState(false)
+  const [price, setPrice] = useState<MissingPrice>()
+  const data = summarize(v.rows)
+  const { plans: cards, total: paid, cash, inside, outside, missing } = spending(v, data)
+  const candidates = planSuggestions(v).filter(x=>!v.platform||v.platform==='全部平台'||paidFor(x,v.platform))
+  const subs = [...inside, ...outside].filter((x) => x.kind === '订阅')
   const top = sum(
     v.expenses.filter((x) => x.kind === '充值'),
     (e) => paidValue(e, v.ctx),
@@ -216,11 +44,6 @@ export function Billing({ v }: { v: View }) {
   )
   const monthRows = v.all.filter((x) => x.day.startsWith(month)),
     monthEq = sum(monthRows, (x) => x.equiv)
-  const matched = subs.filter(
-    (x) => x.day <= v.to && (!x.renew || x.renew > v.from) && (!x.end || x.end > v.from),
-  )
-  const signature = (x: Expense) => JSON.stringify([x.platform, x.client, x.account, x.plan])
-  const cards = group(matched, signature).map(([, items]) => items[0])
   return (
     <>
       <div className="between">
@@ -230,14 +53,16 @@ export function Billing({ v }: { v: View }) {
           {tr('添加账单')}
         </button>
       </div>
+      {missing && <p>{tr('部分记录缺少汇率，实际支出可能不完整。')}</p>}
       <div className="kpis bill-summary">
         <KPI
           id="paid"
-          title={tr('实际总支出')}
+          title={tr('实际支出')}
           value={fmt(paid)}
           color={palette[1]}
           icon={<Wallet />}
-          caption={
+          caption={cards.length ? tr('{0} 个订阅在用', cards.length) : tr('按已录入账单')}
+          hint={
             paid != null && data.total
               ? tr('每百万 Token ') + fmt((paid / data.total) * 1e6, 4)
               : tr('按已录入账单')
@@ -245,11 +70,11 @@ export function Billing({ v }: { v: View }) {
         />
         <KPI
           id="subscription"
-          title={tr('订阅实付')}
-          value={fmt(subPaid)}
+          title={tr('本期付款')}
+          value={fmt(cash)}
           color={palette[2]}
           icon={<CreditCard />}
-          caption={subRows.length + tr(' 笔付款')}
+          caption={paymentCount(inside.filter(costKind).length)}
         />
         <KPI
           id="topup"
@@ -276,23 +101,25 @@ export function Billing({ v }: { v: View }) {
           </small>
         }
       >
-        {!cards.length ? (
+        {candidates.map(x => (
+          <div className="between" key={x.platform}>
+            <Brand name={billName(x)} />
+            <small>{tr('已识别套餐，请确认实付金额与周期')}</small>
+            <button className="link" onClick={()=>open(x)}>{tr('填写实付')}</button>
+          </div>
+        ))}
+        {!cards.length && !candidates.length ? (
           <Empty>{tr('暂无订阅记录。在「添加账单」中选择「订阅」，就能对比实付金额和 API 等效费用。')}</Empty>
         ) : (
           <div className="plans">
             {cards.map((x) => {
-              const end = x.end || x.renew || nextMonth(x.day)
-              const use = v.all.filter((r) => matches(r, x) && r.day >= x.day && r.day < end),
-                g = summarize(use),
-                amount = paidValue(x, v.ctx)
-              const multiplier = amount && g.equiv != null ? g.equiv / amount : undefined
+              const end = cycleEnd(x)
+              const g = billState(x, v.all, v.ctx, v.state.priceRefresh)
               return (
                 <div className="plan" key={x.id}>
                   <div className="between">
-                    <Brand name={x.platform} />
-                    <span>
-                      {x.plan || tr('订阅')} · {money(x.amount, x.currency)}
-                    </span>
+                    <Brand name={billName(x)} />
+                    <span>{money(x.amount, x.currency)}</span>
                     <button className="icon" title={tr('编辑付款')} onClick={() => open(x)}>
                       <Pencil />
                     </button>
@@ -300,19 +127,25 @@ export function Billing({ v }: { v: View }) {
                   <div className="valuegrid">
                     <div>
                       <small>{tr('本期实付')}</small>
-                      <strong>{fmt(amount)}</strong>
+                      <strong>{fmt(g.paid)}</strong>
                     </div>
                     <div>
                       <small>{tr('本期 API 等效')}</small>
                       <strong className="estimate">{fmt(g.equiv)}</strong>
                     </div>
-                    <div>
+                    <div data-state={g.status} title={g.tooltip} style={{ overflowWrap: 'anywhere' }}>
                       <small>{tr('等效倍数')}</small>
-                      <strong>{multiplier == null ? '—' : +multiplier.toFixed(2) + '×'}</strong>
+                      <strong>{g.multiple}</strong>
+                      {g.note && <small style={{ display: 'block', textWrap: 'balance' }}>{g.note}</small>}
+                      {g.price && (
+                        <button className="link" onClick={() => setPrice(g.price)}>
+                          {tr('填写单价')}
+                        </button>
+                      )}
                     </div>
                   </div>
                   <p>
-                    {x.client || x.platform} · {x.day} {tr('起 ·')}{' '}
+                    {paidUsage(x).map(usageName).join(' / ')} · {x.day} {tr('起 ·')}{' '}
                     {x.end ? tr('终止 ') + x.end : x.renew ? tr('续费 ') + x.renew : tr('统计至当月月底')} ·{' '}
                     {compact(g.total)} Token ·{' '}
                     {g.coverage == null ? tr('无匹配用量') : tr('计价覆盖 ') + pct(g.coverage, 2)}
@@ -325,7 +158,7 @@ export function Billing({ v }: { v: View }) {
                       {tr('登记下期付款')}
                     </button>
                   )}
-                  {multiplier != null && multiplier < 1 && end <= v.today && (
+                  {g.ratio != null && g.ratio < 1 && end <= v.today && (
                     <p>{tr('本期已匹配的用量折算低于实付，请核对日志覆盖。')}</p>
                   )}
                 </div>
@@ -340,18 +173,21 @@ export function Billing({ v }: { v: View }) {
         </p>
       </Panel>
       <Panel title={tr('收支明细')}>
-        {v.expenses.length ? (
+        {inside.length || outside.length ? (
           <Table
             cols={[tr('日期'), tr('平台'), tr('类别'), tr('原币金额'), tr('折算金额'), tr('汇率日期'), '']}
           >
-            {v.expenses
-              .slice()
-              .sort((a, b) => b.day.localeCompare(a.day))
-              .map((x) => (
+            {[...inside, ...outside.slice(0, expanded ? undefined : 12)].map((x, i) => (
+              <Fragment key={x.id}>
+                {i === inside.length && (
+                  <tr>
+                    <th colSpan={7}>{tr('这个时段以外的付款')}</th>
+                  </tr>
+                )}
                 <tr key={x.id}>
                   <td>{x.day}</td>
                   <td>
-                    <Brand name={x.platform} />
+                    <Brand name={billName(x)} />
                   </td>
                   <td>{tr(x.kind)}</td>
                   <td>{money(x.amount, x.currency)}</td>
@@ -370,7 +206,17 @@ export function Billing({ v }: { v: View }) {
                     </button>
                   </td>
                 </tr>
-              ))}
+              </Fragment>
+            ))}
+            {!expanded && outside.length > 12 && (
+              <tr>
+                <td colSpan={7}>
+                  <button className="link" onClick={() => expand(true)}>
+                    {tr('显示全部 {0} 笔', outside.length)}
+                  </button>
+                </td>
+              </tr>
+            )}
           </Table>
         ) : (
           <Empty>{tr('暂无手动付款或账单导入记录')}</Empty>
@@ -382,6 +228,7 @@ export function Billing({ v }: { v: View }) {
         )}
       </Panel>
       {edit && <ExpenseForm v={v} initial={edit} close={() => open(undefined)} />}
+      {price && <PriceForm v={v} item={price} close={() => setPrice(undefined)} />}
       {remove && <RemoveExpense v={v} remove={remove} close={() => ask(undefined)} />}
     </>
   )
@@ -392,7 +239,7 @@ export function RemoveExpense({ v, remove, close }: { v: View; remove: Expense; 
     <Modal title={tr('删除账单？')} close={close}>
       <div className="pad stack">
         <p>
-          {remove.day} · {remove.platform} · {money(remove.amount, remove.currency)}
+          {remove.day} · {billName(remove)} · {money(remove.amount, remove.currency)}
           {tr('。相关 Token 记录将保留。')}
         </p>
         <button

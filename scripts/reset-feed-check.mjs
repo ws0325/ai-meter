@@ -170,7 +170,7 @@ async function run() {
       TMP: root,
       TEMP: root,
       TMPDIR: root,
-      AI_METER_HOME: join(root, 'profile'),
+      ARGUS_OFFLINE_PRICES: '1', AI_METER_HOME: join(root, 'profile'),
       ARGUS_DESKTOP_PIPE: '1',
       AIMETER_PARENT: String(process.pid),
     },

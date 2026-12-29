@@ -91,7 +91,7 @@ const repoShape = z.object({
 const userShape = z.object({ id: z.int().positive(), login: z.string().min(1).max(100) })
 export async function githubAccess(repository: unknown, request: GitHubAPI = api): Promise<GitHubIdentity> {
   const name = slug.safeParse(repository)
-  if (!name.success) throw new SyncIssue('请填写 GitHub 所有者名和仓库名，例如 owner/argus-ai-usage-private')
+  if (!name.success) throw new SyncIssue('请填写 GitHub 所有者名和仓库名，例如 owner/quotawink-private')
   const [user, repo] = await Promise.all([
     request('user').then((v) => userShape.parse(v)),
     request('repos/' + name.data).then((v) => repoShape.parse(v)),
@@ -100,7 +100,7 @@ export async function githubAccess(repository: unknown, request: GitHubAPI = api
   if (repo.archived || repo.disabled || !repo.permissions?.push)
     throw new SyncIssue('此账号需要该私人仓库的读写权限')
   if (repo.full_name.toLowerCase() !== name.data.toLowerCase())
-    throw new SyncIssue('仓库地址已改变，请重新核实')
+    throw new SyncIssue('仓库地址已改变，请重新检查')
   return { repository: repo.full_name, repoId: repo.id, user: user.login, userId: user.id }
 }
 export async function verifyGithub(input: unknown, request: GitHubAPI = api) {
@@ -183,12 +183,12 @@ export async function transferGithub(
     check()
     const saved = z.object({ content: z.object({ sha }) }).parse(
       await request(prefix + '/contents/' + remotePath + '/' + name, {
-        message: 'Sync Argus AI Usage records [skip ci]',
+        message: 'Sync QuotaWink records [skip ci]',
         content: bytes.toString('base64'),
         ...(old ? { sha: old } : {}),
       }),
     )
-    if (saved.content.sha !== blobSHA(bytes)) throw new SyncIssue('未能核实上传结果，请重试')
+    if (saved.content.sha !== blobSHA(bytes)) throw new SyncIssue('未能确认上传结果，请重试')
   }
   return received
 }

@@ -2,7 +2,7 @@ Interaction reference: CodexIsland by Eric Park
 https://github.com/ericjypark/codex-island
 Revision 2a1e0aa713b67993b95dbc1814ac645cfb27a702
 
-Argus AI Usage uses its own interface, data service, charts, and window controller.
+QuotaWink uses its own interface, data service, charts, and window controller.
 No CodexIsland binary, provider clients or third-party images are embedded.
 The reference project's permission notice is reproduced below.
 

@@ -3,17 +3,48 @@ import SwiftUI
 
 @MainActor private class IslandPanel: NSPanel {
   weak var owner: MeterIsland?
+  private var pressedAt: CGFloat?
+  private var dragged = false
   override var canBecomeKey: Bool {
     guard let model = owner?.model else { return false }
     return model.phase == .expanded && !model.panelPinned
   }
   override var canBecomeMain: Bool { false }
+  override func becomeKey() {
+    super.becomeKey()
+    // Opening via mouse or shortcut must not leave a keyboard focus ring
+    // around the first tab. The first Tab press enters the normal key loop.
+    makeFirstResponder(nil)
+  }
   override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
     frameRect
   }
   override func sendEvent(_ event: NSEvent) {
     if owner?.handle(event) == true { return }
+    // AppKit can lose SwiftUI's focus proxies when glass wells are inserted
+    // or replaced on a tab change. Refresh the loop before Tab / Shift-Tab.
+    if event.type == .keyDown && event.keyCode == 48 { recalculateKeyViewLoop() }
+    // SwiftUI still clicks a wide button when a drag ends inside the same
+    // row. End that press outside the controls, even if the pointer returned.
+    if event.type == .leftMouseDown {
+      pressedAt = event.locationInWindow.x
+      dragged = false
+    } else if event.type == .leftMouseDragged, let pressedAt {
+      if abs(event.locationInWindow.x - pressedAt) > 6 { dragged = true }
+    } else if event.type == .leftMouseUp {
+      pressedAt = nil
+      if dragged, let cancelled = NSEvent.mouseEvent(
+        with: .leftMouseUp, location: CGPoint(x: -40, y: -40), modifierFlags: event.modifierFlags,
+        timestamp: event.timestamp, windowNumber: windowNumber, context: nil,
+        eventNumber: event.eventNumber, clickCount: event.clickCount, pressure: 0)
+      {
+        dragged = false
+        super.sendEvent(cancelled)
+        return
+      }
+    }
     super.sendEvent(event)
+    if event.type == .leftMouseUp && firstResponder !== self { makeFirstResponder(nil) }
   }
 
   static func make(_ rect: CGRect) -> IslandPanel {
@@ -50,6 +81,7 @@ import SwiftUI
   private let panel: IslandPanel
   private var host: IslandCanvas?
   private var edge: NSTrackingArea?
+  private var trackingHotZone = false
   private var buttonEdge: NSTrackingArea?
   private var hoverTask: DispatchWorkItem?
   private var expiryTask: DispatchSourceTimer?
@@ -58,6 +90,8 @@ import SwiftUI
     private(set) var presentationCount = 0
     var testPanel: NSPanel { panel }
     var watchingEscape: Bool { escapeCheck != nil }
+    var testDisplays: (() -> IslandPlacement?)?
+    var testRunEffects = false
   #endif
   private typealias Session = MeterSummary.LiveSession
   private struct Occupancy {
@@ -72,6 +106,7 @@ import SwiftUI
   private var displays = Set<NSNumber>()
   private let clock: () -> Date
   private let readEscape: (() -> Bool)?
+  private let pointerPressed: () -> Bool
   private let pointerLocation: () -> NSPoint
   private var pointerInside: Bool { panel.frame.contains(pointerLocation()) }
   private var escapeWasDown = false
@@ -79,30 +114,40 @@ import SwiftUI
   private var outsideClick: Any?
   private var escapeCheck: DispatchSourceTimer?
   var isAccentClick: ((NSEvent) async -> Bool)?
-  private var lastScroll = -Double.infinity
   private var suppressed = false
   private var shuttingDown = false
   private let test: Bool
+  private var effectsEnabled: Bool {
+    #if ISLAND_TESTS
+      if testRunEffects { return true }
+    #endif
+    return !test
+  }
   private var reduceMotion: Bool {
-    NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || test
+    NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !effectsEnabled
   }
 
   static func placement(for bar: MeterBar) -> IslandPlacement? {
     let screens = NSScreen.screens
-    if let screen = screens.first(where: {
-      $0.safeAreaInsets.top > 0 && $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil
-    }) {
-      return IslandPlacement(
-        frame: screen.frame, visible: screen.visibleFrame,
-        inset: screen.safeAreaInsets.top, left: screen.auxiliaryTopLeftArea,
-        right: screen.auxiliaryTopRightArea, anchor: nil)
-    }
     let status = bar.islandButton?.window
-    guard let screen = status?.screen ?? NSScreen.main ?? screens.first else { return nil }
-    let anchor = bar.visibleOnScreen ? status?.frame : nil
-    return IslandPlacement(
-      frame: screen.frame, visible: screen.visibleFrame,
-      inset: 0, left: nil, right: nil, anchor: anchor)
+    let settings = bar.islandPreferences
+    let placements = screens.map { screen in
+      let anchor = status?.screen == screen && bar.visibleOnScreen ? status?.frame : nil
+      return IslandPlacement(
+        frame: screen.frame, visible: screen.visibleFrame, inset: screen.safeAreaInsets.top,
+        left: screen.auxiliaryTopLeftArea, right: screen.auxiliaryTopRightArea,
+        anchor: anchor, position: settings.noNotch)
+    }
+    return IslandPlacement.select(
+      placements, main: NSScreen.main.flatMap { screens.firstIndex(of: $0) },
+      status: status?.screen.flatMap { screens.firstIndex(of: $0) }, target: settings.display)
+  }
+
+  private func placement() -> IslandPlacement? {
+    #if ISLAND_TESTS
+      if let testDisplays { return testDisplays() }
+    #endif
+    return test ? model.placement : Self.placement(for: bar)
   }
 
   @available(*, unavailable)
@@ -111,9 +156,11 @@ import SwiftUI
   init(
     bar: MeterBar, placement: IslandPlacement, test: Bool = false,
     clock: @escaping () -> Date = Date.init, readEscape: (() -> Bool)? = nil,
+    pointerPressed: @escaping () -> Bool = { NSEvent.pressedMouseButtons != 0 },
     pointerLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation }
   ) {
     self.clock = clock
+    self.pointerPressed = pointerPressed
     self.pointerLocation = pointerLocation
     self.readEscape = test ? readEscape : { CGEventSource.keyState(.combinedSessionState, key: 53) }
     self.bar = bar
@@ -121,11 +168,11 @@ import SwiftUI
     let state = IslandModel(placement: placement, preferences: bar.displayDefaults)
     state.preferencesConfig = bar.islandPreferences
     model = state
-    panel = IslandPanel.make(placement.rect(.idle))
+    panel = IslandPanel.make(placement.hoverZone)
     super.init()
     model.onDismiss = { [weak self] in self?.dismiss($0) }
     panel.owner = self
-    panel.title = tr("Argus AI Usage 灵动岛")
+    panel.title = tr("QuotaWink 灵动岛")
     panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
     panel.isOpaque = false
     panel.backgroundColor = .clear
@@ -140,7 +187,7 @@ import SwiftUI
     ]
     bar.island = self
     if test {
-      preferencesChanged()
+      relocate()
       return
     }
     displays = Self.displayNumbers
@@ -189,30 +236,61 @@ import SwiftUI
   }
   func displayChanged(disconnected: Bool) {
     // Switching into a full-screen app can also change the visible frame.
-    if disconnected || !model.panelPinned { relocate() }
+    if disconnected || !model.panelPinned || placement()?.frame != model.placement.frame {
+      relocate()
+    }
   }
 
-  // Don't retain a SwiftUI view tree while the island is hidden. Menu-bar-only
-  // launches and Macs without a notch pay for a view only after an actual reveal.
+  // The same panel alternates between a transparent tracking area and the
+  // visible canvas. It never keeps an offscreen SwiftUI tree or a global
+  // mouse monitor. The tracking area receives enter/exit even in click-through
+  // windows; do not set the window's alpha to zero.
+  private func track(_ view: NSView) {
+    if let edge { panel.contentView?.removeTrackingArea(edge) }
+    panel.contentView = view
+    view.autoresizingMask = [.width, .height]
+    let tracking = makeTracking()
+    view.addTrackingArea(tracking)
+    edge = tracking
+  }
   private func attachContent() {
     guard host == nil else { return }
     let host = IslandCanvas(frame: CGRect(origin: .zero, size: panel.frame.size))
     self.host = host
-    host.autoresizingMask = [.width, .height]
-    panel.contentView = host
-    let tracking = makeTracking()
-    host.addTrackingArea(tracking)
-    edge = tracking
+    trackingHotZone = false
+    track(host)
   }
   private func releaseContent() {
-    guard let host else { return }
-    host.cancel()
-    if let edge { host.removeTrackingArea(edge) }
-    self.edge = nil
-    self.host = nil
+    host?.cancel()
+    host = nil
+    trackingHotZone = false
+    if let edge { panel.contentView?.removeTrackingArea(edge) }
+    edge = nil
     panel.contentView = nil
   }
+  private func rest() {
+    cancelHover()
+    scheduleExpiry(at: nil)
+    if !bar.islandEnabled || suspended || shuttingDown {
+      panel.orderOut(nil)
+      releaseContent()
+      return
+    }
+    panel.ignoresMouseEvents = true
+    panel.hasShadow = false
+    if panel.isKeyWindow { panel.resignKey() }
+    if !trackingHotZone {
+      releaseContent()
+      track(NSView(frame: CGRect(origin: .zero, size: model.placement.hoverZone.size)))
+      trackingHotZone = true
+    }
+    panel.setFrame(model.placement.hoverZone, display: false)
+    if !test && !panel.isVisible { panel.orderFrontRegardless() }
+  }
   var hasAttachedContent: Bool { host != nil }
+  var hasScheduledWork: Bool {
+    hoverTask != nil || expiryTask != nil || escapeCheck != nil || host?.isAnimating == true
+  }
   private func makeTracking() -> NSTrackingArea {
     NSTrackingArea(
       rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
@@ -230,7 +308,7 @@ import SwiftUI
     panel.close()
   }
   @objc func orderOut() {
-    hoverTask?.cancel()
+    cancelHover()
     clearPin()
     scheduleExpiry(at: nil)
     suspended = true
@@ -247,15 +325,18 @@ import SwiftUI
   }
   @objc func relocate() {
     guard !shuttingDown, waitingFor.isEmpty else { return }
+    cancelHover()
     if let buttonEdge {
       bar.islandButton?.removeTrackingArea(buttonEdge)
       self.buttonEdge = nil
     }
-    guard let layout = test ? model.placement : Self.placement(for: bar) else {
+    guard let layout = placement() else {
       orderOut()
       return
     }
     if model.placement != layout { model.placement = layout }
+    model.preferencesConfig = bar.islandPreferences
+    if !test { IslandHaloView.prepare(size: layout.mark) }
     if !bar.islandEnabled {
       orderOut()
       model.history = IslandHistory()
@@ -275,8 +356,14 @@ import SwiftUI
   }
 
   func preferencesChanged() {
-    if model.preferencesConfig != bar.islandPreferences {
+    let previous = model.preferencesConfig
+    if previous != bar.islandPreferences {
       model.preferencesConfig = bar.islandPreferences
+      if previous.display != bar.islandPreferences.display
+        || previous.noNotch != bar.islandPreferences.noNotch {
+        relocate()
+        return
+      }
     }
     guard bar.islandEnabled, !suspended, !shuttingDown else { return }
     // Keep the controls under the pointer when unpinning the last idle provider.
@@ -294,7 +381,7 @@ import SwiftUI
     if model.phase == .expanded { model.holdUsageOrder(value) }
     // The menu can open the panel even while the island itself is turned off.
     guard bar.islandEnabled, !suspended else { return list(value) }
-    let title = tr("Argus AI Usage 灵动岛")
+    let title = tr("QuotaWink 灵动岛")
     if panel.title != title { panel.title = title }
     let now = clock()
     updateTools(value, now: now)
@@ -386,21 +473,26 @@ import SwiftUI
     if sessions != model.sessions { model.sessions = sessions }
     let tools = IslandProvider.top(
       value, at: now, preferences: config, keeping: model.active)
-    if tools != model.active {
-      let wasEmpty = model.active.isEmpty
-      model.active = tools
-      if !wasEmpty && tools.isEmpty && !manuallyOpened && !model.panelPinned {
-        collapseToHidden()
-      } else if model.phase != .expanded {
-        // Expanded content observes the model directly. Replacing its view
-        // tree on a slot change would discard scroll and keyboard focus.
+    if model.phase == .expanded && summary.liveSessions != nil { manuallyOpened = true }
+    let lostLastTool = !model.active.isEmpty && tools.isEmpty
+    if tools != model.active { model.active = tools }
+    if (lostLastTool && !manuallyOpened && !model.panelPinned)
+      || (model.phase == .preview && !model.canPreview) {
+      collapseToHidden()
+    } else if model.phase != .expanded {
+      // A change of words can grow a wing without changing its occupant.
+      // Keep the existing view (and its lamp) when the geometry is identical.
+      let hidden = model.phase == .idle && !model.hasCompactPanel
+      if hidden ? !trackingHotZone : host?.pose != IslandPose(model) {
         transition(model.phase)
       }
     }
     list(summary)
-    // One deadline for the next change. No extra periodic work when idle.
+    // Waiting and stopped items can still be read on the live page. At rest
+    // there is no timer: recompute the deadlines before the next reveal.
     let deadlines = value.liveSessions?.map(\.deadline) ?? value.activeTools?.map(\.until) ?? []
-    scheduleExpiry(at: deadlines.filter { $0 > ms }.min())
+    let next = deadlines.filter { $0 > ms }.min()
+    scheduleExpiry(at: model.phase != .idle || model.hasCompactPanel ? next : nil)
   }
 
   // Follow the accounts on this Mac. The first reading or a new account can add
@@ -418,7 +510,7 @@ import SwiftUI
     expiryTask?.cancel()
     expiryTask = nil
     nextExpiry = deadline
-    guard !test, let until = deadline else { return }
+    guard effectsEnabled, let until = deadline else { return }
     let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
     timer.setEventHandler { [weak self] in
       guard let self, self.nextExpiry == until else { return }
@@ -437,56 +529,65 @@ import SwiftUI
     timer.activate()
   }
   private func collapseToHidden() {
-    suppressed = false
+    // Replacing the view under a stationary pointer can send a second
+    // mouseEntered. A dismiss must last until the pointer really leaves.
+    suppressed = model.placement.hoverZone.contains(pointerLocation())
     transition(.idle)
   }
 
-  override func mouseEntered(with event: NSEvent) {
+  private func cancelHover() {
     hoverTask?.cancel()
+    hoverTask = nil
+  }
+  private var hovering: Bool {
+    let point = pointerLocation()
+    return panel.frame.contains(point) || model.placement.anchor?.contains(point) == true
+  }
+  override func mouseEntered(with event: NSEvent) {
+    cancelHover()
     if model.panelPinned { watchEscape() }
-    guard !suppressed, !model.active.isEmpty, bar.islandEnabled,
-      model.phase == .idle
-    else { return }
-    let task = DispatchWorkItem { [weak self] in self?.preview() }
+    guard !suppressed, model.canPreview, bar.islandEnabled, !suspended,
+      model.phase == .idle else { return }
+    let task = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.hoverTask = nil
+      if self.hovering && !self.pointerPressed() { self.preview() }
+    }
     hoverTask = task
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.075, execute: task)
   }
   override func mouseExited(with event: NSEvent) {
     if escapeCheck != nil, event.window === panel || !pointerInside { stopWatchingEscape() }
+    guard !hovering else { return }
     suppressed = false
-    hoverTask?.cancel()
+    cancelHover()
     guard model.phase == .preview else { return }
     let task = DispatchWorkItem { [weak self] in
-      guard let self, self.model.phase == .preview else { return }
-      let point = NSEvent.mouseLocation
-      if self.panel.frame.contains(point) || self.model.placement.anchor?.contains(point) == true {
-        return
-      }
-      self.collapse()
+      guard let self else { return }
+      self.hoverTask = nil
+      if self.model.phase == .preview && !self.hovering { self.collapse() }
     }
     hoverTask = task
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: task)
   }
   func preview() {
-    guard !model.active.isEmpty, !suspended, model.phase == .idle,
-      bar.islandEnabled
-    else { return }
-    if model.placement.statusAnchored, let placement = Self.placement(for: bar), !test {
-      model.placement = placement
-    }
+    guard !shuttingDown, !suspended, model.phase == .idle, bar.islandEnabled else { return }
+    if trackingHotZone, let summary = bar.summary { updateTools(summary, now: clock()) }
+    guard model.canPreview else { return }
+    if model.placement.statusAnchored, let placement = placement() { model.placement = placement }
     transition(.preview)
+    if let summary = bar.summary { updateTools(summary, now: clock()) }
   }
   func expand(manual: Bool = false) {
-    guard !shuttingDown, !suspended, manual || (bar.islandEnabled && !model.active.isEmpty) else {
-      return
-    }
+    guard !shuttingDown, !suspended,
+      manual || (bar.islandEnabled && (model.phase == .preview || model.hasCompactPanel))
+    else { return }
     // A click on a wing is just as intentional as the menu or keyboard shortcut.
-    manuallyOpened = manual || bar.summary?.liveSessions != nil
-    if !test, let placement = Self.placement(for: bar), model.placement != placement {
-      model.placement = placement
-    }
+    manuallyOpened = manual || bar.summary?.liveSessions != nil || model.active.isEmpty
+    if let placement = placement(), model.placement != placement { model.placement = placement }
     model.page = .quota
     transition(.expanded)
+    if bar.islandEnabled, let summary = bar.summary { updateTools(summary, now: clock()) }
     if !test { bar.refreshForIsland() }
   }
   func togglePin() {
@@ -535,23 +636,25 @@ import SwiftUI
   }
   func collapse() {
     guard !shuttingDown else { return }
-    hoverTask?.cancel()
+    cancelHover()
     if model.phase == .idle { return }
     if model.phase == .expanded {
       let now = clock()
       let current = model.sessions.filter { $0.visible(at: now) }
       if current != model.sessions { model.sessions = current }
     }
-    suppressed =
-      !test
-      && model.placement.rect(.idle, count: model.providers.count).contains(NSEvent.mouseLocation)
+    let target = model.hasCompactPanel
+      ? model.placement.rect(.idle, wings: model.wings) : model.placement.hoverZone
+    suppressed = target.contains(pointerLocation())
     transition(.idle)
   }
   private func transition(_ phase: IslandPhase, animate: Bool = true) {
     #if ISLAND_TESTS
       presentationCount += 1
     #endif
-    hoverTask?.cancel()
+    // A width update can arrive during either hover delay. Keep the original
+    // deadline and let the callback check the pointer against the new frame.
+    if phase != model.phase { cancelHover() }
     let animated = animate && !reduceMotion
     if phase != .expanded {
       manuallyOpened = false
@@ -561,28 +664,17 @@ import SwiftUI
     if !test, phase != .idle { model.reloadDisplayPreferences() }
     if phase == .expanded, let value = bar.summary { model.holdUsageOrder(value) }
     if model.phase != phase { model.phase = phase }
-    let hidden = phase == .idle && !model.hasCompactPanel
-    if hidden && (host == nil || !animated) {
-      panel.orderOut(nil)
-      releaseContent()
-      return
-    }
+    if phase == .idle && !model.hasCompactPanel { return rest() }
     attachContent()
-    panel.ignoresMouseEvents = hidden
+    panel.ignoresMouseEvents = false
     panel.hasShadow = !animated && (phase != .idle || !model.placement.hasNotch)
     host?.present(
-      hidden ? nil : IslandPose(model), panel: panel, data: bar, model: model, animate: animated
+      IslandPose(model), panel: panel, data: bar, model: model, animate: animated
     ) { [weak self] in
       guard let self else { return }
-      if hidden {
-        self.panel.orderOut(nil)
-        self.releaseContent()
-      } else {
-        self.panel.hasShadow = phase != .idle || !self.model.placement.hasNotch
-        self.panel.invalidateShadow()
-      }
+      self.panel.hasShadow = phase != .idle || !self.model.placement.hasNotch
+      self.panel.invalidateShadow()
     }
-    if hidden { return }
     guard !test else { return }
     panel.orderFrontRegardless()
     if phase == .expanded && !model.panelPinned {
@@ -628,15 +720,6 @@ import SwiftUI
       }
     }
     guard model.phase == .expanded else { return false }
-    if event.type == .scrollWheel {
-      guard event.momentumPhase.isEmpty,
-        abs(event.scrollingDeltaX) > max(1.2, abs(event.scrollingDeltaY)),
-        event.timestamp - lastScroll > 0.48
-      else { return false }
-      lastScroll = event.timestamp
-      model.movePage(event.scrollingDeltaX < 0 ? 1 : -1)
-      return true
-    }
     if event.type == .keyDown {
       switch event.keyCode {
       case 53:
@@ -644,12 +727,6 @@ import SwiftUI
           return false
         }
         collapse()
-        return true
-      case 123:
-        model.movePage(-1)
-        return true
-      case 124:
-        model.movePage(1)
         return true
       case 8
       where model.page == .quota

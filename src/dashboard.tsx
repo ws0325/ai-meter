@@ -1,3 +1,6 @@
+import { planSummary } from './planSummary'
+import { usageName } from '../shared/plans'
+import { displayModel } from '../shared/modelNames'
 import { Board } from './board'
 import { tr } from './i18n'
 import { useState, useRef, useEffect, type ReactNode } from 'react'
@@ -23,8 +26,7 @@ import {
   pct,
   full,
   summarize,
-  costKind,
-  paidValue,
+  spending,
 } from './core'
 import { Panel, Empty, Activity, Arrow, Tabs, Logo, Modal, Table } from './ui'
 export const palette = [
@@ -200,7 +202,7 @@ function Trend({ v }: { v: View }) {
         {series.map((s) => (
           <span key={s.name}>
             <i style={{ background: s.color }} />
-            {s.name}
+            {usageName(s.name)}
           </span>
         ))}
       </div>
@@ -303,7 +305,7 @@ function Trend({ v }: { v: View }) {
             {series.map((s) => (
               <div key={s.name}>
                 <i style={{ background: s.color }} />
-                {s.name}
+                {usageName(s.name)}
                 <b>{isCost ? v.ctx.fmt(s.values[index]) : full(s.values[index])}</b>
               </div>
             ))}
@@ -357,7 +359,7 @@ function Donut({ v }: { v: View }) {
             </svg>
             <div>
               <strong>{current ? pct((current.total ?? 0) / total) : groups.length}</strong>
-              <small>{current?.name || (models ? tr('活跃模型') : tr('活跃平台'))}</small>
+              <small title={current?.name}>{current ? models ? displayModel(current.name) : usageName(current.name) : models ? tr('活跃模型') : tr('活跃平台')}</small>
             </div>
           </div>
           <div className="breakdown">
@@ -372,7 +374,7 @@ function Donut({ v }: { v: View }) {
               >
                 <i style={{ background: seriesColor(g.name, i) }} />
                 <Logo name={g.name} size={18} />
-                <span title={g.name}>{g.name}</span>
+                <span title={g.name}>{models ? displayModel(g.name) : usageName(g.name)}</span>
                 <span title={full(g.total)}>{compact(g.total)}</span>
                 <strong>{pct((g.total ?? 0) / total)}</strong>
               </div>
@@ -415,9 +417,7 @@ function PriceCoverage({ v }: { v: View }) {
       return tr('Token 分项不完整')
     if (v.ctx.quote(r)) return tr('缺少汇率')
     const day = new Date(r.timestamp).toISOString().slice(0, 10)
-    return v.state.prices.some(
-      (p) => p.model.toLowerCase() === r.model?.toLowerCase() && (p.reference || p.from <= day),
-    )
+    return v.ctx.match(r.model, day, r.modelLabel)
       ? tr('缺少缓存单价')
       : tr('缺少适用单价')
   }
@@ -460,7 +460,7 @@ function PriceCoverage({ v }: { v: View }) {
           <Table cols={[tr('模型'), tr('未计价 Token'), tr('记录数'), tr('原因')]}>
             {missing.map((g) => (
               <tr key={g.name}>
-                <td>{g.name}</td>
+                <td title={g.name}>{displayModel(g.name)}</td>
                 <td>{full(g.total)}</td>
                 <td>{full(g.items.length)}</td>
                 <td>{[...new Set(g.items.map(reason))].join('、')}</td>
@@ -488,9 +488,8 @@ export function Overview({ v }: { v: View }) {
     prior = summarize(v.all.filter((r) => r.day >= last && r.day < v.from))
   const days = new Map(group(v.rows, (x) => x.day))
   const data = ds.map((d) => summarize(days.get(d) ?? []))
-  const expenses = v.expenses.filter(costKind),
-    ledger = sum(expenses, (x) => paidValue(x, v.ctx))
-  const actual = s.paid == null && ledger == null ? undefined : (s.paid ?? 0) + (ledger ?? 0)
+  const { total: actual, missing } = spending(v, s)
+  const {planNote, planTooltip} = planSummary(v, v.platform ?? '全部平台', missing)
   const map = (k: 'total' | 'count' | 'equiv') => data.map((d) => d[k] || 0)
   const hint = tr(
     '按匹配的标准 API 价估算，含缓存折价，不扣减订阅费。覆盖 {0} 的 Token。',
@@ -551,8 +550,12 @@ export function Overview({ v }: { v: View }) {
                 color={palette[3]}
                 value={v.ctx.fmt(actual)}
                 caption={
-                  <button className="link" onClick={() => v.go(4)}>
-                    {actual == null ? tr('添加订阅或账单') : tr('查看支出明细')}
+                  <button className="link" title={planTooltip} onClick={() => v.go(4)}>
+                    {planNote || (missing
+                      ? tr('部分记录缺少汇率，实际支出可能不完整。')
+                      : actual == null
+                        ? tr('添加订阅或账单')
+                        : tr('查看支出明细'))}
                     <ArrowUpRight size={14} />
                   </button>
                 }

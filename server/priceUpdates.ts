@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { isCatalogPrice } from '../shared/pricing'
 import type { Price } from '../shared/types'
+
+// Catalogues and vendor pages have independent histories. An unchanged vendor
+// quote must not be reinserted after a later fallback update, or vice versa.
+const historyKey = (p: Price) => (isCatalogPrice(p) ? 'catalog:' : 'official:') + p.model.toLowerCase()
 
 // Missing cache rates are different from free cache rates. An omitted peak
 // flag, on the other hand, means exactly the same thing as peak: false.
@@ -26,12 +31,12 @@ export function mergePrices(old: Price[], fresh: Price[]) {
     // Only compare fetched versions. The international Qwen quote is a
     // reference too, but unlike built-ins it was fetched from the vendor.
     if (p.reference === false || p.id.startsWith('base-')) continue
-    const key = p.model.toLowerCase()
+    const key = historyKey(p)
     const latest = newest.get(key)
     // Same-day corrections are prepended. The first tie wins, as in pricing().
     if (!latest || p.from > latest.from) newest.set(key, p)
   }
-  const checked = new Map(fresh.map((p) => [p.model.toLowerCase(), p]))
+  const checked = new Map(fresh.map((p) => [historyKey(p), p]))
   const updates: Price[] = []
   for (const [key, price] of checked) {
     const latest = newest.get(key)
@@ -40,7 +45,8 @@ export function mergePrices(old: Price[], fresh: Price[]) {
     // the vendor corrects the price twice on the same day.
     const existing = byID.get(price.id)
     if (existing?.reference === false) continue
-    updates.push(existing ? { ...price, id: randomUUID() } : price)
+    const prefix = isCatalogPrice(price) ? 'catalog-' : ''
+    updates.push(existing ? { ...price, id: prefix + randomUUID() } : price)
   }
   return {
     checked: checked.size,

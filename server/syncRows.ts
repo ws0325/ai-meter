@@ -11,7 +11,7 @@ const label = z
   .string()
   .min(1)
   .max(128)
-  .regex(/^[\p{L}\p{N}_.+\- /:()@]+$/u)
+  .regex(/^[\p{L}\p{N}_.+\- /:()@·]+$/u)
 export const row = z.strictObject({
   id: z.string().regex(/^[a-f0-9]{24}$/),
   timestamp: number.positive().max(1e14),

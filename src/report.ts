@@ -1,3 +1,5 @@
+import { displayModel } from '../shared/modelNames'
+import { billName, usageName } from '../shared/plans'
 import { tr } from './i18n'
 import {
   type Row,
@@ -90,8 +92,9 @@ export function exportReport(v: View, mode: string, format: string, report = rep
       : mode === '用量明细'
         ? v.rows.map((r) => {
             const q = v.ctx.quote(r)
+            const {modelLabel: _label, ...record} = r
             return {
-              ...r,
+              ...record,
               timestamp: r.recordedDay || new Date(r.timestamp).toISOString(),
               displayCurrency: v.state.prefs.currency,
               apiEquivalent: r.equiv,
@@ -104,8 +107,8 @@ export function exportReport(v: View, mode: string, format: string, report = rep
               fxMYR: q?.fx?.MYR,
             }
           })
-        : report(v, mode)
-  exportRows('Argus-AI-Usage-' + tr(mode) + '-' + v.from + '_' + v.to, records, format)
+        : report(v, mode).map(({ actual, ...row }) => ({ ...row, [tr('本期付款')]: actual }))
+  exportRows('QuotaWink-' + tr(mode) + '-' + v.from + '_' + v.to, records, format)
   return records.length
 }
 
@@ -114,7 +117,7 @@ export function observations(v: View) {
   const high = ranked(v.rows, model)
     .filter((x) => x.equiv != null)
     .sort((a, b) => b.equiv! - a.equiv!)[0]
-  if (high) a.push(tr('{0} 的 API 等效费用最高，为 {1}。', high.name, v.ctx.fmt(high.equiv)))
+  if (high) a.push(tr('{0} 的 API 等效费用最高，为 {1}。', displayModel(high.name), v.ctx.fmt(high.equiv)))
   const session = ranked(
     v.rows.filter((x) => x.session != null),
     (r) => r.session!,
@@ -136,11 +139,11 @@ export function observations(v: View) {
     (r) => r.client,
   ))
     if (x.input && x.read != null && x.read / x.input < 0.3)
-      a.push(tr('{0} 的缓存读取占输入 {1}，低于 30%。', x.name, pct(x.read / x.input)))
+      a.push(tr('{0} 的缓存读取占输入 {1}，低于 30%。', usageName(x.name), pct(x.read / x.input)))
   const duplicate = group(
     v.expenses.filter((e) => e.kind === '订阅'),
     (x) => [x.platform, x.account, x.day.slice(0, 7)].join('|'),
   ).find(([, rs]) => rs.length > 1)
-  if (duplicate) a.push(tr('{0} 同月有多笔订阅付款，请核对是否重复。', duplicate[1][0].platform))
+  if (duplicate) a.push(tr('{0} 同月有多笔订阅付款，请核对是否重复。', billName(duplicate[1][0])))
   return a
 }

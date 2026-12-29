@@ -52,7 +52,7 @@ export function systemText(message?: string): string {
     if (match) return tr(key, ...match.slice(1))
   }
   if (message.includes(' · ')) return message.split(' · ').map(systemText).join(' · ')
-  for (const key of ['最近用量', '账号额度核实', '汇率日期'])
+  for (const key of ['最近用量', '账号额度更新', '汇率日期'])
     if (message.startsWith(key + ' ')) return tr(key) + ' ' + tr(message.slice(key.length + 1))
   return tr(message)
 }

@@ -1,0 +1,373 @@
+/* Several accounts of one tool. Rows are divided by hairlines only, and both
+   gauges keep their columns so limits compare straight down the card. */
+html[data-platform='mac'] .m-slots {
+  display: grid;
+  margin-bottom: -9px;
+}
+html[data-platform='mac'] .m-slot {
+  display: grid;
+  grid-template-columns: 172px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 20px;
+  min-height: 60px;
+  padding: 11px 0;
+}
+html[data-platform='mac'] .m-slot + .m-slot {
+  box-shadow: inset 0 0.5px 0 var(--line);
+}
+html[data-platform='mac'] .m-slot .who {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+html[data-platform='mac'] .m-slot .who b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: 600;
+}
+html[data-platform='mac'] .m-slot .who b > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html[data-platform='mac'] .m-slot .who em {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: rgb(255 255 255 / 0.1);
+  color: var(--ink-2);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-style: normal;
+  font-weight: 500;
+}
+html[data-platform='mac'] .m-slot .who em[data-best] {
+  background: rgb(58 208 126 / 0.14);
+  color: #7ee2ab;
+}
+html[data-platform='mac'] .m-slot .who small {
+  color: var(--ink-2);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+html[data-platform='mac'] .m-slot .who input {
+  width: 100%;
+  height: 24px;
+  margin: -3px 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.1);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+  color: var(--ink);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: 600;
+  outline: none;
+}
+html[data-platform='mac'] :is(.m-slot, .m-add) .gauges {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+}
+html[data-platform='mac'] .m-slot .none {
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
+}
+.m-more {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 14px;
+  color: var(--ink-3);
+}
+.m-more svg {
+  width: 16px;
+  height: 16px;
+}
+.m-more:hover,
+.m-more:has(+ :popover-open) {
+  background: rgb(255 255 255 / 0.1);
+  color: var(--ink);
+}
+html[data-platform='mac'] .m-menu {
+  position: fixed;
+  inset: auto;
+  position-area: bottom span-left;
+  position-try-fallbacks: flip-block;
+  margin: 6px 0;
+  width: max-content;
+  min-width: 156px;
+  max-width: 268px;
+  padding: 5px;
+  border: 0;
+  border-radius: 14px;
+  background: rgb(24 25 29 / 0.97);
+  box-shadow:
+    inset 0 0 0 0.5px rgb(255 255 255 / 0.16),
+    0 14px 36px rgb(0 0 0 / 0.46);
+  color: var(--ink);
+}
+@supports not (position-area: bottom span-left) {
+  html[data-platform='mac'] .m-menu {
+    inset: 0;
+    margin: auto;
+    height: max-content;
+  }
+}
+.m-menu > button {
+  display: block;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 9px;
+  text-align: left;
+  color: var(--ink);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+.m-menu > button:is(:hover, :focus-visible) {
+  background: rgb(255 255 255 / 0.11);
+  outline: none;
+}
+.m-menu > button[data-danger] {
+  color: #ff8a8a;
+}
+.m-menu hr {
+  margin: 5px 10px;
+  border: 0;
+  border-top: 0.5px solid var(--line);
+}
+.m-menu .ask {
+  padding: 9px 9px 7px;
+  overflow-wrap: anywhere;
+}
+.m-menu .ask b {
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+.m-menu .ask p {
+  margin: 4px 0 12px;
+  color: var(--ink-2);
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
+}
+.m-menu .ask > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.m-btn.danger {
+  color: #ff8a8a;
+}
+
+/* Adding an account */
+html[data-platform='mac'] dialog.m-add[open] {
+  width: min(460px, calc(100vw - 48px));
+}
+.m-add :is(form, .stage) {
+  padding: 24px;
+}
+.m-add h2 {
+  overflow-wrap: anywhere;
+  outline: none;
+  color: var(--ink);
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: 600;
+}
+html[data-platform='mac'] dialog.m-add p {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
+}
+.m-add .tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 20px 0;
+}
+.m-add .tools label {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 14px 8px 12px;
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.05);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.1);
+}
+.m-add .tools label:has(:checked) {
+  background: var(--ui-fill);
+  box-shadow: var(--ui-edge);
+}
+.m-add .tools label:has(:focus-visible) {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.m-add .tools label[data-full] > :not(small) {
+  opacity: 0.45;
+}
+.m-add .tools input {
+  position: absolute;
+  opacity: 0;
+}
+.m-add .tools b {
+  margin-top: 6px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+.m-add .tools small {
+  color: var(--ink-2);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+.m-add .name {
+  display: grid;
+  gap: 6px;
+}
+.m-add .name span {
+  color: var(--ink-2);
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
+  font-weight: 500;
+}
+html[data-platform='mac'] .m-add .name input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.08);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.14);
+  color: var(--ink);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+html[data-platform='mac'] .m-add .name input:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+.m-add .ideas {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  margin-top: 6px;
+}
+.m-add .ideas button {
+  height: 28px;
+  padding: 0 10px;
+  border: 2px solid transparent;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.07);
+  background-clip: padding-box;
+  color: var(--ink-2);
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
+}
+.m-add .ideas button:hover {
+  background-color: rgb(255 255 255 / 0.14);
+  color: var(--ink);
+}
+.m-add .ideas [role='alert'] {
+  color: #ffc4a0;
+  font-size: var(--fs-note);
+}
+html[data-platform='mac'] dialog.m-add .note {
+  display: flex;
+  gap: 8px;
+  margin-top: 18px;
+}
+.m-add .note svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-3);
+}
+.m-add footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 24px;
+}
+.m-add .stage {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+.m-add .orbit {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  margin: 8px 0 16px;
+}
+/* The same ring of light as beside the camera. It breathes and never turns. */
+html[data-platform='mac'] .m-add .orbit > i {
+  --line: #dccfff;
+  --air: 143 125 255;
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  border: 1.5px solid var(--line);
+  border-radius: 50%;
+  box-shadow:
+    0 0 2px rgb(var(--air) / 0.9),
+    0 0 14px rgb(var(--air) / 0.4),
+    inset 0 0 2px rgb(var(--air) / 0.9),
+    inset 0 0 10px rgb(var(--air) / 0.26);
+}
+html[data-platform='mac'] .m-add [data-step='waiting'] .orbit > i {
+  animation: m-breath 3.4s ease-in-out infinite;
+}
+html[data-platform='mac'] .m-add [data-step='done'] .orbit > i {
+  --line: #6fdcb8;
+  --air: 62 214 150;
+}
+@keyframes m-breath {
+  0%,
+  100% {
+    opacity: 0.6;
+  }
+  24% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 0.4;
+  }
+}
+.m-add .stage .gauges {
+  width: 100%;
+  margin-top: 20px;
+  text-align: left;
+}
+.m-add .stage footer {
+  justify-content: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-platform='mac'] .m-add [data-step='waiting'] .orbit > i {
+    animation: none;
+  }
+}
+@media (width < 740px) {
+  html[data-platform='mac'] .m-slot {
+    grid-template-columns: minmax(0, 1fr) 28px;
+    gap: 8px 12px;
+  }
+  html[data-platform='mac'] .m-slot > :is(.gauges, .none) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

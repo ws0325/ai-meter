@@ -1,3 +1,5 @@
+import { paidFor, planName, usageName } from '../shared/plans'
+import { displayModel } from '../shared/modelNames'
 import { ModalActions } from './ui'
 import { Card, Mark } from './mac/parts'
 import { tr, systemText } from './i18n'
@@ -85,7 +87,7 @@ export function ImportDialog({ v, close, initial }: { v: View; close: () => void
       <div className="pad stack">
         <p>
           {tr(
-            '仅在本机解析结构化元数据。支持 Argus AI Usage 明细、带 amount_value 和 amount_currency 的 OpenAI 费用 CSV、含 Cache Read 的 Cursor 用量 CSV，以及下方模板。请勿导入聊天记录、密钥或重复来源的账单。',
+            '仅在本机解析结构化元数据。支持 QuotaWink 明细、带 amount_value 和 amount_currency 的 OpenAI 费用 CSV、含 Cache Read 的 Cursor 用量 CSV，以及下方模板。请勿导入聊天记录、密钥或重复来源的账单。',
           )}
         </p>
         <div className="tools">
@@ -157,6 +159,8 @@ export function ImportDialog({ v, close, initial }: { v: View; close: () => void
 }
 // What a scan reads from each tool. The native Mac editor shows the same text.
 export function sourceNote(key: Adapter) {
+  if (key === 'antigravity')
+    return '只读取 conversations 目录下 .db 的 Token 计数、模型与时间，跳过加密的 .pb 文件。'
   return key === 'orcaClaude'
     ? 'Orca 的 orca-claude-usage-sources.json 请求列及 orca-usage-readings.json 中的 Claude 额度，只按明确的请求 ID 补缺，不扫描账户配置'
     : key === 'claudeDesktop'
@@ -177,7 +181,7 @@ function Local({ src, v, close }: { src: Source; v: View; close: () => void }) {
     rows = v.all.filter((e) => e.source === src.key)
   const desc = sourceNote(src.key)
   return (
-    <Modal title={tr(d.name) + ' · ' + tr(d.format)} close={close}>
+    <Modal title={tr(usageName(d.name)) + ' · ' + tr(d.format)} close={close}>
       <form
         className="pad stack"
         onSubmit={form(async ({ dir }) => {
@@ -281,7 +285,7 @@ export function LocalSources({ v }: { v: View }) {
         <button key={s.key} data-source={s.key} className="m-rule m-source" onClick={() => set(s.key)}>
           <Mark name={d.name} />
           <span>
-            <b>{s.key === 'archive' ? tr('Codex 归档') : tr(d.name)}</b>
+            <b>{s.key === 'archive' ? tr('Codex 归档') : tr(usageName(d.name))}</b>
             <small>{detail}</small>
           </span>
           <small className={readIssue(s) ? 'm-warning' : ''}>
@@ -335,7 +339,7 @@ export function LocalSources({ v }: { v: View }) {
               {items.map((s) => {
                 const d = adapters[s.key],
                   rows = bySource.get(s.key) || []
-                const label = s.key === 'archive' ? tr('Codex 归档') : tr(d.name)
+                const label = s.key === 'archive' ? tr('Codex 归档') : tr(usageName(d.name))
                 const count =
                   s.key === 'claudeDesktop' && s.indexSize != null
                     ? s.indexSize + tr(' 个会话')
@@ -536,7 +540,7 @@ export function Platforms({ v }: { v: View }) {
             const sub = v.state.expenses.find(
               (e) =>
                 e.kind === '订阅' &&
-                (e.platform === name || e.client === name) &&
+                paidFor(e, name) &&
                 e.day <= v.today &&
                 (!e.renew || e.renew > v.today) &&
                 (!e.end || e.end > v.today),
@@ -552,14 +556,14 @@ export function Platforms({ v }: { v: View }) {
                 className="platform-line"
                 key={name}
                 onClick={() => v.showPlatform(name)}
-                aria-label={tr('查看 {0} 的用量', name)}
+                aria-label={tr('查看 {0} 的用量', usageName(name))}
               >
                 <span className="provider-summary">
                   <Logo name={name} size={27} />
                   <span>
-                    <strong>{name}</strong>
+                    <strong>{usageName(name)}</strong>
                     <small>
-                      {plan || tr('未登记订阅')} · {tr(linked ? '已授权' : '已有历史')}
+                      {planName(plan, name) || tr('未登记订阅')} · {tr(linked ? '已授权' : '已有历史')}
                     </small>
                   </span>
                 </span>
@@ -654,7 +658,7 @@ export function CloudDetail({ v, detail, close }: { v: View; detail: Cloud; clos
             {detail.usage.map((r, i) => (
               <tr key={i}>
                 <td>{r.day}</td>
-                <td>{r.model || '—'}</td>
+                <td title={r.model}>{displayModel(r.model) || '—'}</td>
                 <td>{r.project?.slice(0, 6) || '—'}</td>
                 <td>{full(r.input)}</td>
                 <td>{full(r.read)}</td>

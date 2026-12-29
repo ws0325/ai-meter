@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { geminiPlans, type QuotaProvider } from '../../shared/types'
-import { type View } from '../core'
+import { MAX_ACCOUNTS_PER_PROVIDER, geminiPlans, type QuotaProvider } from '../../shared/types'
+import { api, type View } from '../core'
 import { tr } from '../i18n'
 import { QuotaForm } from '../accounts'
 import { ClaudeConnect } from '../claude'
@@ -9,6 +9,9 @@ import { macAccounts } from '../macAccounts'
 import { DisplaySwitch, Gauge } from './overview'
 import { Button, Card, Mark } from './parts'
 import { tools } from './quota'
+import { AddAccount, SlotRows, slotViews } from './slots'
+import { useAccountLogin } from './profileLogin'
+import './slots.css'
 
 export function Accounts({ v }: { v: View }) {
   const { providers, snapshots, interval } = macAccounts(v, 'accounts')!
@@ -16,35 +19,127 @@ export function Accounts({ v }: { v: View }) {
   const [pending, login] = useState<QuotaProvider>()
   const [busy, wait] = useState<QuotaProvider>()
   const [dialog, show] = useState<'snapshot' | 'history'>()
-  const missing = providers.filter((a) => !a.verified).map((a) => a.name)
+  const [adding, add] = useState<QuotaProvider>()
+  const launcher = useAccountLogin()
+  const cards = providers.map((a) => ({ ...a, slots: slotViews(v, a.id) }))
+  const missing = cards.flatMap((a) => {
+    const { slots } = a
+    if (slots.length < 2) return a.verified ? [] : [a.name]
+    return slots.filter((s) => !s.windows.length).map((s) => a.name + ' ' + s.label)
+  })
   async function check(provider: QuotaProvider, disconnect = false) {
     wait(provider)
-    if (pending === provider) login(undefined)
+    if (pending === provider) {
+      launcher.cancel()
+      login(undefined)
+    }
     try {
       await v.act('account-check', { provider, disconnect })
     } finally {
       wait(undefined)
     }
   }
+  function signIn(provider: QuotaProvider, slotId = 'default') {
+    login(provider)
+    launcher.start(
+      { provider, slotId },
+      () => {
+        login(undefined)
+        void v.act('account-slot-check', { provider, slotId, afterLogin: true })
+      },
+      (message) => {
+        login(undefined)
+        v.notify(message)
+      },
+    )
+  }
+  // Once per visit. A service update, a rename, or a freshly created empty
+  // account must not launch another batch of automatic checks.
+  const opened = useRef(false)
   useEffect(() => {
-    if (!pending) return
-    const done = () => void check(pending)
-    window.addEventListener('meter-active', done, { once: true })
-    return () => window.removeEventListener('meter-active', done)
-  }, [pending])
+    if (opened.current) return
+    opened.current = true
+    const multiple = cards.filter((a) => a.slots.length > 1)
+    if (!multiple.length) return
+    void Promise.allSettled(multiple.map(({ id: provider }) => api('account-slot-check', { provider }))).then(
+      async (results) => {
+        await v.refresh()
+        if (results.some((r) => r.status === 'rejected')) v.notify(tr('无法刷新账号额度，请检查登录及网络'))
+      },
+    )
+  }, [])
   return (
     <>
       <div className="m-title">
         <h1>{tr('账号')}</h1>
         <p>
           {missing.length
-            ? tr('待核实：{0}', missing.join(' · '))
-            : tr('{0} 个账号都已核实。', providers.length)}
+            ? tr('未更新：{0}', missing.join(' · '))
+            : tr(
+                '共 {0} 个账号，额度均已更新',
+                cards.reduce((n, a) => n + Math.max(1, a.slots.length), 0),
+              )}
         </p>
       </div>
-      {providers.map((a) => {
+      {cards.map((a) => {
         const tool = readings.find((t) => t.id === a.id)!
         const checking = a.checking || busy === a.id
+        const { slots } = a
+        const act = (path: string, body: Record<string, unknown>) => v.act(path, { provider: a.id, ...body })
+        const more = (a.linked || slots.length > 1) && (
+          <Button
+            small
+            icon={<Plus />}
+            disabled={slots.length >= MAX_ACCOUNTS_PER_PROVIDER}
+            title={slots.length >= MAX_ACCOUNTS_PER_PROVIDER ? tr('每个平台最多添加 3 个账号') : undefined}
+            onClick={() => add(a.id)}
+          >
+            {slots.length >= MAX_ACCOUNTS_PER_PROVIDER ? tr('已达上限') : tr('添加账号')}
+          </Button>
+        )
+        if (slots.length > 1) {
+          const known = slots.filter((s) => s.load !== undefined)
+          const free = known.filter((s) => s.load! < 85).length
+          const running = checking || slots.some((s) => s.checking)
+          return (
+            <Card
+              key={a.id}
+              className="m-account"
+              title={
+                <span className="m-tools">
+                  <Mark name={a.name} size={32} />
+                  {a.name}
+                  <small>
+                    {known.length < slots.length
+                      ? tr('{0} 个账号，{1} 个未更新', slots.length, slots.length - known.length)
+                      : free === slots.length
+                        ? tr('{0} 个账号均可用', slots.length)
+                        : free
+                          ? tr('{0} 个账号，{1} 个可用', slots.length, free)
+                          : tr('{0} 个账号额度即将用完', slots.length)}
+                  </small>
+                </span>
+              }
+              tools={
+                <>
+                  <Button
+                    small
+                    icon={<RefreshCw />}
+                    disabled={running}
+                    onClick={() => void act('account-slot-check', {})}
+                  >
+                    {running ? tr('刷新中…') : tr('全部刷新')}
+                  </Button>
+                  {more}
+                </>
+              }
+            >
+              <SlotRows v={v} provider={a.id} slots={slots} act={act} login={(id) => signIn(a.id, id)} />
+              {pending === a.id && <p role="status">{tr('请在终端和浏览器中完成登录，返回后自动刷新')}</p>}
+              {a.local && <small>{tr('本机用量') + ' ' + a.local}</small>}
+            </Card>
+          )
+        }
         const lastPlan =
           a.id === 'gemini' && a.linked
             ? v.state.accounts?.gemini?.windows.find((w) => w.plan)?.plan
@@ -57,7 +152,7 @@ export function Accounts({ v }: { v: View }) {
               <span className="m-tools">
                 <Mark name={a.name} size={32} />
                 {a.name}
-                {a.id === 'gemini' && a.linked && !lastPlan ? (
+                {a.id === 'gemini' && a.verified && !lastPlan ? (
                   <select
                     className="m-gemini-plan"
                     aria-label={tr('选择套餐')}
@@ -73,29 +168,19 @@ export function Accounts({ v }: { v: View }) {
                     ))}
                   </select>
                 ) : (
-                  <small>{tool.plan || (lastPlan ? tr('{0} · 上次核实', lastPlan) : a.plan)}</small>
+                  <small>{tool.plan || (lastPlan ? tr('{0} · 上次更新', lastPlan) : a.plan)}</small>
                 )}
               </span>
             }
             tools={
               <>
                 {!a.verified &&
-                  a.id !== 'gemini' &&
                   (a.missing ? (
                     <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer">
                       {tr('安装 Claude Code')}
                     </a>
                   ) : (
-                    <Button
-                      small
-                      disabled={checking}
-                      onClick={() => {
-                        login(a.id)
-                        ;(window as any).webkit.messageHandlers.claudeCLI.postMessage(
-                          a.id === 'claude' ? 'login' : 'codex-login',
-                        )
-                      }}
-                    >
+                    <Button small disabled={checking} onClick={() => signIn(a.id)}>
                       {a.signed ? tr('重新登录') : tr('登录')}
                     </Button>
                   ))}
@@ -105,7 +190,7 @@ export function Accounts({ v }: { v: View }) {
                   disabled={!!busy || checking}
                   onClick={() => void check(a.id)}
                 >
-                  {checking ? tr('核实中…') : a.linked ? tr('重新核实') : tr('连接并核实')}
+                  {checking ? tr('刷新中…') : a.linked ? tr('刷新') : tr('连接账号')}
                 </Button>
                 {a.linked && (
                   <Button
@@ -114,9 +199,10 @@ export function Accounts({ v }: { v: View }) {
                     title={tr('停止刷新，保留官方客户端登录')}
                     onClick={() => void check(a.id, true)}
                   >
-                    {tr('断开')}
+                    {tr('断开连接')}
                   </Button>
                 )}
+                {more}
               </>
             }
           >
@@ -129,7 +215,7 @@ export function Accounts({ v }: { v: View }) {
             ) : (
               <p>{a.message}</p>
             )}
-            {pending === a.id && <p role="status">{tr('请在终端和官方页面完成登录，返回后自动核实。')}</p>}
+            {pending === a.id && <p role="status">{tr('请在终端和浏览器中完成登录，返回后自动刷新')}</p>}
             <small>
               {[a.checked, a.local && tr('本机用量') + ' ' + a.local].filter(Boolean).join(' · ')}
             </small>
@@ -204,6 +290,17 @@ export function Accounts({ v }: { v: View }) {
           <p>{tr('可以手动记录其他平台的已用百分比和重置时间。')}</p>
         )}
       </Card>
+      {adding && (
+        <AddAccount
+          v={v}
+          first={adding}
+          close={() => add(undefined)}
+          snapshot={() => {
+            add(undefined)
+            show('snapshot')
+          }}
+        />
+      )}
       {dialog === 'snapshot' && <QuotaForm v={v} close={() => show(undefined)} />}
       {dialog === 'history' && <ClaudeConnect v={v} close={() => show(undefined)} />}
     </>

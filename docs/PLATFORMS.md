@@ -4,11 +4,13 @@ Claude Code 和 Codex 额度于 2026-12-25 在本机验证，Gemini 额度于 20
 
 ## 个人订阅额度
 
-| 账号 | 数据源 | 核实范围 |
+| 账号 | 数据源 | 验证范围 |
 | --- | --- | --- |
 | Claude Code | 官方 CLI 登录和内置 /usage | 在 Pro 账号实测 5 小时与每周用量及重置时间。[Cloud 会话](https://code.claude.com/docs/en/claude-code-on-the-web) 计入订阅额度，无法从百分比恢复逐次 Token。 |
 | Codex | 官方 app-server | account/rateLimits/read，只保留服务提供的有效窗口。 |
-| Gemini · Antigravity | Google 官方 [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) | 读取 `agy usage --json` 返回的 5 小时、每周窗口及重置时间。需先登录 Google。未返回的窗口不推算。 |
+| Gemini | Google 官方 [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) | 读取 `agy usage --json` 返回的 5 小时、每周窗口及重置时间。需先登录 Google。未返回的窗口不推算。 |
+
+上表的实测范围限单账号。Mac 开发版的[多账号](GUIDE.zh-CN.md#在-mac-添加账号)每个平台最多 3 个，含原有系统账号。额外登录使用单独目录，只有账号页列出备注。其他入口按工具读取默认账号。Gemini 需要 Antigravity CLI 能隔离登录，无法隔离时可手动记录。多账号使用模拟客户端检查，尚未用真实额外账号登录。
 
 ## 本地适配器
 
@@ -20,6 +22,7 @@ Claude Code 和 Codex 额度于 2026-12-25 在本机验证，Gemini 额度于 20
 | Claude Code | ~/.claude/projects 的 JSONL，含子代理 | 实测。按消息与请求标识去重，跳过 synthetic。合并独立缓存输入，按 cache_creation 拆分 5 分钟与 1 小时写入。未从网页推断订阅计划或额度。 |
 | ZCode | ~/.zcode/cli/db/db.sqlite 和 rollout/model-io-*.jsonl | 实测。先读 model_usage 的完成记录，再补充有 usage 的日志。以会话、模型、trace、输入和输出消除数据库与日志重复；缺 trace 的旧版以时间替代，无法保证跨格式消重。仅保留调用元数据，错误且无 usage 的记录跳过。 |
 | OpenCode | ~/.local/share/opencode/opencode.db | 实测。只读 message、session 的指定字段，读取已完成助手用量，按 time_updated 增量并回看 60 秒。记录 providerID，模型厂商由型号推断。成本字段不当实付。 |
+| Antigravity | `~/.gemini/` 下 `antigravity`、`antigravity-cli` 和 `antigravity-ide` 的 `conversations/*.db` | 公开样本验证。只读 SQLite 计数、模型与时间，用回复标识摘要去重。跳过符号链接和加密的旧 .pb，不计算生成速度。按 [Google 标准文本价格](https://aistudio.google.com/docs/pricing) 匹配，有缺项显示未计价。 |
 | Gemini CLI | ~/.gemini/tmp 下的 `chats/*.json`、`chats/*.jsonl` 和下一层子代理日志 | 样本验证。支持 messages 数组和逐行 gemini/model 事件，识别 tokens 与常用别名。整份 JSON 被重写时重读该文件，单文件上限 256 MiB。未覆盖纯遥测汇总或无消息明细的旧版。 |
 | Qwen Code | ~/.qwen/projects 下的 chats/*.jsonl 和 chats/archive/*.jsonl | 样本验证。读取 assistant 的 usageMetadata，缓存包含在 promptTokenCount 中，能核对时将 thoughts 纳入输出。 |
 | Kimi Code / CLI | ~/.kimi/sessions 下的 wire.jsonl | 样本验证。处理 StatusUpdate.token_usage 和 usageScope=turn 的 usage.record，忽略 session 累计行。日志没有模型名时保留未知，不读取账号配置。 |
@@ -45,6 +48,27 @@ Claude Code 和 Codex 额度于 2026-12-25 在本机验证，Gemini 额度于 20
 | DeepSeek | [GET /user/balance](https://api-docs.deepseek.com/api/get-user-balance/) | 账户原币总余额。历史用量来自已记录的客户端、明细导入或用户主动配置的网关。 |
 | OpenRouter | [GET /api/v1/credits](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) | 总购入积分减累计使用，不能代表每种赠送额度的可用值；部分组织需要管理权限。 |
 
+## 订阅和工具的对应关系
+
+| 订阅平台 | 计入账期的本地工具 |
+| --- | --- |
+| ChatGPT | Codex |
+| Claude | Claude Code |
+| Google AI | Antigravity、Gemini CLI |
+| GLM Coding Plan | ZCode |
+| Kimi | Kimi Code |
+| 阿里云百炼 | Qwen Code |
+| OpenCode | OpenCode |
+| Cursor、GitHub Copilot | 默认只记付款 |
+
+名称和套餐建议见[共用表](../shared/officialNames.json)。旧账单和导入记录只在能识别出唯一厂商时自动对应。API、云服务与多厂商混合名称不推断订阅。手动指定的其他客户端优先。套餐名可自由填写，不影响对应关系。显示名变为 Antigravity，额度和灵动岛合并行显示 Gemini。账本、导出与设备同步保留原始标识。新增的本机型号标签仅随本地备份保存。
+
+## 价格与汇率的公开请求
+
+启动、打开主窗口和每日 9 点检查价格时效。超过 24 小时重新获取[八家公开报价](../shared/pricing.ts)，包括 OpenAI、Anthropic、Google、智谱、DeepSeek、小米、阿里云和 OpenCode。发现新的缺价型号会额外检查，每小时最多一次，当天检查过的同一批缺价型号不重复触发。
+
+仍有缺价时下载统一的 [models.dev 公开价格库](https://models.dev/api.json)。只读取厂商自己的正价报价，缓存校验使用 ETag。不发送本机型号、用量、设备或账号标识。价格在本机按 UTC 日期匹配。汇率从 Frankfurter 获取，必要时从 ExchangeRate-API 补查最新值。
+
 ## 其他服务与客户端
 
 | 范围 | 可用路径与边界 |
@@ -59,7 +83,7 @@ Claude Code 和 Codex 额度于 2026-12-25 在本机验证，Gemini 额度于 20
 | SiliconFlow | 手动或指定上游网关，未接余额历史。 |
 | LiteLLM、New API / One API、其他中转 | 参考 [LiteLLM 消费跟踪](https://docs.litellm.ai/docs/proxy/cost_tracking)和 [New API 日志](https://docs.newapi.pro/en/docs/guide/feature-guide/user/log)，将管理员允许导出的明细映射至模板。自托管实例地址、权限和字段不同，未接任意远端管理接口。 |
 | Cursor | 支持带 Date、Model、Input Tokens (w/ Cache Write)、Cache Read、Output Tokens、Total Tokens 等列的 CSV。Included 不作为实付，Cost 只作来源估算。样本验证，无自动抓取。 |
-| Cline、Copilot、Antigravity | [Cline 任务](https://docs.cline.bot/core-workflows/task-management)、[Copilot 指标](https://docs.github.com/en/copilot/reference/copilot-usage-metrics/metrics-api-fields)、[Antigravity 方案](https://antigravity.google/docs/plans)可见范围和计量单位各异。逐次 Token 需手动导入。未扫描这些应用目录。Antigravity 账号额度见上表。 |
+| Cline、Copilot | [Cline 任务](https://docs.cline.bot/core-workflows/task-management)、[Copilot 指标](https://docs.github.com/en/copilot/reference/copilot-usage-metrics/metrics-api-fields)可见范围和计量单位各异。逐次 Token 需手动导入。未扫描这些应用目录。 |
 
 OpenAI 费用 CSV 的格式适配要求 start_time_iso 或 start_time、amount_value、amount_currency，可带 project_id、line_item。负金额转为抵扣。仅在列匹配时生效；其他文件请按模板转换。无法直接接受 PDF 发票。
 

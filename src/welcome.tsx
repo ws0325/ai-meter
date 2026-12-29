@@ -1,4 +1,5 @@
 import { MacWelcome } from './mac/welcome'
+import { IslandShape, IslandScreens } from './mac/islandShape'
 import { Card, Segmented } from './mac/parts'
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import {
@@ -57,7 +58,7 @@ type IslandProvider = (typeof islandProviders)[number]
 const islandNames: Record<IslandProvider, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
-  gemini: 'Gemini · Antigravity',
+  gemini: 'Gemini',
   qwen: 'Qwen Code',
   kimi: 'Kimi Code',
   zcode: 'ZCode',
@@ -74,6 +75,9 @@ function islandChoice(choice?: Partial<IslandPreferences>): IslandPreferences {
     islandPinnedProviders: [...pinned]
       .filter((id) => Object.hasOwn(islandNames, id))
       .slice(0, islandSlotCount),
+    islandStyle: choice?.islandStyle ?? 'status',
+    islandNoNotchPosition: choice?.islandNoNotchPosition ?? 'center',
+    islandDisplayTarget: choice?.islandDisplayTarget ?? 'auto',
   }
 }
 
@@ -92,16 +96,12 @@ export function IslandIntro({
   const choice = pending ?? islandChoice(v.state.islandPreferences)
   const { islandSlotCount: slots, islandMode: mode, islandPinnedProviders: pinned } = choice
   const tools = demo ?? (mode === 'live' ? slots : 0)
-  // Like IslandPreferences.slots, the first guest takes the rightmost idle slot.
+  // At rest only the explicitly pinned tools keep their places.
   const guests: IslandProvider[] = ['gemini', 'codex', 'claude', 'qwen', 'opencode']
   const live: IslandProvider[] = ['codex', 'claude']
   const active = (mode === 'smart' ? guests.filter((id) => !pinned.includes(id)) : live).slice(0, tools)
-  const visible =
-    mode === 'pinned'
-      ? pinned
-      : mode === 'live'
-        ? active
-        : [...pinned.slice(0, slots - active.length), ...active]
+  const visible = mode === 'pinned' ? pinned : active
+  const singleDefault = mode === 'smart' && !!enabled
   const update = async (patch: Partial<IslandPreferences>) => {
     if (pending) return
     const next = islandChoice({ ...choice, ...patch })
@@ -118,17 +118,26 @@ export function IslandIntro({
   }
   const provider = (index: number) => (
     <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-      {index === 0 ? tr('左侧') : tr('右侧')}
+      {singleDefault ? '' : index === 0 ? tr('左侧') : tr('右侧')}
       <select
+        aria-label={singleDefault ? tr('默认工具') : index === 0 ? tr('左侧') : tr('右侧')}
         disabled={!!pending}
         value={pinned[index]}
         onChange={(e) => {
           const next = islandProviders.find((id) => id === e.currentTarget.value)
-          if (next && !pinned.includes(next)) void update({ islandPinnedProviders: pinned.with(index, next) })
+          if (!next || pinned[index] === next) return
+          // A hidden second choice must never make that tool unavailable as the default.
+          void update({
+            islandPinnedProviders: pinned.includes(next) ? [...pinned].reverse() : pinned.with(index, next),
+          })
         }}
       >
         {islandProviders.map((id) => (
-          <option key={id} value={id} disabled={pinned[index] !== id && pinned.includes(id)}>
+          <option
+            key={id}
+            value={id}
+            disabled={!singleDefault && pinned[index] !== id && pinned.includes(id)}
+          >
             {islandNames[id]}
           </option>
         ))}
@@ -137,9 +146,7 @@ export function IslandIntro({
   )
   const wing = (id: IslandProvider, left: boolean) => {
     const example = active.includes(id)
-      ? left
-        ? '48 tok/s'
-        : '32 tok/s'
+      ? tr('生成中')
       : id === 'codex' || id === 'claude' || id === 'gemini'
         ? left
           ? '26%'
@@ -156,7 +163,7 @@ export function IslandIntro({
   }
   const preview = (
     <div className="intro-desktop" style={{ height: 65 }}>
-      <span className="intro-menu">Argus AI Usage</span>
+      <span className="intro-menu">QuotaWink</span>
       <div
         className="intro-cutout"
         data-count={visible.length}
@@ -175,17 +182,25 @@ export function IslandIntro({
     const settings = (
       <>
         {enabled}
+        {enabled && <IslandShape value={choice} disabled={!!pending} set={(patch) => void update(patch)} />}
         <div className="m-rule">
           <span>
-            <b>{tr('显示模式')}</b>
+            <b>{tr('显示时机')}</b>
+            <small>
+              {mode === 'pinned'
+                ? tr('始终显示所选工具')
+                : mode === 'live'
+                  ? tr('工具运行时显示，空闲时完全隐藏')
+                  : tr('工具运行时显示，空闲时悬停可预览')}
+            </small>
           </span>
           <Segmented
-            label={tr('显示模式')}
+            label={tr('显示时机')}
             value={mode}
             items={[
-              { id: 'smart', label: tr('智能混合') },
-              { id: 'live', label: tr('仅实时浮现') },
-              { id: 'pinned', label: tr('纯固定锁定') },
+              { id: 'smart', label: tr('智能') },
+              { id: 'live', label: tr('仅运行时') },
+              { id: 'pinned', label: tr('始终显示') },
             ]}
             disabled={!!pending}
             set={(islandMode) => void update({ islandMode })}
@@ -193,10 +208,10 @@ export function IslandIntro({
         </div>
         <div className="m-rule">
           <span>
-            <b>{tr('槽位数量')}</b>
+            <b>{tr('同时显示')}</b>
           </span>
           <Segmented
-            label={tr('槽位数量')}
+            label={tr('同时显示')}
             value={String(slots)}
             items={['1', '2'].map((id) => ({ id, label: id }))}
             disabled={!!pending}
@@ -206,11 +221,11 @@ export function IslandIntro({
         {mode !== 'live' && (
           <div className="m-rule">
             <span>
-              <b>{tr('常驻工具')}</b>
+              <b>{singleDefault ? tr('默认工具') : tr('固定工具')}</b>
             </span>
             <div className="m-tools">
               {provider(0)}
-              {slots === 2 && (
+              {slots === 2 && !singleDefault && (
                 <>
                   <button
                     type="button"
@@ -232,25 +247,11 @@ export function IslandIntro({
     )
     return (
       <>
-        {preview}
+        {!enabled && preview}
         {enabled ? (
           <Card>
-            {mode !== 'pinned' && (
-              <div className="m-rule">
-                <span>
-                  <b>{tr('示例')}</b>
-                </span>
-                <Segmented
-                  label={tr('示例')}
-                  value={String(tools)}
-                  items={[tr('空闲'), tr('一个工具'), tr('两个工具')]
-                    .slice(0, slots + 1)
-                    .map((label, i) => ({ label, id: String(i) }))}
-                  set={(n) => show(Number(n))}
-                />
-              </div>
-            )}
             {settings}
+            <IslandScreens value={choice} disabled={!!pending} set={(patch) => void update(patch)} />
           </Card>
         ) : (
           <div className="m-guide-island">{settings}</div>
@@ -270,12 +271,12 @@ export function IslandIntro({
           ))}
         </div>
       )}
-      <div className="island-modes" role="group" aria-label={tr('显示模式')}>
+      <div className="island-modes" role="group" aria-label={tr('显示时机')}>
         {(
           [
-            ['smart', tr('智能混合'), Sparkles],
-            ['live', tr('仅实时浮现'), Zap],
-            ['pinned', tr('纯固定锁定'), Pin],
+            ['smart', tr('智能'), Sparkles],
+            ['live', tr('仅运行时'), Zap],
+            ['pinned', tr('始终显示'), Pin],
           ] as const
         ).map(([value, title, Icon]) => (
           <button
@@ -299,12 +300,12 @@ export function IslandIntro({
       </div>
       <p>
         {mode === 'smart'
-          ? tr('空闲时显示常驻工具，运行时自动切换到活跃工具。')
+          ? tr('工具运行时显示，空闲时悬停可预览')
           : mode === 'pinned'
-            ? tr('始终显示选定的工具，不被其他任务替换。')
-            : tr('只在有任务时显示，结束后自动收起。')}
+            ? tr('始终显示所选工具')
+            : tr('工具运行时显示，空闲时完全隐藏')}
       </p>
-      <div className="tabs" role="group" aria-label={tr('槽位数量')}>
+      <div className="tabs" role="group" aria-label={tr('同时显示')}>
         {([1, 2] as const).map((n) => (
           <button
             key={n}
@@ -313,7 +314,7 @@ export function IslandIntro({
             disabled={!!pending}
             onClick={() => void update({ islandSlotCount: n })}
           >
-            {n === 1 ? tr('一个槽位') : tr('两个槽位')}
+            {n === 1 ? tr('1 个') : tr('2 个')}
           </button>
         ))}
       </div>
@@ -351,7 +352,13 @@ export function IslandIntro({
 }
 export function Welcome(props: TourProps) {
   if (document.documentElement.dataset.platform === 'mac')
-    return <MacWelcome v={props.v} language={<LanguagePicker v={props.v} />} close={() => props.close('overview')} />
+    return (
+      <MacWelcome
+        v={props.v}
+        language={<LanguagePicker v={props.v} />}
+        close={() => props.close('overview')}
+      />
+    )
   return <WebWelcome {...props} />
 }
 function WebWelcome({ v, close }: TourProps) {
@@ -381,14 +388,14 @@ function WebWelcome({ v, close }: TourProps) {
     title.current?.focus()
   }, [page])
   const titles = [
-    tr('欢迎使用 Argus AI Usage'),
+    tr('欢迎使用 QuotaWink'),
     mac ? tr('把用量放在刘海两边') : windows ? tr('从系统托盘查看用量') : tr('用量与额度分开看'),
     tr('让多台电脑共用一本账'),
   ]
   const info = [
     tr('首次打开会只读扫描本机支持的用量日志。历史记录保存在本机，可随时在「数据来源」调整。'),
     mac
-      ? tr('悬停预览，点按展开。所有 Mac 都能从菜单栏打开。')
+      ? tr('悬停预览，点按展开，也可从菜单栏图标打开')
       : windows
         ? tr('单击托盘图标打开总览，右键查看用量和额度。如果系统隐藏图标，请查看托盘的折叠菜单。')
         : tr('在总览里按平台和日期筛选，看每天使用了多少 Token。'),
@@ -409,7 +416,7 @@ function WebWelcome({ v, close }: TourProps) {
     >
       <div className="intro-top">
         <img src="/mark.svg" width="28" height="28" alt="" />
-        <b>Argus AI Usage</b>
+        <b>QuotaWink</b>
         <span>{page + 1} / 3</span>
         <button
           type="button"
@@ -467,7 +474,7 @@ function WebWelcome({ v, close }: TourProps) {
                 <span>Claude Code · Codex</span>
               </div>
             )}
-            {!mac && <p>{tr('连接官方账号后显示已核实的额度和重置时间。只查看本机 Token 无需登录。')}</p>}
+            {!mac && <p>{tr('连接官方账号后可查看额度和重置时间。只查看本机 Token 无需登录。')}</p>}
             <button className="link" disabled={savingIsland} onClick={() => void finish('accounts')}>
               {tr('查看账号连接')} <ArrowRight size={15} />
             </button>

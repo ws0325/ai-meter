@@ -9,6 +9,7 @@ import svgpath from 'svgpath'
 const dir = process.argv[2]
 const stage = mkdtempSync(join(tmpdir(), 'argus-icons-'))
 try {
+  execFileSync('sips', ['-s', 'format', 'png', '-z', '64', '64', 'design/brand/mark-small.svg', '--out', join(dir, 'brand-mark.png')])
   // Keep the official monochrome artwork vector-sharp at every backing scale.
   copyFileSync('src/assets/openai-blossom.svg', join(dir, 'openai-blossom.svg'))
   const marks =

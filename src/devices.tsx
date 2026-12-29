@@ -366,7 +366,7 @@ export function Devices({ v }: { v: View }) {
               <Field title={tr('私人仓库')}>
                 <input
                   aria-label={tr('私人仓库')}
-                  placeholder="owner/argus-ai-usage-private"
+                  placeholder="owner/quotawink-private"
                   autoComplete="off"
                   spellCheck={false}
                   value={repository}
@@ -381,7 +381,7 @@ export function Devices({ v }: { v: View }) {
                 />
               </Field>
               <button type="button" className="btn" disabled={waiting || !repository.trim()} onClick={check}>
-                {tr('核实账号和仓库权限')}
+                {tr('检查账号和仓库权限')}
               </button>
             </>
           )}
@@ -465,7 +465,7 @@ export function Devices({ v }: { v: View }) {
         {cfg.enabled
           ? tr('关闭后只显示本机记录，远端文件保留。')
           : github
-            ? tr('使用本机 GitHub CLI 授权，不需要 Argus AI Usage 账号。')
+            ? tr('使用本机 GitHub CLI 授权，不需要 QuotaWink 账号。')
             : tr('请在各设备登录同一网盘。路径不匹配时可以选择自选文件夹。')}
       </p>
     </form>

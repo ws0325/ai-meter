@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 arch="${1:-$(uname -m)}"
 [[ "$arch" == arm64 ]] || { echo 'Apple silicon is required'; exit 1; }
 version="$(plutil -extract CFBundleShortVersionString raw mac/Info.plist)"
-prefix="release/Argus-AI-Usage-$version-macOS"
+prefix="release/QuotaWink-$version-macOS"
 stage="$(mktemp -d)"
 mounted=0
 cleanup() {
@@ -17,9 +17,9 @@ cleanup() {
 trap cleanup EXIT
 
 verify() {
-  local app="$1/Argus AI Usage.app"
+  local app="$1/QuotaWink.app"
   local runtime="$app/Contents/MacOS/node"
-  local main="$app/Contents/MacOS/Argus AI Usage"
+  local main="$app/Contents/MacOS/QuotaWink"
   codesign --verify --all-architectures --deep --strict "$app"
   [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$version" ]]
   for exe in "$main" "$runtime"; do

@@ -1,19 +1,34 @@
-import { covers, cycleEnd, planAccumulator, suggestedPlan } from '../shared/planValue'
+import { planSuggestions } from './planSummary'
+export { planSuggestions, currentPlanValue } from './planSummary'
+import { billName, paidFor, planName, quotaName } from '../shared/plans'
 import type { Expense, QuotaProvider, WindowInfo } from '../shared/types'
 import { quotaPlatforms, quotaProviders, readIssue } from '../shared/types'
-import { type View, compact, costKind, full, money, paidValue, pct, sum, summarize } from './core'
+import {
+  type View,
+  paymentCount,
+  compact,
+  costKind,
+  spending,
+  full,
+  money,
+  paidValue,
+  pct,
+  sum,
+  summarize,
+} from './core'
 import { quotaView, systemText, tr } from './i18n'
+import { billState } from './billState'
 import { windowLabel } from './ui'
 
-const geminiLoginHint = '请先在 Antigravity CLI（agy）登录 Google 账号，再回来核实 Gemini 额度和重置时间。'
+const geminiLoginHint = '登录 Google 账号后，即可查看 Gemini 额度和重置时间'
 
 import { currentWindows } from './mac/quota'
 
 function localUsage(v: View, id: QuotaProvider) {
   // Gemini CLI usage logs do not describe the account signed into Antigravity.
-  if (id === 'gemini') return ''
   const { state } = v
-  const sources = id === 'claude' ? ['claude', 'claudeDesktop'] : ['codex', 'archive']
+  const sources =
+    id === 'gemini' ? ['antigravity'] : id === 'claude' ? ['claude', 'claudeDesktop'] : ['codex', 'archive']
   const logs = state.sources.filter((s) => sources.includes(s.key))
   const tokens = sum(state.events, (r) =>
     r.device === state.device && sources.includes(r.source) && r.total > 0 ? r.total : undefined,
@@ -46,36 +61,36 @@ function account(v: View, id: QuotaProvider) {
   const plan = windows[0]?.plan ?? (signed ? auth?.plan : undefined)
   return {
     id,
-    name: quotaPlatforms[id],
-    plan: plan === 'prolite' ? 'Pro Lite' : plan ? plan[0].toUpperCase() + plan.slice(1) : '',
+    name: quotaName(quotaPlatforms[id]),
+    plan: planName(plan, quotaPlatforms[id]),
     linked: !!a?.linked,
     verified,
     checking,
     signed,
     missing: auth?.state === 'missing',
     status: checking
-      ? tr('核实中…')
+      ? tr('刷新中…')
       : verified
-        ? tr('额度已核实')
+        ? tr('已更新')
         : signed
-          ? tr('已登录 · 等待核实')
+          ? tr('已登录 · 未更新')
           : a?.linked
-            ? tr('等待核实')
+            ? tr('未更新')
             : tr('未连接'),
-    checked: verified && a?.checked ? tr('{0} 核实', ctx.when(a.checked)) : '',
+    checked: verified && a?.checked ? tr('{0} 更新', ctx.when(a.checked)) : '',
     message: verified
       ? ''
       : checking
-        ? tr('正在核实账号额度…')
+        ? tr('刷新中…')
         : a?.linked
           ? a.verified
-            ? tr('上次额度已到重置时间，请重新核实。')
-            : systemText(a.message) || tr('等待核实')
+            ? tr('已到重置时间，请刷新')
+            : systemText(a.message) || tr('未更新')
           : id === 'gemini'
             ? tr(geminiLoginHint)
             : claude
-              ? tr('使用 Claude Code 的订阅账号，核实 5 小时和每周限额。')
-              : tr('使用 Codex 当前登录的账号，读取可用的额度窗口。'),
+              ? tr('连接 Claude Code 订阅账号，查看 5 小时和每周限额')
+              : tr('连接当前 Codex 账号，查看额度和重置时间'),
     local: localUsage(v, id),
   }
 }
@@ -97,7 +112,7 @@ function snapshots(v: View) {
 
     .map((w) => ({
       id: w.id,
-      platform: w.platform,
+      platform: quotaName(w.platform),
       name: w.name === w.platform ? '' : w.name,
       window: windowLabel(w.minutes),
       text: quotaView(w.percent, v.state.quotaDisplay).text,
@@ -120,39 +135,12 @@ export function macAccounts(v: View, pane: string) {
   }
 }
 
-export function planSuggestions(v: View) {
-  return quotaProviders.flatMap((id) => {
-    if (!v.state.accounts?.[id]?.linked) return []
-    const auth =
-      id === 'claude' && v.state.claudeAuth?.state === 'signedIn' && v.state.claudeAuth.method === 'claude.ai'
-        ? v.state.claudeAuth.plan
-        : undefined
-    const raw = currentWindows(v, id).find((w) => w.plan)?.plan ?? auth
-    const suggestion = suggestedPlan(quotaPlatforms[id], raw, v.today, v.state.expenses)
-    return suggestion ? [suggestion] : []
-  })
-}
-
-export function currentPlanValue(v: View, platform: string) {
-  const payments =
-    platform === '全部平台'
-      ? v.state.expenses
-      : v.state.expenses.filter((x) => (x.client || x.platform) === platform)
-  const value = planAccumulator(payments, v.today, (x) => paidValue(x, v.ctx))
-  if (!value) return
-  for (const row of v.all) value.add(row, row.day, row.equiv)
-  return value.value()
-}
-
 function subscription(v: View, x: Expense) {
-  const end = cycleEnd(x)
-  const data = summarize(v.all.filter((r) => covers(x, r, r.day, end)))
-  const paid = paidValue(x, v.ctx)
-  const multiple = paid && data.equiv != null ? data.equiv / paid : undefined
+  const data = billState(x, v.all, v.ctx, v.state.priceRefresh)
   return {
+    ...data,
     id: x.id,
-    name: x.platform,
-    plan: x.plan || tr('订阅'),
+    name: billName(x),
     period:
       x.day.replaceAll('-', '/') +
       ' ' +
@@ -162,58 +150,38 @@ function subscription(v: View, x: Expense) {
         '-',
         '/',
       ),
-    paid: v.ctx.fmt(paid),
+    paid: v.ctx.fmt(data.paid),
     estimate: v.ctx.fmt(data.equiv),
-    multiple: multiple == null ? '—' : +multiple.toFixed(2) + '×',
-    ratio: multiple,
-    actualAmount: paid,
+    actualAmount: data.paid,
     estimatedAmount: data.equiv,
     usage:
       compact(data.total) +
       ' Token · ' +
       (data.coverage == null ? tr('无匹配用量') : tr('计价覆盖 ') + pct(data.coverage)),
     due: !!x.renew && x.renew <= v.today && !x.end,
-    low: multiple != null && multiple < 1 && end <= v.today,
   }
 }
 
-export function macBilling(v: View, page: number) {
+export function macBilling(v: View, page: number, platform = '全部平台') {
   if (page !== 4) return undefined
   const { ctx, expenses } = v
   const data = summarize(v.rows)
   const amount = (x: Expense) => paidValue(x, ctx)
-  const ledger = sum(expenses.filter(costKind), amount)
-  const paid = ledger == null && data.paid == null ? undefined : (ledger ?? 0) + (data.paid ?? 0)
-  const subs = expenses.filter((x) => x.kind === '订阅')
+  const { plans, total, cash, missing, outside, inside } = spending(v, data, platform)
   const topups = expenses.filter((x) => x.kind === '充值')
   const month = v.today.slice(0, 7)
-  // Match the latest payment per active subscription. Account aliases and the
-  // underlying usage records stay in the web process.
-  const seen = new Set<string>()
-  const plans = v.state.expenses
-    .filter(
-      (x) =>
-        x.kind === '订阅' && x.day <= v.to && (!x.renew || x.renew > v.from) && (!x.end || x.end > v.from),
-    )
-    .sort((a, b) => b.day.localeCompare(a.day))
-    .filter((x) => {
-      const key = JSON.stringify([x.platform, x.client, x.account, x.plan])
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
-  const sorted = expenses.slice().sort((a, b) => b.day.localeCompare(a.day))
   return {
     metrics: [
       {
-        title: tr('实际总支出'),
-        value: ctx.fmt(paid),
-        hint:
-          paid != null && data.total
-            ? tr('每百万 Token ') + ctx.fmt((paid / data.total) * 1e6, 4)
-            : tr('按已录入账单'),
+        title: tr('实际支出'),
+        value: ctx.fmt(total),
+        tooltip:
+          total != null && data.total
+            ? tr('每百万 Token ') + ctx.fmt((total / data.total) * 1e6, 4)
+            : undefined,
+        hint: plans.length ? tr('{0} 个订阅在用', plans.length) : tr('按已录入账单'),
       },
-      { title: tr('订阅实付'), value: ctx.fmt(sum(subs, amount)), hint: subs.length + tr(' 笔付款') },
+      { title: tr('本期付款'), value: ctx.fmt(cash), hint: paymentCount(inside.filter(costKind).length) },
       { title: tr('充值金额'), value: ctx.fmt(sum(topups, amount)), hint: tr('不计入消费') },
       {
         title: tr('API 等效费用'),
@@ -239,19 +207,18 @@ export function macBilling(v: View, page: number) {
           (x) => x.equiv,
         ),
       ),
-    missing:
-      expenses.some((x) => amount(x) == null) || v.rows.some((r) => r.actual != null && r.paid == null),
+    missing: missing || v.rows.some((r) => r.actual != null && r.paid == null),
     extra:
       data.paid == null
         ? ''
         : tr('另有用量明细中的实际费用') + ' ' + ctx.fmt(data.paid) + ' ' + tr('已纳入总支出。'),
-    suggestions: planSuggestions(v),
+    suggestions: planSuggestions(v).filter((x) => platform === '全部平台' || paidFor(x, platform)),
     plans: plans.map((x) => subscription(v, x)),
-    rows: sorted.map((x) => ({
+    outsideCount: outside.length,
+    rows: [...inside, ...outside].map((x, i) => ({
       id: x.id,
       day: x.day.replaceAll('-', '/'),
-      name: x.platform,
-      plan: x.plan ?? '',
+      name: billName(x),
       kind: tr(x.kind),
       original: money(x.amount, x.currency),
       paid: ctx.fmt(amount(x)),
@@ -260,7 +227,8 @@ export function macBilling(v: View, page: number) {
           ? tr('同币种')
           : (ctx.rate(x.day)?.day.replaceAll('-', '/') ?? tr('缺汇率')),
       included: costKind(x),
+      inside: i < inside.length,
     })),
-    count: full(sorted.length),
+    count: full(inside.length + outside.length),
   }
 }

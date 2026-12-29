@@ -1,5 +1,6 @@
 import type { Currency, FX, Price, Usage } from './types'
 import rates from './rates.json'
+import { modelNames, labelName, withoutDate } from './modelNames'
 export const builtFX: FX[] = Object.entries(rates).map(([day, r]) => ({
   day,
   id: day,
@@ -7,6 +8,7 @@ export const builtFX: FX[] = Object.entries(rates).map(([day, r]) => ({
   ...r,
 }))
 export const links = {
+  google: 'https://aistudio.google.com/docs/pricing',
   openai:
     'https://developers.openai.com/api/docs/pricing?latest-pricing=standard&latest-pricing-expanded=true',
   claude: 'https://platform.claude.com/docs/en/about-claude/pricing',
@@ -49,7 +51,24 @@ const freeTool = (model: string) => base(model, links.opencode, 0, 0, 0, 0, 0)
 const freeFlash = freeTool('deepseek-v4.1-flash-free')
 
 // Stored catalogues include their original defaults. Only add this new batch on upgrade.
+const flashModels = ['gemini-3.8-flash', 'gemini-3.6-flash']
+const standardFrom = '2027-01-01'
 const additions: Price[] = [
+  // Standard text rates. The published promotion ends on December 31 UTC.
+  ...flashModels.flatMap((model) => [
+    base(model, links.google, 0.75, 3.75, 0.075),
+    { ...base(model, links.google, 1.5, 7.5, 0.15), id: 'base-' + model + '-2027', from: standardFrom },
+  ]),
+  base('gemini-3.5-flash-lite', links.google, 0.3, 2.5, 0.03),
+  base('gemini-3.1-flash-lite', links.google, 0.25, 1.5, 0.025),
+  {
+    ...base('gemini-3.1-pro-preview', links.google, 2, 12, 0.2),
+    longAt: 200000,
+    longFactor: 2,
+    outFactor: 1.5,
+  },
+  base('gemini-3-flash-preview', links.google, 0.5, 3, 0.05),
+
   base('claude-fable-5-2', links.claude, 8, 40, 0.2, 10, 16),
   {
     ...base('claude-haiku-5-5', links.claude, 0.1, 0.5, 0.01, 0.125, 0.2),
@@ -70,7 +89,8 @@ const additions: Price[] = [
   freeTool('hy4-flash-free'),
   // Retired OpenCode variant. Historical estimate, never a fetched quotation.
   freeTool('mimo-v2.5-free'),
-].map((p) => ({ ...p, from: '2026-12-28' }))
+  // Keep a published future start. Only the batch's default date is moved.
+].map((p) => (p.from > '2026-12-28' ? p : { ...p, from: '2026-12-28' }))
 
 export const builtPrices: Price[] = [
   gpt('6.3-astra', 8, 40, 0.4),
@@ -90,14 +110,32 @@ export const builtPrices: Price[] = [
   freeFlash,
   ...additions,
 ]
+export const catalogUrl = 'https://models.dev/api.json'
+export const isCatalogPrice = (p: Price) =>
+  p.reference !== false && p.source === catalogUrl && p.id.startsWith('catalog-')
 export function withBuiltPrices(prices: Price[]) {
   if (prices === builtPrices) return prices
   const ids = new Set(prices.map((p) => p.id))
-  const updated = prices.map((p) =>
-    p.id === freeFlash.id && p.model === freeFlash.model && p.reference && p.source === links.deep && p.peak
-      ? freeFlash
-      : p,
-  )
+  const updated = prices.map((p) => {
+    if (
+      p.id === freeFlash.id &&
+      p.model === freeFlash.model &&
+      p.reference &&
+      p.source === links.deep &&
+      p.peak
+    )
+      return freeFlash
+    // Repair only the two faulty defaults. An edited price can retain its old ID.
+    if (
+      p.reference === true &&
+      p.source === links.google &&
+      p.from === '2026-12-28' &&
+      flashModels.includes(p.model) &&
+      p.id === 'base-' + p.model + '-2027'
+    )
+      return { ...p, from: standardFrom }
+    return p
+  })
   return updated.concat(additions.filter((p) => !ids.has(p.id)))
 }
 export function isFreePrice(price: Price) {
@@ -111,20 +149,9 @@ export function hasNoPublicPrice(model?: string) {
   return model?.toLowerCase() === 'codex-auto-review'
 }
 
-// Accept only a complete date suffix. Use a leap year for yearless MMDD.
-function withoutDate(model: string) {
-  const suffix = /-(\d{4}-\d{2}-\d{2}|\d{8}|\d{4})$/.exec(model)
-  if (!suffix || !suffix.index) return
-  const digits = suffix[1].replaceAll('-', '')
-  const year = digits.length === 4 ? '2000' : digits.slice(0, 4)
-  const iso = year + '-' + digits.slice(-4, -2) + '-' + digits.slice(-2)
-  const parsed = Date.parse(iso)
-  if (year !== '0000' && Number.isFinite(parsed) && new Date(parsed).toISOString().startsWith(iso))
-    return model.slice(0, suffix.index)
-}
-
 export function pricing(prices: Price[], fx: FX[], currency: Currency) {
   const catalog = new Map<string, Price[]>()
+  const backup = new Map<string, Price[]>()
   for (const p of prices
     .slice()
     .sort(
@@ -134,31 +161,81 @@ export function pricing(prices: Price[], fx: FX[], currency: Currency) {
         Number(!!a.reference) - Number(!!b.reference),
     )) {
     const model = p.model.toLowerCase()
+    if (isCatalogPrice(p)) {
+      if (!backup.has(model)) backup.set(model, [])
+      backup.get(model)!.push(p)
+      continue
+    }
     if (!catalog.has(model)) catalog.set(model, [])
     catalog.get(model)!.push(p)
+  }
+  // Prices are newest first. Before the earliest known public rate use
+  // that day's final correction, never a superseded quote or future manual edit.
+  function publicAt(versions: Price[] | undefined, day: string) {
+    if (!versions?.length) return
+    const firstDay = versions[versions.length - 1].from
+    return versions.find((p) => p.from <= day || p.from === firstDay)
+  }
+  function catalogueAt(model: string, day: string) {
+    return publicAt(backup.get(model), day)
   }
   function priceAt(model: string, day: string) {
     const choices = catalog.get(model)
     if (!choices) return
-    // A manual price (reference === false) starts only on its chosen effective date.
-    return (
-      choices.find((p) => p.from <= day) ??
-      choices.findLast(
-        (p) => p.reference !== false && !p.id.startsWith('base-') && officialSources.has(p.source),
-      ) ??
-      choices.findLast((p) => p.reference)
-    )
+    // The Flash promotion is an explicit UTC boundary. Even the first ever
+    // fetch in January must not move the standard price back into December.
+    const transition = flashModels.includes(model)
+    let earliest: Price | undefined, built: Price | undefined
+    for (const p of choices) {
+      if (p.reference === false) {
+        if (p.from <= day) return p
+        continue
+      }
+      if (transition && day < standardFrom !== p.from < standardFrom) continue
+      if (p.id.startsWith('base-')) {
+        built ??= p
+        continue
+      }
+      if (p.from <= day) return p
+      if ((p.reference || officialSources.has(p.source)) && (!earliest || p.from < earliest.from))
+        earliest = p
+    }
+    return earliest ?? built
   }
-  const fallbackModels = new Map<string, string | undefined>()
-  function match(model?: string, day = '9999-12-31'): { price: Price; estimatedFrom?: string } | undefined {
-    if (!model) return
-    const key = model.toLowerCase()
-    const exact = priceAt(key, day)
-    if (exact) return { price: exact }
-    if (!fallbackModels.has(key)) fallbackModels.set(key, withoutDate(key))
-    const fallback = fallbackModels.get(key)
-    const price = fallback && priceAt(fallback, day)
-    if (price) return { price, estimatedFrom: price.model }
+  // Reuse the small candidate list across all rows with the same recorded name.
+  const names = new Map<string, { literal: string[]; dated: string[] }>()
+  function match(
+    model?: string,
+    day = '9999-12-31',
+    modelLabel?: string,
+  ): { price: Price; estimatedFrom?: string; translated?: boolean } | undefined {
+    const key = model?.trim().toLowerCase() ?? ''
+    let candidates = names.get(key)
+    if (!candidates) {
+      const literal = modelNames(key)
+      const dated = new Set<string>()
+      for (const name of literal) {
+        const base = withoutDate(name)
+        if (base) for (const variant of modelNames(base)) dated.add(variant)
+      }
+      candidates = { literal, dated: [...dated] }
+      names.set(key, candidates)
+    }
+    // Try the entire official/manual chain before the fallback catalogue.
+    for (const fallback of [false, true]) {
+      for (const list of [candidates.literal, candidates.dated]) {
+        for (const name of list) {
+          const price = fallback ? catalogueAt(name, day) : priceAt(name, day)
+          if (price)
+            return name === key
+              ? { price }
+              : { price, estimatedFrom: price.model, translated: list === candidates.literal }
+        }
+      }
+    }
+    const label = labelName(modelLabel)
+    const price = label && (priceAt(label, day) ?? catalogueAt(label, day))
+    if (price) return { price, estimatedFrom: price.model, translated: true }
   }
   const sorted = fx.slice().sort((a, b) => b.day.localeCompare(a.day))
   const cache = new Map<string, FX | undefined>()
@@ -180,7 +257,7 @@ export function pricing(prices: Price[], fx: FX[], currency: Currency) {
   function quote(u: Usage) {
     const date = new Date(u.timestamp),
       day = date.toISOString().slice(0, 10)
-    const found = match(u.model, day)
+    const found = match(u.model, day, u.modelLabel)
     if (!found || u.input == null || u.output == null || u.input + u.output !== u.total) return
     const { price: p, estimatedFrom } = found
     const rd = u.read ?? u.cached,
@@ -211,6 +288,7 @@ export function pricing(prices: Price[], fx: FX[], currency: Currency) {
       reference: p.from > day,
       approx:
         !!estimatedFrom ||
+        isCatalogPrice(p) ||
         !!p.peak ||
         rd == null ||
         !!(wr && u.writeLong == null && p.writeLong !== undefined),

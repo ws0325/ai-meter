@@ -1,3 +1,6 @@
+import { displayModel } from '../shared/modelNames'
+import { usageName } from '../shared/plans'
+import { plotPoints } from './macUsageChart'
 import { monthlyBudgets } from '../shared/budgets'
 import {
   type Row,
@@ -81,7 +84,13 @@ export function trends(v: View, rows: Row[], key: (r: Row) => string, top = 5) {
   const ticks = Array.from({ length: count }, (_, i) => {
     const first = label(i * step),
       last = label(Math.min((i + 1) * step, slots) - 1)
-    return { id: first, label: first === last ? first : first + ' – ' + last }
+    return {
+      id: first,
+      label: first === last ? first : first + ' – ' + last,
+      start: hourly ? v.from : dayAdd(v.from, i * step),
+      end: hourly ? v.from : dayAdd(v.from, Math.min((i + 1) * step, days) - 1),
+      hour: hourly ? i : undefined,
+    }
   })
   const groups = ranked(hourly ? rows.filter((r) => !r.recordedDay) : rows, key)
   const series = (
@@ -92,19 +101,7 @@ export function trends(v: View, rows: Row[], key: (r: Row) => string, top = 5) {
           { name: tr('其他'), items: groups.slice(top - 1).flatMap((x) => x.items) },
         ]
   ).map(({ name, items }) => {
-    const points = Array.from({ length: count }, () => [0, 0, 0])
-    const start = Date.parse(v.from)
-    for (const row of items) {
-      const slot = hourly
-        ? Number(v.ctx.clock(row.timestamp).slice(0, 2))
-        : (Date.parse(row.day) - start) / 864e5
-      const values = points[Math.floor(slot / step)]
-      if (!values) continue
-      values[0] += row.total ?? 0
-      values[1] += row.requests ?? 0
-      values[2] += row.equiv ?? 0
-    }
-    return { name, points }
+    return { name, ...plotPoints(items, v.from, hourly, count, step, v.ctx.clock) }
   })
   return { ticks, series }
 }
@@ -168,7 +165,9 @@ export function macUsage(v: View, page: number, view: Details, scope: DetailScop
     return {
       id: name,
       name: session && latest ? sessionTitle(latest) : name,
-      detail: tools.slice(0, 3).join(' · '),
+      display: by === 'model' ? displayModel(name, latest && v.ctx.match(latest.model, latest.day, latest.modelLabel)?.price.model)
+        : by === 'client' || by === 'platform' ? usageName(name) : session && latest ? sessionTitle(latest) : name,
+      detail: tools.slice(0, 3).map(usageName).join(' · '),
       tokens: compact(g.total),
       exact: full(g.total),
       share: total ? (g.total ?? 0) / total : 0,
@@ -225,7 +224,7 @@ export const recordRow = (v: View, r: Row) => ({
   id: r.id,
   time: (r.recordedDay || v.ctx.when(r.timestamp).slice(5)).replaceAll('-', '/'),
   name: r.platform,
-  model: r.model || tr('未知型号'),
+  model: displayModel(r.model, v.ctx.match(r.model, r.day, r.modelLabel)?.price.model) || tr('未知型号'),
   project: r.projectName,
   tokens: compact(r.total),
   equiv: v.ctx.fmt(r.equiv),

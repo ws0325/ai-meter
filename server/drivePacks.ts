@@ -4,6 +4,7 @@ import { join, isAbsolute, relative, sep } from 'node:path'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { z } from 'zod'
 import type { Store } from './store'
+import { overlapsProfiles } from './profiles'
 import type { DeviceSync } from '../shared/types'
 import { row, exportRow, peerUsage, atomicPublish, type Session } from './syncRows'
 
@@ -77,6 +78,7 @@ export function publishPacks(
   run: Session,
   force: boolean,
 ) {
+  if (overlapsProfiles(s.dir, dir)) throw Error('请选择单独的同步目录')
   const prior = s.get<Published | null>('drivePack', null)
   const epoch = s.get('epoch', ''),
     version = s.version()
@@ -194,6 +196,7 @@ export function receivePacks(
   run: Session,
   force: boolean,
 ) {
+  if (overlapsProfiles(s.dir, dir)) throw Error('请选择单独的同步目录')
   const devices = new Set<string>()
   let invalid = 0
   for (const key of Object.keys(cache)) {

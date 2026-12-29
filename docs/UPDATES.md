@@ -1,8 +1,16 @@
 # 发布桌面更新
 
-[安装与设置](GUIDE.zh-CN.md#获取桌面更新) · [GitHub Releases](https://github.com/ws0325/argus-ai-usage/releases) · [Sparkle 配置](https://sparkle-project.org/documentation/customization/)
+[安装与设置](GUIDE.zh-CN.md#获取桌面更新) · [GitHub Releases](https://github.com/ws0325/quotawink/releases) · [Sparkle 配置](https://sparkle-project.org/documentation/customization/)
 
 1.5.1 是首个内置更新器的版本。1.5.0 和更早的安装需要手动升级一次。两端都从本仓库的 Latest 正式版读取签名文件。仅推送 Git 提交或标记预发布不会让客户端安装新包。
+
+## QuotaWink 改名后的更新
+
+Mac 安装包名为 `QuotaWink-<version>-macOS-arm64.dmg`，卷名为 QuotaWink，主程序为 `QuotaWink.app/Contents/MacOS/QuotaWink`。保留 `local.aimeter.desktop`、原 Sparkle 公钥和钥匙串账户 `ws0325.argus-ai-usage.mac`。从 2.0.0 开始，`SUFeedURL` 使用 `https://github.com/ws0325/quotawink/releases/latest/download/appcast.xml`。旧客户端仍会请求 `ws0325/argus-ai-usage` 下的地址，需要保留 GitHub 的仓库重定向，避免占用该旧名称。每次改名后，用新旧地址分别下载两端的 Latest 清单，逐字节核对并验证安装包签名与摘要。
+
+Windows 1.8.3 自行拼出 `Argus-AI-Usage-<version>-Windows-x64.exe`，清单产品必须为 `ws0325/argus-ai-usage/windows/v1`。不要改安装目录、程序文件名或 `/ARGUSUPDATE`、`/ARGUSRESTART`、`/ARGUSMOVE`。其他兼容标识见[架构说明](ARCHITECTURE.md#改名兼容)。
+
+升级验证只用临时副本。校验 1.9.0 的发布摘要，复制新旧应用并隔离账本、用户目录和偏好。两份副本指定同一临时公钥和本地源，仅提高新副本的构建号。重新签名，给临时 DMG、更新源签名并验证。从旧版「检查更新…」安装并重新启动。核对实际进程、新旧文件名、偏好、模拟记录和 `codesign --verify --deep --strict`。旧文件名可能保留，按[使用指南](GUIDE.zh-CN.md#从-argus-ai-usage-升级)手动处理。不要让客户端自动移动自己。
 
 ## 发行范围
 
@@ -16,7 +24,7 @@
 | `windows.json` | Windows 签名更新清单，仅含 `x64` |
 | `SHA256SUMS-1.6.0.txt` | 两个安装包的 SHA-256 校验值 |
 
-保留 [1.5.6 历史发行版](https://github.com/ws0325/argus-ai-usage/releases/tag/v1.5.6) 中的旧架构安装包。Windows x64 电脑上装有旧通用版或 x86 版的用户需先[手动换装一次 x64 版](GUIDE.zh-CN.md#获取桌面更新)。
+保留 [1.5.6 历史发行版](https://github.com/ws0325/quotawink/releases/tag/v1.5.6) 中的旧架构安装包。Windows x64 电脑上装有旧通用版或 x86 版的用户需先[手动换装一次 x64 版](GUIDE.zh-CN.md#获取桌面更新)。
 
 ## 只更新 Mac 时
 
@@ -48,7 +56,7 @@ node scripts/sign-updates.mjs
 
 1. 在 GitHub 新建对应 `v主版本.次版本.补丁` 标签的草稿，指向构建所用提交。附上两个安装包、校验清单、`appcast.xml` 和 `windows.json`。任何安装文件有变化，都要重新生成签名和校验清单。
 2. 核对线上每个文件的长度与 SHA-256。可先用预发布验证带标签的地址。不要编辑已签名的 XML 和 JSON，也不要把缺少更新文件的版本标成 Latest。
-3. 设为正式版并标成 Latest 后，检查 [Mac 更新源](https://github.com/ws0325/argus-ai-usage/releases/latest/download/appcast.xml) 和 [Windows 更新源](https://github.com/ws0325/argus-ai-usage/releases/latest/download/windows.json) 能否直接下载。核对更新源指向同一版本的 arm64 DMG 和 x64 EXE。用上一版的 Apple 芯片 Mac 客户端与 Windows x64 专用客户端检查能否发现新版，再用同版本检查是否跳过。
+3. 设为正式版并标成 Latest 后，检查 [Mac 更新源](https://github.com/ws0325/quotawink/releases/latest/download/appcast.xml) 和 [Windows 更新源](https://github.com/ws0325/quotawink/releases/latest/download/windows.json) 能否直接下载。核对更新源指向同一版本的 arm64 DMG 和 x64 EXE。用上一版的 Apple 芯片 Mac 客户端与 Windows x64 专用客户端检查能否发现新版，再用同版本检查是否跳过。
 4. 如果发布出错，先将 Latest 指回上一个已验证且有完整更新文件的版本，修复后用更高版本号重新发布。客户端不会自动降级。
 
 ## 客户端如何校验

@@ -1,0 +1,162 @@
+{
+  "platforms": [
+    {
+      "name": "ChatGPT",
+      "bills": [
+        "ChatGPT",
+        "Codex"
+      ],
+      "usage": [
+        "Codex"
+      ],
+      "plans": [
+        "Go",
+        "Plus",
+        "Pro 100",
+        "Pro 200",
+        "Pro 500",
+        "Business"
+      ]
+    },
+    {
+      "name": "Claude",
+      "bills": [
+        "Claude",
+        "Claude Code"
+      ],
+      "usage": [
+        "Claude Code"
+      ],
+      "plans": [
+        "Pro",
+        "Max 5x",
+        "Max 20x",
+        "Team",
+        "Enterprise"
+      ]
+    },
+    {
+      "name": "Google AI",
+      "bills": [
+        "Google AI",
+        "Gemini",
+        "Antigravity",
+        "Gemini CLI",
+        "Gemini · Antigravity"
+      ],
+      "usage": [
+        "Gemini · Antigravity",
+        "Gemini CLI"
+      ],
+      "plans": [
+        "Plus",
+        "Pro",
+        "Ultra"
+      ]
+    },
+    {
+      "name": "GLM Coding Plan",
+      "bills": [
+        "GLM Coding Plan",
+        "智谱",
+        "ZCode"
+      ],
+      "usage": [
+        "ZCode"
+      ],
+      "plans": [
+        "Lite",
+        "Pro",
+        "Max"
+      ]
+    },
+    {
+      "name": "Kimi",
+      "bills": [
+        "Kimi",
+        "Kimi Code"
+      ],
+      "usage": [
+        "Kimi Code"
+      ],
+      "plans": [
+        "Go",
+        "Plus",
+        "Pro",
+        "Max",
+        "Ultra"
+      ]
+    },
+    {
+      "name": "阿里云百炼",
+      "bills": [
+        "阿里云百炼",
+        "百炼",
+        "Qwen Code"
+      ],
+      "usage": [
+        "Qwen Code"
+      ],
+      "plans": [
+        "Coding Plan Lite",
+        "Coding Plan Pro",
+        "Token Plan"
+      ]
+    },
+    {
+      "name": "OpenCode",
+      "bills": [
+        "OpenCode"
+      ],
+      "usage": [
+        "OpenCode"
+      ],
+      "plans": []
+    },
+    {
+      "name": "Cursor",
+      "bills": [
+        "Cursor"
+      ],
+      "usage": [],
+      "plans": [
+        "Pro",
+        "Pro+",
+        "Ultra"
+      ]
+    },
+    {
+      "name": "GitHub Copilot",
+      "bills": [
+        "GitHub Copilot"
+      ],
+      "usage": [],
+      "plans": []
+    }
+  ],
+  "openAI": {
+    "prolite": "Pro 100",
+    "pro": "Pro 200",
+    "promax": "Pro 500"
+  },
+  "usage": {
+    "Gemini · Antigravity": "Antigravity"
+  },
+  "quota": {
+    "Gemini · Antigravity": "Gemini"
+  },
+  "models": {
+    "gemini-pro-default": "gemini-3.1-pro-preview",
+    "gemini-pro-agent": "gemini-3.1-pro-preview",
+    "gemini-3.1-pro": "gemini-3.1-pro-preview",
+    "gemini-3-flash": "gemini-3-flash-preview",
+    "gemini-3-flash-a": "gemini-3.5-flash",
+    "gemini-3-flash-b": "gemini-3.5-flash",
+    "gemini-3-flash-agent": "gemini-3.5-flash",
+    "gemini-flash-worker-agy": "gemini-4-hydrogen",
+    "gemini-pro-orchestrator": "gemini-4-carbon",
+    "gemini-pro-orchestrator-neon": "gemini-4-neon",
+    "gemini-pro-orchestrator-argon": "gemini-4-argon",
+    "gemini-pro-orchestrator-g1-pro": "gemini-4-argon"
+  }
+}

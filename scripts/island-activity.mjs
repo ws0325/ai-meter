@@ -41,7 +41,7 @@ const p = spawn(process.execPath, [process.argv[2] || 'dist/server.mjs'], {
   env: {
     HOME: home,
     PATH: '/usr/bin:/bin',
-    AI_METER_HOME: join(home, 'db'),
+    ARGUS_OFFLINE_PRICES: '1', AI_METER_HOME: join(home, 'db'),
     AIMETER_PARENT: String(process.pid),
     AIMETER_DESKTOP: '1',
     AIMETER_ISLAND: '1',
@@ -87,13 +87,17 @@ try {
   const initial = await waitFor([])
   assert.deepEqual(initial.liveSessions, [])
   assert.ok(initial.accounts.some((a) => a.platform === 'Gemini · Antigravity'))
+  const display = { islandStyle: 'status', islandNoNotchPosition: 'center', islandDisplayTarget: 'auto' }
   assert.deepEqual(initial.islandPreferences, {
+    ...display,
     islandMode: 'smart',
     islandSlotCount: 2,
     islandPinnedProviders: ['claude', 'codex'],
   })
-  const pinned = { islandMode: 'pinned', islandSlotCount: 1, islandPinnedProviders: ['gemini'] }
-  await post('island-preferences', pinned)
+  // An older client sends only these three fields. Check the full saved profile after reload.
+  const selection = { islandMode: 'pinned', islandSlotCount: 1, islandPinnedProviders: ['gemini'] }
+  await post('island-preferences', selection)
+  const pinned = { ...display, ...selection }
   assert.deepEqual((await post('state')).islandPreferences, pinned)
   assert.deepEqual((await post('status')).islandPreferences, pinned)
   writeFileSync(session, task('task_started'))

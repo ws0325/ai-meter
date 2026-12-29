@@ -320,7 +320,7 @@ struct PreviewShot: Decodable {
         const blur = [...document.querySelectorAll('main *')].filter(el => {
           const style = getComputedStyle(el)
           return (style.backdropFilter || style.webkitBackdropFilter || 'none') !== 'none'
-            && !el.closest('.m-edge, .m-tip, dialog')
+            && !el.closest('.m-edge, .m-rhythm .m-tip, dialog')
         }).map(el => el.className)
         return JSON.stringify({ wide, cut, blur, viewport: [innerWidth, innerHeight] })
         """, arguments: [:], in: nil, contentWorld: .page)
@@ -518,12 +518,15 @@ struct PreviewShot: Decodable {
     options.height = Int(frame.height * 2)
     options.showsCursor = false
     let filter = SCContentFilter(display: display, including: own)
-    for attempt in 0...2 {
-      if attempt > 0 { try await Task.sleep(for: .milliseconds(350)) }
+    // Concurrent locale previews can briefly exhaust ScreenCaptureKit streams.
+    // Back off on -3811 only. Never skip a required frame or a contrast check.
+    let retries = 6
+    for attempt in 0...retries {
+      if attempt > 0 { try await Task.sleep(for: .milliseconds(250 * attempt)) }
       let image: CGImage
       do {
         image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: options)
-      } catch let error as NSError where attempt < 2
+      } catch let error as NSError where attempt < retries
         && error.domain == "com.apple.ScreenCaptureKit.SCStreamErrorDomain" && error.code == -3811 {
         continue
       }

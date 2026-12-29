@@ -1,6 +1,18 @@
 /* Pages of the Mac app. The window behind them is a pane of glass, so every
    surface here is a shade over it and never an opaque color. */
 html[data-platform='mac'] {
+  --fs-meta: 11px;
+  --lh-meta: 14px;
+  --fs-note: 12px;
+  --lh-note: 16px;
+  --fs-body: 13px;
+  --lh-body: 18px;
+  --fs-head: 15px;
+  --lh-head: 20px;
+  --fs-title: 22px;
+  --lh-title: 28px;
+  --fs-hero: 32px;
+  --lh-hero: 38px;
   --bg: transparent;
   --ink: rgb(255 255 255 / 0.96);
   --ink-2: rgb(255 255 255 / 0.82);
@@ -23,10 +35,9 @@ html[data-platform='mac'] {
   --spring: cubic-bezier(0.3, 1.36, 0.5, 1);
   --ease: cubic-bezier(0.25, 0.8, 0.3, 1);
   background: transparent;
-  font:
-    13px/1.45 -apple-system,
-    BlinkMacSystemFont,
-    sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
   scrollbar-width: none;
 }
 @media (min-resolution: 2dppx) {
@@ -37,6 +48,7 @@ html[data-platform='mac'] {
 html[data-platform='mac'] body {
   background: transparent;
   color: var(--ink);
+  letter-spacing: normal;
   -webkit-user-select: none;
   user-select: none;
   cursor: default;
@@ -86,27 +98,41 @@ html[data-platform='mac'] ::selection {
   outline-offset: 2px;
 }
 .m-page small {
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
   font-weight: 500;
   color: var(--ink-2);
+  line-height: var(--lh-meta);
+  letter-spacing: normal;
 }
 .m-page b,
 .m-page strong {
   font-weight: 600;
 }
+/* Shared forms and tables keep the same hierarchy as native Mac rows. */
+html[data-platform='mac'] :is(.m-page, dialog) .brand {
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+html[data-platform='mac'] :is(.m-page, dialog) :is(.tag, .plan-name) {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: 500;
+}
 .m-title {
   padding: 2px 4px 4px;
 }
 .m-title h1 {
-  font-size: 30px;
-  line-height: 36px;
-  font-weight: 700;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: 600;
   letter-spacing: -0.022em;
 }
 .m-title p {
-  margin-top: 3px;
-  font-size: 14px;
-  line-height: 20px;
+  margin-top: 2px;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
   color: var(--ink-2);
 }
 
@@ -155,16 +181,17 @@ html[data-platform='mac']
   background: none;
 }
 :where(html[data-platform='mac']) :is(.m-card, .m-quotas) > header h2 {
-  font-size: 16px;
-  line-height: 28px;
-  font-weight: 650;
+  font-size: var(--fs-head);
+  line-height: var(--lh-title);
+  font-weight: 600;
   letter-spacing: -0.012em;
   color: var(--ink);
 }
 .m-card > header p {
   margin-top: -1px;
-  font-size: 12px;
-  line-height: 17px;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
+  color: var(--ink-2);
 }
 .m-tools {
   display: flex;
@@ -197,12 +224,13 @@ html[data-platform='mac']
   gap: 7px;
   border-radius: 17px;
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-body);
   font-weight: 600;
   white-space: nowrap;
   transition:
     scale 0.28s var(--spring),
     filter 0.18s;
+  line-height: var(--lh-body);
 }
 .m-btn::before {
   content: '';
@@ -240,7 +268,8 @@ html[data-platform='mac']
   height: 28px;
   padding: 0 12px;
   border-radius: 14px;
-  font-size: 12px;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
 }
 .m-btn.small svg {
   width: 13px;
@@ -270,13 +299,15 @@ html[data-platform='mac'] .m-seg > i {
 }
 .m-seg > button {
   position: relative;
-  height: 24px;
+  height: 28px;
+  margin-block: -2px;
   padding: 0 12px;
   border-radius: 12px;
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--fs-note);
   font-weight: 600;
   white-space: nowrap;
+  line-height: var(--lh-note);
 }
 .m-seg > button:hover {
   color: var(--ink);
@@ -484,17 +515,17 @@ html[data-platform='mac'] .m-quotas {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font-size: 15px;
-  line-height: 20px;
-  letter-spacing: -0.01em;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: 0;
 }
 .m-tool em {
   display: flex;
   align-items: center;
   gap: 5px;
   font-style: normal;
-  font-size: 11.5px;
-  line-height: 16px;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
   font-weight: 500;
   color: var(--ink-2);
   white-space: nowrap;
@@ -545,7 +576,8 @@ html[data-platform='mac'] .m-quotas {
 }
 .m-tool .none {
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
 }
 .m-tool .go {
   width: 14px;
@@ -568,24 +600,26 @@ html[data-platform='mac'] .m-quotas {
   align-items: baseline;
   justify-content: flex-end;
   min-width: 50px;
-  font-size: 20px;
-  line-height: 20px;
+  font-size: var(--fs-head);
+  line-height: var(--lh-head);
   letter-spacing: -0.02em;
   color: var(--t);
 }
 .m-page .m-gauge > strong small {
   margin-left: 1px;
-  font-size: 12px;
+  font-size: var(--fs-note);
   color: inherit;
+  line-height: var(--lh-note);
 }
 .m-gauge > span:not(.m-ticks) {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: 500;
   white-space: nowrap;
+  color: var(--ink-2);
 }
 .m-gauge > span svg {
   width: 13px;
@@ -593,16 +627,14 @@ html[data-platform='mac'] .m-quotas {
   color: var(--bad);
 }
 .m-gauge > time {
-  font-size: 11.5px;
-  line-height: 16px;
+  grid-column: 2;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
   font-weight: 500;
   text-align: right;
   color: var(--ink-2);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-.m-gauge > time {
-  grid-column: 2;
 }
 html[data-platform='mac'] .m-gauge > time span + span {
   display: none;
@@ -632,8 +664,9 @@ html[data-platform='mac'] .m-gauge > time span + span {
   justify-content: space-between;
   width: 100%;
   padding: 0 4px;
-  font-size: 16px;
+  font-size: var(--fs-head);
   letter-spacing: -0.012em;
+  line-height: var(--lh-head);
 }
 .m-next .top svg {
   width: 16px;
@@ -649,9 +682,10 @@ html[data-platform='mac'] .m-gauge > time span + span {
   width: 186px;
 }
 .m-next .when {
-  font-size: 12px;
+  font-size: var(--fs-note);
   font-weight: 500;
   color: var(--ink-2);
+  line-height: var(--lh-note);
 }
 .m-dial {
   position: relative;
@@ -695,33 +729,31 @@ html[data-platform='mac'] .m-gauge > time span + span {
   gap: 1px;
 }
 .m-dial .center > small {
-  font-size: 11px;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
 }
 .m-dial .what {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--fs-note);
   font-weight: 600;
   color: var(--ink);
+  line-height: var(--lh-note);
 }
 .m-countdown {
   display: grid;
   justify-items: center;
-  font-size: 32px;
-  line-height: 36px;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
   font-weight: 600;
   letter-spacing: -0.03em;
 }
 .m-page .m-countdown small {
-  font-size: 14px;
-  line-height: 16px;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
   letter-spacing: 0;
   color: var(--ink);
-}
-.m-countdown[data-days] .m-num {
-  font-size: 26px;
-  line-height: 30px;
 }
 
 /* Usage: the four totals choose what the columns show */
@@ -751,22 +783,13 @@ html[data-platform='mac'] .m-page .m-stats > button[aria-pressed='true'] {
   background: rgb(255 255 255 / 0.08);
   box-shadow: inset 0 var(--m-pixel) 0 rgb(255 255 255 / 0.24);
 }
-html[data-platform='mac'] .m-stats > button[aria-pressed='true']::after {
-  content: '';
-  position: absolute;
-  left: 14px;
-  bottom: 0;
-  width: 32px;
-  height: 2px;
-  background: var(--ui-accent);
-}
 .m-stats > :is(button, div) > span:first-child {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
-  line-height: 18px;
-  font-weight: 600;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
+  font-weight: 500;
   color: var(--ink-2);
   white-space: nowrap;
 }
@@ -774,8 +797,8 @@ html[data-platform='mac'] .m-stats > button[aria-pressed='true']::after {
   padding: 0 6px;
   border-radius: 8px;
   background: rgb(255 255 255 / 0.12);
-  font-size: 10.5px;
-  line-height: 16px;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
   font-style: normal;
   color: var(--ink-2);
 }
@@ -783,7 +806,10 @@ html[data-platform='mac'] .m-stats > button[aria-pressed='true']::after {
   display: flex;
   align-items: center;
   gap: 3px;
-  line-height: 16px;
+  line-height: var(--lh-meta);
+}
+.m-page .m-stats > :is(button, div) > small:not(.m-value-note) {
+  color: var(--ink-3);
 }
 .m-stats small svg {
   width: 11px;
@@ -793,128 +819,366 @@ html[data-platform='mac'] .m-stats > button[aria-pressed='true']::after {
   display: inline-flex;
   align-items: baseline;
   gap: 2px;
-  font-size: 29px;
-  line-height: 34px;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
   font-weight: 600;
   letter-spacing: -0.03em;
-  color: #fff;
+  color: var(--ink);
+  font-variant-numeric: lining-nums tabular-nums;
 }
 .m-page .m-amount small {
-  font-size: 0.56em;
+  font-size: var(--fs-body);
   font-weight: 600;
   letter-spacing: 0;
   color: var(--ink-2);
+  line-height: var(--lh-body);
 }
-.m-chart {
-  position: relative;
-  margin: 18px 12px 0;
-  padding-left: 52px;
-}
-.m-chart .grid {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: var(--h);
-}
-.m-chart .grid span {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 0;
-  font-size: 11px;
-  line-height: 0;
-  font-weight: 500;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-}
-.m-chart .grid span::after {
-  content: '';
-  position: absolute;
-  left: 52px;
-  right: 0;
-  top: 0;
-  height: 0.5px;
-  background: var(--line);
-}
-.m-chart .cols {
-  position: relative;
-  display: flex;
-  height: var(--h);
-}
-.m-page .m-chart .cols > button {
-  display: flex;
-  flex: 1;
-  align-items: flex-end;
-  justify-content: center;
-  min-width: 0;
-  height: 100%;
-  border-radius: 8px;
-  outline: none;
-}
-html[data-platform='mac'] .m-chart .m-stack {
-  display: flex;
-  flex-direction: column-reverse;
-  gap: 2px;
-  width: min(14px, 64%);
-  height: 100%;
-  transform-origin: bottom;
-  animation: m-grow 0.5s var(--ease) backwards;
-  animation-delay: calc(var(--i) * 12ms);
-  transition: opacity 0.16s;
-}
-@keyframes m-grow {
-  from {
-    transform: scaleY(0.02);
+html[data-platform='mac'] .m-signal {
+  --gut: 52px;
+  --h: 216px;
+  padding-bottom: 14px;
+  overflow: clip;
+  & .m-stats > button {
+    min-width: 0;
+    height: 84px;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px 14px;
+    transition:
+      background-color 0.18s,
+      opacity 0.24s;
+  }
+  & .m-stats > button > span:first-child::before {
+    content: '';
+    width: 0;
+    height: 6px;
+    border-radius: 2px;
+    background: var(--ui-accent);
+    margin-right: -6px;
+    transition:
+      width 0.3s var(--spring),
+      margin 0.3s var(--spring);
+  }
+  & .m-stats > button[aria-pressed='true'] > span:first-child::before {
+    width: 6px;
+    margin-right: 0;
+  }
+  & .m-stats[data-day] > button:last-child {
+    opacity: 0.42;
+  }
+  & .m-stats > button small {
+    white-space: normal;
+    text-align: left;
+    max-width: 100%;
+  }
+  & .m-stats small > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & .m-stats small svg {
+    flex-shrink: 0;
+  }
+  & .m-amount {
+    height: var(--lh-title);
+    white-space: nowrap;
+    width: max-content;
+  }
+  & .m-amount > span {
+    display: inline-flex;
+    align-items: baseline;
+  }
+  & .m-amount i {
+    width: auto;
+    height: auto;
+    border-radius: 0;
+    font-style: normal;
+    font-size: var(--fs-body);
+    letter-spacing: 0;
+    color: var(--ink-2);
+    line-height: var(--lh-body);
+  }
+  .digit {
+    position: relative;
+    display: inline-block;
+    height: 1lh;
+    overflow: hidden;
+    color: transparent;
+    -webkit-mask: linear-gradient(transparent, #000 22%, #000 78%, transparent);
+    mask: linear-gradient(transparent, #000 22%, #000 78%, transparent);
+  }
+  /* The real digit stays in the page as text. The strip is drawn by CSS, so copying, screen readers and checks see one digit. */
+  .digit::before {
+    content: '0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9';
+    position: absolute;
+    left: 0;
+    top: 0;
+    white-space: pre;
+    color: var(--ink);
+    transform: translateY(calc(var(--n) * -1lh));
+    transition: transform 0.36s var(--ease);
+  }
+  /* Plot */
+  .m-chart {
+    position: relative;
+    margin: 22px 12px 0;
+    padding-left: var(--gut);
+    touch-action: pan-y;
+  }
+  .scale {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: var(--gut);
+    height: var(--h);
+  }
+  .scale span {
+    position: absolute;
+    left: 0;
+    font-size: var(--fs-meta);
+    line-height: var(--lh-meta);
+    translate: 0 50%;
+    font-weight: 500;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+    transition: opacity 0.16s;
+  }
+  .cols {
+    position: relative;
+    display: flex;
+    height: var(--h);
+    outline: none;
+  }
+  .cols button {
+    padding: 0;
+    border: 0;
+    background: none;
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    justify-content: center;
+    outline: none;
+  }
+  /* The canvas draws every cell. The bloom canvas is a small copy, blurred by CSS, behind it. */
+  .cells,
+  .bloom {
+    position: absolute;
+    pointer-events: none;
+  }
+  .cells {
+    left: var(--gut);
+    top: 0;
+    width: calc(100% - var(--gut));
+    height: var(--h);
+  }
+  .bloom {
+    left: calc(var(--gut) - 40px);
+    top: -40px;
+    width: calc(100% - var(--gut) + 80px);
+    height: calc(var(--h) + 80px);
+    filter: blur(10px);
+  }
+  .best {
+    position: absolute;
+    left: 50%;
+    translate: -50% 0;
+    pointer-events: none;
+    margin-bottom: 6px;
+    font-size: var(--fs-meta);
+    line-height: var(--lh-meta);
+    font-weight: 600;
+    color: var(--ink-2);
+    white-space: nowrap;
+    transition: opacity 0.16s;
+    font-variant-numeric: tabular-nums;
+  }
+  .m-chart[data-active] .best {
     opacity: 0;
   }
+  /* The trace runs from the axis to the top of the chosen day */
+  .trace {
+    position: absolute;
+    left: var(--gut);
+    right: 0;
+    top: 0;
+    height: var(--h);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.16s;
+  }
+  .m-chart[data-active] .trace {
+    opacity: 1;
+  }
+  .trace .trace-rule {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: repeating-linear-gradient(90deg, rgb(255 255 255/0.55) 0 2px, transparent 2px 6px);
+    transition: bottom 0.24s var(--ease);
+  }
+  .trace .pill {
+    display: flex;
+    justify-content: center;
+    max-width: calc(var(--gut) - 4px);
+    position: absolute;
+    right: calc(100% + 4px);
+    translate: 0 50%;
+    padding: 0 6px;
+    border-radius: 6px;
+    background: #fff;
+    color: #0b0b10;
+    font-size: var(--fs-meta);
+    line-height: var(--lh-meta);
+    padding-block: 2px;
+    font-weight: 600;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    transition: bottom 0.24s var(--ease);
+  }
+  .dates {
+    position: relative;
+    display: flex;
+    height: 26px;
+    padding-top: 8px;
+  }
+  .dates span {
+    position: absolute;
+    left: clamp(var(--half), var(--at), calc(100% - var(--half)));
+    translate: -50% 0;
+    font-size: var(--fs-meta);
+    line-height: var(--lh-meta);
+    padding-block: 1px;
+    font-weight: 500;
+    color: var(--ink-3);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    transition: opacity 0.16s;
+  }
+  .m-chart[data-active] .dates span {
+    opacity: 0.4;
+  }
+  .m-chart[data-active] .dates span[data-under] {
+    opacity: 0;
+  }
+  .day {
+    position: absolute;
+    top: 7px;
+    left: 0;
+    padding: 0 8px;
+    border-radius: 9px;
+    background: rgb(255 255 255/0.16);
+    font-size: var(--fs-meta);
+    line-height: var(--lh-meta);
+    padding-block: 2px;
+    font-weight: 600;
+    color: #fff;
+    white-space: nowrap;
+    opacity: 0;
+    transition:
+      opacity 0.16s,
+      transform 0.24s var(--ease);
+  }
+  .m-chart[data-active] .day {
+    opacity: 1;
+  }
+  /* Legend doubles as the readout */
+  .m-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 8px 12px 0 calc(var(--gut) + 2px);
+  }
+  .m-legend > :is(button, div) {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 14px;
+    font-size: var(--fs-note);
+    font-weight: 500;
+    color: var(--ink-2);
+    transition:
+      background-color 0.16s,
+      opacity 0.16s;
+    line-height: var(--lh-note);
+  }
+  .m-legend button:hover,
+  .m-legend button[aria-pressed='true'] {
+    background: rgb(255 255 255/0.1);
+  }
+  .m-legend i {
+    border-radius: 0;
+    width: 8px;
+    height: 10px;
+    background: linear-gradient(var(--c) 0 4px, transparent 4px 6px, var(--c) 6px);
+  }
+  .m-legend b {
+    color: #fff;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .m-legend s {
+    text-decoration: none;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .m-legend span {
+    display: flex;
+    gap: 7px;
+    margin: 0;
+  }
+  .m-legend [data-none] {
+    opacity: 0.5;
+  }
+  .m-legend[data-solo] button:not([data-me]) {
+    opacity: 0.45;
+  }
+
+  & .cols button:focus-visible {
+    outline: none !important;
+  }
+  & .cols button:focus-visible::after {
+    content: '';
+    position: absolute;
+    bottom: -5px;
+    width: min(22px, 66%);
+    height: 2px;
+    border-radius: 1px;
+    background: var(--ui-accent);
+  }
+  & .m-legend span {
+    white-space: nowrap;
+    min-width: var(--readout, 88px);
+  }
+  @container page (max-width: 780px) {
+    & .m-stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    & .m-legend {
+      margin-inline: 2px;
+    }
+  }
+  @media (prefers-contrast: more) {
+    & .m-stats[data-day] > button:last-child,
+    & .m-legend [data-none],
+    & .m-legend[data-solo] button:not([data-me]) {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & *,
+    & *::before,
+    & *::after {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
 }
-html[data-platform='mac'] .m-chart .m-stack i {
-  mask-image: linear-gradient(#000, rgb(0 0 0 / 0.7));
-  width: 100%;
-  min-height: 2px;
-  border-radius: 0;
-  transition: height 0.42s var(--ease);
-}
-html[data-platform='mac'] .m-chart .m-stack i:last-child {
-  border-radius: 3px 3px 0 0;
-}
-html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
-  mask-image: none;
-}
-.m-chart .cols[data-active] .m-stack {
-  opacity: 0.38;
-}
-.m-chart .cols > button[data-on] {
-  background: rgb(255 255 255 / 0.06);
-}
-.m-chart .cols > button[data-on] .m-stack {
-  opacity: 1;
-}
-.m-chart .axis {
-  display: flex;
-  height: 24px;
-  padding-top: 7px;
-}
-.m-chart .axis span {
-  flex: 1;
-  width: 0;
-  display: flex;
-  justify-content: center;
-  overflow: visible;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ink-3);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.m-chart .axis span[data-on] {
-  color: var(--ink);
-}
-.m-tip {
+.m-rhythm .m-tip {
   position: absolute;
   z-index: 3;
-  top: 6px;
   left: calc(52px + (100% - 52px) * var(--x) + 18px);
   min-width: 156px;
   padding: 9px 12px 10px;
@@ -926,65 +1190,10 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
     inset 0 0.5px 0 rgb(255 255 255 / 0.32),
     inset 0 0 0 0.5px rgb(255 255 255 / 0.14);
   pointer-events: none;
-  font-size: 12px;
+  font-size: var(--fs-note);
   transition: left 0.16s var(--ease);
+  line-height: var(--lh-note);
 }
-.m-tip[data-end] {
-  left: auto;
-  right: calc((100% - 52px) * (1 - var(--x)) + 18px);
-  transition: right 0.16s var(--ease);
-}
-.m-tip > span {
-  color: var(--ink-2);
-  font-weight: 500;
-}
-.m-tip > strong {
-  display: block;
-  margin-bottom: 4px;
-  font-size: 18px;
-  line-height: 23px;
-  letter-spacing: -0.02em;
-}
-.m-tip > div {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  line-height: 20px;
-}
-.m-tip > div i {
-  width: 10px;
-  height: 3px;
-  border-radius: 2px;
-}
-.m-tip > div span {
-  color: var(--ink-2);
-  white-space: nowrap;
-}
-.m-tip > div b {
-  margin-left: auto;
-  padding-left: 14px;
-  font-variant-numeric: tabular-nums;
-}
-.m-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 8px 12px 0 64px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-2);
-}
-.m-legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.m-legend i {
-  width: 8px;
-  height: 8px;
-  border-radius: 2.5px;
-}
-
 /* Lists */
 .m-shares,
 .m-recent {
@@ -1007,9 +1216,10 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
 }
 .m-shares b {
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--fs-body);
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: var(--lh-body);
 }
 .m-shares .m-mark,
 .m-shares .m-dot {
@@ -1042,9 +1252,10 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
 }
 .m-shares .amount {
   text-align: right;
-  font-size: 12px;
+  font-size: var(--fs-note);
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
+  line-height: var(--lh-note);
 }
 .m-shares strong {
   text-align: right;
@@ -1078,7 +1289,7 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
 .m-recent b,
 .m-recent small {
   overflow: hidden;
-  line-height: 17px;
+  line-height: var(--lh-body);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1090,7 +1301,8 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
   padding: 11px 16px;
   border-radius: 16px;
   background: rgb(246 181 68 / 0.1);
-  font-size: 12.5px;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
 }
 .m-hint svg {
   flex: none;
@@ -1122,10 +1334,13 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
   color: var(--ink-3);
 }
 .m-blank strong {
-  font-size: 14px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
 }
 .m-blank p {
   max-width: 400px;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
   color: var(--ink-2);
 }
 .m-blank .m-btn {
@@ -1142,19 +1357,19 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
 }
 .m-verdict {
   text-align: center;
-  font-size: 16px;
-  line-height: 28px;
+  font-size: var(--fs-head);
+  line-height: var(--lh-head);
 }
 .m-hero .m-verdict {
-  font-size: 29px;
-  line-height: 34px;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
 }
 .m-announcement {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: 20px;
-  line-height: 28px;
+  font-size: var(--fs-head);
+  line-height: var(--lh-head);
   font-variant-numeric: tabular-nums;
 }
 .m-hero[data-phase='countdown'] .m-announcement {
@@ -1172,35 +1387,34 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
   width: 284px;
 }
 .m-hero .m-countdown {
-  font-size: 48px;
-  line-height: 54px;
-}
-.m-hero .m-countdown[data-days] .m-num {
-  font-size: 40px;
-  line-height: 44px;
+  font-size: var(--fs-hero);
+  line-height: var(--lh-hero);
 }
 .m-page .m-hero .m-countdown small {
-  font-size: 17px;
-  line-height: 20px;
+  font-size: var(--fs-hero);
+  line-height: var(--lh-hero);
 }
 .m-page .m-hero .m-dial .center > small {
-  font-size: 13px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
 }
 .m-hero .m-dial .what {
-  font-size: 14px;
+  font-size: var(--fs-note);
   color: var(--ink-2);
+  line-height: var(--lh-note);
 }
 .m-page .m-hero .about > small {
-  font-size: 13px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
 }
 .m-hero h2 {
   display: flex;
   align-items: center;
   gap: 12px;
   margin: 4px 0 18px;
-  font-size: 32px;
-  line-height: 40px;
-  font-weight: 700;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: 600;
   letter-spacing: -0.024em;
 }
 .m-hero .level {
@@ -1214,13 +1428,15 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
 }
 .m-hero .level strong {
   flex: none;
-  font-size: 16px;
+  font-size: var(--fs-head);
   color: var(--t);
+  line-height: var(--lh-head);
 }
 .m-hero p {
   margin: 10px 0 20px;
-  font-size: 14px;
+  font-size: var(--fs-note);
   color: var(--ink-2);
+  line-height: var(--lh-note);
 }
 .m-turn {
   animation: m-turn 1s linear infinite;
@@ -1252,8 +1468,8 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
   background: rgb(240 137 74 / 0.14);
 }
 .m-week li > span:first-child {
-  font-size: 11.5px;
-  line-height: 16px;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
   font-weight: 500;
   color: var(--ink-2);
 }
@@ -1262,8 +1478,8 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
 }
 .m-week li > b {
   margin-bottom: 5px;
-  font-size: 17px;
-  line-height: 22px;
+  font-size: var(--fs-head);
+  line-height: var(--lh-head);
   letter-spacing: -0.02em;
 }
 .m-week li[data-empty] > b {
@@ -1291,13 +1507,13 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
   display: grid;
 }
 .m-week .chip b {
-  font-size: 12px;
-  line-height: 15px;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
   font-variant-numeric: tabular-nums;
 }
 .m-page .m-week .chip small {
-  font-size: 10px;
-  line-height: 12px;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
 }
 .m-windows {
   margin: 0 -10px -8px;
@@ -1318,7 +1534,7 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
 .m-windows .name,
 .m-windows .time {
   display: grid;
-  line-height: 17px;
+  line-height: var(--lh-body);
 }
 .m-windows .time {
   justify-items: end;
@@ -1326,7 +1542,8 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
   white-space: nowrap;
 }
 .m-windows .time b {
-  font-size: 12.5px;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
 }
 .m-windows .m-ticks {
   height: 16px;
@@ -1358,10 +1575,11 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
   display: grid;
   flex: 1;
   min-width: 0;
-  line-height: 18px;
+  line-height: var(--lh-body);
 }
 .m-rule b {
-  font-size: 13.5px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
 }
 .m-select {
   position: relative;
@@ -1378,10 +1596,11 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.1);
   color: var(--ink);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-note);
   font-weight: 600;
   -webkit-appearance: none;
   appearance: none;
+  line-height: var(--lh-note);
 }
 .m-select select:hover {
   background: rgb(255 255 255 / 0.16);
@@ -1437,7 +1656,8 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
   padding: 9px 9px 9px 13px;
   border-radius: 14px;
   background: rgb(246 181 68 / 0.13);
-  font-size: 12px;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
 }
 .m-notice {
   display: grid;
@@ -1451,14 +1671,15 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
 }
 .m-notice .name {
   display: grid;
-  line-height: 18px;
+  line-height: var(--lh-body);
 }
 .m-notice .name b {
   display: flex;
   align-items: center;
   gap: 7px;
   flex-wrap: wrap;
-  font-size: 13.5px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
 }
 .m-notices .foot a {
   color: var(--ink-2);
@@ -1484,15 +1705,16 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
   border: 0;
 }
 .m-notice dt {
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
   color: var(--ink-2);
+  line-height: var(--lh-meta);
 }
 .m-notice dd {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 15px;
-  line-height: 21px;
+  font-size: var(--fs-head);
+  line-height: var(--lh-head);
   font-weight: 600;
   letter-spacing: -0.01em;
   text-align: left;
@@ -1507,14 +1729,15 @@ html[data-platform='mac'] .m-chart .cols > button[data-on] .m-stack i {
   justify-content: space-between;
   gap: 8px;
   margin-top: 5px;
-  font-size: 12px;
+  font-size: var(--fs-note);
   color: var(--ink-2);
+  line-height: var(--lh-note);
 }
 .m-notices .foot {
   color: var(--ink-2);
   margin-top: 8px;
-  font-size: 11.5px;
-  line-height: 17px;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
 }
 
 /* Narrow windows */
@@ -1583,10 +1806,6 @@ html[data-platform='mac'] .m-snapshot .m-tools .m-btn {
   html[data-platform='mac'] .m-top .when {
     color: #fff;
   }
-  html[data-platform='mac'] .m-top .m-countdown {
-    font-size: 24px;
-    line-height: 28px;
-  }
   html[data-platform='mac'] .m-quotas .m-tool {
     grid-template-columns: 116px minmax(0, 1fr);
     padding-block: 6px;
@@ -1615,7 +1834,6 @@ html[data-platform='mac'] .m-snapshot .m-tools .m-btn {
   }
   html[data-platform='mac'] .m-quotas .m-gauge > strong {
     min-width: 0;
-    font-size: 16px;
   }
   html[data-platform='mac'] .m-quotas .m-ticks {
     gap: 1px;
@@ -1665,16 +1883,6 @@ html[data-platform='mac'] .m-snapshot .m-tools .m-btn {
   }
   .m-hero .m-dial {
     width: 208px;
-  }
-  .m-hero .m-verdict {
-    font-size: 20px;
-  }
-  .m-hero .m-countdown {
-    font-size: 35px;
-    line-height: 40px;
-  }
-  .m-hero h2 {
-    font-size: 24px;
   }
   .m-week {
     gap: 3px;
@@ -1779,9 +1987,9 @@ html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='re
   background: none;
 }
 html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='reset'])) .panel .panelhead h2 {
-  font-size: 16px;
-  line-height: 28px;
-  font-weight: 650;
+  font-size: var(--fs-head);
+  line-height: var(--lh-title);
+  font-weight: 600;
   letter-spacing: -0.012em;
   color: var(--ink);
 }
@@ -1791,16 +1999,17 @@ html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='re
 html[data-platform='mac']
   .m-page:where(:not([data-overview], [data-settings='reset']))
   :is(p, .sub, .explain, .pref-note) {
-  font-size: 12px;
-  line-height: 17px;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
   color: var(--ink-2);
 }
 html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='reset'])) .pref-section > h2 {
   margin: 0;
   padding: 0 4px 8px;
-  font-size: 13px;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--ink-2);
+  line-height: var(--lh-body);
 }
 
 /* Setting rows */
@@ -1853,13 +2062,15 @@ html[data-platform='mac']
   border-radius: 24px;
 }
 html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='reset'])) .pref-label strong {
-  font-size: 13.5px;
+  font-size: var(--fs-body);
   font-weight: 600;
+  line-height: var(--lh-body);
 }
 html[data-platform='mac'] .m-page:where(:not([data-overview], [data-settings='reset'])) .source-state {
-  font-size: 12px;
+  font-size: var(--fs-note);
   font-weight: 500;
   color: var(--ink-2);
+  line-height: var(--lh-note);
 }
 html[data-platform='mac']
   .m-page:where(:not([data-overview], [data-settings='reset']))
@@ -1884,12 +2095,13 @@ html[data-platform='mac']
     inset 0 0.5px 0 rgb(255 255 255 / 0.42),
     inset 0 0 0 0.5px rgb(255 255 255 / 0.16);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-body);
   font-weight: 600;
   white-space: nowrap;
   transition:
     scale 0.28s var(--spring),
     background-color 0.16s;
+  line-height: var(--lh-body);
 }
 html[data-platform='mac']
   :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
@@ -1926,10 +2138,12 @@ html[data-platform='mac']
   color: var(--bad);
 }
 html[data-platform='mac'] :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog) .link {
+  min-height: 28px;
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--fs-note);
   font-weight: 600;
   text-decoration: none;
+  line-height: var(--lh-note);
 }
 html[data-platform='mac']
   :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
@@ -1965,8 +2179,9 @@ html[data-platform='mac']
   background-color: rgb(255 255 255 / 0.08);
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.12);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-body);
   font-weight: 500;
+  line-height: var(--lh-body);
 }
 html[data-platform='mac'] :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog) .search {
   border: 0;
@@ -1980,9 +2195,10 @@ html[data-platform='mac']
 html[data-platform='mac']
   :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   :is(.field, label) {
-  font-size: 12px;
+  font-size: var(--fs-note);
   font-weight: 600;
   color: var(--ink-2);
+  line-height: var(--lh-note);
 }
 html[data-platform='mac'] :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog) .tabs {
   height: 28px;
@@ -1995,15 +2211,16 @@ html[data-platform='mac']
   :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
   .tabs
   button {
-  height: 24px;
-  min-height: 0;
+  height: 28px;
+  margin-block: -2px;
   padding: 0 12px;
   border: 0;
   border-radius: 12px;
   background: none;
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--fs-note);
   font-weight: 600;
+  line-height: var(--lh-note);
 }
 html[data-platform='mac']
   :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
@@ -2018,8 +2235,9 @@ html[data-platform='mac'] .m-page .m-gemini-plan {
   width: auto;
   height: 28px;
   padding-block: 0;
-  font-size: 12px;
+  font-size: var(--fs-note);
   font-weight: 500;
+  line-height: var(--lh-note);
 }
 html[data-platform='mac'] .m-price-tabs {
   padding-inline: 4px;
@@ -2028,7 +2246,7 @@ html[data-platform='mac'] .m-price-note {
   display: block;
   padding-top: 14px;
   border-top: var(--m-pixel) solid var(--line);
-  line-height: 1.5;
+  line-height: var(--lh-note);
 }
 html[data-platform='mac'] .m-detail .m-hint {
   margin-top: 12px;
@@ -2070,18 +2288,21 @@ html[data-platform='mac'] .m-page[data-settings='prices'] td:last-child[colspan=
 }
 html[data-platform='mac'] .m-page[data-settings='prices'] .m-price-disclosure {
   display: flex;
+  min-height: 28px;
   gap: 4px;
   align-items: center;
   max-width: 100%;
   text-align: left;
   color: var(--ink-2);
   padding-block: 2px;
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
   font-weight: 500;
+  line-height: var(--lh-meta);
 }
 html[data-platform='mac'] .m-page[data-settings='prices'] .m-unused-prices .m-price-disclosure {
-  font-size: 13px;
+  font-size: var(--fs-body);
   width: 100%;
+  line-height: var(--lh-body);
 }
 html[data-platform='mac'] .m-price-disclosure:hover:not(:disabled) {
   color: var(--ink);
@@ -2154,7 +2375,8 @@ html[data-platform='mac'] .m-page[data-settings='prices'] .m-prior-price td:firs
     content: attr(data-price);
     display: block;
     color: var(--ink-2);
-    font-size: 11.5px;
+    font-size: var(--fs-meta);
+    line-height: var(--lh-meta);
   }
 }
 
@@ -2165,8 +2387,9 @@ html[data-platform='mac'] :is(.m-page:where(:not([data-overview], [data-settings
   border: 0;
   background: none;
   color: var(--ink-3);
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
   font-weight: 500;
+  line-height: var(--lh-meta);
 }
 html[data-platform='mac'] :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog) td {
   height: 46px;
@@ -2174,8 +2397,9 @@ html[data-platform='mac'] :is(.m-page:where(:not([data-overview], [data-settings
   border: 0;
   background: none;
   box-shadow: inset 0 0.5px 0 var(--line);
-  font-size: 13px;
+  font-size: var(--fs-body);
   font-variant-numeric: tabular-nums;
+  line-height: var(--lh-body);
 }
 html[data-platform='mac']
   :is(.m-page:where(:not([data-overview], [data-settings='reset'])), dialog)
@@ -2218,6 +2442,65 @@ html[data-platform='mac'] dialog {
 html[data-platform='mac'] dialog.wide {
   width: min(880px, calc(100vw - 48px));
 }
+/* Request details need ten columns. Let the names wrap, then move
+   the numeric cells under them when the normal header no longer fits. */
+html[data-platform='mac'] dialog.wide .scroll:has(tr.click) {
+  & table {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  & .ell {
+    white-space: normal;
+  }
+  & .brand {
+    min-width: 0;
+  }
+  @media (width < 880px) {
+    & thead {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+    & :is(table, tbody) {
+      display: block;
+    }
+    & tr {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr)) 28px;
+      align-items: center;
+      padding: 12px 20px;
+      gap: 8px;
+      border-top: var(--m-pixel) solid var(--line);
+    }
+    & tr > td {
+      height: auto;
+      padding: 0;
+      box-shadow: none;
+    }
+    & td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      font-size: var(--fs-meta);
+      line-height: var(--lh-meta);
+      color: var(--ink-3);
+    }
+    & td:last-child {
+      grid-column: 4;
+      grid-row: 1 / 4;
+    }
+    & td button {
+      min-height: 28px;
+    }
+  }
+}
+html[data-platform='mac'] dialog :is(h3, .provider-name strong, .quota-window b) {
+  font-size: var(--fs-head);
+  line-height: var(--lh-head);
+  font-weight: 600;
+  color: var(--ink);
+}
 html[data-platform='mac'] dialog::backdrop {
   background: rgb(0 0 0 / 0.36);
 }
@@ -2229,23 +2512,23 @@ html[data-platform='mac'] dialog .panelhead {
   background: none;
 }
 html[data-platform='mac'] dialog .panelhead h2 {
-  font-size: 17px;
-  line-height: 28px;
-  font-weight: 650;
+  font-size: var(--fs-head);
+  line-height: var(--lh-title);
+  font-weight: 600;
   letter-spacing: -0.012em;
 }
 html[data-platform='mac'] dialog .pad {
   padding: 16px 24px 24px;
 }
 html[data-platform='mac'] dialog p {
-  font-size: 12px;
-  line-height: 17px;
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
   color: var(--ink-2);
 }
 
 /* Live sessions */
 .m-page .m-tool.m-running {
-  grid-template-columns: minmax(0, 1fr) auto 96px 128px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(128px, max-content) 128px;
   min-height: 56px;
   padding-block: 8px;
   font-variant-numeric: tabular-nums;
@@ -2255,10 +2538,18 @@ html[data-platform='mac'] dialog p {
 .m-page .m-running .who {
   text-align: left;
 }
+.m-running .m-session-rate,
+.m-running > strong {
+  white-space: nowrap;
+}
+.m-running > strong {
+  grid-column: -2;
+}
 .m-page .m-running b {
   display: block;
   overflow-wrap: anywhere;
-  font-size: 13.5px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
 }
 .m-running b,
 .m-running strong {
@@ -2304,9 +2595,10 @@ html[data-platform='mac'] dialog p {
 .m-minute figcaption {
   display: flex;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   font-weight: 500;
   margin-top: 4px;
+  line-height: var(--lh-meta);
 }
 .m-paging {
   justify-content: flex-end;
@@ -2316,6 +2608,19 @@ html[data-platform='mac'] dialog p {
   .m-page .m-tool.m-running {
     grid-template-columns: minmax(0, 1fr) auto auto auto;
     gap: 8px;
+  }
+}
+@container page (width < 420px) {
+  .m-page .m-tool.m-running {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    row-gap: 4px;
+  }
+  .m-running .who {
+    grid-row: 1 / 3;
+  }
+  .m-running .m-session-rate {
+    grid-row: 2;
+    grid-column: 2 / -1;
   }
 }
 html[data-platform='mac'] .m-page .m-tools .select {
@@ -2358,8 +2663,9 @@ html[data-platform='mac'] .m-detail .search input {
   border: 0;
   background: none;
   box-shadow: none;
-  font-size: 13px;
+  font-size: var(--fs-body);
   color: var(--ink);
+  line-height: var(--lh-body);
 }
 html[data-platform='mac'] .m-detail .search input::placeholder {
   color: var(--ink-2);
@@ -2387,8 +2693,9 @@ html[data-platform='mac'] .m-detail :is(.m-show-all, .m-breakdown) {
   width: 100%;
   min-height: 28px;
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--fs-note);
   font-weight: 600;
+  line-height: var(--lh-note);
 }
 html[data-platform='mac'] .m-detail :is(.m-show-all, .m-breakdown):hover {
   color: var(--ink);
@@ -2420,10 +2727,6 @@ html[data-platform='mac'] .m-usage .m-filter-chip span {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-html[data-platform='mac'] .m-usage .m-stats small {
-  white-space: normal;
-  text-align: left;
 }
 @container page (width < 660px) {
   html[data-platform='mac'] .m-detail > header {
@@ -2487,8 +2790,8 @@ html[data-platform='mac'] #usage-filters select {
 .m-ledger .m-head {
   color: var(--ink-2);
   min-height: 28px;
-  font-size: 11.5px;
-  line-height: 16px;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
 }
 .m-ledger .m-entry {
   border-radius: 12px;
@@ -2526,8 +2829,8 @@ html[data-platform='mac'] #usage-filters select {
   min-width: 0;
   white-space: normal;
   padding: 0;
-  font-size: 13.5px;
-  line-height: 17px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
 }
 .m-name .bar,
 .m-plan .bar {
@@ -2579,7 +2882,7 @@ html[data-platform='mac'] #usage-filters select {
 .m-plan,
 .m-page .m-budget {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(72px, auto);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.15fr);
   align-items: center;
   gap: 16px;
   font-variant-numeric: tabular-nums;
@@ -2600,8 +2903,8 @@ html[data-platform='mac'] #usage-filters select {
 .m-page .m-budget > span:first-child {
   display: grid;
   gap: 4px;
-  line-height: 17px;
-  font-size: 13.5px;
+  line-height: var(--lh-body);
+  font-size: var(--fs-body);
 }
 .m-plan > button.small {
   grid-column: 1/-1;
@@ -2623,10 +2926,29 @@ html[data-platform='mac'] #usage-filters select {
 .m-prices > div:last-child .bar i {
   background: var(--ink-3);
 }
-.m-plan > strong {
-  font-size: 20px;
-  line-height: 20px;
+.m-plan-state {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  min-width: 0;
   text-align: right;
+  overflow-wrap: anywhere;
+}
+.m-plan-state small {
+  text-wrap: balance;
+}
+.m-plan-state:lang(ko) small {
+  word-break: keep-all;
+}
+.m-plan-state:is([data-state='priced'], [data-state='partial']) strong {
+  font-size: var(--fs-head);
+  line-height: var(--lh-head);
+}
+.m-bills .m-earlier {
+  display: block;
+  padding: 14px 0 6px;
+  color: var(--ink-2);
+  border-top: 1px solid var(--line);
 }
 .m-ledger.m-bills > div {
   grid-template-columns: minmax(96px, 1fr) minmax(0, 1.8fr) repeat(3, minmax(0, 1fr)) 72px;
@@ -2669,15 +2991,17 @@ html[data-platform='mac'] #usage-filters select {
 .m-snapshot > span {
   min-width: 120px;
 }
-@container page (width < 780px) {
+@container page (width < 720px) {
   .m-plan {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
     gap: 12px;
   }
   .m-prices {
     grid-row: 2;
     grid-column: 1/-1;
   }
+}
+@container page (width < 780px) {
   .m-ledger.m-bills > div {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr) 72px;
     column-gap: 8px;
@@ -2755,7 +3079,8 @@ html[data-platform='mac'] :is(.m-page, dialog) .language-picker {
 html[data-platform='mac'] :is(.m-page, dialog) .language-picker > span {
   flex: 1;
   font-weight: 600;
-  font-size: 13.5px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
 }
 html[data-platform='mac'] :is(.m-page, dialog) .language-picker > svg {
   display: none;
@@ -2807,7 +3132,8 @@ html[data-platform='mac'] dialog .m-guide-island select {
   max-width: 134px;
 }
 html[data-platform='mac'] dialog .m-guide-island label {
-  font-size: 13px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
 }
 html[data-platform='mac'] dialog .m-form-actions {
   display: flex;
@@ -2890,15 +3216,6 @@ html[data-platform='mac'] dialog .panel .panelhead {
 }
 
 /* Subscription guidance, activity and sharing belong to the Mac dashboard. */
-html[data-platform='mac'] .m-stats small.m-value-note {
-  color: var(--ui-accent);
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: left;
-}
-html[data-platform='mac'] .m-value-note svg {
-  flex-shrink: 0;
-}
 html[data-platform='mac'] .m-suggestion {
   display: flex;
   align-items: center;
@@ -2934,8 +3251,8 @@ html[data-platform='mac'] .m-rhythm figure {
   margin: 0;
   min-width: 0;
   color: var(--ink-2);
-  font-size: 11px;
-  line-height: 14px;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
 }
 html[data-platform='mac'] :is(.m-year-months, .m-heatmap) {
   grid-column: 2;
@@ -2955,7 +3272,7 @@ html[data-platform='mac'] .m-year-weekdays {
   grid-row: 2;
   grid-template-rows: repeat(7, var(--cell));
   row-gap: 3px;
-  font-size: 10px;
+  font-size: var(--fs-meta);
   line-height: var(--cell);
 }
 html[data-platform='mac'] .m-year-weekdays span:nth-child(2) {
@@ -3003,7 +3320,7 @@ html[data-platform='mac'] .m-rhythm .m-tip {
   max-width: 100%;
   color: var(--ink);
   overflow-wrap: anywhere;
-  line-height: 17px;
+  line-height: var(--lh-body);
   transition: none;
 }
 html[data-platform='mac'] .m-rhythm :is(dl, dt, dd) {
@@ -3014,7 +3331,7 @@ html[data-platform='mac'] .m-rhythm dl {
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
-  line-height: 20px;
+  line-height: var(--lh-head);
 }
 html[data-platform='mac'] .m-rhythm dl > div {
   display: flex;
@@ -3033,8 +3350,9 @@ html[data-platform='mac'] .m-rhythm dd {
   display: flex;
   justify-content: end;
   align-items: baseline;
-  font-size: 15px;
+  font-size: var(--fs-head);
   white-space: nowrap;
+  line-height: var(--lh-head);
 }
 @container rhythm (min-width: 1000px) {
   html[data-platform='mac'] .m-rhythm-body {
@@ -3072,7 +3390,7 @@ html[data-platform='mac'] .m-rhythm.stacked .m-year-key {
 }
 html[data-platform='mac'] .m-rhythm.stacked dl {
   display: block;
-  line-height: 18px;
+  line-height: var(--lh-body);
 }
 html[data-platform='mac'] .m-share {
   position: relative;
@@ -3113,4 +3431,175 @@ html[data-platform='mac'] .m-share-toast {
   color: var(--ink);
   background: rgb(0 0 0 / 0.88);
   pointer-events: none;
+}
+
+/* One Reset: keep the previous public reset separate from the next deadline. */
+html[data-platform='mac'] .m-hero .last-reset {
+  display: block;
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: var(--fs-note);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-note);
+}
+html[data-platform='mac'] .m-next .when {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+html[data-platform='mac'] .m-next .last-reset {
+  color: var(--ink-3);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+/* A single focused status sheet. Only the list scrolls when several tools reset together. */
+html[data-platform='mac'] dialog.m-reset-sheet[open] {
+  width: min(420px, calc(100vw - 48px));
+  max-height: calc(100dvh - 124px);
+  & .m-reset-inbox {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr);
+    max-height: inherit;
+  }
+  & .reset-header {
+    padding: 24px 24px 16px;
+  }
+  & h2 {
+    outline: none;
+    color: white;
+    font-size: var(--fs-head);
+    font-weight: 600;
+    line-height: var(--lh-head);
+  }
+  & .reset-header p {
+    margin-top: 3px;
+    color: var(--ink-2);
+    font-size: var(--fs-note);
+    line-height: var(--lh-note);
+  }
+  & .reset-list {
+    display: grid;
+    gap: 10px;
+    padding: 0 24px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    font-variant-numeric: tabular-nums;
+  }
+  & section {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: minmax(0, 1fr);
+    background: var(--lift);
+    border-radius: 14px;
+    padding: 12px 14px;
+  }
+  & .reset-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  & .reset-row + .reset-row,
+  & time {
+    border-top: var(--m-pixel) solid var(--line);
+    padding-top: 12px;
+  }
+  & .reset-tool {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 8px;
+    min-width: 0;
+    word-break: keep-all;
+  }
+  & .reset-tool .m-mark {
+    grid-row: span 2;
+  }
+  & .reset-tool b {
+    color: var(--ink);
+    font-size: var(--fs-body);
+    font-weight: 600;
+    line-height: var(--lh-body);
+  }
+  & .reset-tool small {
+    color: var(--ink-2);
+    font-size: var(--fs-note);
+    font-weight: 400;
+    line-height: var(--lh-note);
+  }
+  & .reset-row .m-btn,
+  & .reset-result {
+    flex: none;
+  }
+  & .reset-result {
+    display: grid;
+    justify-items: end;
+    gap: 3px;
+  }
+  & .reset-result small,
+  & .reset-note {
+    font-size: var(--fs-meta);
+    color: var(--ink-3);
+    line-height: var(--lh-meta);
+  }
+  & .reset-comparison,
+  & time {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-3);
+  }
+  & .reset-comparison strong {
+    color: var(--good);
+    font-size: var(--fs-head);
+    line-height: var(--lh-head);
+  }
+  & time {
+    justify-content: space-between;
+    font-size: var(--fs-note);
+    line-height: var(--lh-note);
+    color: var(--ink-2);
+    word-break: keep-all;
+  }
+  & time span:last-child {
+    color: var(--ink);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  & .reset-note {
+    margin: 12px 24px 0;
+    text-align: left;
+  }
+  & footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 18px 24px 24px;
+  }
+  & footer .m-btn:not(.main) {
+    margin-left: -12px;
+    padding-inline: 12px;
+    color: var(--ink-2);
+    font-weight: 400;
+    background: none;
+    box-shadow: none;
+  }
+  & footer .m-btn:not(.main)::before {
+    background: none;
+  }
+  & footer .m-btn:not(.main):hover:not(:disabled)::before {
+    background: var(--lift);
+  }
+  & footer .m-btn.main {
+    min-width: 88px;
+  }
+  @media (max-height: 440px) {
+    max-height: calc(100dvh - 108px);
+  }
 }

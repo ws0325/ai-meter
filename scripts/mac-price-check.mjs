@@ -8,14 +8,32 @@ const catalog = JSON.parse(readFileSync('i18n/catalog.json', 'utf8'))
 export async function checkPricesAndPlans(page, state, visit, locale) {
   const lang = ['en', 'ja', 'ko'].indexOf(locale)
   const label = (key) => (lang < 0 ? key : catalog[key][lang])
-  const events = state.events
+  const { events, prices } = state
+  const hydrogen = 'gemini-4-hydrogen'
+  state.prices = [
+    ...prices,
+    {
+      id: 'catalog-' + hydrogen,
+      model: hydrogen,
+      from: '2026-12-27',
+      input: 1.5,
+      output: 7.5,
+      read: 0.075,
+      source: 'https://models.dev/api.json',
+      currency: 'USD',
+      reference: true,
+    },
+  ]
   state.events = [
     ...events,
-    ...['no-price', 'codex-auto-review', 'deepseek-v4.1-flash-1017'].map((model) => ({
-      ...events.at(-1),
-      model,
-      id: 'demo-' + model,
-    })),
+    ...['no-price', 'codex-auto-review', 'deepseek-v4.1-flash-1017', 'gemini-pro-agent', 'internal-new'].map(
+      (model) => ({
+        ...events.at(-1),
+        model,
+        modelLabel: model === 'internal-new' ? hydrogen : undefined,
+        id: 'demo-' + model,
+      }),
+    ),
   ]
   const gemini = state.accounts.gemini
   const windows = gemini.windows
@@ -59,6 +77,15 @@ export async function checkPricesAndPlans(page, state, visit, locale) {
   await visit('prices')
   const rows = page.locator('main tbody tr')
   assert.match(await rows.first().innerText(), /no-price/)
+  for (const [raw, shown] of [
+    ['gemini-pro-agent', 'gemini-3.1-pro-preview'],
+    ['internal-new', hydrogen],
+  ]) {
+    const row = rows.filter({ has: page.locator('td[title="' + raw + '"]') })
+    assert.equal(await row.locator('.brand').innerText(), shown)
+    assert.ok((await row.innerText()).includes(label('按 {0} 计价').replace('{0}', shown)))
+    if (shown === hydrogen) assert.equal((await row.locator('a').innerText()).trim(), label('公开价格库'))
+  }
   assert.ok((await rows.filter({ hasText: 'codex-auto-review' }).innerText()).includes(label('没有公开价格')))
   await page.locator('.m-unused-prices button').click()
   assert.ok((await rows.filter({ hasText: 'big-pickle' }).innerText()).includes(label('免费')))
@@ -104,7 +131,9 @@ export async function checkPricesAndPlans(page, state, visit, locale) {
     unchanged,
     { timeout: 3500 },
   )
+  await checkRateRefresh(page, state, visit, label)
   state.events = events
+  state.prices = prices
   gemini.windows = windows
   delete gemini.manualPlan
 }
@@ -274,4 +303,54 @@ export async function checkSpendingReview(page, state, locale) {
   await page.reload()
   await page.locator('main.m-page').waitFor()
   assert.deepEqual(issues, [], locale + ' Spending review: ' + JSON.stringify(issues))
+}
+
+// Hold the request open to check disabled state, then revise the same date
+// twice. A form keyed only by date would still show the first quote.
+export async function checkRateRefresh(page, state, visit, label) {
+  const before = state.fx
+  const date = '2026-12-26'
+  const path = '**/api/update-fx'
+  await visit('rates')
+  const button = page.locator('main .m-title button')
+  try {
+    for (const CNY of [6.72, 6.73]) {
+      let release
+      const pending = new Promise((resolve) => {
+        release = resolve
+      })
+      await page.route(
+        path,
+        async (route) => {
+          await pending
+          state.fx = [...before, { id: date, day: date, CNY, MYR: 4.12, source: 'Frankfurter' }]
+          await route.fulfill({ json: { day: date, pending: false } })
+        },
+        { times: 1 },
+      )
+      const started = page.waitForRequest(path, { timeout: 3500 })
+      try {
+        await button.click()
+        await started
+        assert.ok(await button.isDisabled(), 'Disable the rates button during fetch')
+        assert.equal(await button.getAttribute('aria-busy'), 'true')
+        assert.equal(await page.locator('main .m-title .spin svg').count(), 1)
+      } finally {
+        release()
+      }
+      await page.waitForFunction(
+        ([text, expected]) =>
+          window.snapshot.toast.includes(text) &&
+          document.querySelector('main input[name=CNY]').value === expected,
+        [label('已更新至 {0}').replace('{0}', date), String(CNY)],
+        { timeout: 3500 },
+      )
+      assert.ok(await button.isEnabled())
+      assert.equal(await button.getAttribute('aria-busy'), 'false')
+      assert.equal(await button.innerText(), label('获取最新汇率'))
+    }
+  } finally {
+    await page.unroute(path)
+    state.fx = before
+  }
 }

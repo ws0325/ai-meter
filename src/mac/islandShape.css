@@ -1,0 +1,186 @@
+/* The light beside the camera, drawn for a page. One thin ring with an almost
+   white middle. It never turns, and the icon inside it never changes. */
+.m-halo {
+  --line: #dccfff;
+  --air: 143 125 255;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+html[data-platform='mac'] .m-halo > i {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  border: 1.1px solid var(--line);
+  border-radius: 50%;
+  box-shadow:
+    0 0 1.5px rgb(var(--air) / 0.9),
+    0 0 6px rgb(var(--air) / 0.42),
+    inset 0 0 1.5px rgb(var(--air) / 0.9),
+    inset 0 0 5px rgb(var(--air) / 0.3);
+}
+.m-halo[data-state='planning'] {
+  --line: #a5eef8;
+  --air: 60 196 222;
+}
+.m-halo[data-state='executing'] {
+  --line: #a9dcff;
+  --air: 62 146 255;
+}
+.m-halo[data-state='streaming'] {
+  --line: #dcf0ff;
+  --air: 150 200 255;
+}
+.m-halo[data-state='compacting'] {
+  --line: #eac6ff;
+  --air: 172 98 255;
+}
+.m-halo[data-state='awaiting'] {
+  --line: #ffe59a;
+  --air: 255 176 48;
+}
+.m-halo[data-state='completed'] {
+  --line: #6fdcb8;
+  --air: 62 214 150;
+}
+html[data-platform='mac'] .m-halo[data-state='stopped'] > i {
+  border-color: transparent rgb(255 255 255 / 0.46);
+  box-shadow: none;
+}
+
+.m-shapes {
+  padding: 12px 0 16px;
+  box-shadow: inset 0 0.5px 0 var(--line);
+}
+.m-shapes > small,
+.m-shapes label small {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
+}
+.m-shapes b {
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+.m-shapes > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.m-shapes label {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.m-shapes input {
+  position: absolute;
+  opacity: 0;
+}
+.m-mini {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  height: 72px;
+  margin-bottom: 8px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: linear-gradient(100deg, #28507f, #57519a 55%, #96607c);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.14);
+}
+.m-shapes label:hover .m-mini {
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.4);
+}
+.m-shapes :checked + .m-mini {
+  box-shadow: 0 0 0 2px var(--ui-accent);
+}
+.m-shapes :focus-visible + .m-mini {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+.m-mini :is(.menus, .icons) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 21px;
+  padding: 0 9px;
+}
+.m-mini :is(.menus, .icons) i {
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.55);
+}
+.m-mini .icons i {
+  width: 5px;
+  height: 5px;
+}
+.m-mini .isle {
+  position: absolute;
+  top: 0;
+  /* The camera stays centered; the wing only reaches to the left. */
+  right: calc(50% - 31px);
+  display: flex;
+  align-items: center;
+  height: 21px;
+  border-radius: 0 0 7px 7px;
+  background: #000;
+}
+.m-mini .isle b {
+  /* The whole bar is a miniature, so its words shrink with it. */
+  zoom: 0.73;
+  padding: 0 4px 0 10px;
+  color: #fff;
+  font-size: var(--fs-meta);
+  line-height: 1;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.m-mini[data-style='icon'] .isle {
+  padding-left: 4px;
+}
+.m-mini .camera {
+  width: 62px;
+}
+
+.m-lights {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: 12px 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.m-lights li {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
+}
+@container page (max-width: 740px) {
+  .m-shapes > div {
+    gap: 8px;
+  }
+}
+
+.m-shapes + .m-rule {
+  box-shadow: inset 0 0.5px 0 var(--line);
+}
+/* Three narrow tiles show the part of the bar around the camera. */
+@container page (max-width: 740px) {
+  .m-mini .isle {
+    right: 30px;
+  }
+  .m-mini .camera {
+    width: 44px;
+  }
+  .m-mini .icons i:nth-child(n + 3) {
+    display: none;
+  }
+}

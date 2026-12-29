@@ -1,6 +1,6 @@
 {
   "amber": { "label": "琥珀暖铜", "primary": "#E07A47", "fill": "#C86432", "fillOpacity": 0.32, "rim": "#F29B6E", "rimOpacity": 0.45 },
-  "cobalt": { "label": "Argus 钴蓝", "primary": "#4F7CFF", "fill": "#3B6BFF", "fillOpacity": 0.30, "rim": "#7EA2FF", "rimOpacity": 0.45 },
+  "cobalt": { "label": "钴蓝", "primary": "#4F7CFF", "fill": "#3B6BFF", "fillOpacity": 0.30, "rim": "#7EA2FF", "rimOpacity": 0.45 },
   "iris": { "label": "星云鸢尾紫", "primary": "#8B6EFF", "fill": "#7354F6", "fillOpacity": 0.30, "rim": "#B19DFF", "rimOpacity": 0.45 },
   "glacier": { "label": "冰川青玉", "primary": "#38BDF8", "fill": "#0EA5E9", "fillOpacity": 0.28, "rim": "#7DD3FC", "rimOpacity": 0.45 },
   "rose": { "label": "绯樱玫瑰", "primary": "#EC6B9E", "fill": "#D64D84", "fillOpacity": 0.28, "rim": "#F598BC", "rimOpacity": 0.45 },

@@ -251,3 +251,62 @@ test('免费模型不需要汇率，非免费模型仍需提供汇率', () => {
   assert.equal(ctx.quote(usage('big-pickle'))?.value, 0)
   assert.equal(ctx.quote(usage('claude-fable-5-2'))?.value, undefined)
 })
+
+test('Antigravity 正确使用 Google 文本价，缺失型号和无法定价的缓存写入保留未计价状态', () => {
+  const row = {
+    ...usage('gemini-3.8-flash', 1_000_000, 100_000),
+    platform: 'Gemini · Antigravity',
+    read: 100_000,
+  }
+  close(usd.quote(row)?.amount, 0.9 * 0.75 + 0.1 * 0.075 + 0.1 * 3.75)
+  assert.equal(usd.quote({ ...row, model: 'gemini-3.8-flash-experimental' }), undefined)
+  assert.equal(usd.quote({ ...row, model: undefined }), undefined)
+  assert.equal(usd.quote({ ...row, write: 1 }), undefined)
+  assert.equal(row.total, 1_100_000)
+})
+
+test('首次打开旧账本落盘纠正两款 Gemini Flash 的生效日，重开不改手动报价', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-price-upgrade-'))
+  let store = openStore(dir)
+  t.after(() => {
+    store.db.close()
+    rmSync(dir, { force: true, recursive: true })
+  })
+  const models = ['gemini-3.8-flash', 'gemini-3.6-flash']
+  const old = rates.builtPrices
+    .filter((p) => models.includes(p.model))
+    .map((p) => ({ ...p, from: '2026-12-28' }))
+  assert.equal(old.length, 4)
+  const manual = models.map((model) => ({
+    ...old.find((p) => p.model === model && p.input === 1.5)!,
+    id: 'manual-' + model,
+    from: '2027-01-02',
+    input: 3,
+    reference: false,
+  }))
+  store.set('prices', [...old, ...manual])
+  const savedManual = store.get<Price[]>('prices', []).filter((p) => p.reference === false)
+  store.db.close()
+  store = openStore(dir)
+  const persisted = store.get<Price[]>('prices', [])
+  const ctx = rates.pricing(persisted, [], 'USD')
+  for (const model of models) {
+    assert.equal(persisted.find((p) => p.id === 'base-' + model + '-2027')?.from, '2027-01-01')
+    for (const [when, expected] of [
+      ['2026-12-10', 0.75],
+      ['2026-12-20', 0.75],
+      ['2026-12-29', 0.75],
+      ['2026-12-31T23:59:59.999Z', 0.75],
+      ['2027-01-01T00:00:00.000Z', 1.5],
+      ['2027-01-02', 3],
+    ] as const)
+      close(ctx.quote({ ...usage(model), timestamp: Date.parse(when) })?.value, expected)
+  }
+  assert.deepEqual(
+    persisted.filter((p) => p.reference === false),
+    savedManual,
+  )
+  store.db.close()
+  store = openStore(dir)
+  assert.deepEqual(store.get('prices', []), persisted)
+})

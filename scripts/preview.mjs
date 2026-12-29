@@ -21,7 +21,7 @@ clone.exec("DELETE FROM kv WHERE k LIKE 'src:%' OR k='deviceSync'")
 clone.exec("INSERT OR REPLACE INTO kv(k,v) VALUES ('quotaMinutes','0')")
 clone.close()
 const child = spawn(process.execPath, ['dist/server.mjs'], {
-  env: { ...process.env, AI_METER_HOME: dir },
+  env: { ...process.env, ARGUS_OFFLINE_PRICES: '1', AI_METER_HOME: dir },
   stdio: ['ignore', 'pipe', 'inherit'],
 })
 const url = String((await once(child.stdout, 'data'))[0]).trim()

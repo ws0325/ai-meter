@@ -22,7 +22,8 @@ import {
   ArrowUpRight,
 } from 'lucide-react'
 import { priceCatalog, searchCatalog, type CatalogRow } from './mac/priceCatalog'
-import { isFreePrice } from '../shared/pricing'
+import { isCatalogPrice, isFreePrice } from '../shared/pricing'
+import { displayModel } from '../shared/modelNames'
 import { type Price, currencies } from '../shared/types'
 import { type View, api, download, unique, full } from './core'
 import { Panel, Field, form, Modal, Table, Brand, Facts } from './ui'
@@ -30,7 +31,7 @@ import { LocalSources, CloudSources, ImportDialog, templates } from './connectio
 export { Platforms } from './connections'
 export { Billing } from './billing'
 const onMac = () => document.documentElement.dataset.platform === 'mac'
-function PriceForm({ v, item, close }: { v: View; item: Partial<Price>; close: () => void }) {
+export function PriceForm({ v, item, close }: { v: View; item: Partial<Price>; close: () => void }) {
   return (
     <Modal title={tr('添加价格版本')} close={close}>
       <form
@@ -137,55 +138,55 @@ function PriceTabs({ v, value }: { v: View; value: 'prices' | 'rates' }) {
 
 function Prices({ v }: { v: View }) {
   const [price, set] = useState<Partial<Price>>(),
-    [busy, wait] = useState(false)
+    [pending, wait] = useState(false)
+  const busy = pending || !!v.state.priceRefresh?.running
   const [search, find] = useState('')
   const mac = onMac()
   const [unusedOpen, showUnused] = useState(false)
   const [expanded, expand] = useState<Set<string>>(() => new Set())
   const today = new Date().toISOString().slice(0, 10)
-  const catalog = useMemo(
-    () => (mac ? priceCatalog(v.all, v.state.prices, today) : undefined),
-    [mac, v.all, v.state.prices, today],
-  )
-  const matching = catalog && searchCatalog(catalog, search)
+  const catalog = useMemo(() => priceCatalog(v.all, v.state.prices, today), [v.all, v.state.prices, today])
+  const matching = searchCatalog(catalog, search)
   const searching = !!search.trim()
-  const missing = mac ? [] : unique(v.all.filter((r) => !v.ctx.quote(r)).map((r) => r.model))
-  const rows: CatalogRow[] =
-    matching?.rows ??
-    v.state.prices
-      .filter((p) => p.model.toLowerCase().includes(search.trim().toLowerCase()))
-      .map((price) => ({ kind: 'version', price, model: price.model }))
+  const missing = mac
+    ? []
+    : catalog.rows.filter((r) => r.kind === 'missing').map((r) => displayModel(r.model))
+  const rows = mac ? matching.rows : [...matching.rows, ...matching.unused]
   const note = tr(
-    '获取价格仅访问 OpenAI、Anthropic、Z.AI、DeepSeek、小米 MiMo、阿里云和 OpenCode 的公开文档，不发送模型名称或本机用量。保留历史版本，手动价格优先。',
+    '每天自动核对 OpenAI、Anthropic、Google、智谱、DeepSeek、小米、阿里云和 OpenCode 官网，缺价时查询 models.dev 公开价格库。不发送模型名称或本机用量，手动价格优先。',
   )
 
+  const rowKey = (row: CatalogRow) => JSON.stringify([row.model, 'price' in row ? row.price.id : row.kind])
   function priceRow(row: CatalogRow, prior = false) {
     const { model, kind } = row
+    const name = displayModel(model, row.kind === 'translated' ? row.price.model : undefined)
+    const key = rowKey(row)
     const versions = row.history?.length
-    const history = versions ? (
-      <button
-        type="button"
-        className="m-price-disclosure"
-        aria-expanded={searching || expanded.has(model)}
-        disabled={searching}
-        onClick={() =>
-          expand((open) => {
-            const next = new Set(open)
-            if (next.has(model)) next.delete(model)
-            else next.add(model)
-            return next
-          })
-        }
-      >
-        {tr('{0} 个旧版本', versions)}
-        <ChevronDown size={13} aria-hidden="true" />
-      </button>
-    ) : null
+    const history =
+      mac && versions ? (
+        <button
+          type="button"
+          className="m-price-disclosure"
+          aria-expanded={searching || expanded.has(key)}
+          disabled={searching}
+          onClick={() =>
+            expand((open) => {
+              const next = new Set(open)
+              if (next.has(key)) next.delete(key)
+              else next.add(key)
+              return next
+            })
+          }
+        >
+          {tr('{0} 个旧版本', versions)}
+          <ChevronDown size={13} aria-hidden="true" />
+        </button>
+      ) : null
     if (!('price' in row))
       return (
-        <tr key={kind + model} className="m-price-gap">
-          <td colSpan={kind === 'missing' ? 7 : 8}>
-            <Brand name={model} />
+        <tr key={key} className="m-price-gap">
+          <td colSpan={kind === 'missing' ? 7 : 8} title={name !== model ? model : undefined}>
+            <Brand name={name} />
             {kind === 'unpublished' && <small>{tr('没有公开价格')}</small>}
             {history}
           </td>
@@ -210,9 +211,10 @@ function Prices({ v }: { v: View }) {
     const p = row.price
     const estimated = kind === 'estimate'
     return (
-      <tr className={prior ? 'm-prior-price' : undefined} key={estimated ? kind + model : p.id}>
-        <td>
-          <Brand name={model} />
+      <tr className={prior ? 'm-prior-price' : undefined} key={key}>
+        <td title={name !== model ? model : undefined}>
+          <Brand name={name} />
+          {kind === 'translated' && <small>{tr('按 {0} 计价', p.model)}</small>}
           {estimated && <small>{tr('按 {0} 估算', p.model)}</small>}
           {mac && isFreePrice(p) && <small>{tr('免费')}</small>}
           {mac && p.model.toLowerCase() === 'qwen3.7-plus' && p.reference && (
@@ -243,7 +245,7 @@ function Prices({ v }: { v: View }) {
         <td>
           {/^https:\/\//.test(p.source) ? (
             <a target="_blank" rel="noreferrer" href={p.source} title={p.source}>
-              {tr('定价页')} <ArrowUpRight size={13} />
+              {isCatalogPrice(p) ? tr('公开价格库') : tr('定价页')} <ArrowUpRight size={13} />
             </a>
           ) : (
             <span className="ell">{p.source}</span>
@@ -271,10 +273,10 @@ function Prices({ v }: { v: View }) {
     )
   }
   function group(row: CatalogRow) {
-    const history = searching || expanded.has(row.model) ? row.history : undefined
+    const history = !mac || searching || expanded.has(rowKey(row)) ? row.history : undefined
     return [
-      priceRow(row),
-      ...(history ?? []).map((price) => priceRow({ kind: 'version', model: row.model, price }, true)),
+      mac || 'price' in row ? priceRow(row) : null,
+      ...(history ?? []).map((price) => priceRow({ kind: 'version', model: price.model, price }, true)),
     ]
   }
 
@@ -293,7 +295,7 @@ function Prices({ v }: { v: View }) {
       ]}
     >
       {rows.map(group)}
-      {matching && matching.unused.length > 0 && !searching && (
+      {mac && matching.unused.length > 0 && !searching && (
         <tr className="m-unused-prices">
           <td colSpan={9}>
             <button
@@ -308,10 +310,10 @@ function Prices({ v }: { v: View }) {
           </td>
         </tr>
       )}
-      {(searching || unusedOpen) && matching?.unused.map(group)}
+      {mac && (searching || unusedOpen) && matching.unused.map(group)}
     </Table>
   )
-  if (catalog)
+  if (mac)
     return (
       <>
         <div className="m-title m-reset-title">
@@ -413,27 +415,60 @@ function Prices({ v }: { v: View }) {
   )
 }
 function Rates({ v }: { v: View }) {
-  const [day, set] = useState(v.today),
+  const [selected, set] = useState<string>(),
+    [draft, editRates] = useState<Partial<Record<'CNY' | 'MYR', string>>>({}),
+    [busy, wait] = useState(false),
     [count, more] = useState(18),
+    day = selected ?? v.today,
     entry = v.ctx.rate(day)
+  const refresh = async () => {
+    wait(true)
+    try {
+      await v.act('update-fx')
+    } finally {
+      wait(false)
+    }
+  }
+  const refreshProps = { disabled: busy, 'aria-busy': busy, onClick: refresh }
+  const refreshLabel = busy ? tr('正在查询…') : tr('获取最新汇率')
   const edit = (
     <form
-      key={entry?.id}
       className="pad stack"
-      onSubmit={form((o) => v.act('fx', { day, CNY: +o.CNY, MYR: +o.MYR }, tr('已保存当日汇率')))}
+      onSubmit={form(async (o) => {
+        if (await v.act('fx', { day, CNY: +o.CNY, MYR: +o.MYR }, tr('已保存当日汇率'))) editRates({})
+      })}
     >
       <p>
         {tr(
-          '按原币和日期换算，1 USD 对应以下金额。缺少当天报价时沿用最近此前报价，首份报价前不换算。最新汇率取自 Frankfurter。手动修改会重新折算对应时段。',
-        )}
+          '1 USD 对应以下金额。按交易日或此前最近的报价换算，首份报价前不换算。每天上午 9 点核对汇率，打开应用时从 Frankfurter 补齐缺失报价，保留手动记录。备用来源',
+        )}{' '}
+        <a href="https://www.exchangerate-api.com/" target="_blank" rel="noreferrer">
+          ExchangeRate-API
+        </a>
       </p>
       <div className="tools">
         <Field title={tr('日期')}>
-          <input required type="date" value={day} onChange={(e) => set(e.target.value)} />
+          <input
+            required
+            type="date"
+            value={day}
+            onChange={(e) => {
+              set(e.target.value)
+              editRates({})
+            }}
+          />
         </Field>
         {(['CNY', 'MYR'] as const).map((c) => (
           <Field title={'1 USD → ' + c} key={c}>
-            <input name={c} type="number" defaultValue={entry?.[c]} min=".000001" step="any" required />
+            <input
+              name={c}
+              type="number"
+              value={draft[c] ?? entry?.[c] ?? ''}
+              onChange={(e) => editRates({ ...draft, [c]: e.target.value })}
+              min=".000001"
+              step="any"
+              required
+            />
           </Field>
         ))}
         <button className="primary" style={{ alignSelf: 'end' }}>
@@ -455,7 +490,7 @@ function Rates({ v }: { v: View }) {
               <td>{x.day}</td>
               <td>{x.CNY}</td>
               <td>{x.MYR}</td>
-              <td>{x.source}</td>
+              <td>{x.source === '手动' ? tr('手动') : x.source}</td>
             </tr>
           ))}
       </Table>
@@ -475,11 +510,11 @@ function Rates({ v }: { v: View }) {
           <div>
             <h1>{tr('汇率')}</h1>
             <p>
-              {entry?.day || '—'} · {entry?.source || tr('缺汇率')}
+              {entry?.day || '—'} · {entry?.source === '手动' ? tr('手动') : entry?.source || tr('缺汇率')}
             </p>
           </div>
-          <Button icon={<RefreshCw />} onClick={() => v.act('update-fx')}>
-            {tr('获取最新汇率')}
+          <Button icon={<RefreshCw />} className={busy ? 'spin' : ''} {...refreshProps}>
+            {refreshLabel}
           </Button>
         </div>
         <PriceTabs v={v} value="rates" />
@@ -503,9 +538,9 @@ function Rates({ v }: { v: View }) {
     <Panel
       title={tr('历史汇率')}
       tools={
-        <button className="btn" onClick={() => v.act('update-fx')}>
+        <button className={busy ? 'btn spin' : 'btn'} {...refreshProps}>
           <RefreshCw />
-          {tr('获取最新汇率')}
+          {refreshLabel}
         </button>
       }
     >
@@ -528,7 +563,7 @@ function Backups({ v }: { v: View }) {
       onClick={async () => {
         try {
           wait(true)
-          download('Argus-AI-Usage-backup-' + v.today + '.json', JSON.stringify(await api('backup')))
+          download('QuotaWink-backup-' + v.today + '.json', JSON.stringify(await api('backup')))
         } catch {
           v.notify(tr('备份生成失败'))
         } finally {
@@ -556,7 +591,7 @@ function Backups({ v }: { v: View }) {
             throw Error()
           restore(json)
         } catch {
-          v.notify(tr('请提供 38 MB 以内的 Argus AI Usage 备份'))
+          v.notify(tr('请提供 38 MB 以内的 QuotaWink 备份'))
         } finally {
           e.target.value = ''
         }
@@ -654,7 +689,7 @@ function Backups({ v }: { v: View }) {
                 )}
               </p>
               <div className="tools">{backup} </div>
-              <Field title={tr('选择要合并的 Argus AI Usage 备份')}>{select} </Field>
+              <Field title={tr('选择要合并的 QuotaWink 备份')}>{select} </Field>
             </div>
           </Panel>
         </>

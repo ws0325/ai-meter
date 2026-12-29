@@ -178,11 +178,15 @@ test('获取官网价格只读固定公开地址，错误页面与网络失败�
   const { prices, failed } = await official()
   assert.deepEqual(prices.map((p) => p.model).sort(), ['claude-fable-5-2', 'glm-5.3-flashx'])
   assert.equal(prices.find((p) => p.model === 'glm-5.3-flashx')?.input, 0.37)
-  assert.deepEqual(failed.sort(), ['OpenAI', 'DeepSeek', 'Xiaomi MiMo', 'Alibaba Cloud', 'OpenCode'].sort())
+  assert.deepEqual(
+    failed.sort(),
+    ['OpenAI', 'DeepSeek', 'Xiaomi MiMo', 'Alibaba Cloud', 'OpenCode', 'Google'].sort(),
+  )
   assert.deepEqual(
     targets.sort(),
     [
       'https://developers.openai.com/api/docs/pricing.md',
+      'https://aistudio.google.com/docs/pricing.md',
       'https://platform.claude.com/docs/en/about-claude/pricing.md',
       'https://docs.z.ai/guides/overview/pricing.md',
       'https://api-docs.deepseek.com/quick_start/pricing.md',
@@ -193,9 +197,45 @@ test('获取官网价格只读固定公开地址，错误页面与网络失败�
   )
 })
 
-test('七家官网均不可用时只报告失败，不把内置参考价当成更新', async (t) => {
+test('八家官网均不可用时只报告失败，不把内置参考价当成更新', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 503 }))
   const { prices, failed } = await official()
   assert.deepEqual(prices, [])
-  assert.equal(new Set(failed).size, 7)
+  assert.equal(new Set(failed).size, 8)
+})
+
+test('Google Standard text pricing respects dates and tiers and never uses Batch or a similar name', () => {
+  const page = (rates: string[]) =>
+    [
+      '## Gemini Flash',
+      '*[`gemini-3.8-flash`](/docs/models/gemini-3.8-flash)*',
+      'Standard',
+      '<table><tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD</th></tr>',
+      ...['Input price', 'Output price (including thinking tokens)', 'Context caching price'].map(
+        (label, i) => '<tr><th>' + label + '</th><td>Free</td><td>' + rates[i] + '</td></tr>',
+      ),
+      '</table>',
+    ].join('\n')
+  const data = page(
+    ['$0.75', '$3.75', '$0.075'].map(
+      (price, i) =>
+        price + ' through December 31, 2026.\n$' + [1.5, 7.5, 0.15][i] + ' starting January 1, 2027.',
+    ),
+  )
+  const read = (date: string) =>
+    parseTable(data, 'google', date).map((x) => [x.model, x.input, x.output, x.read])
+  assert.deepEqual(read('2026-12-31'), [['gemini-3.8-flash', 0.75, 3.75, 0.075]])
+  assert.deepEqual(read('2027-01-01'), [['gemini-3.8-flash', 1.5, 7.5, 0.15]])
+  assert.deepEqual(parseTable(data.replace('Standard', 'Batch'), 'google', date), [])
+  assert.deepEqual(parseTable(data.replace('Context caching price', 'Other'), 'google', date), [])
+  const [tier] = parseTable(
+    page(
+      ['$2', '$12', '$0.2'].map(
+        (price, i) => price + ', prompts <= 200k tokens\n$' + [4, 18, 0.4][i] + ', prompts > 200k tokens',
+      ),
+    ),
+    'google',
+    date,
+  )
+  assert.deepEqual([tier.longAt, tier.longFactor, tier.outFactor], [200000, 2, 1.5])
 })

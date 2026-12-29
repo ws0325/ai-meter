@@ -1,3 +1,4 @@
+import { usageName } from '../../shared/plans'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, LoaderCircle } from 'lucide-react'
 import { adapters, islandProviders, readIssue } from '../../shared/types'
@@ -7,6 +8,7 @@ import { Logo } from '../ui'
 import { tools, type Tool } from './quota'
 import { tourLogin, tourTiles } from './tourState'
 import { tourNames, type TourTool } from './tourChoice'
+import { useAccountLogin } from './profileLogin'
 import './welcomeAccounts.css'
 
 const handlers = () => (window as any).webkit?.messageHandlers
@@ -69,7 +71,7 @@ function PickFolder({ v }: { v: View }) {
       >
         {islandProviders.map((id) => (
           <option key={id} value={id}>
-            {adapters[id].name}
+            {usageName(adapters[id].name)}
           </option>
         ))}
       </select>
@@ -104,7 +106,7 @@ export function TourTools({ v, paused }: { v: View; paused: boolean }) {
             style={{ animationDelay: index * 60 + 'ms' }}
           >
             <span className="tour-mark">
-              <Logo name={adapters[id].name} size={28} />
+              <Logo name={usageName(adapters[id].name)} size={28} />
             </span>
             <b>{tourNames[id]}</b>
             {busy && !count ? (
@@ -141,61 +143,37 @@ function AccountRow({ v, tool, active }: { v: View; tool: Tool; active: boolean 
     }
   }, [active])
 
-  async function connect(afterLogin = false) {
+  const launcher = useAccountLogin(active)
+  // Hold the same target across the switch to Terminal, even if the default
+  // changes in another window before the user comes back.
+  async function connect(afterLogin = false, slotId = v.state.accountProfiles?.[id]?.primaryId ?? 'default') {
     setPhase('checking')
     fail('')
     try {
-      const { message } = await api<{ message: string }>('account-check', { provider: id })
+      const target = { provider: id, slotId }
+      const { message } = await api<{ message?: string }>('account-slot-check', {
+        ...target,
+        ...(afterLogin && { afterLogin: true }),
+      })
       await v.refresh()
-      const op = tourLogin(id, message)
+      const op = tourLogin(id, message ?? '')
       if (visible.current && !afterLogin && op) {
         setPhase(op)
+        launcher.start(
+          target,
+          () => void connect(true, slotId),
+          (reason) => {
+            fail(reason)
+            setPhase('idle')
+          },
+        )
         return
       }
     } catch {
-      fail('无法核实账号额度，请检查登录及网络')
+      fail('无法刷新账号额度，请检查登录及网络')
     }
     setPhase('idle')
   }
-
-  // A sign-in is interactive. Keep the listener across page changes, and never
-  // re-open Terminal automatically if the user comes back without signing in.
-  useLayoutEffect(() => {
-    if (phase === 'idle' || phase === 'checking') return
-    const bridge = handlers()?.claudeCLI
-    if (!bridge || !visible.current) {
-      if (!bridge) fail('未找到终端或登录脚本。')
-      setPhase('idle')
-      return
-    }
-    const listeners = new AbortController()
-    const failed = () => {
-      listeners.abort()
-      fail('未能打开终端，请检查客户端安装。')
-      setPhase('idle')
-    }
-    window.addEventListener(
-      'argus-login-failed',
-      (event) => {
-        if ((event as CustomEvent).detail === phase) failed()
-      },
-      { signal: listeners.signal },
-    )
-    window.addEventListener(
-      'meter-active',
-      () => {
-        listeners.abort()
-        void connect(true)
-      },
-      { signal: listeners.signal },
-    )
-    try {
-      bridge.postMessage(phase)
-    } catch {
-      failed()
-    }
-    return () => listeners.abort()
-  }, [phase])
 
   return (
     <div data-provider={id} aria-live="polite">
@@ -206,7 +184,7 @@ function AccountRow({ v, tool, active }: { v: View; tool: Tool; active: boolean 
           <LoaderCircle size={14} aria-hidden="true" />
           {phase === 'idle' || phase === 'checking'
             ? tr('正在连接')
-            : tr('请在终端和官方页面完成登录，返回后自动核实。')}
+            : tr('请在终端和浏览器中完成登录，返回后自动刷新')}
         </span>
       ) : connected ? (
         <span className="tour-ok">

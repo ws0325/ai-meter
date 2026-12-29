@@ -1,7 +1,9 @@
+import { displayModel } from '../../shared/modelNames'
+import { usageName } from '../../shared/plans'
 import { sessionLabels, sessionRunning, sessionPriority } from '../../shared/types'
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { compact, unique, type Row } from '../core'
+import { compact, sessionRate, unique, type Row } from '../core'
 import { tr } from '../i18n'
 import { macLive, recordRow } from '../macUsage'
 import { Select } from '../ui'
@@ -9,7 +11,7 @@ import type { MacPage } from './app'
 import { Amount, Blank, Button, Card, Mark } from './parts'
 import { liveSessions } from './quota'
 
-export function Live({ v, open }: MacPage) {
+export function Live({ v, open, focus }: MacPage & { focus?: { provider: string } }) {
   const [paused, pause] = useState<Row[]>()
   const [client, choose] = useState('全部客户端')
   const [page, jump] = useState(0)
@@ -25,9 +27,26 @@ export function Live({ v, open }: MacPage) {
   const awaiting = sessions.length - running
   const summary = sessions
     .slice(0, 2)
-    .map((s) => s.provider + ' ' + state(s))
+    .map((s) => usageName(s.provider) + ' ' + state(s))
     .join(' · ')
-  const clients = useMemo(() => unique(v.all.map((r) => r.client)), [v.all])
+  const clients = useMemo(() => unique([focus?.provider, ...v.all.map((r) => r.client)]), [v.all, focus])
+  useLayoutEffect(() => {
+    if (!focus) return
+    choose(focus.provider)
+    jump(0)
+    pause(undefined)
+    const frame = requestAnimationFrame(() => {
+      const active = Array.from(document.querySelectorAll<HTMLElement>('main .m-running')).find(
+        (node) => node.dataset.provider === focus.provider,
+      )
+      // A completed turn may already have left the live rows. Show that
+      // client's latest requests then, even when it has no account quota.
+      const target = active ?? document.querySelector<HTMLElement>('main .m-recent')
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: 'center' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focus])
   const history = paused ?? v.all
   // Only the request list can be frozen. Session clocks and rates stay live.
   const rows = useMemo(
@@ -54,16 +73,18 @@ export function Live({ v, open }: MacPage) {
       {sessions.length > 0 && (
         <Card title={awaiting ? tr('实时会话') : tr('正在工作')}>
           {sessions.map((s) => {
+            const rate = sessionRate(s)
             const seconds = Math.floor(
               s.elapsedSeconds + (sessionRunning(s.state) ? Math.max(0, v.now - s.updatedAt) / 1000 : 0),
             )
-            const name = (s.project && v.state.names[s.project]) || s.model || s.provider
+            const name =
+              (s.project && v.state.names[s.project]) || displayModel(s.model) || usageName(s.provider)
             return (
-              <div key={s.sessionKey} className="m-tool m-running">
+              <div key={s.sessionKey} className="m-tool m-running" tabIndex={-1} data-provider={s.provider}>
                 <div className="who">
                   <Mark name={s.provider} />
                   <span>
-                    <b title={s.provider + ' · ' + s.model}>{name}</b>
+                    <b title={usageName(s.provider) + ' · ' + s.model}>{name}</b>
                     <em data-state={s.state}>
                       <i />
                       {state(s)}
@@ -73,11 +94,7 @@ export function Live({ v, open }: MacPage) {
                 <span>
                   {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
                 </span>
-                <span>
-                  {s.state === 'streaming' && s.tokensPerSecond != null
-                    ? +s.tokensPerSecond.toFixed(1) + ' tok/s'
-                    : null}
-                </span>
+                {rate && <span className="m-session-rate">{rate}</span>}
                 <strong>{compact(s.sessionTokens)} Token</strong>
               </div>
             )
@@ -153,14 +170,14 @@ export function Live({ v, open }: MacPage) {
             {tr('管理数据源')}
           </Button>
         )}
-        <div className="m-recent">
+        <div className="m-recent" tabIndex={-1}>
           {recent.map((row, i) => {
             const r = !paused && !current && rows === v.all ? data.records[i] : recordRow(v, row)
             return (
               <button key={r.id} type="button" onClick={() => v.detail(row)}>
                 <Mark name={r.name} size={20} />
                 <span>
-                  <b>{r.model}</b>
+                  <b title={row.model}>{r.model}</b>
                   <small>
                     {r.time} · {r.project}
                   </small>

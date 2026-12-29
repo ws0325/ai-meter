@@ -32,9 +32,19 @@ export type ResetFeedState = {
   checkedAt?: number
   nextCheckAt?: number
   unread: boolean
+  noticeKeys?: string[]
   failed: boolean
 }
+export type ResetRecovery = {
+  id: string
+  provider: ResetProvider
+  minutes: number
+  before: number
+  after: number
+  manual?: boolean
+}
 export type OneResetState = {
+  recoveries?: ResetRecovery[]
   unread: boolean
   feeds: Record<ResetProvider, ResetFeedState>
 }

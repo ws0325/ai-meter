@@ -23,7 +23,7 @@ export function claudeInfo(v: View) {
     (t, r) => (r.platform === 'Claude Code' && !r.recordedDay ? Math.max(r.timestamp, t) : t),
     0,
   )
-  return { logs, desktop, last, auth: v.state.claudeAuth }
+  return { logs, desktop, last, auth: v.state.claudeLocalAuth ?? v.state.claudeAuth }
 }
 
 function ImportClaude({ v }: { v: View }) {
@@ -238,7 +238,7 @@ export function ClaudeConnect({
   function launch(op: 'teleport') {
     request(false)
     pending.current = op
-    setHandoff(tr('请在终端选取会话。Claude 写入日志后，Argus AI Usage 会自动核对。'))
+    setHandoff(tr('请在终端选取会话。Claude 写入日志后，QuotaWink 会自动核对。'))
     handlers()?.claudeCLI?.postMessage(op)
   }
   useEffect(() => {
@@ -319,7 +319,7 @@ export function ClaudeConnect({
           </h3>
           <p>
             {tr(
-              '使用与桌面版相同的订阅账号登录官方终端后，可在对应的 Git 仓库接回云端会话。Argus AI Usage 不接收密码、Cookie 或密钥。',
+              '使用与桌面版相同的订阅账号登录官方终端后，可在对应的 Git 仓库接回云端会话。QuotaWink 不接收密码、Cookie 或密钥。',
             )}
           </p>
           <div className="tools">

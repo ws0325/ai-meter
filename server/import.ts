@@ -2,6 +2,7 @@ import { eventKey } from './combined'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { accentIDs } from '../shared/accents'
+import { labelName } from '../shared/modelNames'
 import Papa from 'papaparse'
 import { currencies, kinds, vendorOf, type Expense, type Usage } from '../shared/types'
 import { hash, anon, label, stamp, normalize } from './parse'
@@ -82,6 +83,7 @@ export const usage = z
     client: text,
     provider: t,
     model: t,
+    modelLabel: z.string().transform(labelName).optional(),
     vendor: t,
     account: t,
     device: text,
@@ -352,6 +354,7 @@ export function corrected(old: Usage, next: Usage): Usage {
     writeLong: next.writeLong,
     reasoning: next.reasoning,
     model: next.model ?? old.model,
+    modelLabel: next.modelLabel ?? (next.model && next.model !== old.model ? undefined : old.modelLabel),
     vendor: next.model ? vendorOf(next.model) : old.vendor,
     estimate: next.estimate,
   }

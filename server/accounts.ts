@@ -1,15 +1,43 @@
 import manifest from '../package.json' with { type: 'json' }
-import { readGemini, geminiErrors, type PlanCheck, type PlanRequest } from './gemini'
+import {
+  readGemini,
+  geminiErrors,
+  canIsolateGemini,
+  hasGeminiLogin,
+  geminiVersion,
+  type PlanCheck,
+  type PlanRequest,
+} from './gemini'
 import { quotaPlatforms, quotaProviders } from '../shared/types'
 import { setTimeout as wait } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
-import { checkClaude, readClaude, claudeErrors } from './claude'
+import { canIsolateClaude, checkClaude, readClaude, claudeErrors, logoutClaude } from './claude'
+import type { CliTool } from './windowsTools'
 import { cliEnv, cliCandidates } from './desktop'
 import { homedir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { hash, stamp, anon } from './parse'
-import type { AccountLinks, AccountReading, QuotaProvider, WindowInfo } from '../shared/types'
+import type {
+  AccountProfilePools,
+  AccountLinks,
+  AccountReading,
+  AccountSlot,
+  QuotaProvider,
+  WindowInfo,
+} from '../shared/types'
 import type { Store } from './store'
+import {
+  profileLocation,
+  windowIdentity,
+  blankReading,
+  clientFingerprint,
+  profileStore,
+  providerQueue,
+  removeProfileDirectory,
+  profileError,
+  systemPool,
+  withEmptyProfile,
+} from './profiles'
 const home = homedir()
 function measurement(source: any, minutes: unknown, at: number) {
   const percent = source?.usedPercent,
@@ -28,7 +56,7 @@ function measurement(source: any, minutes: unknown, at: number) {
   return { minutes, percent, reset, at }
 }
 // The official client owns authentication. Only retain validated rate-limit windows.
-export function codexLimits(data: any, now = Date.now()): WindowInfo[] {
+export function codexLimits(data: any, now = Date.now(), slotId = 'default'): WindowInfo[] {
   const records: WindowInfo[] = []
   const sets = data?.rateLimitsByLimitId
   const buckets =
@@ -48,7 +76,7 @@ export function codexLimits(data: any, now = Date.now()): WindowInfo[] {
       const n = measurement(b[role], b[role]?.windowDurationMins, now)
       if (n)
         records.push({
-          id: hash('account.codex', b.limitId || name, role),
+          ...windowIdentity(slotId, 'account.codex', b.limitId || name, role),
           name,
           platform: 'Codex',
           origin: '账号',
@@ -59,7 +87,8 @@ export function codexLimits(data: any, now = Date.now()): WindowInfo[] {
   }
   // Some clients send an empty or expired multi-bucket snapshot alongside
   // a valid legacy one. Never double-count the mirrored primary bucket.
-  if (!records.length && sets && data?.rateLimits) return codexLimits({ rateLimits: data.rateLimits }, now)
+  if (!records.length && sets && data?.rateLimits)
+    return codexLimits({ rateLimits: data.rateLimits }, now, slotId)
   return records
 }
 const codexError = {
@@ -93,15 +122,17 @@ type CodexTool = { file: string; args: string[] }
 export async function readCodex(
   input: CodexTool | Iterable<CodexTool> = cliCandidates('codex'),
   timeout = 20000,
+  codexHome?: string,
+  signal?: AbortSignal,
 ): Promise<WindowInfo[]> {
   const until = Date.now() + timeout
   let failure: Error | undefined
   for (const bin of 'file' in input ? [input] : input) {
     if (Date.now() >= until) throw Error(codexError.timeout)
     try {
-      const result = await queryCodex(bin, false, until)
+      const result = await queryCodex(bin, false, until, codexHome, signal)
       if (result) return result
-      const fallback = await queryCodex(bin, true, until)
+      const fallback = await queryCodex(bin, true, until, codexHome, signal)
       if (fallback) return fallback
       failure = Error(codexError.launch)
     } catch (error) {
@@ -117,21 +148,32 @@ export async function readCodex(
   }
   throw (
     failure ??
-    Error(process.platform === 'win32' ? 'Codex 额度核实需要可用的官方命令行' : '未安装 Codex 命令行')
+    Error(process.platform === 'win32' ? '查看 Codex 额度需要可用的官方命令行' : '未安装 Codex 命令行')
   )
 }
-function queryCodex(bin: CodexTool, explicit: boolean, until: number): Promise<WindowInfo[] | undefined> {
+function queryCodex(
+  bin: CodexTool,
+  explicit: boolean,
+  until: number,
+  codexHome?: string,
+  signal?: AbortSignal,
+): Promise<WindowInfo[] | undefined> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
+    const slotId = codexHome ? profileLocation('codex', codexHome).id : 'default'
     const args = [
       ...bin.args,
       'app-server',
       ...(explicit ? ['--stdio'] : []),
       '-c',
       'analytics.enabled=false',
+      ...(codexHome ? ['-c', 'cli_auth_credentials_store="file"'] : []),
     ]
     const p = spawn(bin.file, args, {
       cwd: home,
-      env: cliEnv,
+      env: codexHome ? { ...cliEnv, CODEX_HOME: codexHome } : cliEnv,
+      signal,
+      killSignal: 'SIGKILL',
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'ignore'],
     })
@@ -155,9 +197,12 @@ function queryCodex(bin: CodexTool, explicit: boolean, until: number): Promise<W
       clearTimeout(timer)
       lines.close()
       p.stdin.end()
-      if (p.exitCode === null) p.kill('SIGKILL')
-      if (message) reject(Error(message))
-      else resolve(result)
+      // Keep the queue permit until the child has actually exited.
+      const settle = () => (message ? reject(Error(message)) : resolve(result))
+      if (p.pid && p.exitCode === null && p.signalCode === null) {
+        p.once('exit', settle)
+        p.kill('SIGKILL')
+      } else settle()
     }
     function send(body: object) {
       if (!ended) p.stdin.write(JSON.stringify(body) + '\n')
@@ -206,13 +251,13 @@ function queryCodex(bin: CodexTool, explicit: boolean, until: number): Promise<W
         stage = 2
         send({ method: 'initialized' })
         send({ id: 2, method: 'account/rateLimits/read' })
-      } else finish(codexLimits(d.result))
+      } else finish(codexLimits(d.result, Date.now(), slotId))
     })
     send({
       method: 'initialize',
       id: 1,
       params: {
-        clientInfo: { name: 'argus_ai_usage', title: 'Argus AI Usage', version: manifest.version },
+        clientInfo: { name: 'argus_ai_usage', title: 'QuotaWink', version: manifest.version },
         capabilities: {},
       },
     })
@@ -240,19 +285,27 @@ export function orcaLimits(result: any): WindowInfo[] {
 }
 // A v1.2 reading from the old integration must never look like a successful official check.
 export function migrateAccounts(store: Store) {
-  if (store.get('accountSchema', 0) >= 2) return
+  const version = store.get('accountSchema', 0)
+  if (version >= 3) return
   store.tx(() => {
     const links = store.get<AccountLinks>('accounts', {})
-    if (links.claude?.linked) {
-      links.claude = { ...links.claude, checked: 0, verified: false, message: '等待 Claude 官方客户端核实' }
-      store.set('accounts', links)
+    if (version < 2) {
+      if (links.claude?.linked) {
+        links.claude = { ...links.claude, checked: 0, verified: false, message: '等待 Claude 官方客户端更新' }
+        store.set('accounts', links)
+      }
+      const src = store.get<{ enabled?: boolean }>('src:orcaClaude', {})
+      if (src.enabled) store.set('src:orcaClaude', { ...src, enabled: false })
     }
-    const src = store.get<{ enabled?: boolean }>('src:orcaClaude', {})
-    if (src.enabled) store.set('src:orcaClaude', { ...src, enabled: false })
-    store.set('accountSchema', 2)
+    const pools: AccountProfilePools = {}
+    for (const provider of quotaProviders) {
+      const old = links[provider]
+      if (old?.linked) pools[provider] = systemPool(old)
+    }
+    store.set('accountProfiles', pools)
+    store.set('accountSchema', 3)
   })
 }
-
 // Automatic checks only have a deadline for linked accounts. Use resets
 // supplied by the provider, including different rolling and weekly windows.
 export function nextCheck(a: AccountReading | undefined, interval: number, now = Date.now()) {
@@ -266,71 +319,250 @@ export function nextCheck(a: AccountReading | undefined, interval: number, now =
 export function due(a: AccountReading | undefined, interval: number, now = Date.now()) {
   return nextCheck(a, interval, now) <= now
 }
-type Reader = (provider: QuotaProvider, plan?: PlanRequest) => Promise<WindowInfo[]>
-export function accountManager(store: Store, reader?: Reader) {
-  const active = new Map<QuotaProvider, Promise<AccountReading>>()
-  let geminiProbe: AbortController | undefined
-  const links = () => store.get<AccountLinks>('accounts', {})
+type ReadContext = { slotId: string; directory?: string; signal: AbortSignal }
+type Reader = (
+  provider: QuotaProvider,
+  plan: PlanRequest | undefined,
+  context: ReadContext,
+) => Promise<WindowInfo[]>
+type Check = {
+  task: Promise<AccountReading>
+  controller: AbortController
+  signingIn: boolean
+  acknowledged: boolean
+}
+const planKey = (id: string) => (id === 'default' ? 'geminiPlanCheck' : 'geminiPlanCheck:' + id)
+
+function deadline(slot: AccountSlot, interval: number, now: number) {
+  const { reading } = slot
+  if (slot.primary) return nextCheck(reading, interval, now)
+  if (!reading.linked || !interval) return Infinity
+  // Expiration of a non-default window is not a reason to wake the client.
+  return reading.checked > now ? now : reading.checked + 30 * 60_000
+}
+
+export function accountManager(
+  store: Store,
+  reader?: Reader,
+  observe?: (
+    provider: QuotaProvider,
+    old: AccountReading | undefined,
+    item: AccountReading,
+    manual: boolean,
+    previousId: string,
+    currentId: string,
+  ) => void,
+  probe: (home: string, signal?: AbortSignal) => Promise<boolean> = (path, signal) =>
+    canIsolateGemini(path, undefined, cliEnv, 5000, signal),
+  claudeTools: () => Iterable<CliTool> = () => cliCandidates('claude'),
+) {
+  const profiles = profileStore(store)
+  const active = new Map<string, Check>()
+  const removing = new Map<string, Promise<void>>()
+  const queue = { codex: providerQueue(2), gemini: providerQueue(2), claude: providerQueue(1, 1500) }
   const interval = () => store.get<number>('quotaMinutes', 5)
-  function set(provider: QuotaProvider, item?: AccountReading) {
-    store.set('accounts', { ...links(), [provider]: item })
+  const primaryId = (p: QuotaProvider) => profiles.pool(p).primaryId
+  const key = (p: QuotaProvider, id: string) => p + ':' + id
+  const primaryCheck = (p: QuotaProvider) => active.get(key(p, primaryId(p)))
+  const claudeClient = () => {
+    const [tool] = claudeTools()
+    return tool
+  }
+  const add = (provider: QuotaProvider, label: string) =>
+    profiles.add(provider, label, (id, path) =>
+      queue[provider](id, async () => {
+        if (provider === 'claude') {
+          const tool = claudeClient()
+          store.set('claudeIsolationClient', await clientFingerprint(tool))
+          return canIsolateClaude(tool, path)
+        }
+        if (!reader) store.set('geminiIsolationClient', await geminiVersion())
+        return probe(path)
+      }),
+    )
+  // Re-enable the hidden probe after a client replacement. Merely starting
+  // the service checks executable metadata and never runs a sign-in or probe.
+  async function retryAfterUpgrade(env = cliEnv) {
+    let retry = false
+    for (const provider of ['gemini', 'claude'] as const) {
+      if (profiles.pool(provider).multiAccountSupported) continue
+      const version =
+        provider === 'gemini' ? await geminiVersion(env) : await clientFingerprint(claudeClient())
+      if (!version || version === store.get(provider + 'IsolationClient', '')) continue
+      const pool = profiles.pool(provider)
+      pool.multiAccountSupported = true
+      profiles.save(provider, pool)
+      retry = true
+    }
+    return retry
+  }
+
+  function forget(provider: QuotaProvider, id: string, unsupported = false) {
+    // Reload after any CLI work. A different account may have been renamed,
+    // refreshed or selected as the default while this removal was in flight.
+    const current = profiles.pool(provider)
+    const slot = profiles.slot(provider, id, current)
+    if (id === 'default') {
+      // Disconnect only in QuotaWink. The system client is never signed out.
+      slot.reading = blankReading()
+    } else {
+      removeProfileDirectory(store.dir, provider, id)
+      current.slots = current.slots.filter((s) => s.id !== id)
+      if (current.primaryId === id) current.primaryId = current.slots[0].id
+    }
+    if (provider === 'gemini') {
+      store.set(planKey(id), null)
+      if (unsupported) current.multiAccountSupported = false
+    }
+    profiles.save(provider, current)
+  }
+  function remove(provider: QuotaProvider, id: string, unsupported = false) {
+    const name = key(provider, id)
+    const pending = removing.get(name)
+    if (pending) return pending
+    const check = active.get(name)
+    if (provider !== 'claude' || id === 'default') {
+      check?.controller.abort()
+      active.delete(name)
+      return forget(provider, id, unsupported)
+    }
+    // A duplicate click shares the entire operation. Do not allow a login
+    // callback or a periodic refresh to start another check behind logout.
+    const task = (async () => {
+      await check?.task
+      await queue.claude(id, async () => {
+        const slot = profiles.slot('claude', id)
+        const dir = profiles.home('claude', id)
+        if (slot.isSystem || !dir) throw Error(profileError)
+        const tool = claudeClient()
+        if (!tool) {
+          // A failed re-login on older ledgers erased both the link and the
+          // windows. A past check without an explicit history is ambiguous.
+          if (
+            slot.everConnected ||
+            (slot.everConnected === undefined && slot.reading.checked > 0) ||
+            slot.reading.linked ||
+            slot.reading.verified ||
+            slot.reading.windows.length
+          )
+            throw Error('请先安装 Claude Code，再移除账号')
+        } else if (!(await logoutClaude(tool, dir))) {
+          throw Error('未能退出该账号，请重试')
+        }
+        forget('claude', id)
+      })
+    })().finally(() => removing.delete(name))
+    removing.set(name, task)
+    check?.controller.abort()
+    return task
+  }
+  function home(provider: QuotaProvider, id: string) {
+    if (removing.has(key(provider, id))) throw Error('移除中…')
+    return profiles.home(provider, id)
+  }
+  async function claudeLoginCheck(id: string, selected?: CliTool) {
+    if (id === 'default' || profiles.slot('claude', id).isSystem) return false
+    const directory = home('claude', id)
+    if (!directory) return false
+    return queue.claude(id, async () => {
+      // An old profile can outlive the client that originally isolated it.
+      // Windows may have selected a fallback executable for this login.
+      if (home('claude', id) !== directory) return false
+      const tool = selected ?? claudeClient()
+      const safe = await withEmptyProfile(store.dir, 'claude', (_, path) => canIsolateClaude(tool, path))
+      return safe && home('claude', id) === directory
+    })
   }
   function disconnect(provider: QuotaProvider) {
-    active.delete(provider)
-    if (provider === 'gemini') {
-      geminiProbe?.abort()
-      geminiProbe = undefined
-      store.set('geminiPlanCheck', null)
-    }
-    set(provider)
+    remove(provider, 'default')
   }
-  function setManualPlan(plan: string) {
-    const account = links().gemini
-    if (!account?.linked || account.windows.some((w) => w.plan)) return false
-    set('gemini', { ...account, manualPlan: plan.trim() || undefined })
+  function setManualPlan(plan: string, id = primaryId('gemini')) {
+    const pool = profiles.pool('gemini')
+    const account = profiles.slot('gemini', id, pool).reading
+    if (!account.linked || account.windows.some((w) => w.plan)) return false
+    account.manualPlan = plan.trim() || undefined
+    profiles.save('gemini', pool)
     return true
   }
-  async function read(provider: QuotaProvider, current: () => boolean, plan?: PlanRequest) {
-    if (reader) return reader(provider, plan)
-    if (provider === 'codex') return readCodex()
-    if (provider === 'gemini') return readGemini(undefined, undefined, cliEnv, plan)
-    const auth = await checkClaude(store.sources().find((s) => s.key === 'claude')!.dir)
-    if (!current()) return []
-    store.set('claudeAuth', auth)
-    return readClaude(auth, store.dir)
+  const claudeSource = () => store.sources().find((s) => s.key === 'claude')!.dir
+  const claudeStatus = () => queue.claude('default', () => checkClaude(claudeSource(), claudeTools()))
+  async function read(
+    provider: QuotaProvider,
+    slotId: string,
+    signal: AbortSignal,
+    plan?: PlanRequest,
+    timeout?: number,
+  ) {
+    signal.throwIfAborted()
+    const directory = profiles.home(provider, slotId)
+    if (reader) return reader(provider, plan, { slotId, directory, signal })
+    if (provider === 'codex') return readCodex(undefined, undefined, directory, signal)
+    if (provider === 'gemini') return readGemini(undefined, timeout, cliEnv, plan, directory, signal)
+    const auth = await checkClaude(claudeSource(), claudeTools(), undefined, directory, signal)
+    signal.throwIfAborted()
+    // claudeAuth describes the user's system CLI, independent of the chosen mirror.
+    if (!directory) store.set('claudeAuth', auth)
+    else if (auth.state === 'signedIn') {
+      // A valid sign-in can outlive a failed /usage request or a cancelled check.
+      const pool = profiles.pool('claude')
+      const account = profiles.slot('claude', slotId, pool)
+      if (!account.everConnected) {
+        account.everConnected = true
+        profiles.save('claude', pool)
+      }
+    }
+    return readClaude(auth, store.dir, directory, signal)
   }
-  function check(provider: QuotaProvider, afterLogin = false, manual = true) {
-    const current = active.get(provider)
-    // A refresh started before login may still belong to the previous account.
-    // Supersede it, without letting late results overwrite the new reading.
-    const signingIn = afterLogin
-    if (current && !signingIn) return current
-    const old = links()[provider]
+  async function isolatedGemini(id: string, signal: AbortSignal) {
+    const home = profiles.home('gemini', id)!
+    if (!hasGeminiLogin(home)) return false
+    const system = profiles.slot('gemini', 'default').reading
+    if (system.linked && system.verified) {
+      try {
+        await read('gemini', 'default', signal, undefined, 5000)
+      } catch (e) {
+        if (e instanceof Error && e.message === geminiErrors.login) return false
+        throw e
+      }
+    }
+    // A first login could populate a global keychain that was empty during
+    // the preflight. A different, empty HOME must still be signed out.
+    return withEmptyProfile(store.dir, 'gemini', (_, path) => probe(path, signal))
+  }
+  function checkSlot(provider: QuotaProvider, id: string, afterLogin = false, manual = true) {
+    const name = key(provider, id)
+    if (removing.has(name)) return Promise.resolve(blankReading())
+    const current = active.get(name)
+    if (current && (!afterLogin || current.signingIn)) return current.task
+    // An earlier refresh may still belong to the previous login.
+    current?.controller.abort()
+    const previous = profiles.slot(provider, id)
+    const old = previous.reading
+    const controller = new AbortController()
+    const { signal } = controller
     let plan: PlanRequest | undefined
     let stamp: PlanCheck | undefined
     if (provider === 'gemini' && process.platform === 'darwin') {
-      geminiProbe?.abort()
-      geminiProbe = new AbortController()
       plan = {
-        previous: store.get<PlanCheck | undefined>('geminiPlanCheck', undefined),
-        manual: manual || !old?.linked,
-        signal: geminiProbe.signal,
+        previous: store.get<PlanCheck | undefined>(planKey(id), undefined),
+        manual: manual || !old.linked,
+        signal,
         remember: (value) => {
           stamp = value
         },
       }
     }
-    let task!: Promise<AccountReading>
-    task = (async () => {
+    async function perform() {
       let windows: WindowInfo[] = [],
         message = '',
         verified = false
+      const initialGemini = provider === 'gemini' && id !== 'default' && (afterLogin || !old.linked)
       try {
         const started = Date.now()
         for (let attempt = 0; ; attempt++) {
-          const retry = signingIn && attempt < 2 && Date.now() - started < 8000
+          const retry = afterLogin && attempt < 2 && Date.now() - started < 8000
           try {
-            windows = await read(provider, () => active.get(provider) === task, plan)
+            windows = await read(provider, id, signal, plan, initialGemini ? 8000 : undefined)
             if (windows.length || !retry) break
           } catch (e) {
             if (
@@ -345,63 +577,136 @@ export function accountManager(store: Store, reader?: Reader) {
             )
               throw e
           }
-          // Windows may reactivate the dashboard before the official browser
-          // callback has persisted the new session. A fresh process re-reads it.
-          await wait(attempt ? 3000 : 1200)
-          if (active.get(provider) !== task) break
+          // A browser callback can land after the dashboard regains focus.
+          await wait(attempt ? 3000 : 1200, undefined, { signal })
+        }
+        signal.throwIfAborted()
+        if (id !== 'default') profiles.home(provider, id)
+        if (initialGemini && windows.length && !(await isolatedGemini(id, signal))) {
+          signal.throwIfAborted()
+          remove(provider, id, true)
+          return blankReading()
         }
         verified = windows.some((w) => w.reset > Date.now())
         message = verified
           ? (provider === 'claude' ? 'Claude' : quotaPlatforms[provider]) + ' 额度已更新'
           : '当前账号未返回有效额度'
       } catch (e) {
+        if (signal.aborted) return blankReading()
+        if (
+          initialGemini &&
+          e instanceof Error &&
+          [geminiErrors.timeout, geminiErrors.version].includes(e.message)
+        ) {
+          remove(provider, id, true)
+          return blankReading()
+        }
         message =
           e instanceof Error &&
           [
             ...Object.values(codexError),
-            'Codex 额度核实需要可用的官方命令行',
+            '查看 Codex 额度需要可用的官方命令行',
             '未安装 Codex 命令行',
+            profileError,
             ...claudeErrors,
             ...Object.values(geminiErrors),
           ].includes(e.message)
             ? e.message
-            : '无法核实账号额度，请检查登录及网络'
+            : '无法刷新账号额度，请检查登录及网络'
       }
+      if (signal.aborted) return blankReading()
       const item: AccountReading = {
         checked: Date.now(),
         message,
-        windows: verified ? windows : signingIn ? [] : (old?.windows ?? []),
+        windows: verified ? windows : afterLogin ? [] : old.windows,
         verified,
-        linked: true,
+        linked: id === 'default' || verified || (old.linked && !afterLogin),
       }
-      if (active.get(provider) === task) {
-        if (provider === 'gemini') {
-          const previous = links().gemini
-          const lastPlan = !signingIn && previous?.windows.find((w) => w.plan)?.plan
-          if (lastPlan && !item.windows.some((w) => w.plan)) {
-            item.windows = item.windows.map((w) => ({ ...w, plan: lastPlan }))
-          }
-          if (previous?.manualPlan && !item.windows.some((w) => w.plan)) item.manualPlan = previous.manualPlan
-          if (stamp) store.set('geminiPlanCheck', stamp)
-          geminiProbe = undefined
-        }
-        set(provider, item)
-        active.delete(provider)
+      const pool = profiles.pool(provider)
+      const target = profiles.slot(provider, id, pool)
+      if (provider === 'claude' && id !== 'default' && (old.linked || item.linked))
+        target.everConnected = true
+      if (provider === 'gemini') {
+        const lastPlan = !afterLogin && target.reading.windows.find((w) => w.plan)?.plan
+        if (lastPlan && !item.windows.some((w) => w.plan))
+          item.windows = item.windows.map((w) => ({ ...w, plan: lastPlan }))
+        if (!afterLogin && target.reading.manualPlan && !item.windows.some((w) => w.plan))
+          item.manualPlan = target.reading.manualPlan
+        if (stamp || afterLogin) store.set(planKey(id), stamp ?? null)
       }
+      target.reading = item
+      profiles.save(provider, pool)
+      if (!afterLogin && previous.primary && target.primary && !active.get(name)?.acknowledged)
+        observe?.(provider, old, item, manual, previous.id, target.id)
       return item
-    })()
-    active.set(provider, task)
+    }
+    const task = queue[provider](id, perform, signal)
+      .catch((error) => {
+        if (signal.aborted) return blankReading()
+        throw error
+      })
+      .finally(() => {
+        if (active.get(name)?.controller === controller) active.delete(name)
+      })
+    active.set(name, { task, controller, signingIn: afterLogin, acknowledged: false })
     return task
   }
-  async function refresh(ifStale = false) {
-    const snapshots = links()
-    return Promise.all(
-      quotaProviders
-        .filter((p) => (ifStale ? due(snapshots[p], interval()) : snapshots[p]?.linked))
-        .map((provider) => check(provider, false, !ifStale)),
+  const check = (provider: QuotaProvider, afterLogin = false, manual = true) =>
+    checkSlot(provider, primaryId(provider), afterLogin, manual)
+  function linked(providers: readonly QuotaProvider[]) {
+    const pools = profiles.pools()
+    return providers.flatMap((provider) =>
+      (pools[provider]?.slots ?? [])
+        .filter((slot) => slot.reading.linked && !removing.has(key(provider, slot.id)))
+        .map((slot) => ({ provider, slot })),
     )
   }
-  return { links, check, disconnect, setManualPlan, refresh, interval, busy: () => Array.from(active.keys()) }
+  function nextAt(now = Date.now()) {
+    const minutes = interval()
+    return Math.min(...linked(quotaProviders).map(({ slot }) => deadline(slot, minutes, now)))
+  }
+  function refresh(ifStale = false, force?: (p: QuotaProvider, slot: AccountSlot) => boolean) {
+    const now = Date.now()
+    const minutes = interval()
+    return Promise.all(
+      linked(quotaProviders)
+        .filter(
+          ({ provider, slot }) => !ifStale || deadline(slot, minutes, now) <= now || force?.(provider, slot),
+        )
+        .map(({ provider, slot }) => checkSlot(provider, slot.id, false, !ifStale)),
+    )
+  }
+  function refreshProvider(provider: QuotaProvider, manual = true) {
+    return Promise.all(linked([provider]).map(({ slot }) => checkSlot(provider, slot.id, false, manual)))
+  }
+  function acknowledge(provider: QuotaProvider) {
+    const check = primaryCheck(provider)
+    if (check) check.acknowledged = true
+  }
+  return {
+    links: profiles.links,
+    pools: profiles.pools,
+    retryAfterUpgrade,
+    add,
+    rename: profiles.rename,
+    primary: profiles.primary,
+    home,
+    remove,
+    checkSlot,
+    primaryId,
+    acknowledge,
+    claudeLoginCheck,
+    claudeStatus,
+    check,
+    disconnect,
+    setManualPlan,
+    refresh,
+    refreshProvider,
+    interval,
+    nextAt,
+    busy: () => (active.size ? quotaProviders.filter(primaryCheck) : []),
+    busySlots: () => [...active.keys()],
+  }
 }
 
 // Keep account results separate from local logs. Never show a rejected account's
@@ -409,7 +714,8 @@ export function accountManager(store: Store, reader?: Reader) {
 export function visibleWindows(windows: WindowInfo[], links: AccountLinks) {
   const list: WindowInfo[] = []
   for (const w of windows) {
-    if (w.origin === 'Orca') continue
+    // Raw/restored windows can never stand in for the selected account.
+    if (w.origin === 'Orca' || w.origin === '账号') continue
     const provider = quotaProviders.find((key) => quotaPlatforms[key] === w.platform)
     const account = provider && links[provider]
     if (!account?.linked || w.origin === '手动') list.push(w)

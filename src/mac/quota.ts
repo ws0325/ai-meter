@@ -2,17 +2,17 @@ import {
   sessionRunning,
   quotaPlatforms,
   quotaProviders,
+  type AccountReading,
   type LiveSession,
   type QuotaProvider,
   type WindowInfo,
 } from '../../shared/types'
-import { planName, recordedPlan } from '../../shared/plans'
+import { planName, quotaName, recordedPlan } from '../../shared/plans'
 import { sessionAt } from '../../shared/sessions'
 import type { View } from '../core'
 import { tr } from '../i18n'
 import { windowLabel } from '../ui'
-
-const short: Record<QuotaProvider, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' }
+import { reminderKey } from './reminders'
 
 /** One quota window of a verified account. */
 export type Quota = {
@@ -39,7 +39,10 @@ export type Tool = {
 
 // The same verified, unexpired readings that the menu bar and island show.
 export function currentWindows(v: View, id: QuotaProvider, now = v.now): WindowInfo[] {
-  const a = v.state.accounts?.[id]
+  return readingWindows(v.state.accounts?.[id], id, now)
+}
+
+export function readingWindows(a: AccountReading | undefined, id: QuotaProvider, now: number) {
   if (!a?.linked || !a.verified) return []
   return a.windows.filter(
     (w) =>
@@ -48,6 +51,23 @@ export function currentWindows(v: View, id: QuotaProvider, now = v.now): WindowI
       w.reset > now &&
       (id !== 'gemini' || (w.name === w.platform && (w.minutes === 300 || w.minutes === 10080))),
   )
+}
+
+export function gauges(windows: WindowInfo[], id: QuotaProvider): Quota[] {
+  const name = quotaName(quotaPlatforms[id])
+  return windows
+    .map((w) => ({
+      key: reminderKey(w),
+      tool: id,
+      name,
+      label: w.minutes
+        ? (w.name === w.platform ? '' : quotaName(w.name) + ' · ') + windowLabel(w.minutes)
+        : quotaName(w.name),
+      minutes: w.minutes,
+      percent: w.percent,
+      reset: w.reset,
+    }))
+    .sort((a, b) => a.minutes - b.minutes)
 }
 
 const owner = (provider: string): QuotaProvider | undefined =>
@@ -67,33 +87,23 @@ export function tools(v: View, now = v.now): Tool[] {
   return quotaProviders.map((id) => {
     const a = v.state.accounts?.[id]
     const windows = currentWindows(v, id, now)
+    const name = quotaName(quotaPlatforms[id])
+    const reported = windows.find((w) => w.plan)?.plan
     const auth = id === 'claude' && v.state.claudeAuth?.state === 'signedIn' ? v.state.claudeAuth.plan : ''
     const states = sessions.filter((s) => owner(s.provider) === id).map((s) => s.state)
     return {
       id,
-      name: short[id],
+      name,
       platform: quotaPlatforms[id],
-      plan:
-        id === 'gemini'
-          ? windows.find((w) => w.plan)?.plan || ''
-          : planName(
-              windows.find((w) => w.plan)?.plan || auth || recordedPlan(v.state.expenses, id, v.today),
-            ),
+      plan: planName(
+        reported || (id === 'gemini' ? undefined : auth || recordedPlan(v.state.expenses, id, v.today)),
+        quotaPlatforms[id],
+      ),
       linked: !!a?.linked,
       checking: !!v.state.checking?.includes(id),
       checked: a?.checked ?? 0,
       state: states.includes('awaiting') ? 'awaiting' : states.find(sessionRunning),
-      windows: windows
-        .map((w) => ({
-          key: w.platform + '|' + w.name + '|' + w.minutes,
-          tool: id,
-          name: short[id],
-          label: w.minutes ? (w.name === w.platform ? '' : w.name + ' · ') + windowLabel(w.minutes) : w.name,
-          minutes: w.minutes,
-          percent: w.percent,
-          reset: w.reset,
-        }))
-        .sort((a, b) => a.minutes - b.minutes),
+      windows: gauges(windows, id),
     }
   })
 }
@@ -111,11 +121,11 @@ export const elapsed = (w: Quota, now: number) =>
 
 export const tone = (used: number) => (used >= 85 ? 'bad' : used >= 65 ? 'warn' : 'good')
 
-/** Two units at most: "2时16分", "3天4时". */
+/** Two units at most: "2小时16分", "3天4小时". */
 export function remaining(ms: number, compact = false) {
   const m = Math.max(0, Math.ceil(ms / 60000))
   const minutes = (n: number) => (compact ? n + 'm' : tr('{0}分', n))
-  const hours = (n: number) => (compact ? n + 'h' : tr('{0}时', n))
+  const hours = (n: number) => (compact ? n + 'h' : tr('{0}小时', n))
   if (m < 60) return minutes(m)
   if (m < 1440) return hours(Math.floor(m / 60)) + (m % 60 ? minutes(m % 60) : '')
   const h = Math.floor(m / 60) % 24

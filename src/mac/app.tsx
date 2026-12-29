@@ -1,3 +1,4 @@
+import { billName, quotaName } from '../../shared/plans'
 import { sessionRunning } from '../../shared/types'
 import { Accounts } from './accounts'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -13,7 +14,7 @@ import { Live } from './live'
 import { Overview } from './overview'
 import { liveSessions, remaining } from './quota'
 import { publicReset } from './publicReset'
-import { Reset } from './reset'
+import { Reset, ResetInbox } from './reset'
 import './mac.css'
 
 // The Mac app draws the window, the sidebar and the toolbar in SwiftUI. The
@@ -79,6 +80,10 @@ function useModal() {
 export function MacApp(p: Input) {
   const { nav, v, all, preset, scope } = p
   const modal = useModal() || !!v.state.welcome
+  const [focus, setFocus] = useState<{provider:string}>()
+  useLayoutEffect(() => {
+    if (nav.route.page !== 5) setFocus(undefined)
+  }, [nav.route.page])
   const posted = useRef('')
   const visit = (value: string) => {
     if (isPane(value)) v.go(7, value)
@@ -98,10 +103,15 @@ export function MacApp(p: Input) {
       if (typeof key !== 'string' || typeof value !== 'string') return
       // A menu action may already be in flight when a form opens.
       if (
-        ['goto', 'focusDetails', 'focusActivity', 'back', 'forward', 'guide', 'claude'].includes(key) &&
+        ['goto', 'focusSession', 'focusDetails', 'focusActivity', 'back', 'forward', 'guide', 'claude'].includes(key) &&
         document.querySelector('dialog[open]')
       )
         return
+      if (key === 'focusSession' && value) {
+        setFocus({ provider:value })
+        visit('5')
+        return
+      }
       if (key === 'focusActivity') {
         const share = document.querySelector<HTMLButtonElement>('main .m-rhythm header button')
         share?.focus({ preventScroll: true })
@@ -199,7 +209,7 @@ export function MacApp(p: Input) {
         ...p.quotas.map((w) => ({
           id: 'quota-' + w.id,
           kind: 'quota',
-          title: w.platform + (w.minutes ? ' · ' + windowLabel(w.minutes) : ''),
+          title: quotaName(w.platform) + (w.minutes ? ' · ' + windowLabel(w.minutes) : ''),
           detail:
             quotaView(w.percent, state.quotaDisplay).text +
             ' · ' +
@@ -208,7 +218,7 @@ export function MacApp(p: Input) {
         ...p.renewals.map((x) => ({
           id: 'renew-' + x.id,
           kind: 'renew',
-          title: x.plan ? x.platform + ' · ' + x.plan : x.platform,
+          title: billName(x),
           detail: tr('将在') + ' ' + x.renew!.replaceAll('-', '/') + ' ' + tr('续费'),
         })),
         ...p.budgets.map((b) => ({
@@ -238,9 +248,9 @@ export function MacApp(p: Input) {
         {overview ? (
           <Overview {...page} page={number} />
         ) : number === 5 ? (
-          <Live {...page} />
+          <Live {...page} focus={focus} />
         ) : number === 4 ? (
-          <Bills {...page} />
+          <Bills {...page} platform={page.scope.platform} />
         ) : pane === 'budgets' ? (
           <Budgets {...page} />
         ) : pane === 'api' ? (
@@ -253,6 +263,7 @@ export function MacApp(p: Input) {
           p.children
         )}
       </main>
+      <ResetInbox v={v} open={page.open} blocked={modal} />
       <div className="m-edge" aria-hidden="true" />
     </>
   )

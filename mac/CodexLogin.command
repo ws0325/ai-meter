@@ -9,8 +9,13 @@ if ! command -v codex >/dev/null; then
   '먼저 공식 Codex CLI를 설치하세요.'
   exit 1
 fi
-argus_label '由 Codex 官方客户端完成登录。回到 Argus AI Usage 后点击「核实额度」。' \
-  'Sign in with Codex. Then return to Argus AI Usage to verify the limits.' \
-  'Codex でログイン後、Argus AI Usage に戻り使用枠を確認してください。' \
-  'Codex로 로그인한 후 Argus AI Usage로 돌아가 한도를 확인하세요.'
+argus_label '在 Codex 官方页面完成登录，回到 QuotaWink 后自动刷新' \
+  'Sign in with Codex. Then return to QuotaWink to verify the limits.' \
+  'Codex でログイン後、QuotaWink に戻り使用枠を確認してください。' \
+  'Codex로 로그인한 후 QuotaWink로 돌아가 한도를 확인하세요.'
+if [[ -n "$ARGUS_PROFILE_DIR" ]]; then
+  argus_check_profile codex || exit 1
+  export CODEX_HOME="$ARGUS_PROFILE_DIR"
+  exec codex -c 'cli_auth_credentials_store="file"' login
+fi
 exec codex login

@@ -10,17 +10,17 @@ cleanup() {
   rm -rf "$stage"
 }
 trap cleanup EXIT
-app="$stage/Argus AI Usage.app"
+app="$stage/QuotaWink.app"
 bin="$app/Contents/MacOS"
 mkdir -p "$bin" "$app/Contents/Resources" "$stage/home"
 cp mac/Info.plist "$app/Contents/"
 plutil -replace CFBundleIdentifier -string local.argus.idleprobe "$app/Contents/Info.plist"
-cp i18n/catalog.json shared/accents.json "$app/Contents/Resources/"
+cp i18n/catalog.json shared/accents.json shared/officialNames.json "$app/Contents/Resources/"
 node scripts/runtimes.mjs "darwin-$(node -p 'process.arch')" "$stage/dist"
 cp "$stage/dist/bin/node" "$bin/"
 cp "${ARGUS_IDLE_SERVICE:-dist/server.mjs}" "$stage/server.mjs"
 swiftc -parse-as-library -swift-version 5 -O -framework AppKit \
-  mac/Status.swift mac/DashboardTheme.swift mac/OneReset.swift mac/Localization.swift mac/Island*.swift mac/Tests/Idle.swift -o "$bin/Argus AI Usage"
+  mac/Status.swift mac/DashboardTheme.swift mac/OneReset.swift mac/Localization.swift mac/Island*.swift mac/Tests/Idle.swift -o "$bin/QuotaWink"
 codesign -fs - "$app" 1>&2
 clang -O2 -Wall -Wextra -D ARGUS_IDLE_TEST scripts/mac-performance.c -o "$stage/sampler"
 node --input-type=module - "$stage/home" <<'NODE'
@@ -39,7 +39,7 @@ for (let i=0; i<1000; i++) {
   utimesSync(file,at,at)
 }
 NODE
-"$bin/Argus AI Usage" "$stage" > "$stage/startup" &
+"$bin/QuotaWink" "$stage" > "$stage/startup" &
 pid=$!
 for i in {1..25}; do
   if grep -q '^ready$' "$stage/startup"; then break; fi

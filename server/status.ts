@@ -1,5 +1,6 @@
 import { syncState } from './deviceSync'
 import { visibleWindows } from './accounts'
+import { displayedLinks, localId } from './profiles'
 import type { Store } from './store'
 import { defaults } from './store'
 import { planAccumulator } from '../shared/planValue'
@@ -61,19 +62,16 @@ const modelFamilies: Record<string, string> = {
   火山引擎: 'Doubao',
   腾讯: 'Hunyuan',
 }
-type ToolActivity = { lastUsed: string; total: number; families: Map<string, number> }
-function addActivity(tools: Map<string, ToolActivity>, u: Usage, day: string, month: string) {
-  const platform = u.platform === quotaPlatforms.gemini ? adapters.gemini.name : u.platform
+type ToolActivity = { total: number; families: Map<string, number> }
+const islandPlatform = (name: string) => (name === quotaPlatforms.gemini ? adapters.gemini.name : name)
+function addActivity(tools: Map<string, ToolActivity>, u: Usage) {
+  const platform = islandPlatform(u.platform)
   if (u.total <= 0 || !nativeFamily.has(platform)) return
   let tool = tools.get(platform)
-  // At a month boundary, use the preceding days only until this tool has
-  // current-month records. Imports and corrections can arrive out of order.
-  if (!tool || (tool.lastUsed < month && day >= month)) {
-    tool = { lastUsed: day, total: 0, families: new Map() }
+  if (!tool) {
+    tool = { total: 0, families: new Map() }
     tools.set(platform, tool)
   }
-  if (day < month && tool.lastUsed >= month) return
-  if (tool.lastUsed < day) tool.lastUsed = day
   tool.total += u.total
   const vendor = vendorOf(u.model)
   const name = vendor && modelFamilies[vendor]
@@ -132,7 +130,6 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
       const month = today.slice(0, 8) + '01'
       const island = includeIsland && active === undefined
       const firstDay = Date.parse(today) - 6 * 864e5
-      const since = new Date(firstDay).toISOString().slice(0, 10)
       const version = store.version()
       // Compare the stored strings directly. An idle poll needs neither a full
       // dashboard payload nor a decode/encode cycle for all historical rates.
@@ -185,7 +182,7 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
             Date.parse(month),
             Date.parse(week),
             Date.parse(subscriptions?.from ?? today),
-            island || active ? firstDay : Infinity,
+            active ? firstDay : Infinity,
           ) - 864e5
         for (const u of store.visible(rev, cutoff)) {
           const day = u.recordedDay || fmt.format(u.timestamp)
@@ -201,24 +198,26 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
               series.tokens[index] += u.total
               series.rows[index]++
             }
-          } else if (island && (day >= month || day >= since)) {
-            addActivity(activity, u, day, month)
+          } else if (island && day >= month) {
+            addActivity(activity, u)
           }
           const amount = cost.quote(u)?.value
           subscriptions?.add(u, day, amount)
-          const key = JSON.stringify([u.platform, u.model])
+          // Merge only the Mac island rollups. Billing and the ledger keep both sources.
+          const platform = island ? islandPlatform(u.platform) : u.platform
+          const key = JSON.stringify([platform, u.model])
           for (const p of periods)
             if (day >= p.from) {
               add(p.summary, u, amount)
-              if (!p.groups.has(u.platform)) p.groups.set(u.platform, blank(u.platform))
-              add(p.groups.get(u.platform)!, u, amount)
-              if (!p.models.has(key)) p.models.set(key, { ...blank(u.platform), model: u.model })
+              if (!p.groups.has(platform)) p.groups.set(platform, blank(platform))
+              add(p.groups.get(platform)!, u, amount)
+              if (!p.models.has(key)) p.models.set(key, { ...blank(platform), model: u.model })
               add(p.models.get(key)!, u, amount)
             }
         }
         rev = version
       }
-      const links = store.get<AccountLinks>('accounts', {})
+      const links = displayedLinks(store)
       const current = visibleWindows(windows, links).filter((w) => w.reset > now)
       // The tray receives only the two visible tools. Never send session IDs,
       // model names or account details to the secondary window.
@@ -248,11 +247,8 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
         usageActivity: !island
           ? undefined
           : {
-              since,
-              today,
-              tools: [...activity].map(([platform, { lastUsed, total, families }]) => ({
+              tools: [...activity].map(([platform, { total, families }]) => ({
                 platform,
-                lastUsed,
                 primaryModel: [...families].find(([, tokens]) => tokens > total / 2)?.[0],
               })),
             },
@@ -292,7 +288,8 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
           groups: [...p.groups.values()].sort(bySpend),
           models: [...p.models.values()].sort(bySpend),
         })),
-        windows: current.map(({ platform, percent, reset, minutes, at, origin, name, plan }) => ({
+        windows: current.map(({ platform, percent, reset, minutes, at, origin, name, plan, account }) => ({
+          ...(origin === '账号' && account && localId.test(account) ? { account } : {}),
           name,
           plan,
           platform,

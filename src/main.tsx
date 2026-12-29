@@ -1,3 +1,5 @@
+import { billName, quotaName, usageName } from '../shared/plans'
+import { paidFor } from '../shared/plans'
 import { Welcome } from './welcome'
 import { useAccent } from './accent'
 import { OneReset } from './oneReset'
@@ -69,6 +71,12 @@ function App() {
     [error, fail] = useState(''),
     [toast, notify] = useState('')
   const [menu, showMenu] = useState('')
+  // The old Claude detail sheet signs in to the system CLI only. With
+  // multiple profiles, route the island and menu to the account-aware page.
+  const claudeProfiles = (state?.accountProfiles?.claude?.slots.length ?? 0) > 1
+  useEffect(() => {
+    if (menu === 'claude' && claudeProfiles) go(7, 'accounts')
+  }, [menu, claudeProfiles])
   const [resetOpen, openReset] = useState(false)
   useEffect(() => onOneReset(() => openReset(true)), [])
   useEffect(() => showMenu((current) => (current === 'date' ? '' : current)), [nav.route, nav.searchFocus])
@@ -323,7 +331,7 @@ function App() {
       ? [[all.at(-1)?.day ?? today, ...(state?.expenses.map((x) => x.day) ?? [])].sort()[0], today]
       : dateRange(preset, today, custom[0], custom[1])
   const overview = page === 0 || (macDesktop && macDetailsPage(page))
-  const platform = overview ? scope : '全部平台'
+  const platform = overview || page === 4 ? scope : '全部平台'
   const deviceIds = useMemo(
     () =>
       state?.deviceSync?.enabled
@@ -352,10 +360,7 @@ function App() {
   const expenses = useMemo(
     () =>
       state?.expenses.filter(
-        (x) =>
-          x.day >= from &&
-          x.day <= to &&
-          (platform === '全部平台' || x.platform === platform || x.client === platform),
+        (x) => x.day >= from && x.day <= to && (platform === '全部平台' || paidFor(x, platform)),
       ) ?? [],
     [state?.expenses, from, to, platform],
   )
@@ -369,7 +374,13 @@ function App() {
       // changes the accent, even if the user also changes currency immediately.
       const result = await api(op, op === 'prefs' ? { ...b, accentColor: undefined } : b)
       await refreshAfterChange()
-      if (op === 'update-prices' && Array.isArray(result.failed)) {
+      if (op === 'update-fx' && result.day) {
+        notify(
+          result.pending
+            ? tr('已更新至 {0}，部分历史汇率将在下次刷新时补齐。', result.day)
+            : tr('已更新至 {0}', result.day),
+        )
+      } else if (op === 'update-prices' && Array.isArray(result.failed)) {
         const failed = result.failed.join(' / ')
         if (result.updated) {
           notify(
@@ -384,7 +395,7 @@ function App() {
             [unchanged, failed && tr('未能获取 {0} 的价格，已保留原价。', failed)].filter(Boolean).join(' '),
           )
         }
-      } else notify(result.message || message || tr('已保存'))
+      } else if (op !== 'reset-ack') notify(result.message || message || tr('已保存'))
       return true
     } catch (e) {
       notify((e as Error).message)
@@ -396,7 +407,7 @@ function App() {
     return (
       <div className="splash">
         <img src="/mark.svg" />
-        <strong>Argus AI Usage</strong>
+        <strong>QuotaWink</strong>
         <p>{systemText(error) || tr('正在连接本地数据库…')}</p>
         {error && <button onClick={refresh}>{tr('重试')}</button>}
       </div>
@@ -416,7 +427,7 @@ function App() {
     systemText(error),
     state.scanFailed ? tr('上次检查未完成。已保留现有用量记录。') : '',
     deviceError ? systemText(deviceError) : '',
-    ...checkIssues.map((s) => tr(adapters[s.key].name) + ' · ' + systemText(s.status)),
+    ...checkIssues.map((s) => tr(usageName(adapters[s.key].name)) + ' · ' + systemText(s.status)),
   ]
     .filter(Boolean)
     .join(' / ')
@@ -439,6 +450,7 @@ function App() {
       accent,
       filters: filters.current,
       ctx,
+      platform,
       all: scoped,
       rows,
       expenses,
@@ -497,7 +509,7 @@ function App() {
   )
   const settingsKey = macDesktop && pane === 'sync' ? pane + syncRevision : pane
   const content = settings ? <SettingsPage key={settingsKey} v={v} pane={pane} /> : <Page v={v} />
-  const claudeDialog = menu === 'claude' && (
+  const claudeDialog = menu === 'claude' && !claudeProfiles && (
     <ClaudeConnect v={v} close={() => showMenu('')}>
       <QuotaSwitch v={v} />
       <AccountSlot v={v} provider="claude" />
@@ -787,14 +799,14 @@ function App() {
           <div className="pad stack">
             {active.map((x) => (
               <p key={x.id} style={{ overflowWrap: 'anywhere' }}>
-                {x.platform}
+                {quotaName(x.platform)}
                 {x.minutes > 0 ? ' · ' + windowLabel(x.minutes) : ''} ·{' '}
                 {quotaView(x.percent, state.quotaDisplay).text} · {ctx.when(x.reset)} {tr('重置')}
               </p>
             ))}
             {renew.map((x) => (
               <p key={x.id}>
-                {x.plan || x.platform} {tr('将在')} {x.renew} {tr('续费')}
+                {billName(x)} {tr('将在')} {x.renew} {tr('续费')}
               </p>
             ))}
             {overBudget.map((b) => (

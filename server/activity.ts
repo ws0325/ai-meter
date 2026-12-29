@@ -1,3 +1,4 @@
+import { isInternalModel } from '../shared/modelNames'
 import { sessionAt } from '../shared/sessions'
 import childProcess from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -15,13 +16,14 @@ import { logMetadata } from './logMetadata'
 import { callSignal, type CallState } from './sessionSignals'
 
 export const recentMillis = 60_000
+const codexTaskMillis = 600_000
 // New local log adapters inherit basic activity even without a lifecycle decoder.
 export const liveTools = new Set(
   directoryKeys.filter((key) => !['archive', 'claudeDesktop', 'orcaClaude'].includes(key)),
 )
 type State = LiveSession['state']
 type Enabled = (key: Adapter) => boolean
-type Counters = { total: number; generated: number }
+type Counters = { total: number; generated: number; duration?: number }
 export type ToolEdge = {
   key: Adapter
   session: string
@@ -29,6 +31,7 @@ export type ToolEdge = {
   ended: boolean
   state?: State
   start?: boolean
+  taskStarted?: boolean
   followup?: boolean
   summary?: boolean
   progress?: boolean
@@ -45,7 +48,7 @@ export type ToolEdge = {
   pid?: number
   model?: string
   project?: string
-  sample?: Counters & { id: string; duration?: number }
+  sample?: Counters & { id: string }
 }
 type Session = {
   key: Adapter
@@ -58,8 +61,7 @@ type Session = {
   at: number
   began: number
   sampledAt: number
-  generatedSinceSample: number
-  speed: number | null
+  rate: TurnRate
   tokens: number
   counts: Map<string, Counters>
   calls: { id?: string; state: CallState; exitPlan?: boolean }[]
@@ -69,9 +71,28 @@ type Session = {
   resumeCompact: boolean
   called: boolean
   steps: boolean
+  openTask?: boolean
   heldAt: number
   held: number
   owner?: { pid: number; timer?: NodeJS.Timeout }
+}
+// Log entries settle whole requests, sometimes in several blocks. Keep the
+// two totals in the original units so corrections can subtract from either.
+class TurnRate {
+  private generated = 0
+  private workingMs = 0
+  private publishedMs = 0
+  value: number | null = null
+  add(delta: number, ms: number, correctedDuration: boolean) {
+    this.generated = Math.max(0, this.generated + delta)
+    this.workingMs += ms
+    // Pool short intervals. Replacing an explicit duration is a correction
+    // to the whole measurement, even if the difference is under 200 ms.
+    const interval = this.workingMs - this.publishedMs
+    if (!correctedDuration && interval > 0 && interval < 200) return
+    this.publishedMs = this.workingMs
+    this.value = this.workingMs >= 200 && this.generated > 0 ? (this.generated * 1000) / this.workingMs : null
+  }
 }
 const finished = (state: State) => state === 'completed' || state === 'stopped'
 const byWrites = (key: Adapter) => key === 'gemini' || key === 'kimi' || key === 'qwen'
@@ -93,16 +114,19 @@ function renew(s: Session, detailed: boolean) {
     s.leaseUntil = s.at + sessionTiming.completed
     return
   }
+  // A Codex task_started opens an explicit turn. Only real writes can
+  // restart its silence allowance, never a successful process check.
+  const thought = s.openTask ? codexTaskMillis : sessionTiming.thinking
   const silence =
     s.state === 'compacting'
       ? s.key === 'codex'
-        ? sessionTiming.thinking
+        ? thought
         : sessionTiming.compact
       : s.calls.length || s.state === 'executing'
         ? sessionTiming.tool
         : streams(s)
           ? sessionTiming.writes
-          : sessionTiming.thinking
+          : thought
   s.activeUntil = finished(s.state) ? s.at : s.at + silence
   // The non-detailed legacy activity feed keeps its short terminal hint.
   s.leaseUntil = detailed
@@ -123,7 +147,8 @@ const modelPart =
 // aliases rather than transferring them as display labels to another process.
 function modelId(model?: string) {
   if (typeof model !== 'string' || !model || model.length > 128) return ''
-  const name = model.replace(/^(openai|anthropic|google|moonshotai|z-ai|deepseek|qwen)\//i, '')
+  if (isInternalModel(model)) return model
+  const name = model.replace(/^(models|openai|anthropic|google|moonshotai|z-ai|deepseek|qwen)\//i, '')
   const [family, ...parts] = name.split(/[._:-]/)
   return modelFamily.test(family) && parts.every((part) => modelPart.test(part)) ? name : ''
 }
@@ -220,6 +245,7 @@ export class LocalActivity {
       this.record({
         ...common,
         start,
+        taskStarted: event === 'task_started',
         ended: !start,
         plan: start ? plan : undefined,
         state: start ? 'thinking' : event.includes('_complete') ? 'completed' : 'stopped',
@@ -272,7 +298,7 @@ export class LocalActivity {
       })
     }
   }
-  committed(row: Usage, options: { at?: number; state?: State; followup?: boolean } = {}) {
+  committed(row: Usage, options: { at?: number; state?: State; followup?: boolean; plan?: boolean } = {}) {
     const key = row.source as Adapter
     if (!liveTools.has(key) || row.recordedDay || row.confidence === '导入') return
     const duration = key === 'zcode' || key === 'opencode' ? row.duration : undefined
@@ -302,6 +328,7 @@ export class LocalActivity {
       model: row.model,
       project: row.project,
       followup: options.followup,
+      plan: options.plan,
       counted: !options.state,
       sample: {
         id: key === 'claude' ? (row.request ?? row.id) : row.id,
@@ -315,7 +342,8 @@ export class LocalActivity {
     if (
       !liveTools.has(edge.key) ||
       edge.at < this.since ||
-      edge.at <= now - recentMillis ||
+      edge.at <= now - (this.detailed && edge.key === 'codex' && edge.ended && !edge.sample
+        ? codexTaskMillis : recentMillis) ||
       edge.at > now ||
       !Number.isFinite(edge.at)
     )
@@ -344,6 +372,7 @@ export class LocalActivity {
     // Accept only a project digest already produced by the local usage parser.
     if (this.detailed && edge.project && /^[a-f0-9]{24}$/.test(edge.project)) clean.project = edge.project
     if (edge.start) clean.start = true
+    if (this.detailed && key === 'codex' && edge.start && edge.taskStarted) clean.taskStarted = true
     if (edge.followup) clean.followup = true
     if (edge.progress) clean.progress = true
     if (edge.step) clean.step = true
@@ -481,7 +510,7 @@ export class LocalActivity {
       edge.followup &&
       (!sample ||
         !current?.counts.has(sample.id) ||
-        finished(current.state) ||
+        (finished(current.state) && current.state !== edge.state) ||
         at >= current.at + recentMillis)
     )
       return
@@ -490,7 +519,9 @@ export class LocalActivity {
     if (
       current &&
       (current.at > at ||
-        (current.at === at && finished(current.state) && (!edge.ended || current.state === 'stopped')))
+        (current.at === at &&
+          finished(current.state) &&
+          (!edge.ended || (current.state === 'stopped' && !edge.followup))))
     )
       return
     const began = at - (sample?.duration ?? 0)
@@ -512,8 +543,7 @@ export class LocalActivity {
         state: 'thinking',
         began,
         sampledAt: began,
-        generatedSinceSample: 0,
-        speed: null,
+        rate: new TurnRate(),
         tokens: 0,
         counts: new Map(),
         calls: [],
@@ -547,16 +577,19 @@ export class LocalActivity {
     }
     if (edge.compactEnd) state = current.resumeCompact ? 'thinking' : 'completed'
     const ended = finished(state)
-    const old = sample && current.counts.get(sample.id)
+    let old = sample && current.counts.get(sample.id)
     if (
       sample &&
       old &&
       old.generated === sample.generated &&
       old.total === sample.total &&
+      old.duration === sample.duration &&
+      (at === current.at || sample.duration != null) &&
       current.state === state
     )
       return
     if (edge.start || (!continuous && !edge.followup && (sample || !edge.ended))) {
+      current.openTask = edge.taskStarted
       current.calls = []
       // Claude's mode can be announced in a separate frame before the next
       // user turn. A checklist alone never carries over into the next turn.
@@ -567,8 +600,9 @@ export class LocalActivity {
       current.called = false
       current.began = current.sampledAt = began
       current.held = 0
-      current.generatedSinceSample = 0
-      current.speed = null
+      current.rate = new TurnRate()
+      current.counts.clear()
+      old = undefined
       // Tokens, elapsed time and speed all describe the same turn. Earlier
       // turns stay in the ledger. The model remains useful until it changes.
       current.tokens = 0
@@ -625,29 +659,21 @@ export class LocalActivity {
     const held = current.calls.length > 0 || state === 'awaiting'
     if (wasHeld && !held && !edge.start && continuous) current.held += at - current.heldAt
     if (sample) {
-      const { total, generated } = sample
+      const { total, generated, duration } = sample
       current.tokens += total - (old?.total ?? 0)
-      current.counts.set(sample.id, { total, generated })
+      current.counts.set(sample.id, { total, generated, duration })
       if (current.counts.size > 2048) current.counts.delete(current.counts.keys().next().value!)
-      const delta = generated - (old?.generated ?? 0)
-      const ms =
-        sample.duration ??
-        at - current.sampledAt - current.held - (wasHeld && held && continuous ? at - current.heldAt : 0)
-      // The first snapshot has no preceding interval. Combine subsequent
-      // rapid updates until the timing baseline is long enough to measure.
-      if (sample.duration != null || at > current.sampledAt || current.generatedSinceSample) {
-        current.generatedSinceSample = Math.max(0, current.generatedSinceSample + delta)
-        if (ms >= 200 || sample.duration != null) {
-          if (ms >= 200 && current.generatedSinceSample > 0) {
-            const rate = (current.generatedSinceSample * 1000) / ms
-            current.speed = current.speed == null ? rate : 0.65 * current.speed + 0.35 * rate
-          }
-          current.sampledAt = at
-          current.held = 0
-          current.heldAt = at
-          current.generatedSinceSample = 0
-        }
+      // Without a turn start or recorded duration the first snapshot is only
+      // a baseline. Subsequent blocks add elapsed work even for a zero delta.
+      if (duration != null || continuous || edge.followup) {
+        const heldMs = current.held + (wasHeld && held ? at - current.heldAt : 0)
+        const ms = duration == null
+          ? at - current.sampledAt - heldMs
+          : duration - (old?.duration ?? 0)
+        current.rate.add(generated - (old?.generated ?? 0), ms, duration != null && old?.duration != null)
       }
+      current.sampledAt = current.heldAt = at
+      current.held = 0
     }
     if (!wasHeld && held) current.heldAt = at
     if (edge.progress) current.called = !!edge.tool
@@ -660,6 +686,7 @@ export class LocalActivity {
       (state === 'awaiting' || (state === 'compacting' && edge.counted))
     )
       return
+    if (ended) current.openTask = false
     current.at = at
     current.state = state
     renew(current, this.detailed)
@@ -673,6 +700,10 @@ export class LocalActivity {
     for (const edge of edges) if (edge.ended) closed.add(edge.key + ':' + edge.session + ':' + edge.at)
     for (const edge of edges) {
       if (edge.start && closed.has(edge.key + ':' + edge.session + ':' + edge.at)) continue
+      // A sleep can outlast the statistics window. Pass late terminal frames
+      // through the scan worker, but only retire a known, still open task.
+      if (edge.key === 'codex' && edge.ended && edge.at <= now - recentMillis &&
+        !this.sessions.get('codex:' + edge.session)?.openTask) continue
       this.apply(edge)
     }
     for (const [id, session] of this.sessions) {
@@ -706,7 +737,7 @@ export class LocalActivity {
             provider: adapters[s.key].name,
             model: s.model,
             state: s.state,
-            tokensPerSecond: s.speed,
+            tokensPerSecond: s.rate.value,
             sessionTokens: s.tokens,
             elapsedSeconds: (s.at - s.began) / 1000,
             updatedAt: s.at,

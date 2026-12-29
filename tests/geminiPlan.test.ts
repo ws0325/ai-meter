@@ -90,7 +90,12 @@ if (args[0] === '--help') {
       return readGemini(tool, 5000, env, request)
     })
   const background = async (m: ReturnType<typeof make>) => {
-    store.set('accounts', { gemini: { ...m.links().gemini!, checked: 0 } })
+    // Age both sides of the v3 default-account mirror.
+    const pools = m.pools()
+    const system = pools.gemini!.slots[0]
+    system.reading.checked = 0
+    store.set('accountProfiles', pools)
+    store.set('accounts', { gemini: system.reading })
     return (await m.refresh(true))[0]
   }
   const cleaned = () => {

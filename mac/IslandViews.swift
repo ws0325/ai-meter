@@ -21,32 +21,44 @@ extension Font {
 
 struct IslandSurface: Shape {
   let attached: Bool
+  /// 0 closed, 0.5 with the tray, 1 open. It drives the lower corners.
   let expansion: CGFloat
+  /// 0 while the shape is part of the black camera, 1 for the open glass panel.
+  let reveal: CGFloat
+  /// One tool: the right side is the camera's own edge, so it has no shoulder.
+  let leaning: Bool
   init(attached: Bool, expanded: Bool) {
-    self.init(attached: attached, expansion: expanded ? 1 : 0)
+    self.init(attached: attached, expansion: expanded ? 1 : 0, reveal: expanded ? 1 : 0)
   }
-  init(attached: Bool, expansion: CGFloat) {
+  init(attached: Bool, expansion: CGFloat, reveal: CGFloat, leaning: Bool = false) {
     self.attached = attached
     self.expansion = expansion
+    self.reveal = reveal
+    self.leaning = leaning
   }
-  var shoulder: CGFloat { attached ? 6 + 6 * expansion : 0 }
-  func radius(in r: CGRect) -> CGFloat { min(attached ? 12 + 12 * expansion : 24, r.height / 2) }
+  var shoulder: CGFloat { attached ? 6 + 6 * reveal : 0 }
+  func radius(in r: CGRect) -> CGFloat {
+    min(attached ? 12 + 12 * expansion : 14 + 10 * expansion, r.height / 2)
+  }
   func path(in r: CGRect) -> Path {
     guard attached else {
       return Path(roundedRect: r, cornerRadius: radius(in: r), style: .continuous)
     }
     // The upper lip meets the edge of the display; the lower curve softens on expansion.
     let radius = radius(in: r)
+    let right = leaning ? 0 : shoulder
     var p = Path()
     p.move(to: CGPoint(x: r.minX, y: r.minY))
     p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+    if right > 0 {
+      p.addQuadCurve(
+        to: CGPoint(x: r.maxX - right, y: r.minY + right),
+        control: CGPoint(x: r.maxX - right, y: r.minY))
+    }
+    p.addLine(to: CGPoint(x: r.maxX - right, y: r.maxY - radius))
     p.addQuadCurve(
-      to: CGPoint(x: r.maxX - shoulder, y: r.minY + shoulder),
-      control: CGPoint(x: r.maxX - shoulder, y: r.minY))
-    p.addLine(to: CGPoint(x: r.maxX - shoulder, y: r.maxY - radius))
-    p.addQuadCurve(
-      to: CGPoint(x: r.maxX - shoulder - radius, y: r.maxY),
-      control: CGPoint(x: r.maxX - shoulder, y: r.maxY))
+      to: CGPoint(x: r.maxX - right - radius, y: r.maxY),
+      control: CGPoint(x: r.maxX - right, y: r.maxY))
     p.addLine(to: CGPoint(x: r.minX + shoulder + radius, y: r.maxY))
     p.addQuadCurve(
       to: CGPoint(x: r.minX + shoulder, y: r.maxY - radius),
@@ -108,19 +120,21 @@ struct IslandIcon: View {
   }
 }
 
-/// A tool inside its quota ring. Neither changes size when work starts, stops
-/// or cools down, so a wing never jumps.
+/// An icon inside the ring of its current state. The icon keeps its size and color.
+/// The container never changes size, so a wing never jumps when work starts or stops.
 struct IslandMark: View {
   let provider: IslandProvider
-  var value: Double?
-  var color = Color.white
+  let state: MeterSummary.SessionState?
+  var size: CGFloat = IslandMetrics.lit
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
-    ZStack {
-      IslandGauge(
-        style: .ring, value: value ?? 0, color: color, points: [], display: .used,
-        line: IslandMetrics.ringLine)
-      IslandIcon(provider: provider, size: IslandMetrics.mark)
-    }.frame(width: IslandMetrics.ring, height: IslandMetrics.ring)
+    IslandIcon(provider: provider, size: (size * 0.68).rounded())
+      .opacity(state == .stopped ? 0.6 : 1)
+      // Keep light off the mark, including its transparent, antialiased edges.
+      .background(Circle().fill(.black).frame(width: size - 5, height: size - 5))
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: state)
+      .frame(width: size, height: size)
+      .background { IslandHalo(state: state, size: size).padding(-4) }
   }
 }
 
@@ -140,9 +154,8 @@ extension MeterSummary.SessionState {
 }
 
 extension MeterSummary.LiveSession {
-  // A speed belongs to the text being written right now. One that is left over
-  // from the last answer must never hide that the model is thinking again.
-  var headline: String { state == .streaming ? rateText ?? statusText : statusText }
+  // Wings, hover tray and quota badges all show the state, even during output.
+  var headline: String { statusText }
   var statusText: String {
     switch state {
     case .thinking: return tr("思考中")
@@ -157,9 +170,11 @@ extension MeterSummary.LiveSession {
     }
   }
   var rateText: String? {
-    guard let rate = tokensPerSecond, rate.isFinite, rate > 0 else { return nil }
-    let value = rate < 0.1 ? "<0.1" : String(format: rate < 10 ? "%.1f" : "%.0f", rate)
-    return value + " tok/s"
+    guard state.showsRate, let rate = tokensPerSecond, rate.isFinite, rate > 0 else { return nil }
+    let value = rate < 0.1 ? "<0.1" : rate.formatted(
+      .number.locale(Locale(identifier: "en_US")).precision(.fractionLength(rate < 10 ? 1 : 0))
+        .rounded(rule: .toNearestOrAwayFromZero))
+    return tr("平均 {0} tok/s", value)
   }
   var totalText: String {
     guard sessionTokens.isFinite, sessionTokens > 0 else { return "—" }
@@ -297,74 +312,117 @@ struct SessionLight: View {
   }
 }
 
+/// One side of the camera. It looks exactly the same while the pointer rests on
+/// the island, so nothing under the pointer moves when the tray comes out.
 private struct IslandWing: View {
   let provider: IslandProvider
   let session: MeterSummary.LiveSession?
   let data: MeterSummary?
   let now: Date
-  let peek: Bool
-  let isLeft: Bool
-  let solo: Bool
-  let relative: Bool
+  let words: String?
+  let mark: CGFloat
+  /// The icon is on the inner side: beside the camera, or at the ends of a pill.
+  let iconLast: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
   var body: some View {
-    let limit = provider.limits(data, at: now).first
-    let display = data?.quotaDisplay ?? .used
-    let tint = limit.map { DashboardTheme.health(usedPercent: $0.percent) } ?? provider.color
-    let quiet = session?.state == .waiting || session?.state == .stopped
-    HStack(spacing: peek ? 8 : 4) {
-      if isLeft { info(limit, display, tint) }
-      IslandMark(
-        provider: provider, value: limit.map { display.amount($0.percent) },
-        color: quiet ? Ink.meta : tint)
-      if !isLeft { info(limit, display, tint) }
+    HStack(spacing: 3) {
+      if iconLast { text }
+      IslandMark(provider: provider, state: session?.state, size: mark)
+      if !iconLast { text }
     }.lineLimit(1)
   }
-  private func info(_ row: MeterSummary.Limit?, _ display: QuotaDisplay, _ tint: Color) -> some View
-  {
-    let group = provider.group(data?.periods.first)
-    let today = group.map { MeterSummary.compact($0.tokens) + " tok" } ?? "—"
-    let percent = row.map { String(format: "%g%%", display.amount($0.percent)) }
-    return VStack(alignment: isLeft ? .trailing : .leading, spacing: 0) {
-      if let session {
-        let light = SessionDot(state: session.state).frame(width: 12, height: 12)
-        HStack(spacing: 4) {
-          if !isLeft { light }
-          Text(session.headline)
-            .foregroundStyle(session.state.running ? Color.white : session.state.tint)
-          if isLeft { light }
+  @ViewBuilder private var text: some View {
+    if let words {
+      Text(verbatim: words).font(.islandLabel)
+        .foregroundStyle(session.map { $0.state.running ? Color.white : $0.state.tint } ?? Ink.soft)
+        .minimumScaleFactor(0.8).contentTransition(.opacity)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: session?.state)
+    }
+  }
+}
+
+/// Short bars in the rhythm of the large gauge, for a line that has no room for it.
+struct IslandTicks: View {
+  let value: Double
+  let color: Color
+  var body: some View {
+    Canvas { context, size in
+      let count = max(8, Int((size.width + 1.5) / 3.5))
+      let lit = value <= 0 ? 0 : max(1, Int((min(100, value) / 100 * Double(count)).rounded()))
+      let pitch = (size.width + 1.5) / CGFloat(count)
+      for i in 0..<count {
+        let bar = Path(roundedRect: CGRect(x: CGFloat(i) * pitch, y: 0, width: pitch - 1.5, height: size.height), cornerRadius: 1)
+        context.fill(bar, with: .color(i < lit ? color : .white.opacity(0.16)))
+      }
+    }.accessibilityHidden(true)
+  }
+}
+
+/// What comes out below the camera while the pointer rests on the island. Every
+/// line has the same columns: who, how much, the figure and when it resets.
+private struct IslandTray: View {
+  let pose: IslandPose
+  let data: MeterSummary?
+  @ObservedObject var model: IslandModel
+  let now: Date
+  private var display: QuotaDisplay { data?.quotaDisplay ?? .used }
+  private func reading(_ row: MeterSummary.Limit) -> some View {
+    HStack(spacing: 0) {
+      Text(String(format: "%g%%", display.amount(row.percent))).font(.islandLabel.weight(.semibold))
+        .foregroundStyle(DashboardTheme.health(usedPercent: row.percent))
+        .frame(width: 38, alignment: .trailing)
+      Text(verbatim: row.shortReset(now, compact: true)).font(.islandMeta).foregroundStyle(Ink.meta)
+        .frame(width: 58, alignment: .trailing)
+    }.minimumScaleFactor(0.8)
+  }
+  private func ticks(_ row: MeterSummary.Limit) -> some View {
+    IslandTicks(value: display.amount(row.percent), color: DashboardTheme.health(usedPercent: row.percent))
+      .frame(height: 8)
+  }
+  private func today(_ tool: IslandProvider) -> some View {
+    Text(verbatim: tr("今日") + " " + (tool.group(data?.periods.first).map { MeterSummary.compact($0.tokens) + " tok" } ?? "—"))
+      .font(.islandMeta).foregroundStyle(Ink.meta).frame(maxWidth: .infinity, alignment: .trailing)
+  }
+  @ViewBuilder private func line(_ tool: IslandProvider) -> some View {
+    let row = tool.limits(data, at: now).first
+    let session = model.session(for: tool)
+    if pose.active.count > 1 { IslandIcon(provider: tool, size: IslandMetrics.smallIcon) }
+    if pose.style == .icon {
+      Text(verbatim: session?.headline ?? tool.name).font(.islandLabel)
+        .foregroundStyle(session.map { $0.state.running ? .white : $0.state.tint } ?? Ink.soft)
+      Spacer(minLength: 0)
+    }
+    if let row {
+      if pose.style != .icon { ticks(row) }
+      reading(row)
+    } else {
+      today(tool)
+    }
+  }
+  var body: some View {
+    let solo = pose.active.count == 1 && pose.style != .icon
+    VStack(spacing: 0) {
+      if solo, let tool = pose.active.first {
+        let rows = tool.limits(data, at: now)
+        if rows.isEmpty {
+          HStack(spacing: 8) { Text(tool.name).font(.islandLabel).foregroundStyle(Ink.soft); today(tool) }.frame(height: 22)
         }
-        .contentTransition(.opacity)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: session.state)
+        ForEach(rows, id: \.islandKey) { row in
+          HStack(spacing: 8) {
+            Text(verbatim: row.islandTitle).font(.islandMeta).foregroundStyle(Ink.soft)
+              .frame(width: 38, alignment: .leading).minimumScaleFactor(0.8)
+            ticks(row)
+            reading(row)
+          }.frame(height: 22).accessibilityElement(children: .combine)
+        }
       } else {
-        Text(peek ? row.map { display.label($0.percent) } ?? provider.name : percent ?? today)
-          .foregroundStyle(tint)
+        ForEach(pose.active, id: \.self) { tool in
+          HStack(spacing: 8) { line(tool) }.frame(height: 22).accessibilityElement(children: .combine)
+        }
       }
-      if peek {
-        Group {
-          if let row, let data {
-            let time = relative ? row.shortReset(now) : data.clock(row.reset, date: true)
-            let reset = relative ? tr("{0}后重置", time) : tr("{0} 重置", time)
-            let prefix = session != nil ? (percent ?? "") : row.islandTitle
-            ViewThatFits(in: .horizontal) {
-              Text(verbatim: prefix + " · " + reset).fixedSize()
-              HStack(spacing: 4) {
-                Text(verbatim: prefix)
-                Image(systemName: "arrow.clockwise")
-                Text(verbatim: time)
-              }.fixedSize()
-              Label(time, systemImage: "arrow.clockwise")
-            }.accessibilityLabel(prefix + " · " + reset)
-          } else if solo {
-            Text(session?.model.isEmpty == false ? session?.model ?? "" : provider.displayName)
-              .truncationMode(.middle)
-          } else {
-            Text(tr("今日") + " " + today)
-          }
-        }.font(.islandMeta).foregroundStyle(Ink.meta)
-      }
-    }.font(peek ? .islandTitle : .islandLabel).minimumScaleFactor(0.75)
+    }.lineLimit(1).padding(.leading, pose.placement.hasNotch ? 20 : 14)
+      .padding(.trailing, pose.placement.hasNotch && pose.active.count > 1 ? 20 : 14)
+      .frame(height: IslandMetrics.tray(lines: pose.lines), alignment: .top)
   }
 }
 
@@ -391,14 +449,33 @@ private struct IslandChipStyle: ButtonStyle {
   }
 }
 
+/// Dissolves whatever is written behind a card. The panel around the cards
+/// keeps its clear glass.
+private struct IslandLens: NSViewRepresentable {
+  let radius: CGFloat
+  func makeNSView(context: Context) -> NSView {
+    if #available(macOS 26.0, *) {
+      let lens = NSGlassEffectView()
+      lens.style = .regular
+      lens.tintColor = NSColor.black.withAlphaComponent(0.60)
+      lens.appearance = NSAppearance(named: .darkAqua)
+      lens.cornerRadius = radius
+      return lens
+    }
+    return NSView()
+  }
+  func updateNSView(_ view: NSView, context: Context) {}
+}
+
 /// The smoked well shared by cards and capsule bars: darker than the glass
 /// around it, with an edge that catches a little light at the top.
 private struct IslandWell<S: InsettableShape>: ViewModifier {
   let shape: S
+  var radius: CGFloat = 12
   var focused = false
   @Environment(\.pixelLength) private var pixel
   func body(content: Content) -> some View {
-    content.background(.black.opacity(0.52), in: shape).overlay {
+    content.background(.black.opacity(0.70), in: shape).background { IslandLens(radius: radius).allowsHitTesting(false) }.overlay {
       if focused {
         shape.strokeBorder(
           Color(red: 0.68, green: 0.78, blue: 1).opacity(0.55), lineWidth: pixel
@@ -422,7 +499,7 @@ extension View {
   // A capsule of 24 pt buttons. Text at either end gets the same 10 pt inset.
   fileprivate func islandBar(leading: CGFloat = 2, trailing: CGFloat = 2) -> some View {
     padding(.leading, leading).padding(.trailing, trailing).frame(height: IslandMetrics.bar)
-      .modifier(IslandWell(shape: Capsule()))
+      .modifier(IslandWell(shape: Capsule(), radius: IslandMetrics.bar / 2))
   }
 }
 
@@ -438,8 +515,9 @@ private struct LiveChip: View {
       }.font(.islandMeta).foregroundStyle(session.state.tint).fixedSize()
         .padding(.horizontal, 8).frame(height: 20)
         .background(.white.opacity(0.10), in: Capsule()).contentShape(Capsule())
+        .islandColumnProbe("quota-state", header: false)
     }.buttonStyle(.plain).help(tr("实时会话"))
-      .accessibilityLabel(session.provider + " " + session.headline)
+      .accessibilityLabel(session.providerName + " " + session.headline)
   }
 }
 
@@ -481,6 +559,7 @@ private struct QuotaCell: View {
       style: model.chart, value: sample, color: color, points: model.history.points(for: row),
       display: display
     )
+    .islandColumnProbe("quota-gauge", header: false)
     .id(model.chart)
     .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.965)))
     .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: sample)
@@ -529,7 +608,8 @@ private struct QuotaCell: View {
     .contentShape(Rectangle())
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(
-      row.platform + " " + row.islandTitle + " " + display.label(row.percent) + "，" + time
+      (IslandNames.shared?.quota[row.platform] ?? row.platform) + " " + row.islandTitle + " "
+        + display.label(row.percent) + "，" + time
     )
     .help(
       row.label + " · " + display.label(row.percent) + " · " + summary.clock(row.reset, date: true)
@@ -541,7 +621,6 @@ private struct QuotaCell: View {
 private struct UsageGrid: View {
   let summary: MeterSummary
   let ranking: IslandUsageRanking
-  @Binding var showOlder: Bool
   let reveal: (IslandProvider) -> Void
   private let nameWidth: CGFloat = 156
   @Environment(\.pixelLength) private var pixel
@@ -552,7 +631,7 @@ private struct UsageGrid: View {
   @ViewBuilder private func cell(_ provider: IslandProvider, _ period: MeterSummary.Period)
     -> some View
   {
-    if let entry = provider.group(period), entry.rows > 0 {
+    if !ranking.noUsage.contains(provider), let entry = provider.group(period), entry.rows > 0 {
       let tokens = MeterSummary.compact(entry.tokens)
       let missing = entry.rows - entry.priced
       let price = missing > 0 && entry.amount == nil ? tr("未计价") : summary.compactMoney(entry.amount)
@@ -571,7 +650,10 @@ private struct UsageGrid: View {
     HStack(spacing: 8) {
       Text("Token · " + tr("API 等效")).frame(width: nameWidth, alignment: .leading)
       ForEach(periods, id: \.name) { period in
-        Text(tr(period.name)).frame(maxWidth: .infinity, alignment: .trailing)
+        let month = period.name == "本月"
+        let label = month ? tr("本月用过的工具都会列出，按本月 Token 从多到少排列") : tr(period.name)
+        Text(month ? tr("本月 ↓") : tr(period.name))
+          .help(label).accessibilityLabel(label).frame(maxWidth: .infinity, alignment: .trailing)
           .islandColumnProbe(period.name, header: true)
       }
     }.font(.islandMeta).foregroundStyle(Ink.meta).frame(height: 24)
@@ -587,9 +669,10 @@ private struct UsageGrid: View {
             .background(.white.opacity(provider == .qwen ? 0.18 : 0),
               in: RoundedRectangle(cornerRadius: 5, style: .continuous))
           VStack(alignment: .leading, spacing: 1) {
-            Text(verbatim: provider.rawValue).font(.islandTitle).tracking(-0.15)
-            if let model = provider.usageModel(summary) {
-              Text(tr("主要用 {0}", model)).font(.islandMeta).foregroundStyle(Ink.meta)
+            Text(verbatim: provider.name).font(.islandTitle).tracking(-0.15)
+            if let note = ranking.note(provider, summary) {
+              Text(verbatim: note).font(.islandMeta).foregroundStyle(Ink.meta)
+                .lineLimit(1).help(provider.usageModel(summary) ?? note)
             }
           }
         }.frame(width: nameWidth, alignment: .leading)
@@ -607,25 +690,12 @@ private struct UsageGrid: View {
 
   private var rows: some View {
     VStack(spacing: 0) {
-      ForEach(ranking.recent, id: \.self, content: row)
-      if let caption = ranking.olderCaption {
-        Button { showOlder.toggle() } label: {
-          HStack(spacing: 8) {
-            Text(verbatim: caption)
-            Image(systemName: showOlder ? "chevron.up" : "chevron.down")
-              .imageScale(.small).accessibilityHidden(true)
-          }.font(.islandLabel).foregroundStyle(Ink.soft)
-            .frame(maxWidth: .infinity).frame(height: 42).contentShape(Rectangle())
-            .overlay(alignment: .top) { Rectangle().fill(Ink.line).frame(height: pixel) }
-        }.buttonStyle(.plain).accessibilityHint(tr(showOlder ? "收起" : "展开"))
-          .id("older-tools")
-        if showOlder { ForEach(ranking.older, id: \.self, content: row) }
-      }
+      ForEach(ranking.tools, id: \.self, content: row)
     }
   }
 
   var body: some View {
-    if ranking.recent.isEmpty && ranking.older.isEmpty {
+    if ranking.tools.isEmpty {
       Text(tr("这段时间没有用量记录")).foregroundStyle(Ink.meta)
         .frame(maxWidth: .infinity)
     } else {
@@ -633,14 +703,7 @@ private struct UsageGrid: View {
         header
         ViewThatFits(in: .vertical) {
           rows.fixedSize(horizontal: false, vertical: true)
-          ScrollViewReader { proxy in
-            IslandScroll(.usage) { rows.padding(.bottom, 12) }
-              // The first expansion can create this scroll view after the
-              // binding changed. Reveal the disclosure on that first mount too.
-              .onChange(of: showOlder, initial: true) { _, expanded in
-                if expanded { proxy.scrollTo("older-tools", anchor: .top) }
-              }
-          }
+          IslandScroll(.usage) { rows.padding(.bottom, 12) }
         }
       }.lineLimit(1).minimumScaleFactor(0.82)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -670,7 +733,7 @@ private struct QuotaNotice: View {
     stack {
       let message =
         !provider.supportsQuota
-        ? tr("未提供账号额度") : linked ? tr("额度待核实") : tr("尚未连接账号")
+        ? tr("未提供账号额度") : linked ? tr("未更新") : tr("尚未连接账号")
       Text(message).font(.islandLabel).foregroundStyle(Ink.soft)
       if inline { Spacer(minLength: 0) }
       if provider.supportsQuota {
@@ -696,7 +759,7 @@ private struct PlanLabel: View {
   let plan: String?
   var body: some View {
     if let plan {
-      Text(verbatim: plan).font(.islandMeta).foregroundStyle(Ink.meta).lineLimit(1).fixedSize()
+      Text(verbatim: plan).font(.islandMeta).foregroundStyle(Ink.meta).lineLimit(1).help(plan)
         .accessibilityLabel(tr("{0} 套餐", plan))
     }
   }
@@ -718,36 +781,42 @@ private struct QuotaRow: View {
     }
   }
   private var action: String {
-    provider.supportsQuota ? tr("管理 {0} 账号", provider.name) : tr("打开 Argus AI Usage 主窗口")
+    provider.supportsQuota ? tr("管理 {0} 账号", provider.name) : tr("打开 QuotaWink 主窗口")
   }
 
   var body: some View {
     let limits = provider.limits(summary, at: now)
     let account = provider.account(summary)
     let live = model.session(for: provider).flatMap { $0.state.priority == 2 ? $0 : nil }
-    // A long plan name makes room for the chip while the tool is working.
-    let plan = provider.plan(summary, at: now).flatMap { live != nil && $0.count > 8 ? nil : $0 }
+    let plan = provider.plan(summary, at: now)
+    let checked = limits.isEmpty ? nil : account?.checked.map { String(summary.clock($0).prefix(5)) }
     HStack(spacing: 16) {
-      // The live chip opens another tab. Keep it beside the row's own button.
-      ZStack(alignment: .topLeading) {
+      // The full product and plan names occupy the first line. Keep the
+      // live chip on the second line and outside the account button.
+      ZStack(alignment: .bottomLeading) {
         Button(action: reveal) {
           HStack(spacing: 8) {
             IslandIcon(provider: provider, size: IslandMetrics.icon)
-            VStack(alignment: .leading, spacing: 4) {
-              name(plan).frame(height: 20)
-              if let checked = account?.checked, !limits.isEmpty {
-                Text(tr("{0} 核实", String(summary.clock(checked).prefix(5))))
-                  .font(.islandMeta).foregroundStyle(Ink.meta).lineLimit(1).frame(height: 16)
+            VStack(alignment: .leading, spacing: 0) {
+              name(plan).frame(height: 20).islandColumnProbe("quota-name", header: true)
+              if live != nil {
+                Color.clear.frame(height: 20)
+              } else if let checked {
+                Text(tr("{0} 更新", checked))
+                  .font(.islandMeta).foregroundStyle(Ink.meta).lineLimit(1).frame(height: 20)
               }
             }
           }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }.buttonStyle(.plain).help(action)
         if let live {
-          HStack(spacing: 8) {
-            name(plan).hidden()
+          HStack(spacing: 6) {
             LiveChip(session: live) { model.page = .live }
-          }.frame(height: limits.isEmpty ? 40 : 20).padding(.leading, IslandMetrics.icon + 8)
+            if let checked {
+              Text(verbatim: checked).font(.islandMeta).foregroundStyle(Ink.meta)
+                .help(tr("{0} 更新", checked)).accessibilityLabel(tr("{0} 更新", checked))
+            }
+          }.frame(height: 20).padding(.leading, IslandMetrics.icon + 8)
         }
       }.frame(width: 176, height: 40, alignment: .leading)
       if limits.isEmpty {
@@ -779,7 +848,7 @@ private struct IslandColumn: View {
     let account = provider.account(summary)
     let live = model.session(for: provider).flatMap { $0.state.priority == 2 ? $0 : nil }
     let action =
-      provider.supportsQuota ? tr("管理 {0} 账号", provider.name) : tr("打开 Argus AI Usage 主窗口")
+      provider.supportsQuota ? tr("管理 {0} 账号", provider.name) : tr("打开 QuotaWink 主窗口")
     VStack(alignment: .leading, spacing: 12) {
       // The live chip opens another tab, so it splits the row's own button in
       // two instead of sitting inside it.
@@ -788,10 +857,7 @@ private struct IslandColumn: View {
           HStack(spacing: 8) {
             IslandIcon(provider: provider, size: IslandMetrics.icon)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-              ViewThatFits(in: .horizontal) {
-                Text(provider.displayName).fixedSize()
-                Text(provider.name)
-              }.font(.islandTitle).tracking(-0.15)
+              Text(verbatim: provider.name).font(.islandTitle).tracking(-0.15).fixedSize()
               PlanLabel(plan: provider.plan(summary, at: now))
             }
           }.contentShape(Rectangle())
@@ -803,7 +869,7 @@ private struct IslandColumn: View {
             if let checked = account?.checked, !limits.isEmpty {
               Text(verbatim: String(summary.clock(checked).prefix(5))).fixedSize()
                 .font(.islandMeta).foregroundStyle(Ink.meta)
-                .help(tr("{0} 核实", summary.clock(checked, date: true)))
+                .help(tr("{0} 更新", summary.clock(checked, date: true)))
             }
             IslandChevron()
           }.frame(height: 20).contentShape(Rectangle())
@@ -835,7 +901,7 @@ private struct SessionCard: View {
   let fixedTime: Bool
   @Environment(\.pixelLength) private var pixel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  private var platform: String { session.tool?.name ?? session.provider }
+  private var platform: String { session.providerName }
   private var quiet: Bool { session.state == .waiting || session.state == .stopped }
   private var separator: some View {
     Rectangle().fill(Color.white.opacity(0.24)).frame(width: pixel, height: 12)
@@ -866,8 +932,7 @@ private struct SessionCard: View {
     }.fixedSize()
   }
   var body: some View {
-    let model = session.model.trimmingCharacters(in: .whitespacesAndNewlines)
-    let title = model.isEmpty ? (session.tool?.displayName ?? platform) : model
+    let title = session.title
     HStack(spacing: 12) {
       SessionLight(state: session.state)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: session.state)
@@ -875,7 +940,7 @@ private struct SessionCard: View {
         HStack(spacing: 8) {
           Text(verbatim: title).font(.islandTitle).tracking(-0.15)
             .foregroundStyle(quiet ? Ink.soft : .white)
-            .minimumScaleFactor(0.86).truncationMode(.middle).help(title)
+            .minimumScaleFactor(0.86).truncationMode(.middle).help(session.modelHelp)
           Spacer(minLength: 4)
           Group {
             if title != platform {
@@ -894,17 +959,21 @@ private struct SessionCard: View {
           Text(session.statusText).foregroundStyle(session.state.tint)
             .contentTransition(.opacity)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: session.state)
-          if session.state.showsRate {
-            Text("·").accessibilityHidden(true)
-            HStack(spacing: 4) {
-              Image(systemName: "speedometer").accessibilityHidden(true)
-              Text(verbatim: session.rateText ?? "—")
-            }
+            .islandColumnProbe("session-state", header: false)
+          if let rate = session.rateText {
+            HStack(spacing: 8) {
+              Text("·").accessibilityHidden(true)
+              HStack(spacing: 4) {
+                Image(systemName: "speedometer").accessibilityHidden(true)
+                Text(verbatim: rate)
+              }
+            }.islandColumnProbe("session-rate", header: false)
           }
           Spacer(minLength: 4)
-          quota
+          quota.islandColumnProbe("session-quota", header: false)
           separator
           Text(verbatim: session.totalText).foregroundStyle(quiet ? Ink.soft : .white)
+            .islandColumnProbe("session-tokens", header: false)
         }.minimumScaleFactor(0.82).frame(height: 16)
       }
       // The dismiss button takes the place of this chevron, so the timer,
@@ -923,7 +992,7 @@ private struct SessionList: View {
   let summary: MeterSummary
   let now: Date
   let fixedTime: Bool
-  let open: (IslandProvider) -> Void
+  let open: (String) -> Void
   let dismiss: (MeterSummary.LiveSession) -> Void
 
   private struct Row: Identifiable {
@@ -939,9 +1008,11 @@ private struct SessionList: View {
     LazyVStack(spacing: IslandMetrics.group) {
       ForEach(rows) { row in
         let item = row.session
+        let target = item.sessionTarget
+        let hint = target == nil ? "" : tr("打开 QuotaWink 主窗口")
         ZStack(alignment: .trailing) {
           Button {
-            if let tool = item.tool { open(tool) }
+            if let target { open(target) }
           } label: {
             SessionCard(
               session: item, summary: summary, now: now,
@@ -949,9 +1020,11 @@ private struct SessionList: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: 12))
           }.buttonStyle(.plain)
-            .help(tr("查看额度详情")).accessibilityHint(tr("查看额度详情"))
+            .disabled(target == nil)
+            .help(hint.isEmpty ? item.modelHelp : item.modelHelp + "\n" + hint)
+            .accessibilityHint(hint)
           if item.state == .waiting {
-            // A sibling button avoids invoking the card's quota navigation.
+            // A sibling button removes the session without opening the dashboard.
             Button {
               dismiss(item)
             } label: {
@@ -959,7 +1032,7 @@ private struct SessionList: View {
                 .frame(width: 40, height: IslandMetrics.card).contentShape(Rectangle())
             }.buttonStyle(.plain)
               .accessibilityLabel(
-                tr("从灵动岛移除 {0} 会话", item.model.isEmpty ? item.provider : item.model)
+                tr("从灵动岛移除 {0} 会话", item.title)
               )
               .help(tr("从灵动岛移除会话"))
           }
@@ -991,7 +1064,7 @@ struct IslandQuotaChip: Identifiable {
   let label: String
   let compactLabel: String
   let help: String
-  var accessibilityLabel: String { "\(id.displayName) \(label)" }
+  var accessibilityLabel: String { "\(id.name) \(label)" }
 
   init?(_ provider: IslandProvider, summary: MeterSummary, at now: Date) {
     guard let limit = provider.limits(summary, at: now).first else { return nil }
@@ -1000,7 +1073,7 @@ struct IslandQuotaChip: Identifiable {
     label = summary.quotaDisplay.label(limit.percent)
     compactLabel = String(format: "%g%%", summary.quotaDisplay.amount(limit.percent))
     let reset = tr("{0} 重置", summary.clock(limit.reset, date: true))
-    help = "\(provider.displayName) · \(limit.islandTitle) · \(reset)"
+    help = "\(provider.name) · \(limit.islandTitle) · \(reset)"
   }
 }
 
@@ -1022,6 +1095,11 @@ private struct IslandControls: View {
             }
           }
           .buttonStyle(IslandChipStyle(selected: model.page == page))
+          .focusable()
+          .onKeyPress(.space) {
+            model.page = page
+            return .handled
+          }
           .accessibilityLabel(tr(page.rawValue))
           .accessibilityValue(page == .live ? model.sessionSummary ?? "" : "")
           .accessibilityAddTraits(model.page == page ? .isSelected : [])
@@ -1147,8 +1225,10 @@ private struct IslandBottom: View {
             .foregroundStyle(Ink.meta)
         }.islandBar(trailing: 10)
       case .usage:
-        Text(summary.planCaption ?? tr("按 API 单价折算 · 仅计已定价用量")).minimumScaleFactor(0.78)
+        let caption = summary.planCaption ?? tr("按 API 单价折算 · 仅计已定价用量")
+        Text(caption).minimumScaleFactor(0.78)
           .foregroundStyle(Ink.meta).islandBar(leading: 10, trailing: 10)
+          .help(summary.planHelp ?? caption)
       case .live:
         if let text = model.sessionSummary {
           Text(text).foregroundStyle(Ink.meta).islandBar(leading: 10, trailing: 10)
@@ -1180,7 +1260,7 @@ private struct IslandBottom: View {
             Image(systemName: "arrow.up.right").imageScale(.small)
           }
         }.buttonStyle(IslandChipStyle(selected: true))
-          .accessibilityLabel(tr("打开 Argus AI Usage 主窗口"))
+          .accessibilityLabel(tr("打开 QuotaWink 主窗口"))
         Button {
           data.openIslandSettings()
         } label: {
@@ -1209,9 +1289,7 @@ private struct IslandDetails: View {
     } else {
       VStack(spacing: IslandMetrics.group) {
         ForEach(tools, id: \.self) { tool in
-          QuotaRow(provider: tool, summary: summary, model: model, now: now) {
-            data.openWindow(tool.target)
-          }
+          QuotaRow(provider: tool, summary: summary, model: model, now: now) { data.openWindow(tool.target) }
         }
       }.frame(maxHeight: .infinity, alignment: .top)
     }
@@ -1223,33 +1301,18 @@ private struct IslandDetails: View {
         switch model.page {
         case .quota: quota
         case .usage:
-          UsageGrid(summary: summary, ranking: model.usageRanking(summary),
-            showOlder: $model.showOlderUsage) { _ in
+          UsageGrid(summary: summary, ranking: model.usageRanking(summary)) { _ in
             data.openWindow("models")
           }.padding(.horizontal, 12).frame(maxHeight: .infinity).islandCard()
         case .live:
           SessionList(
-            sessions: model.sessions, visible: rows, summary: summary, now: now,
+            sessions: model.sessions, visible: Int((IslandMetrics.content(rows: rows) + 8) / 64), summary: summary, now: now,
             fixedTime: fixedTime,
-            open: { tool in
-              if model.quotaProviders.contains(tool) {
-                model.page = .quota
-              } else {
-                data.openWindow(tool.target)
-              }
-            }, dismiss: { model.dismiss($0) })
+            open: { data.openWindow($0) }, dismiss: { model.dismiss($0) })
         }
       }.frame(height: IslandMetrics.content(rows: rows))
         .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: model.page)
         .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: model.chart)
-        .simultaneousGesture(
-          DragGesture(minimumDistance: 16).onEnded { value in
-            let distance = value.translation
-            guard abs(distance.width) > 40, abs(distance.width) > 1.5 * abs(distance.height) else {
-              return
-            }
-            model.movePage(distance.width > 0 ? -1 : 1)
-          })
       IslandBottom(data: data, model: model, summary: summary)
     }.padding(.horizontal, model.placement.inset)
       .padding(.top, IslandMetrics.gap).padding(.bottom, 12)
@@ -1282,7 +1345,9 @@ struct IslandView: View {
   @ViewBuilder private func surface(now: Date) -> some View {
     let layout = pose.placement
     let expanded = pose.phase == .expanded
-    let shape = IslandSurface(attached: layout.hasNotch, expanded: expanded)
+    let shape = IslandSurface(
+      attached: layout.hasNotch, expansion: expanded ? 1 : pose.phase == .preview ? 0.5 : 0,
+      reveal: expanded ? 1 : 0, leaning: !expanded && pose.active.count <= 1)
     let bounds = pose.frame
     let content = VStack(spacing: 0) {
       if expanded {
@@ -1305,7 +1370,7 @@ struct IslandView: View {
           wings(now: now, layout: layout)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(tr("展开 Argus AI Usage 灵动岛"))
+        }.buttonStyle(.plain).accessibilityLabel(tr("展开 QuotaWink 灵动岛"))
           .accessibilityValue(spokenSummary(now))
       }
     }
@@ -1318,46 +1383,35 @@ struct IslandView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
   }
+  private func side(_ tool: IslandProvider, _ now: Date, iconLast: Bool) -> some View {
+    IslandWing(
+      provider: tool, session: model.session(for: tool), data: data.summary, now: now,
+      words: model.words(tool), mark: pose.placement.mark, iconLast: iconLast)
+  }
   @ViewBuilder private func wings(now: Date, layout: IslandPlacement) -> some View {
-    let peek = pose.phase == .preview
-    // Keep 8 pt clear beside the camera and at the outer edges.
-    let gap = layout.hasNotch ? layout.cutout : 8
-    let slot = max(0, (pose.frame.width - gap) / 2 - 16)
-    if let first = pose.active.first {
-      let solo = pose.active.count == 1
-      let left = IslandWing(
-        provider: first, session: model.session(for: first), data: data.summary,
-        now: now,
-        peek: peek, isLeft: true, solo: solo, relative: model.relative)
-      if !peek && solo {
+    VStack(spacing: 0) {
+      Group {
         if layout.hasNotch {
-          left.frame(width: slot + IslandMetrics.lean, alignment: .trailing)
-            .padding(.leading, 8).frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-          left
-        }
-      } else {
-        HStack(spacing: 0) {
-          left.frame(width: slot, alignment: .trailing)
-          Color.clear.frame(width: gap + 16, height: 1)
-          if let second = pose.active.dropFirst().first {
-            IslandWing(
-              provider: second, session: model.session(for: second),
-              data: data.summary, now: now,
-              peek: peek, isLeft: false, solo: false, relative: model.relative
-            )
-            .frame(width: slot, alignment: .leading)
-          } else {
-            let entry = first.group(data.summary?.periods.first)
-            VStack(alignment: .leading, spacing: 0) {
-              let total = entry.map { MeterSummary.compact($0.tokens) + " Token" } ?? tr("等待用量")
-              Text(total).font(.islandTitle).foregroundStyle(first.color)
-              Text(first.name + tr(" · 今日")).font(.islandMeta).foregroundStyle(Ink.meta)
-            }.lineLimit(1).minimumScaleFactor(0.78).frame(width: slot, alignment: .leading)
+          // The icons sit 4 pt from the camera in every closed state.
+          HStack(spacing: 0) {
+            if let first = pose.active.first {
+              side(first, now, iconLast: true).padding(.trailing, 4).frame(width: pose.wings[0], alignment: .trailing)
+            }
+            Color.clear.frame(width: layout.cutout)
+            if let second = pose.active.dropFirst().first {
+              side(second, now, iconLast: false).padding(.leading, 4).frame(width: pose.wings[1], alignment: .leading)
+            }
           }
+        } else {
+          HStack(spacing: 0) {
+            if let first = pose.active.first { side(first, now, iconLast: false) }
+            if pose.active.count > 1 || pose.phase == .preview { Spacer(minLength: 0) }
+            if let second = pose.active.dropFirst().first { side(second, now, iconLast: true) }
+          }.padding(.horizontal, pose.phase == .preview ? 12 : 5)
         }
-      }
-    }
+      }.frame(height: layout.topBand)
+      if pose.phase == .preview { IslandTray(pose: pose, data: data.summary, model: model, now: now) }
+    }.frame(maxHeight: .infinity, alignment: .top)
   }
   private var header: some View {
     HStack(spacing: 4) {
@@ -1365,10 +1419,10 @@ struct IslandView: View {
         data.island?.collapse()
       } label: {
         HStack(spacing: 8) {
-          Image(nsImage: NSImage(named: "AppIcon") ?? NSApp.applicationIconImage)
+          Image(nsImage: NSImage(named: "brand-mark") ?? NSImage(named: "AppIcon") ?? NSApp.applicationIconImage)
             .renderingMode(.original).resizable().interpolation(.high)
             .frame(width: 16, height: 16).accessibilityHidden(true)
-          Text("Argus AI Usage").tracking(-0.15)
+          Text("QuotaWink").tracking(-0.15)
         }.font(.islandTitle).frame(height: IslandMetrics.chip).contentShape(Rectangle())
       }.buttonStyle(.plain).help(tr("收起灵动岛"))
       Spacer(minLength: 0)
@@ -1397,16 +1451,12 @@ struct IslandView: View {
       .buttonStyle(IslandChipStyle(iconOnly: true)).accessibilityLabel(tr("收起灵动岛")).help(
         tr("收起 · Esc"))
     }.padding(.horizontal, pose.placement.inset)
-      .frame(height: pose.placement.topBand)
+      .frame(height: pose.placement.header)
   }
-  private func spokenSummary(_ now: Date) -> String {
+  func spokenSummary(_ now: Date) -> String {
     pose.active.map { provider in
       if let session = model.session(for: provider) {
-        // Say the same thing the wing shows. A speed is never read out for
-        // a model that is thinking, nor for a session that is on standby.
-        let fresh = session.state == .streaming
-        let speed = fresh ? session.rateText ?? "" : ""
-        return provider.displayName + " " + session.statusText + " " + speed
+        return session.providerName + " " + session.headline
       }
       guard let s = data.summary, let row = provider.limits(s, at: now).first else {
         return provider.name + " "

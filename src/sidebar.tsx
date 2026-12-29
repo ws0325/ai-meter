@@ -295,7 +295,7 @@ export function WindowsQuit({ notify }: Pick<View, 'notify'>) {
       notify(tr('退出失败，请重试'))
     }
   }
-  const label = tr('退出 Argus AI Usage')
+  const label = tr('退出 QuotaWink')
   return (
     <>
       <button
@@ -360,7 +360,7 @@ export function Sidebar({ nav, v }: { nav: Navigation; v: View }) {
       <div className="sidebar-heading">
         <div className="word">
           <img src="/mark.svg" alt="" />
-          <span>Argus AI Usage</span>
+          <span>QuotaWink</span>
         </div>
         <div className="sidebar-find">
           <Search size={16} aria-hidden="true" />

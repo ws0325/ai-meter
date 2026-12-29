@@ -8,28 +8,38 @@ struct IslandPose: Equatable {
   let phase: IslandPhase
   let active: [IslandProvider]
   let rows: Int
+  let style: IslandStyle
+  let wings: [CGFloat]
+  let lines: Int
   var frame: CGRect {
-    placement.rect(phase, count: active.isEmpty ? 2 : active.count, rows: rows)
+    placement.rect(phase, wings: wings, lines: lines, rows: rows)
   }
   var hiddenFrame: CGRect {
     let r = frame
-    let width = placement.hasNotch ? placement.cutout + 12 : min(48, r.width)
-    let height = placement.hasNotch ? placement.topBand : 6
+    if placement.hasNotch { return placement.hoverZone }
+    let width = min(48, r.width)
+    let height: CGFloat = 6
     let x = min(max(placement.center - width / 2, r.minX), r.maxX - width)
     return CGRect(x: x, y: r.maxY - height, width: width, height: height)
   }
   @MainActor init(_ model: IslandModel) {
     placement = model.placement
     phase = model.phase
-    active = model.active
+    active = model.shown
+    wings = model.wings
+    lines = model.lines
     // Closed poses do not depend on the list, so a new account moves nothing.
     rows = model.phase == .expanded ? model.rows : 2
+    style = model.preferencesConfig.style
   }
 
   fileprivate func outline(hidden: Bool = false) -> IslandOutline {
     IslandOutline(
       rect: hidden ? hiddenFrame : frame,
-      expansion: hidden ? 0 : phase == .expanded ? 1 : phase == .preview && placement.hasNotch ? 0.12 : 0)
+      expansion: hidden ? 0 : phase == .expanded ? 1 : phase == .preview ? 0.5 : 0,
+      // The tray is part of the black camera shape. Only the open panel is glass.
+      reveal: !hidden && phase == .expanded ? 1 : 0,
+      leaning: placement.hasNotch && phase != .expanded && active.count <= 1)
   }
 }
 
@@ -37,6 +47,8 @@ struct IslandPose: Equatable {
 private struct IslandOutline {
   let rect: CGRect
   let expansion: CGFloat
+  let reveal: CGFloat
+  let leaning: Bool
 
   func toward(_ end: Self, at t: CGFloat) -> Self {
     func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * t }
@@ -44,7 +56,8 @@ private struct IslandOutline {
       rect: CGRect(
         x: mix(rect.minX, end.rect.minX), y: mix(rect.minY, end.rect.minY),
         width: mix(rect.width, end.rect.width), height: mix(rect.height, end.rect.height)),
-      expansion: mix(expansion, end.expansion))
+      expansion: mix(expansion, end.expansion), reveal: mix(reveal, end.reveal),
+      leaning: end.leaning)
   }
 }
 
@@ -65,16 +78,16 @@ private struct IslandOutline {
   func place(in canvas: CGRect) {
     frame = pose.frame.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
   }
-  func enter(from previous: IslandPhase?) {
+  func enter(from previous: IslandPhase?, shifting: Bool) {
     guard let layer else { return }
     let expanding = pose.phase == .expanded
-    let duration = expanding ? 0.32 : 0.24
+    let duration = shifting ? 0.18 : expanding ? 0.32 : 0.24
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = 0
     fade.toValue = 1
     fade.duration = duration
     fade.beginTime =
-      layer.convertTime(CACurrentMediaTime(), from: nil) + (expanding ? 0.035 : 0.018)
+      layer.convertTime(CACurrentMediaTime(), from: nil) + (shifting ? 0.12 : expanding ? 0.035 : 0.018)
     fade.fillMode = .backwards
     fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer.add(fade, forKey: "content")
@@ -87,7 +100,7 @@ private struct IslandOutline {
       layer.add(slide, forKey: "lift")
     }
   }
-  func leave() {
+  func leave(shifting: Bool) {
     guard let layer else { return }
     // Continuing from the presentation is important when a click follows a
     // hover immediately, or Escape arrives during the expansion.
@@ -96,7 +109,7 @@ private struct IslandOutline {
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = value
     fade.toValue = 0
-    fade.duration = pose.phase == .expanded ? 0.17 : 0.145
+    fade.duration = shifting ? 0.12 : pose.phase == .expanded ? 0.17 : 0.145
     fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
     layer.add(fade, forKey: "content")
     setAccessibilityHidden(true)
@@ -176,7 +189,9 @@ private struct IslandOutline {
     -> CGPath
   {
     let box = outline.rect.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
-    let shape = IslandSurface(attached: placement.hasNotch, expansion: outline.expansion)
+    let shape = IslandSurface(
+      attached: placement.hasNotch, expansion: outline.expansion, reveal: outline.reveal,
+      leaning: outline.leaning)
     let topDown = shape.path(
       in: CGRect(
         x: box.minX, y: canvas.height - box.maxY,
@@ -217,13 +232,11 @@ private struct IslandOutline {
     }
     // A compact wing has only a few exposed pixels. Keep it neutral even
     // above a saturated wallpaper, and reveal the clear lens on expansion.
-    let expansion = min(1, max(0, outline.expansion))
-    let folded = placement.hasNotch && expansion == 0
-    backdrop.isHidden = folded
-    wash.backgroundColor = NSColor(
-      white: 0, alpha: (placement.hasNotch ? 1 : 0.78) * (1 - expansion)).cgColor
+    let expansion = min(1, max(0, outline.reveal))
+    backdrop.isHidden = expansion == 0
+    wash.backgroundColor = NSColor(white: 0, alpha: 1 - expansion).cgColor
     // The rim is the highlight's mask. Fade both without changing the contour.
-    highlight.opacity = placement.hasNotch ? Float(min(1, expansion / 0.24)) : 1
+    highlight.opacity = Float(min(1, expansion / 0.24))
     wash.locations = [stop(0), stop(0.36), stop(0.78), stop(1)]
     highlight.locations = [stop(0), stop(0.46), stop(0.95), stop(1)]
     return path
@@ -269,7 +282,13 @@ private struct IslandOutline {
     current = outline
     textClip.path = glass.fit(outline, in: viewport, placement: placement)
   }
+  #if ISLAND_TESTS
+    static private(set) var frameCallbacks = 0
+  #endif
   @objc private func tick(_ sender: CADisplayLink) {
+    #if ISLAND_TESTS
+      Self.frameCallbacks += 1
+    #endif
     step?(sender.targetTimestamp)
   }
   private func stopSpring() {
@@ -305,9 +324,13 @@ private struct IslandOutline {
     let previous = pose
     let end = layout.outline(hidden: next == nil)
     let start = current ?? layout.outline(hidden: true)
+    // Change sides by dissolving two stationary marks. Never carry a mark
+    // across the camera, even when a third tool immediately fills the right.
+    let shifting = previous?.phase == next?.phase && next?.phase != .expanded
+      && previous?.active.count == 2 && previous?.active.last == next?.active.first
     let moving =
       animate && (previous?.placement ?? layout.placement) == layout.placement
-      && start.rect != end.rect
+      && (start.rect != end.rect || shifting)
     let stage = moving && !viewport.isEmpty ? viewport.union(end.rect) : end.rect
     pose = next
     CATransaction.begin()
@@ -335,7 +358,7 @@ private struct IslandOutline {
       let expand = next?.phase == .expanded
       let duration = expand ? 0.46 : (next?.phase == .preview ? 0.34 : 0.36)
       let spring = Spring(duration: duration, bounce: expand ? 0.03 : 0)
-      let began = CACurrentMediaTime()
+      let began = CACurrentMediaTime() + (shifting ? 0.12 : 0)
       let finish = began + spring.settlingDuration
       step = { [weak self, weak panel] time in
         guard let self, let panel else {
@@ -367,9 +390,9 @@ private struct IslandOutline {
       let deadline = DispatchWorkItem { [weak self] in self?.step?(finish) }
       fallback = deadline
       DispatchQueue.main.asyncAfter(
-        deadline: .now() + spring.settlingDuration + 0.04, execute: deadline)
-      leaving?.leave()
-      face?.enter(from: previous?.phase)
+        deadline: .now() + max(0, finish - CACurrentMediaTime()) + 0.04, execute: deadline)
+      leaving?.leave(shifting: shifting)
+      face?.enter(from: previous?.phase, shifting: shifting)
     } else {
       leaving?.removeFromSuperview()
       leaving = nil
@@ -378,6 +401,8 @@ private struct IslandOutline {
     if !moving { completion() }
   }
   #if ISLAND_TESTS
+    var exitFade: CAAnimation? { leaving?.layer?.animation(forKey: "content") }
+    var entryFade: CAAnimation? { face?.layer?.animation(forKey: "content") }
     var visibleOutline: CGRect? { textClip.path?.boundingBoxOfPath }
     var contentCount: Int { foreground.subviews.filter { $0 is IslandFace }.count }
   #endif

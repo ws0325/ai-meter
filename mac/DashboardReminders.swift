@@ -16,11 +16,19 @@ struct ReminderSettings: Codable, Equatable {
   var muted: Set<String> = []
   var active: Bool { reset || early > 0 || threshold || notices }
   static let earlyChoices = [0, 5, 10, 30, 60]
+
+  static func validWindowKey(_ key: String) -> Bool {
+    guard key.utf8.count <= 512, key.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
+    let parts = key.components(separatedBy: "|")
+    if parts.count == 3 { return true }
+    return parts.count == 4 && parts[1].utf8.count == 12
+      && parts[1].allSatisfy { "abcdef0123456789".contains($0) }
+  }
 }
 
 extension MeterSummary.Limit {
   /// Names one quota window, whichever cycle it is in.
-  var reminderKey: String { platform + "|" + name + "|" + String(minutes) }
+  var reminderKey: String { accountKey + "|" + name + "|" + String(minutes) }
   /// How far the window has come, from its last reset to the next one.
   func progress(at time: Date) -> Double {
     let length = Double(minutes) * 60_000
@@ -61,21 +69,21 @@ struct ReminderPlan: Equatable {
     for window in windows {
       let end = Date(timeIntervalSince1970: window.reset / 1000)
       let cycle = window.reminderKey + "|" + String(Int(window.reset / 60_000))
-      let name = window.platform + " · " + window.label
+      let name = (IslandNames.shared?.quota[window.platform] ?? window.platform) + " · " + window.label
       let left = String(format: "%g%%", max(0, 100 - window.percent))
       if settings.reset {
         // A few seconds late, so the reminder never precedes the reset itself.
         plan.scheduled.append(
           Item(
             id: "reset|" + cycle, title: tr("{0} 到重置时间了", name),
-            body: tr("可以开始新一轮额度。打开 Argus 核实最新余量。"), at: end.addingTimeInterval(5)))
+            body: tr("可以开始新一轮额度。打开 QuotaWink 刷新额度。"), at: end.addingTimeInterval(5)))
       }
       let early = end.addingTimeInterval(-Double(settings.early) * 60)
       if settings.early > 0, early > now {
         plan.scheduled.append(
           Item(
             id: "early|" + cycle, title: tr("{0} 还有 {1} 分钟重置", name, settings.early),
-            body: tr("上次核实还剩 {0}，重置前可以用掉。", left), at: early))
+            body: tr("上次更新还剩 {0}，重置前可以用掉。", left), at: early))
       }
       let crossed = "threshold|" + cycle
       if settings.threshold, window.percent >= data.threshold, !delivered.contains(crossed) {

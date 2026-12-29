@@ -1,6 +1,7 @@
+import { planName, quotaName } from '../shared/plans'
 import { ModalActions } from './ui'
 import { quotaView, tr, systemText } from './i18n'
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useRef, type ReactNode } from 'react'
 import {
   RefreshCw,
   Unplug,
@@ -19,6 +20,8 @@ import {
   quotaPlatforms as products,
   quotaProviders as providers,
   readIssue,
+  MAX_ACCOUNTS_PER_PROVIDER,
+  unsafeAccountLabel,
   type QuotaProvider,
   type WindowInfo,
   type QuotaDisplay,
@@ -39,12 +42,10 @@ function activeWindows(v: View, provider: QuotaProvider) {
     .sort((a, b) => a.minutes - b.minutes)
 }
 function limitName(w: WindowInfo) {
-  if (!w.minutes) return w.name
-  const label = w.name === w.platform ? '' : w.name + ' · '
+  if (!w.minutes) return quotaName(w.name)
+  const label = w.name === w.platform ? '' : quotaName(w.name) + ' · '
   return label + windowLabel(w.minutes)
 }
-const planName = (plan?: string) =>
-  plan === 'prolite' ? 'Pro Lite' : plan ? plan[0].toUpperCase() + plan.slice(1) : ''
 export function QuotaSwitch({ v }: { v: View }) {
   const [saving, save] = useState(false)
   async function change(display: QuotaDisplay) {
@@ -162,9 +163,9 @@ export function AccountOverview({
           <article key={provider} data-provider={provider} className="overview-account">
             <div className="between">
               <div className="provider-name">
-                <Logo name={name} size={23} />
-                <strong>{name}</strong>
-                {actual[0]?.plan && <span className="plan-name">{planName(actual[0].plan)}</span>}
+                <Logo name={quotaName(name)} size={23} />
+                <strong>{quotaName(name)}</strong>
+                {actual[0]?.plan && <span className="plan-name">{planName(actual[0].plan, name)}</span>}
               </div>
               {(!a?.linked || ((v.state.os === 'Windows' || provider === 'gemini') && !actual.length)) && (
                 <button className="link" onClick={open}>
@@ -182,7 +183,7 @@ export function AccountOverview({
             ) : (
               <p className="connection-help">
                 {v.state.checking?.includes(provider)
-                  ? tr('正在核实账号额度…')
+                  ? tr('刷新中…')
                   : a?.linked
                     ? a.verified
                       ? tr('额度窗口已结束，等待刷新')
@@ -208,9 +209,9 @@ export function AccountOverview({
                 <span>{tr('今日暂未记录 Token')}</span>
               )}
               {actual.length > 0 && a && (
-                <small title={tr('核实时间 ') + v.ctx.when(a.checked)}>
+                <small title={tr('更新时间 ') + v.ctx.when(a.checked)}>
                   <CircleCheck size={13} />
-                  {tr('{0} 核实', v.ctx.clock(a.checked).slice(0, 5))}
+                  {tr('{0} 更新', v.ctx.clock(a.checked).slice(0, 5))}
                 </small>
               )}
             </div>
@@ -235,7 +236,7 @@ export function AccountSlot({ v, provider }: { v: View; provider: QuotaProvider 
 }
 
 // Antigravity handles its own Google sign-in. Local Gemini CLI logs are a separate data source.
-function GeminiAccount({ v }: { v: View }) {
+function GeminiAccount({ v, extra }: { v: View; extra?: ReactNode }) {
   const { state } = v
   const account = state.accounts?.gemini
   const windows = activeWindows(v, 'gemini')
@@ -244,11 +245,11 @@ function GeminiAccount({ v }: { v: View }) {
   const checking = action === 'check' || !!state.checking?.includes('gemini')
   const busy = !!action || checking
   const status = checking
-    ? tr('核实中…')
+    ? tr('刷新中…')
     : valid
-      ? tr('额度已核实')
+      ? tr('已更新')
       : account?.linked
-        ? tr('等待核实')
+        ? tr('未更新')
         : tr('未连接')
   async function check(disconnect = false) {
     if (busy) return
@@ -260,22 +261,28 @@ function GeminiAccount({ v }: { v: View }) {
     }
   }
   return (
-    <article className="quota-account gemini-account" data-provider="gemini" aria-label={products.gemini}>
+    <article
+      className="quota-account gemini-account"
+      data-provider="gemini"
+      aria-label={quotaName(products.gemini)}
+    >
       <div className="between">
         <div className="provider-name">
-          <Logo name={products.gemini} size={26} />
-          <strong>{products.gemini}</strong>
-          {windows[0]?.plan && <span className="plan-name">{planName(windows[0].plan)}</span>}
+          <Logo name={quotaName(products.gemini)} size={26} />
+          <strong>{quotaName(products.gemini)}</strong>
+          {windows[0]?.plan && (
+            <span className="plan-name">{planName(windows[0].plan, products.gemini)}</span>
+          )}
         </div>
         <span role="status" className={'quota-status ' + (valid && !checking ? 'ok' : '')}>
           {valid && !checking ? <CircleCheck size={14} /> : <Clock3 size={14} />}
           {status}
         </span>
       </div>
-      {!account?.linked && !checking && <p>{tr('先在终端运行 agy，登录 Google 账号后回来核实额度。')}</p>}
+      {!account?.linked && !checking && <p>{tr('登录 Google 账号后，即可查看 Gemini 额度和重置时间')}</p>}
       {account?.linked && !valid && !checking && (
         <p className="danger" role="status">
-          {account.verified ? tr('上次额度已到重置时间，请重新核实。') : systemText(account.message)}
+          {account.verified ? tr('已到重置时间，请刷新') : systemText(account.message)}
         </p>
       )}
       {valid && (
@@ -302,7 +309,7 @@ function GeminiAccount({ v }: { v: View }) {
       )}
       {valid && account?.checked ? (
         <small>
-          Antigravity CLI · <code>agy usage</code> · {tr('{0} 核实', v.ctx.when(account.checked))}
+          Antigravity CLI · <code>agy usage</code> · {tr('{0} 更新', v.ctx.when(account.checked))}
         </small>
       ) : null}
       <div className="tools">
@@ -313,8 +320,9 @@ function GeminiAccount({ v }: { v: View }) {
           onClick={() => void check()}
         >
           {valid ? <RefreshCw size={15} /> : <UserRoundCheck size={15} />}
-          {checking ? tr('核实中…') : valid ? tr('刷新额度') : tr('核实账号')}
+          {checking ? tr('刷新中…') : valid ? tr('刷新额度') : tr('刷新')}
         </button>
+        {extra}
         <a
           className="link"
           href="https://antigravity.google/docs/cli/commands/usage/"
@@ -350,7 +358,7 @@ function detectClients() {
   }))
 }
 
-function WindowsAccount({ v, provider }: AccountProps) {
+function WindowsAccount({ v, provider, extra }: AccountProps & { extra?: ReactNode }) {
   const { state } = v
   const claude = provider === 'claude'
   const name = products[provider]
@@ -361,7 +369,7 @@ function WindowsAccount({ v, provider }: AccountProps) {
   const older = account?.windows.filter((w) => !active.includes(w)) ?? []
   const expired = account?.message === 'Claude 登录已失效，请重新登录'
   const signed = valid || (!expired && auth?.state === 'signedIn' && auth.method === 'claude.ai')
-  const plan = planName(active[0]?.plan ?? (signed ? auth?.plan : undefined))
+  const plan = planName(active[0]?.plan ?? (signed ? auth?.plan : undefined), name)
   const [tool, setTool] = useState<ClientInfo>()
   const [probe, recheck] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -448,18 +456,18 @@ function WindowsAccount({ v, provider }: AccountProps) {
   const status = pending
     ? tr('等待登录')
     : checking
-      ? tr('核实中…')
+      ? tr('刷新中…')
       : valid
-        ? tr('额度已核实')
+        ? tr('已更新')
         : signed
-          ? tr('已登录 · 等待核实')
+          ? tr('已登录 · 未更新')
           : expired || auth?.state === 'signedOut'
             ? tr('未登录')
             : account?.linked
-              ? tr('等待核实')
+              ? tr('未更新')
               : tr('未连接')
   const description = pending
-    ? tr('请在终端和官方页面完成登录，返回后自动核实。')
+    ? tr('请在终端和浏览器中完成登录，返回后自动刷新')
     : failed
       ? tr('检测失败，请重试')
       : loading
@@ -469,10 +477,10 @@ function WindowsAccount({ v, provider }: AccountProps) {
               .filter(Boolean)
               .join(' · ')
           : checking
-            ? tr('正在核实账号额度…')
+            ? tr('刷新中…')
             : account?.linked && !valid
               ? account.verified
-                ? tr('上次额度已到重置时间，请重新核实。')
+                ? tr('已到重置时间，请刷新')
                 : systemText(account.message)
               : tool?.source === 'bundled'
                 ? tr('已找到桌面版内置工具')
@@ -512,24 +520,9 @@ function WindowsAccount({ v, provider }: AccountProps) {
             {status}
           </span>
         </div>
-        {active.map((w) => {
-          const q = quotaView(w.percent, state.quotaDisplay)
-          return (
-            <div className="wa-meter" key={w.id}>
-              <div>
-                <strong>{limitName(w)}</strong>
-                <span title={q.alternate}>
-                  {q.label} <b>{q.value}%</b>
-                </span>
-              </div>
-              <UsageBar v={v} w={w} />
-              <div>
-                <span>{tr('{0} 重置', v.ctx.when(w.reset).slice(5, 16).replace('-', '/'))}</span>
-                <span>{tr('{0}后重置', countdown(w.reset - v.now))}</span>
-              </div>
-            </div>
-          )
-        })}
+        {active.map((w) => (
+          <WindowsMeter key={w.id} v={v} w={w} />
+        ))}
         {(!valid || pending || failed || missing) && (
           <p className="wa-note" role="status" data-attention={warning}>
             {description}
@@ -537,7 +530,7 @@ function WindowsAccount({ v, provider }: AccountProps) {
         )}
         {valid && !pending && account && (
           <small className="wa-last">
-            {tr('官方客户端 ·')} {tr('{0} 核实', v.ctx.when(account.checked).slice(5, 16))}
+            {tr('官方客户端 ·')} {tr('{0} 更新', v.ctx.when(account.checked).slice(5, 16))}
           </small>
         )}
         {older.length > 0 && (
@@ -560,13 +553,7 @@ function WindowsAccount({ v, provider }: AccountProps) {
               onClick={() => void run('check')}
             >
               {valid ? <RefreshCw /> : <UserRoundCheck />}
-              {checking
-                ? tr('核实中…')
-                : pending
-                  ? tr('我已完成登录')
-                  : valid
-                    ? tr('刷新额度')
-                    : tr('核实账号')}
+              {checking ? tr('刷新中…') : pending ? tr('我已完成登录') : valid ? tr('刷新额度') : tr('刷新')}
             </button>
           )}
           {pending ? (
@@ -581,6 +568,7 @@ function WindowsAccount({ v, provider }: AccountProps) {
               </button>
             )
           )}
+          {extra}
           {!ready && !loading && (
             <button type="button" disabled={busy} className="primary" onClick={() => void run('rescan')}>
               <ScanSearch />
@@ -690,7 +678,7 @@ function StandardAccount({ v, provider }: AccountProps) {
     window.addEventListener('meter-active', done, { once: true })
     return () => window.removeEventListener('meter-active', done)
   }, [loginPending])
-  const plan = planName(active[0]?.plan)
+  const plan = planName(active[0]?.plan, name)
   return (
     <div className="quota-account" data-provider={provider} data-draft={loginPending ? '1' : undefined}>
       <div className="between">
@@ -701,19 +689,19 @@ function StandardAccount({ v, provider }: AccountProps) {
         </div>
         <span className={'quota-status ' + (valid ? 'ok' : '')}>
           {valid && <CircleCheck size={13} />}
-          {checking ? tr('核实中') : valid ? tr('已连接') : a?.linked ? tr('等待核实') : tr('未连接')}
+          {checking ? tr('刷新中…') : valid ? tr('已连接') : a?.linked ? tr('未更新') : tr('未连接')}
         </span>
       </div>
       {!a?.linked && (
         <p>
           {claude
-            ? tr('使用 Claude Code 的订阅账号，核实 5 小时和每周限额。')
-            : tr('使用 Codex 当前登录的账号，读取可用的额度窗口。')}
+            ? tr('连接 Claude Code 订阅账号，查看 5 小时和每周限额')
+            : tr('连接当前 Codex 账号，查看额度和重置时间')}
         </p>
       )}
       {a?.linked && !valid && !checking && (
         <p role="status" className="danger">
-          {a.verified ? tr('上次额度已到重置时间，请重新核实。') : systemText(a.message)}
+          {a.verified ? tr('已到重置时间，请刷新') : systemText(a.message)}
         </p>
       )}
       <div className="quota-list">
@@ -742,7 +730,7 @@ function StandardAccount({ v, provider }: AccountProps) {
       </div>
       {valid && (
         <small className="check-date">
-          {tr('官方客户端 ·')} {tr('{0} 核实', v.ctx.when(a!.checked).slice(5))}
+          {tr('官方客户端 ·')} {tr('{0} 更新', v.ctx.when(a!.checked).slice(5))}
         </small>
       )}
       {older.length > 0 && (
@@ -756,7 +744,7 @@ function StandardAccount({ v, provider }: AccountProps) {
           ))}
         </details>
       )}
-      {loginPending && <p role="status">{tr('请在终端和官方页面完成登录，返回后自动核实。')}</p>}
+      {loginPending && <p role="status">{tr('请在终端和浏览器中完成登录，返回后自动刷新')}</p>}
       <div className="tools">
         {missing ? (
           <a href="https://code.claude.com/docs/en/setup" target="_blank" className="btn" rel="noreferrer">
@@ -784,7 +772,7 @@ function StandardAccount({ v, provider }: AccountProps) {
             disabled={checking}
           >
             <RefreshCw />
-            {checking ? tr('核实中…') : a?.linked ? tr('刷新额度') : tr('连接并核实')}
+            {checking ? tr('刷新中…') : a?.linked ? tr('刷新额度') : tr('连接账号')}
           </button>
         }
         {a?.linked && (
@@ -869,6 +857,308 @@ export function QuotaForm({ v, close }: { v: View; close: () => void }) {
     </Modal>
   )
 }
+function WindowsMeter({ v, w }: { v: View; w: WindowInfo }) {
+  const q = quotaView(w.percent, v.state.quotaDisplay)
+  return (
+    <div className="wa-meter">
+      <div>
+        <strong>{limitName(w)}</strong>
+        <span title={q.alternate}>
+          {q.label} <b>{q.value}%</b>
+        </span>
+      </div>
+      <UsageBar v={v} w={w} />
+      <div>
+        <span>{tr('{0} 重置', v.ctx.when(w.reset).slice(5, 16).replace('-', '/'))}</span>
+        <span>{tr('{0}后重置', countdown(w.reset - v.now))}</span>
+      </div>
+    </div>
+  )
+}
+
+// Extra sign-ins are available only inside Windows account settings. The
+// dashboard and the client diagnostics continue to see the default mirror.
+function WindowsProvider({ v, provider, manual }: { v: View; provider: QuotaProvider; manual: () => void }) {
+  const pool = v.state.accountProfiles?.[provider]
+  const group = (pool?.slots.length ?? 0) > 1
+  const [edit, setEdit] = useState<{ id?: string; label: string }>()
+  const [remove, ask] = useState<string>()
+  const [removing, setRemoving] = useState(false)
+  const [waiting, pending] = useState<string>()
+  const [busy, lock] = useState(false)
+  const [problem, fail] = useState('')
+  const launched = useRef(false)
+  const firstVisit = useRef(true)
+  const mounted = useRef(false)
+  const name = quotaName(products[provider])
+  const full = (pool?.slots.length ?? 0) >= MAX_ACCOUNTS_PER_PROVIDER
+  useEffect(() => {
+    mounted.current = true
+    if (firstVisit.current && group) void v.act('account-slot-check', { provider })
+    firstVisit.current = false
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  async function verify(id: string) {
+    if (!launched.current) return
+    launched.current = false
+    pending(undefined)
+    await v.act('account-slot-check', { provider, slotId: id, afterLogin: true })
+  }
+  useEffect(() => {
+    if (!waiting) return
+    const onReturn = () => void verify(waiting)
+    window.addEventListener('meter-active', onReturn)
+    return () => window.removeEventListener('meter-active', onReturn)
+  }, [waiting])
+  async function login(slotId: string) {
+    if (await v.act('windows-login', { provider, slotId })) {
+      launched.current = true
+      pending(slotId)
+    }
+  }
+  async function submit() {
+    if (busy || !edit) return
+    const label = edit.label.trim()
+    if (!label || unsafeAccountLabel(label)) return fail(tr('账号备注请勿包含邮箱、链接或路径'))
+    lock(true)
+    try {
+      if (edit.id) {
+        await api('account-slot-rename', { provider, slotId: edit.id, label })
+      } else {
+        const result = await api('account-slot-add', { provider, label })
+        if (result.multiAccountSupported !== false) {
+          if (
+            result.provider !== provider ||
+            typeof result.slotId !== 'string' ||
+            !/^[a-f0-9]{12}$/.test(result.slotId)
+          )
+            throw Error(tr('操作失败，请重试'))
+          if (mounted.current) await login(result.slotId)
+        }
+      }
+      await v.refresh()
+      setEdit(undefined)
+    } catch (error) {
+      fail(systemText((error as Error).message) || tr('操作失败，请重试'))
+    } finally {
+      lock(false)
+    }
+  }
+  const add =
+    pool?.multiAccountSupported === false ? (
+      <button
+        type="button"
+        className="btn"
+        title={tr('当前版本的 {0} 只能保存一个登录，可以手动记录其他账号的额度', name)}
+        onClick={manual}
+      >
+        {tr('暂不支持多账号')} · {tr('手动记录')}
+      </button>
+    ) : (
+      (group || v.state.accounts?.[provider]?.linked) && (
+        <button
+          type="button"
+          className="btn"
+          disabled={busy || full}
+          onClick={() => {
+            fail('')
+            setEdit({ label: '' })
+          }}
+        >
+          <Plus size={14} />
+          {full ? tr('已达上限') : tr('添加账号')}
+        </button>
+      )
+    )
+  const finish = (id: string) =>
+    waiting === id && (
+      <button type="button" className="primary" onClick={() => void verify(id)}>
+        {tr('我已完成登录')}
+      </button>
+    )
+  return (
+    <>
+      {group && pool ? (
+        <article className="win-account wa-group" data-provider={provider}>
+          <div className="wa-content">
+            <div className="wa-title">
+              <div className="wa-identity">
+                <Logo name={name} size={26} />
+                <strong>{name}</strong>
+                {tr('{0} 个账号，{1} 个可用', pool.slots.length, pool.summary.availableCount)}
+              </div>
+              <div className="wa-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void v.act('account-slot-check', { provider })}
+                >
+                  {tr('全部刷新')}
+                </button>
+                {add}
+              </div>
+            </div>
+            {pool.slots.map((slot) => {
+              const { reading, id: slotId } = slot
+              const target = { provider, slotId }
+              const entries = reading.verified ? reading.windows.filter((w) => w.reset > v.now) : []
+              const title = slot.isSystem && slot.label === '默认账号' ? tr('默认账号') : slot.label
+              return (
+                <div key={slotId} className="wa-profile">
+                  <div className="wa-identity">
+                    <strong>{title}</strong>
+                    {slot.primary ? tr('默认') : pool.summary.bestSlotId === slotId ? tr('剩余最多') : null}
+                    {entries[0]?.plan && (
+                      <span className="plan-name">{planName(entries[0].plan, products[provider])}</span>
+                    )}
+                    {entries.length > 0 && reading.checked > 0 && (
+                      <small>{tr('{0} 更新', v.ctx.when(reading.checked).slice(5, 16))}</small>
+                    )}
+                  </div>
+                  {entries.length ? (
+                    <div className="wa-profile-limits">
+                      {entries.map((w) => (
+                        <WindowsMeter key={w.id} v={v} w={w} />
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="wa-note">
+                      {reading.verified ? tr('已到重置时间，请刷新') : systemText(reading.message) || tr('未更新')}
+                    </p>
+                  )}
+                  <div className="wa-actions">
+                    {remove === slotId ? (
+                      <>
+                        <span>{tr('移除账号“{0}”？', title)}</span>
+                        <button className="btn" disabled={removing} onClick={() => ask(undefined)}>
+                          {tr('取消')}
+                        </button>
+                        <button
+                          className="btn"
+                          disabled={removing}
+                          onClick={async () => {
+                            if (removing) return
+                            setRemoving(true)
+                            if (waiting === slotId) {
+                              launched.current = false
+                              pending(undefined)
+                            }
+                            try {
+                              if (await v.act('account-slot-remove', target)) ask(undefined)
+                            } finally {
+                              setRemoving(false)
+                            }
+                          }}
+                        >
+                          {removing ? tr('移除中…') : tr('移除账号')}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {!slot.primary && (
+                          <button className="btn" onClick={() => void v.act('account-slot-primary', target)}>
+                            {tr('设为默认')}
+                          </button>
+                        )}
+                        <button
+                          className="link"
+                          onClick={() => {
+                            fail('')
+                            setEdit({ id: slotId, label: slot.label })
+                          }}
+                        >
+                          {tr('修改备注')}
+                        </button>
+                        <button className="link" onClick={() => void v.act('account-slot-check', target)}>
+                          {tr('刷新')}
+                        </button>
+                        {finish(slotId) || (
+                          <button className="link" onClick={() => void login(slotId)}>
+                            {tr('重新登录')}
+                          </button>
+                        )}
+                        <button
+                          className="link wa-stop"
+                          disabled={removing && !slot.isSystem}
+                          onClick={() =>
+                            slot.isSystem ? void v.act('account-slot-remove', target) : ask(slotId)
+                          }
+                        >
+                          {slot.isSystem ? tr('断开连接') : tr('移除账号')}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </article>
+      ) : provider === 'gemini' ? (
+        <GeminiAccount
+          v={v}
+          extra={
+            <>
+              {add}
+              {finish('default') || (
+                <button type="button" className="link" onClick={() => void login('default')}>
+                  {tr('前往登录')}
+                </button>
+              )}
+            </>
+          }
+        />
+      ) : (
+        <WindowsAccount v={v} provider={provider} extra={add} />
+      )}
+      {edit && (
+        <Modal
+          title={edit.id ? tr('修改备注') : tr('添加账号')}
+          close={() => {
+            if (!busy) setEdit(undefined)
+          }}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void submit()
+            }}
+          >
+            <strong>{name}</strong>
+            <Field title={tr('账号备注')}>
+              <input
+                autoFocus
+                required
+                maxLength={24}
+                disabled={busy}
+                value={edit.label}
+                placeholder={tr('例如：工作')}
+                onChange={(e) => {
+                  setEdit({ ...edit, label: e.target.value })
+                  fail('')
+                }}
+              />
+            </Field>
+            {problem && <p role="alert">{problem}</p>}
+            {!edit.id && <small>{tr('登录信息单独保存，不影响本机 {0} 的登录状态', name)}</small>}
+            <ModalActions
+              close={() => {
+                if (!busy) setEdit(undefined)
+              }}
+            >
+              <button className="primary" disabled={busy || !edit.label.trim()}>
+                {edit.id ? tr('保存') : tr('前往登录')}
+              </button>
+            </ModalActions>
+          </form>
+        </Modal>
+      )}
+    </>
+  )
+}
+
 export function AccountSettings({ v }: { v: View }) {
   const [limit, quota] = useState(false)
   const [history, showHistory] = useState(false)
@@ -895,9 +1185,13 @@ export function AccountSettings({ v }: { v: View }) {
         </label>
       </div>
       <div className="quota-grid">
-        <AccountSlot v={v} provider="claude" />
-        <AccountSlot v={v} provider="codex" />
-        <AccountSlot v={v} provider="gemini" />
+        {providers.map((provider) =>
+          v.state.os === 'Windows' ? (
+            <WindowsProvider key={provider} v={v} provider={provider} manual={() => quota(true)} />
+          ) : (
+            <AccountSlot key={provider} v={v} provider={provider} />
+          ),
+        )}
       </div>
       <button className="pref-row pref-jump claude-tools" onClick={() => showHistory(true)}>
         <Logo name="Claude Code" />

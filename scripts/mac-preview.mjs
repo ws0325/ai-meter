@@ -1,11 +1,11 @@
 // Takes pictures of the Mac window with synthetic data. The pages are built in
 // memory and served on a private loopback port together with the fixture.
-//   node scripts/mac-preview.mjs <preview binary> <folder> [--language=en] [--shots=file.json] [--backdrop=image]
+//   node scripts/mac-preview.mjs <preview binary> <folder> [--language=en] [--shots=file.json] [--backdrop=image] [--profiles]
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { macState, now } from './fixture.mjs'
+import { macProfiles, macState, now } from './fixture.mjs'
 
 const [binary, folder] = process.argv.slice(2)
 const option = (name, fallback) =>
@@ -129,6 +129,17 @@ const state = macState(language)
 const samplePrice = state.prices[0]
 state.prices = [...state.prices, { ...samplePrice, id: 'older', from: '2025-12-01', input: 5 }]
 for (const w of state.accounts.gemini.windows) w.plan = 'AI Pro'
+if (process.argv.includes('--profiles') && !scanning) {
+  state.accountProfiles = macProfiles(language)
+  if (process.argv.includes('--expired')) {
+    const { reading } = state.accountProfiles.gemini.slots[1]
+    reading.verified = false
+    reading.message = '登录已过期，请重新登录'
+    state.accountProfiles.gemini.summary.verifiedCount--
+  }
+  for (const [id, pool] of Object.entries(state.accountProfiles)) state.accounts[id] = pool.slots[0].reading
+  state.windows = Object.values(state.accounts).flatMap((account) => account.windows)
+}
 // Exercise each non-standard price row without changing this week's totals.
 for (const model of ['demo-unlisted', 'codex-auto-review', 'deepseek-v4.1-flash-1017']) {
   state.events.unshift({ ...state.events[0], id: 'catalog-' + model, model, timestamp: now - 370 * 86400000 })
@@ -147,6 +158,22 @@ for (let i = 31; i < 215; i++) {
 // Exercise the very same announcement view before and after the deadline.
 const scenario = option('reset', 'upcoming')
 const feed = state.oneReset.feeds.codex
+// Standalone One Reset review scenes. All times use the synthetic clock.
+if (['dual', 'recovered', 'announcement', 'combined'].includes(scenario)) {
+  feed.previous.announcedAt = feed.previous.effectiveAt = now - 556 * 60000
+  feed.next.effectiveAt = now + 1392 * 60000 - 1
+  feed.latest = feed.next
+  if (scenario !== 'dual') feed.noticeKeys = ['next:' + feed.next.id]
+  if (scenario === 'recovered' || scenario === 'combined') {
+    state.oneReset.recoveries = [{ provider: 'codex', id: 'sample', minutes: 10080, before: 72, after: 0 }]
+  }
+  if (scenario === 'combined') {
+    const claude = state.oneReset.feeds.claude
+    claude.previous.effectiveAt = now - 60 * 60000
+    claude.unread = true
+    claude.noticeKeys = ['done:' + claude.previous.id]
+  }
+}
 if (['early', 'late', 'elapsed'].includes(scenario)) {
   const due = now - 30 * 60000
   const plan = { ...feed.next, effectiveAt: due }

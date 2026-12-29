@@ -28,6 +28,17 @@ test('finishing without an edit keeps existing preferences, swapping is explicit
     tourChoice({ ...prefs, islandMode: 'pinned' }, changeSide(pair, 1, 'qwen'))?.islandMode,
     'pinned',
   )
+  const display = {
+    islandStyle: 'icon',
+    islandNoNotchPosition: 'menuBar',
+    islandDisplayTarget: 'main',
+  } as const
+  assert.deepEqual(tourChoice({ ...prefs, ...display }, swapped), {
+    ...display,
+    islandMode: 'smart',
+    islandSlotCount: 2,
+    islandPinnedProviders: swapped,
+  })
 })
 
 test('Gemini sign-in launches only the official login command from a packaged resource', () => {

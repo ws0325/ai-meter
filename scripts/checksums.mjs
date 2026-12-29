@@ -4,7 +4,11 @@ import { join } from 'node:path'
 import { digest } from './runtimes.mjs'
 
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version
-const files = ['Windows-x64.exe', 'macOS-arm64.dmg'].map((name) => 'Argus-AI-Usage-' + version + '-' + name)
+const files = [
+  // The Windows updater constructs the published name on the client.
+  'Argus-AI-Usage-' + version + '-Windows-x64.exe',
+  'QuotaWink-' + version + '-macOS-arm64.dmg',
+]
 const lines = files.map((name) => {
   const path = join('release', name)
   if (!statSync(path).size) throw Error('Empty package: ' + name)

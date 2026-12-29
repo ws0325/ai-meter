@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 // Runs only in mac-account-layout's intercepted renderer. No system clipboard,
 // download directory or user profile is touched.
 import assert from 'node:assert/strict'
@@ -177,6 +178,23 @@ export async function checkShare(page, state, writes, locale, sizes) {
       locale + ' ' + width + ' share',
     )
   }
+  assert.match(await drawn(), /QuotaWink/)
+  const canvas = el('.m-share canvas')
+  const eyes = await canvas.evaluate((c) => {
+    const context = c.getContext('2d')
+    return [335, 689].map((x) => [...context.getImageData(Math.round(116 + (x * 96) / 1024), 142, 1, 1).data])
+  })
+  assert.deepEqual(eyes, [
+    [255, 208, 79, 255],
+    [255, 208, 79, 255],
+  ])
+  if (process.env.ARGUS_RESET_PREVIEWS) {
+    const encoded = await canvas.evaluate((c) => c.toDataURL().split(',')[1])
+    writeFileSync(
+      process.env.ARGUS_RESET_PREVIEWS + '/' + locale + '-share.png',
+      Buffer.from(encoded, 'base64'),
+    )
+  }
   assert.deepEqual(await el('.m-share canvas').evaluate((c) => [c.width, c.height]), [2400, 1350])
   for (let i = 0; i < 3; i++) {
     await el('.m-share .m-seg button').nth(i).click()
@@ -214,25 +232,40 @@ export async function checkShare(page, state, writes, locale, sizes) {
   const suggestions = el('.m-suggestion')
   await suggestions.first().waitFor()
   assert.equal(await suggestions.count(), 2)
-  const lite = suggestions.filter({ hasText: 'Pro Lite' })
+  const lite = suggestions.filter({ hasText: 'ChatGPT Pro 100' })
   assert.equal(await lite.locator('button').count(), 1)
   await lite.locator('button').click()
   assert.equal(await el('dialog input[name=platform]').inputValue(), 'Codex')
-  assert.equal(await el('dialog input[name=plan]').inputValue(), 'Pro Lite')
+  assert.equal(await el('dialog .expense-platform [role=combobox]').innerText(), 'ChatGPT')
+  assert.equal(await el('dialog input[name=plan]').inputValue(), 'Pro 100')
   assert.equal(await el('dialog input[name=amount]').inputValue(), '')
   await page.keyboard.press('Escape')
-  const pro = suggestions.filter({ hasText: 'Claude Code' })
-  await pro.locator('button').last().click()
-  assert.equal(await el('dialog input[name=amount]').inputValue(), '20')
-  await page.keyboard.press('Escape')
+  const pro = suggestions.filter({ hasText: 'Claude Pro' })
   const before = writes.length
-  await pro.locator('button').first().click()
+  await pro.locator('button').click()
+  const amount = el('dialog input[name=amount]')
+  assert.equal(await amount.inputValue(), '')
+  assert.equal(await amount.evaluate((input) => input.validity.valueMissing), true)
+  assert.equal(writes.slice(before).filter(([op]) => op === '/api/expense').length, 0)
+  await el('dialog select[name=currency]').selectOption('USD')
+  await amount.fill('20')
+  await el('dialog form button.primary').click()
   await pro.waitFor({ state: 'hidden', timeout: 5000 })
   assert.deepEqual(
     writes
       .slice(before)
       .filter(([op]) => op === '/api/expense')
       .map(([, r]) => r),
-    [{ kind: '订阅', platform: 'Claude Code', plan: 'Pro', currency: 'USD', day: '2026-12-01', amount: 20 }],
+    [
+      {
+        kind: '订阅',
+        platform: 'Claude Code',
+        client: 'Claude Code',
+        plan: 'Pro',
+        currency: 'USD',
+        day: '2026-12-01',
+        amount: 20,
+      },
+    ],
   )
 }

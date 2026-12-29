@@ -52,7 +52,7 @@ async function launch({ locale = 'zh-Hans', hasNotch = true, reducedMotion = 're
       window.webkit = {
         messageHandlers: {
           dashboardReady: { postMessage() {} },
-          claudeCLI: { postMessage: (action) => window.logins.push(action) },
+          accountLogin: { postMessage: (target) => window.logins.push(target) },
           nativeDashboard: {
             postMessage: (data) => {
               window.snapshot = JSON.parse(data)
@@ -99,6 +99,8 @@ async function checkLayout(locale) {
   const layouts = new Map()
   for (const [index, key] of labels.entries()) {
     await dialog.getByRole('heading', { name: tr(key), exact: true }).waitFor()
+    assert.equal(await stage.locator('.m-tour-speed').textContent(), tr('生成中'))
+    assert.doesNotMatch(await stage.textContent(), /tok\/s/)
     await page.waitForFunction(() => document.activeElement?.id === 'welcome-title')
     assert.ok(await island.evaluate((el) => el.isConnected), 'the stage must not restart between pages')
     for (const [frameWidth, height] of [
@@ -162,7 +164,7 @@ async function checkLayout(locale) {
       assert.deepEqual(clipped, [], stamp)
       assert.deepEqual(motion, [], 'reduce motion ' + stamp)
       assert.deepEqual(dots, [6, 6, 6].with(index, 18), stamp)
-      assert.deepEqual(text, ['24px', '14px'], stamp)
+      assert.deepEqual(text, ['22px', '12px'], stamp)
       if (!index) layouts.set(width, footer)
       else assert.deepEqual(footer, layouts.get(width), 'buttons moved ' + stamp)
     }
@@ -331,6 +333,8 @@ async function checkDemoQuotas(sample, remaining) {
   await button('继续').click()
   await button('继续').click()
   const select = dialog.locator('.m-tour-sides select').last()
+  assert.equal(await dialog.locator('.m-tour-sides select').first().getAttribute('aria-label'), '默认工具')
+  assert.equal(await select.getAttribute('aria-label'), '右侧 · 示例')
   const verify = async (expected) => {
     const id = await select.inputValue()
     const wing = await stage.locator('.m-tour-percent').allTextContents()
@@ -424,8 +428,14 @@ async function checkAccounts() {
     ['claude', 'Claude 登录已失效，请重新登录'],
   ])
   const block = Promise.withResolvers()
-  await page.route(origin + '/api/account-check', async (route) => {
-    const { provider } = route.request().postDataJSON()
+  const extra = { provider: 'gemini', slotId: 'abc123def456' }
+  const system = { provider: 'claude', slotId: 'default' }
+  state.accountProfiles = { gemini: { primaryId: extra.slotId, slots: [] } }
+  const checks = []
+  await page.route(origin + '/api/account-slot-check', async (route) => {
+    const target = route.request().postDataJSON()
+    checks.push(target)
+    const { provider } = target
     requests.push(provider)
     if (requests.length === 1) await block.promise
     const message = failures.get(provider) ?? ''
@@ -452,6 +462,9 @@ async function checkAccounts() {
   assert.match(await stage.locator('.m-tour-quota-row[data-tool="codex"]').innerText(), /87%/)
   await row('gemini').getByRole('button', { name: '连接' }).click()
   await row('gemini').getByRole('status').filter({ hasText: '完成登录' }).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.logins), [extra])
+  // A concurrent default change must never redirect a login already in flight.
+  state.accountProfiles.gemini.primaryId = 'default'
   await button('继续').click()
   await dialog.getByRole('heading', { name: labels[2] }).waitFor()
   await page.evaluate(() => window.dispatchEvent(new Event('meter-active')))
@@ -463,13 +476,14 @@ async function checkAccounts() {
   await claude.getByRole('status').filter({ hasText: '完成登录' }).waitFor()
   const fail = (detail) =>
     page.evaluate((op) => window.dispatchEvent(new CustomEvent('argus-login-failed', { detail: op })), detail)
-  await fail('codex-login')
+  await fail({ ...system, slotId: extra.slotId })
   await claude.getByRole('status').waitFor()
-  await fail('login')
+  await fail(system)
   await claude.getByText('未能打开终端，请检查客户端安装。').waitFor()
   await claude.getByRole('button', { name: '重试' }).click()
   await claude.getByText('已连接 · Pro').waitFor()
-  assert.deepEqual(await page.evaluate(() => window.logins), ['gemini-login', 'login'])
+  assert.deepEqual(await page.evaluate(() => window.logins), [extra, system])
+  assert.deepEqual(checks.slice(2), [extra, { ...extra, afterLogin: true }, system, system])
   assert.deepEqual(requests, ['codex', 'codex', 'gemini', 'gemini', 'claude', 'claude'])
   await button('上一步').click()
   await dialog.getByRole('heading', { name: labels[0] }).waitFor()

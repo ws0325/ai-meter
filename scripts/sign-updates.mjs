@@ -12,8 +12,10 @@ const extract = (key) =>
 const build = extract('CFBundleVersion')
 const key = extract('SUPublicEDKey')
 const id = extract('CFBundleIdentifier')
-const base = 'https://github.com/ws0325/argus-ai-usage/releases/download/v' + version + '/'
-const prefix = 'Argus-AI-Usage-' + version + '-'
+const base = 'https://github.com/ws0325/quotawink/releases/download/v' + version + '/'
+const macPrefix = 'QuotaWink-' + version + '-'
+// 1.8.x Windows clients construct the installer name themselves.
+const windowsPrefix = 'Argus-AI-Usage-' + version + '-'
 const account = 'ws0325.argus-ai-usage.mac'
 if (
   !/^\d+\.\d+\.\d+$/.test(version) ||
@@ -41,7 +43,7 @@ try {
   }
   // A Mac-only release carries forward the existing Windows feed unchanged.
   if (!process.argv.includes('--mac-only')) {
-    const installer = join('release', prefix + 'Windows-x64.exe')
+    const installer = join('release', windowsPrefix + 'Windows-x64.exe')
     const size = statSync(installer).size
     if (size < 1e6 || size > 256 * 1024 * 1024) throw Error('Invalid installer: ' + installer)
     const files = { x64: { size, sha256: digest(installer) } }
@@ -55,7 +57,7 @@ try {
     )
     console.log('Signed Windows x64 update metadata')
   }
-  const archive = prefix + 'macOS-arm64.dmg'
+  const archive = macPrefix + 'macOS-arm64.dmg'
   const file = join('release', archive)
   const mount = join(dir, 'disk')
   mkdirSync(mount)
@@ -71,11 +73,11 @@ try {
     file,
   ])
   try {
-    const app = join(mount, 'Argus AI Usage.app')
+    const app = join(mount, 'QuotaWink.app')
     const plist = readFileSync(join(app, 'Contents', 'Info.plist'))
     if (!plist.equals(readFileSync('mac/Info.plist'))) throw Error('Wrong Mac application metadata')
     execFileSync('codesign', ['--verify', '--all-architectures', '--deep', '--strict', app])
-    for (const binary of ['Argus AI Usage', 'node']) {
+    for (const binary of ['QuotaWink', 'node']) {
       const machine = execFileSync('lipo', ['-archs', join(app, 'Contents', 'MacOS', binary)], {
         encoding: 'utf8',
       }).trim()
@@ -90,10 +92,10 @@ try {
     `<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>Argus AI Usage</title>
+    <title>QuotaWink</title>
     <sparkle:bundleIdentifier>${id}</sparkle:bundleIdentifier>
     <item>
-      <title>Argus AI Usage ${version}</title>
+      <title>QuotaWink ${version}</title>
       <pubDate>${new Date().toUTCString()}</pubDate>
       <sparkle:version>${build}</sparkle:version>
       <sparkle:shortVersionString>${version}</sparkle:shortVersionString>

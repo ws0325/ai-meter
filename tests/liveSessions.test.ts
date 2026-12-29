@@ -88,7 +88,8 @@ test('Codex 跨扫描计时，批内按事件时序合并，计数去重，降�
   scan()
   const [done] = main.liveSessions(enabled, now)
   assert.equal(done.state, 'completed')
-  assert.equal(done.tokensPerSecond, 16.5)
+  // 40 in the first two seconds, then 30 in three. No tokens during the closing delay.
+  assert.equal(done.tokensPerSecond, (40 + 30) / (2 + 3))
   assert.equal(done.sessionTokens, 170)
   assert.equal(done.elapsedSeconds, 7)
   assert.deepEqual(main.snapshot(enabled, now), [])
@@ -125,7 +126,8 @@ test('Claude stop_reason 和同一消息的后续结束标记，强制重扫不�
   const [done] = main.liveSessions(enabled, now)
   assert.equal(done.state, 'completed')
   assert.equal(done.sessionTokens, 232)
-  assert.equal(done.tokensPerSecond, 8)
+  // No clock for the first sample. Request b took four seconds, including its last block.
+  assert.equal(done.tokensPerSecond, 16 / 4)
   assert.deepEqual(scan(true), [])
   appendFileSync(file, row(now, 'private-c', 'max_tokens'))
   scan()
@@ -141,7 +143,7 @@ test('Gemini 旧消息更正按文件修改时间刷新，速度只算输出及�
       sessionId: 'private-session',
       timestamp: initial,
       type: 'gemini',
-      model: 'gemini-3',
+      model: 'gemini-pro-agent',
       tokens: { input: 100, output, thoughts, total: 100 + output + thoughts },
       content: 'private-prompt',
     })
@@ -154,6 +156,7 @@ test('Gemini 旧消息更正按文件修改时间刷新，速度只算输出及�
   const [start] = main.liveSessions(enabled, now)
   assert.ok(Math.abs(start.updatedAt - first.getTime()) <= 1)
   assert.equal(start.sessionTokens, 115)
+  assert.equal(start.model, 'gemini-pro-agent')
   assert.equal(start.tokensPerSecond, null)
   appendFileSync(file, row(26, 9))
   const second = new Date(now - 1000)
@@ -333,22 +336,26 @@ test('Claude 等待首段输出、同请求增量、原样重传及重扫，账�
   appendFileSync(file, row(60, now - 5000))
   scan()
   const [second] = main.liveSessions(enabled, now - 5000)
-  assert.deepEqual([second.sessionTokens, second.tokensPerSecond], [110, 13.5])
-  appendFileSync(file, row(60, now - 5000) + row(60, now - 4000))
+  assert.deepEqual([second.sessionTokens, second.tokensPerSecond], [110, 60 / 4])
+  appendFileSync(file, row(60, now - 5000))
   assert.deepEqual(scan(), [])
   assert.deepEqual(main.liveSessions(enabled, now - 1501), [second])
   assert.equal(main.liveSessions(enabled, now)[0].state, 'completed')
+  appendFileSync(file, row(60, now - 4000))
+  scan()
+  assert.equal(main.liveSessions(enabled, now - 4000)[0].tokensPerSecond, 60 / 5)
   appendFileSync(file, row(80, now - 4000))
   const updated = new Date(now - 3000)
   utimesSync(file, updated, updated)
   scan()
   const [third] = main.liveSessions(enabled, now)
   assert.equal(third.sessionTokens, 130)
-  assert.ok(Math.abs(third.tokensPerSecond! - 12.275) < 0.01)
+  assert.ok(Math.abs(third.tokensPerSecond! - 80 / 6) < 0.01)
   appendFileSync(file, row(80, now - 2000, 'end_turn'))
   scan()
   const [done] = main.liveSessions(enabled, now)
   assert.equal(done.state, 'completed')
+  assert.equal(done.tokensPerSecond, 80 / 7)
   appendFileSync(file, start)
   assert.deepEqual(scan(), [])
   assert.deepEqual(scan(true), [])
@@ -673,7 +680,63 @@ test('无生命周期和审批的续写共用同一时钟，不把人等候的�
   const resumed = feed(202_000, 'thinking')
   assert.equal(resumed.elapsedSeconds, 2)
   assert.equal(resumed.sessionKey, waiting.sessionKey)
-  const next = feed(203_000, 'streaming', 150)
+  const next = feed(203_000, 'streaming', 120)
   assert.equal(next.elapsedSeconds, 3)
-  assert.equal(next.tokensPerSecond, 50)
+  assert.equal(next.tokensPerSecond, 120 / 3)
+})
+
+test('本轮输出按请求更正，200 毫秒以下的间隔合并，重复和同毫秒更正不重复计时', () => {
+  const at = Date.now()
+  const live = new LocalActivity(at)
+  const base = { key: 'claude' as const, session: 's', ended: false }
+  live.record({ ...base, at, start: true }, at)
+  const sample = (ms: number, id: string, output: number) => {
+    live.record({ ...base, at: at + ms, sample: { id, generated: output, total: output + 10 } }, at + ms)
+    const [s] = live.liveSessions(enabled, at + ms)
+    return [s.tokensPerSecond, s.sessionTokens]
+  }
+  assert.deepEqual(sample(100, 'a', 20), [null, 30])
+  assert.deepEqual(sample(199, 'a', 25), [null, 35])
+  assert.deepEqual(sample(200, 'a', 30), [150, 40])
+  assert.deepEqual(sample(300, 'a', 50), [150, 60])
+  assert.deepEqual(sample(500, 'a', 45), [90, 55])
+  assert.deepEqual(sample(1500, 'b', 105), [100, 170])
+  assert.deepEqual(sample(2500, 'b', 55), [40, 120])
+  assert.deepEqual(sample(2500, 'b', 55), [40, 120])
+  assert.deepEqual(sample(2500, 'b', 5), [20, 70])
+  assert.deepEqual(sample(3500, 'b', 5), [50 / 3.5, 70])
+})
+
+test('有明确耗时的客户端采用请求耗时，短间隔合并，订正时替换原耗时', () => {
+  const at = Date.now()
+  const live = new LocalActivity(at)
+  const sample = (ms: number, id: string, output: number, duration: number) => {
+    live.record({
+      key: 'opencode', session: 's', at: at + ms, ended: false,
+      sample: { id, generated: output, total: output + 10, duration },
+    }, at + ms)
+    return live.liveSessions(enabled, at + ms)[0].tokensPerSecond
+  }
+  assert.equal(sample(1000, 'a', 10, 100), null)
+  assert.equal(sample(2000, 'b', 20, 100), 30 / 0.2)
+  assert.equal(sample(6000, 'c', 50, 1800), 80 / 2)
+  assert.equal(sample(7000, 'c', 30, 800), 60 / 1)
+  assert.equal(sample(8000, 'c', 80, 900), 110_000 / 1100)
+})
+
+test('只给已知内部名和公开名保留命名空间、有效日期和强度，拒绝附加路径和任意文本', () => {
+  const now = Date.now()
+  for (const model of [
+    'google/gemini-pro-agent-high',
+    'models/gemini-pro-agent',
+    'gemini-pro-agent-20261227',
+    'gemini-4-hydrogen',
+    'gemini-pro-agent-private',
+    'google/gemini-pro-agent/extra',
+  ]) {
+    const activity = new LocalActivity(now - 1000, true)
+    activity.record({ key: 'gemini', session: 'sample', state: 'thinking', at: now, ended: false, model })
+    const [row] = activity.liveSessions(enabled, now)
+    assert.equal(row.model, /private|extra/.test(model) ? '' : model, model)
+  }
 })

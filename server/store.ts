@@ -1,7 +1,8 @@
-import { windowsLogSource } from './windowsLogs'
+import { antigravitySource, windowsLogSource } from './windowsLogs'
 import { combinedView, eventKey } from './combined'
 import { changedTokens, corrected } from './import'
 import { sourceDir } from './desktop'
+import { insideProfiles, sourceLedger } from './profiles'
 import { windowsTool } from './windowsTools'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
@@ -78,9 +79,18 @@ export function openStore(dir = root) {
     set('device', randomUUID().slice(0, 12))
     set('epoch', randomUUID())
   }
+  // Persist repaired defaults on upgrade. A worker opening the same ledger
+  // must not replace a price list just edited on the main connection.
+  const storedPrices = rawValue('prices')
+  if (storedPrices !== undefined) {
+    const repaired = JSON.stringify(withBuiltPrices(JSON.parse(storedPrices)))
+    if (repaired !== storedPrices)
+      db.prepare("UPDATE kv SET v=? WHERE k='prices' AND v=?").run(repaired, storedPrices)
+  }
   const device = get('device', '')
   const { updated, visible, viewEpoch } = combinedView(db, device, get, set)
   const sources = (): Source[] => {
+    const ledger = dir
     const detected = new Map<string, boolean>()
     function installedOnWindows(provider: 'codex' | 'claude') {
       if (!detected.has(provider)) {
@@ -90,7 +100,10 @@ export function openStore(dir = root) {
       return detected.get(provider)!
     }
     return directoryKeys.map((key) => {
-      const cfg = get<Partial<Source>>('src:' + key, {})
+      const saved = get<Partial<Source>>('src:' + key, {})
+      // Recheck saved custom roots as a directory may have been replaced
+      // by a link since it was configured. Never enumerate profile files.
+      const cfg: Partial<Source> = saved.dir && insideProfiles(ledger, saved.dir) ? { enabled: false } : saved
       const dir = cfg.dir || sourceDir(key)
       const cli =
         key === 'archive' ? 'codex' : key === 'claudeDesktop' && process.platform === 'win32' ? 'claude' : key
@@ -120,6 +133,8 @@ export function openStore(dir = root) {
         status: cfg.enabled ? '待扫描' : '未授权',
         ...get<Partial<Source>>('sync:' + key, {}),
       }
+      sourceLedger.set(source, ledger)
+      if (key === 'antigravity') return antigravitySource(source, cfg.enabled === false)
       return process.platform === 'win32' && process.env.AIMETER_DESKTOP === '1'
         ? windowsLogSource(source, cfg.enabled === false || !!cfg.dir)
         : source
@@ -152,26 +167,54 @@ export function openStore(dir = root) {
   const put = db.prepare('INSERT OR IGNORE INTO events(id,source,at,body) VALUES(?,?,?,?)')
   const gemini = db.prepare(`SELECT e.body, c.edited,
     (SELECT max(edited) FROM peer_events WHERE id=?) AS peerEdit
-    FROM events e LEFT JOIN sync_edits c ON c.id=e.id WHERE e.id=? AND e.source='gemini'`)
-  const replaceGemini = db.prepare("UPDATE events SET body=? WHERE id=? AND source='gemini'")
+    FROM events e LEFT JOIN sync_edits c ON c.id=e.id WHERE e.id=? AND e.source=?`)
+  const replaceGemini = db.prepare('UPDATE events SET body=? WHERE id=? AND source=?')
   const markEdit = db.prepare('INSERT OR REPLACE INTO sync_edits VALUES(?,?)')
   // Gemini CLI appends a revised snapshot with the same message ID. Unlike
   // a manual import, a historical rescan must not outrank a newer peer edit.
-  function correctGemini(u: Usage, mtime: number) {
-    if (!u.request || u.source !== 'gemini' || u.device !== device) return false
-    const raw = gemini.get(eventKey(u), u.id)
+  function correctGemini(u: Usage, mtime: number, code?: { previous?: string; inferred?: boolean }) {
+    if (!u.request || !['gemini', 'antigravity'].includes(u.source) || u.device !== device) return false
+    const raw = gemini.get(eventKey(u), u.id, u.source)
     const edited = Math.min(Date.now(), Math.floor(mtime))
-    if (!raw || edited < Number(raw.edited) || edited <= Number(raw.peerEdit)) return false
+    if (!raw) return false
     const old = JSON.parse(String(raw.body)) as Usage
     if (
       old.device !== device ||
       old.platform !== u.platform ||
       old.account !== u.account ||
-      old.request !== u.request ||
-      !changedTokens(old, u)
+      old.request !== u.request
     )
       return false
-    replaceGemini.run(JSON.stringify(corrected(old, u)), u.id)
+    const stale = edited < Number(raw.edited) || edited <= Number(raw.peerEdit)
+    const wasInferred = !!code?.previous && old.model === code.previous && old.session === u.session
+    // An inferred name never replaces a recorded name or a reply's own label.
+    if (code?.inferred && !wasInferred && (old.model || old.modelLabel))
+      u = { ...u, model: old.model, modelLabel: old.modelLabel, vendor: old.vendor }
+    const tokens = changedTokens(old, u)
+    const modelChanged = u.source === 'antigravity' && (!!u.model || wasInferred) && u.model !== old.model
+    if (stale || (!tokens && !modelChanged)) {
+      // A newly decoded public ID can enrich an edited row without touching
+      // its counters or winning a conflict with a newer edit on another device.
+      if (
+        u.source !== 'antigravity' ||
+        u.model !== old.model ||
+        !u.modelLabel ||
+        u.modelLabel === old.modelLabel ||
+        (stale && old.modelLabel)
+      )
+        return false
+      replaceGemini.run(JSON.stringify({ ...old, modelLabel: u.modelLabel }), u.id, u.source)
+      return true
+    }
+    // corrected() deliberately retains a missing model on ordinary imports.
+    // Only a confirmed prior inference lets a reread clear the wrong price.
+    const next = tokens ? corrected(old, u) : old
+    if (modelChanged) {
+      next.model = u.model
+      next.modelLabel = u.modelLabel
+      next.vendor = u.vendor
+    }
+    replaceGemini.run(JSON.stringify(next), u.id, u.source)
     markEdit.run(u.id, edited)
     return true
   }
@@ -207,6 +250,13 @@ export function openStore(dir = root) {
     windows: windows(),
     names: get('names', {}),
   })
+  // Positive list only. No KV dump, data directory walk, client state or
+  // restored copies of account windows are part of the portable ledger.
+  function backupData(): Data {
+    const backup = data()
+    backup.windows = backup.windows.filter((window) => window.origin !== '账号')
+    return backup
+  }
   const lastClaudeStmt = db.prepare(
     `SELECT max(at) AS latest FROM events WHERE source IN ('claude','claude-import')`,
   )
@@ -232,6 +282,7 @@ export function openStore(dir = root) {
     sources,
     device,
     data,
+    backupData,
     all,
   }
 }

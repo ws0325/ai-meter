@@ -1,3 +1,4 @@
+import { LightLegend } from './mac/islandShape'
 import { Card, Button, Switch, Segmented } from './mac/parts'
 import { AccentPicker } from './accent'
 const host = () => (window as any).webkit?.messageHandlers
@@ -224,7 +225,7 @@ export function IslandSettings({ v }: Props) {
       <>
         <div className="m-title">
           <h1>{tr('灵动岛与菜单栏')}</h1>
-          <p>{tr('悬停预览，点按展开。所有 Mac 都能从菜单栏打开。')}</p>
+          <p>{tr('悬停预览，点按展开，也可从菜单栏图标打开')}</p>
         </div>
         <IslandIntro
           v={v}
@@ -243,6 +244,9 @@ export function IslandSettings({ v }: Props) {
             </div>
           }
         />
+        <Card title={tr('状态灯')} note={tr('图标外圈的颜色表示工具当前的状态')}>
+          <LightLegend />
+        </Card>
         <Card>
           <div className="m-rule">
             <span>
@@ -431,7 +435,7 @@ export function Privacy({ v }: Props) {
           <h1>{tr('隐私')}</h1>
           <p>
             {tr(
-              '用量和匿名标识保存在本机。桌面版默认每天从 GitHub 检查更新，点击更新后才会下载，可在菜单栏或托盘关闭。账号核实、设备同步、价格汇率更新和网关按需联网。手动输入的 API 密钥不保存。',
+              '用量和匿名标识保存在本机。启动、打开窗口和每天上午 9 点检查汇率及模型价格。新型号缺价时自动补查，必要时下载 models.dev 公开价格库，不发送模型名称或用量。默认检查 GitHub 新版，点击更新才下载，可在菜单栏或托盘关闭检查。刷新账号额度、同步和网关按需联网，手输密钥不保存。',
             )}
           </p>
         </div>
@@ -459,7 +463,7 @@ export function Privacy({ v }: Props) {
           windowsDesktop
             ? tr('Windows 默认从 GitHub 检查新版本，点击下载后获取安装包。可在通用设置中关闭自动检查。')
             : tr(
-                '用量和匿名标识保存在本机。桌面版默认每天从 GitHub 检查更新，点击更新后才会下载，可在菜单栏或托盘关闭。账号核实、设备同步、价格汇率更新和网关按需联网。手动输入的 API 密钥不保存。',
+                '用量和匿名标识保存在本机。启动、打开窗口和每天上午 9 点检查汇率及模型价格。新型号缺价时自动补查，必要时下载 models.dev 公开价格库，不发送模型名称或用量。默认检查 GitHub 新版，点击更新才下载，可在菜单栏或托盘关闭检查。刷新账号额度、同步和网关按需联网，手输密钥不保存。',
               )
         }
       >

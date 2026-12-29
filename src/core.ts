@@ -1,6 +1,7 @@
+export { costKind, paidValue, spending } from '../shared/spending'
 import { tr } from './i18n'
 import { windowsDesktop, windowsRequest } from './windows'
-import type { State, Usage, Expense, Currency } from '../shared/types'
+import { sessionShowsRate, type LiveSession, type State, type Usage, type Expense, type Currency } from '../shared/types'
 import { pricing } from '../shared/pricing'
 import Papa from 'papaparse'
 const key = location.hash.slice(1) || sessionStorage.getItem('meter-session') || ''
@@ -15,13 +16,23 @@ export async function api<T = any>(op: string, data: unknown = {}): Promise<T> {
     body: JSON.stringify(data),
     headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
   })
-  if (res.status === 403) throw Error(tr('本次访问已失效，请从 Argus AI Usage 重新打开'))
+  if (res.status === 403) throw Error(tr('本次访问已失效，请从 QuotaWink 重新打开'))
   const json = await res.json()
   if (!res.ok) throw Error(json.error)
   return json
 }
+export const paymentCount = (n: number) => (n === 1 ? tr('1 笔付款') : n + tr(' 笔付款'))
 export const full = (v?: number) =>
   v == null ? '—' : v.toLocaleString('en-US', { maximumFractionDigits: 4 })
+export function sessionRate({ state, tokensPerSecond: rate }: LiveSession) {
+  if (!sessionShowsRate(state) || rate == null || !Number.isFinite(rate) || rate <= 0) return null
+  const digits = rate < 10 ? 1 : 0
+  const value =
+    rate < 0.1
+      ? '<0.1'
+      : rate.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+  return tr('平均 {0} tok/s', value)
+}
 import { compactTokens } from '../shared/tokenUnits'
 import { locale } from './i18n'
 export const compact = (n?: number, precision = 2) => compactTokens(n, precision, locale)
@@ -142,11 +153,6 @@ export function context(s: State) {
   }
 }
 export type Row = ReturnType<typeof enrich>
-export const costKind = (x: Expense) => !['充值', '赠送'].includes(x.kind)
-export const paidValue = (x: Expense, ctx: ReturnType<typeof context>) => {
-  const v = ctx.convert(x.amount, x.currency, x.day)
-  return v === undefined ? undefined : v * (x.kind === '抵扣' ? -1 : 1)
-}
 export function summarize(rows: Row[]) {
   const total = sum(rows, (x) => x.total),
     priced = sum(rows, (x) => (x.equiv == null ? undefined : x.total))
@@ -194,7 +200,6 @@ export function exportRows(file: string, rows: object[], format: string) {
   )
 }
 import type { Pane } from './navigation'
-export { names } from './navigation'
 export type View = {
   state: State
   accent: ReturnType<typeof import('./accent').useAccent>
@@ -205,6 +210,7 @@ export type View = {
   ctx: ReturnType<typeof context>
   all: Row[]
   rows: Row[]
+  platform?: string
   expenses: Expense[]
   today: string
   from: string

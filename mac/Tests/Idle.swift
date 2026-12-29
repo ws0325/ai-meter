@@ -12,11 +12,81 @@ final class IdleProbe: NSObject, NSApplicationDelegate {
 
   static func main() {
     let app = NSApplication.shared
-    let owner = IdleProbe()
     app.setActivationPolicy(.prohibited)
-    app.delegate = owner
-    withExtendedLifetime(owner) { app.run() }
+    #if ISLAND_TESTS
+      // Standalone, service-free check. The ordinary script also samples
+      // the real service below against its isolated 1,000-record fixture.
+      verifyRest()
+    #else
+      let owner = IdleProbe()
+      app.delegate = owner
+      withExtendedLifetime(owner) { app.run() }
+    #endif
   }
+
+  #if ISLAND_TESTS
+    static func verifyRest() {
+      let screen = NSScreen.screens.first!.frame
+      let frame = CGRect(x: screen.minX, y: screen.minY, width: 640, height: 360)
+      let visible = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height - 24)
+      let placement = IslandPlacement(
+        frame: frame, visible: visible,
+        inset: 0, left: nil, right: nil, anchor: nil)
+      let now = Date().timeIntervalSince1970 * 1000
+      var islands = [MeterIsland]()
+      for style in IslandStyle.allCases {
+        let menu = MeterBar(
+          server: URL(string: "http://127.0.0.1:1/")!, test: true, quotaChanged: {}, reveal: { _ in })
+        menu.setIslandPreferences(.init(style: style))
+        let island = MeterIsland(bar: menu, placement: placement, test: true)
+        island.testRunEffects = true
+        let panel = island.testPanel
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 3)
+        panel.orderBack(nil)
+        let session = MeterSummary.LiveSession(
+          provider: "Codex", model: "", state: .thinking, tokensPerSecond: nil,
+          sessionTokens: 12, elapsedSeconds: 1, updatedAt: now, activeUntil: now + 600_000)
+        var sample = MeterSummary(
+          quotaDisplay: .used, deviceCount: 1, busy: false, failed: false,
+          currency: "USD", zone: "UTC", at: now, lastClaude: nil, claudeEnabled: false,
+          threshold: 85, periods: [], windows: [], checking: false, accounts: [],
+          liveSessions: [session])
+        menu.summary = sample
+        precondition(island.hasAttachedContent == (style != .pure))
+        island.preview()
+        precondition(island.hasAttachedContent && island.hasScheduledWork)
+        // Exercise real deadlines and display callbacks before the teardown.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        island.collapse()
+        sample.liveSessions = []
+        menu.summary = sample
+        islands.append(island)
+      }
+      func verify() {
+        for island in islands {
+          precondition(!island.hasAttachedContent && !island.hasScheduledWork && island.nextExpiry == nil)
+          let panel = island.testPanel
+          let view = panel.contentView!
+          precondition(panel.ignoresMouseEvents && view.trackingAreas.count == 1)
+          precondition(view.subviews.isEmpty && (view.layer?.sublayers ?? []).isEmpty)
+          precondition((view.layer?.animationKeys() ?? []).isEmpty)
+        }
+      }
+      verify()
+      let before = IslandCanvas.frameCallbacks
+      print("Callbacks before idle:", before)
+      let start = ProcessInfo.processInfo.systemUptime
+      let until = Date().addingTimeInterval(60)
+      while Date() < until {
+        RunLoop.main.run(until: min(until, Date().addingTimeInterval(1)))
+        verify()
+      }
+      precondition(ProcessInfo.processInfo.systemUptime - start >= 59.99)
+      precondition(IslandCanvas.frameCallbacks == before)
+      islands.forEach { $0.stop() }
+      print("Idle, 60 s, icon/status/pure: 0 hosting views, timers, light layers and display callbacks")
+    }
+  #endif
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     // A pending approval never schedules a breath or a ticking timer.
@@ -40,11 +110,10 @@ final class IdleProbe: NSObject, NSApplicationDelegate {
     service.currentDirectoryURL = base
     service.arguments = ["--optimize-for-size", base.appendingPathComponent("server.mjs").path]
     service.environment = [
-      "HOME": home.path, "AI_METER_HOME": base.appendingPathComponent("data").path,
+      "HOME": home.path, "ARGUS_OFFLINE_PRICES": "1", "AI_METER_HOME": base.appendingPathComponent("data").path,
       "PATH": "/usr/bin:/bin", "AIMETER_PARENT": String(getpid()), "AIMETER_DESKTOP": "1",
       "AIMETER_ISLAND": "1",
-      // This fixture measures the hidden, live-only idle baseline. Smart
-      // mode intentionally keeps the selected providers visible at rest.
+      // Keep the live-only baseline for comparisons with previous versions.
       "AIMETER_ISLAND_PREFERENCES":
         #"{"islandSlotCount":2,"islandMode":"live","islandPinnedProviders":["claude","codex"]}"#,
     ]
@@ -83,7 +152,7 @@ final class IdleProbe: NSObject, NSApplicationDelegate {
       DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
         guard menu.rendered, menu.summary?.activeTools?.isEmpty == true,
           menu.summary?.liveSessions?.isEmpty == true,
-          self.island?.hasAttachedContent == false
+          self.island?.hasAttachedContent == false, self.island?.hasScheduledWork == false
         else { exit(1) }
         print("ready")
         fflush(stdout)

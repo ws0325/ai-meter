@@ -3,6 +3,7 @@ import test from 'node:test'
 import type { Price } from '../shared/types'
 import { priceCatalog, searchCatalog } from '../src/mac/priceCatalog'
 import { mergePrices } from '../server/priceUpdates'
+import { catalogUrl } from '../shared/pricing'
 
 const base: Price = {
   id: 'flash',
@@ -123,4 +124,57 @@ test('搜索穿透未用分组和历史版本，按日期、来源、型号或�
   }
   assert.equal(searchCatalog(catalog, 'big-pickle').rows.length, 1)
   assert.equal(searchCatalog(catalog, ' ').unused.length, 1)
+})
+
+test('内部名与标签按公开名称计价，日期后缀仍为估算，原名和实际报价均可搜索', () => {
+  const pro = { ...base, id: 'pro', model: 'gemini-3.1-pro-preview' }
+  const previous = { ...pro, id: 'prior', from: '2026-10-19', source: 'previous' }
+  const hydrogen = {
+    ...base,
+    id: 'catalog-gemini-4-hydrogen',
+    model: 'gemini-4-hydrogen',
+    source: catalogUrl,
+    reference: true,
+  }
+  const events = [
+    { ...use('gemini-pro-agent'), modelLabel: hydrogen.model },
+    { ...use('internal-new'), modelLabel: hydrogen.model },
+    use(base.model + '-1017'),
+  ]
+  const catalog = priceCatalog(events, [pro, previous, hydrogen, base], '2026-12-28')
+  assert.equal(catalog.missing, 0)
+  assert.equal(catalog.priced, 3)
+  assert.deepEqual(catalog.unused, [])
+  assert.deepEqual(catalog.rows, [
+    { kind: 'translated', model: 'gemini-pro-agent', price: pro, history: [previous] },
+    { kind: 'translated', model: 'internal-new', price: hydrogen },
+    { kind: 'estimate', model: base.model + '-1017', price: base },
+  ])
+  for (const term of ['gemini-pro-agent', pro.model, 'previous'])
+    assert.deepEqual(searchCatalog(catalog, term).rows, [catalog.rows[0]])
+  for (const term of ['internal-new', hydrogen.model, 'models.dev'])
+    assert.deepEqual(searchCatalog(catalog, term).rows, [catalog.rows[1]])
+  const literal = { ...manual, model: 'gemini-pro-agent' }
+  const override = priceCatalog(events, [literal, pro, hydrogen, base], '2026-12-28')
+  assert.deepEqual(override.rows[0], { kind: 'version', model: literal.model, price: literal })
+  assert.deepEqual(
+    override.unused.map((row) => row.model),
+    [pro.model],
+  )
+})
+
+test('同一内部名的不同标签独立核价，不能把有价记录的标签套给未识别的请求', () => {
+  const flash = { ...base, id: 'flash', model: 'gemini-3.8-flash' }
+  const pro = { ...base, id: 'pro', model: 'gemini-3.1-pro-preview' }
+  const events = [flash.model, pro.model, undefined].map((modelLabel) => ({
+    ...use('internal'),
+    modelLabel,
+  }))
+  const catalog = priceCatalog(events, [pro, flash], '2026-12-28')
+  assert.equal(catalog.missing, 1)
+  assert.equal(catalog.priced, 2)
+  assert.deepEqual(
+    catalog.rows.map((row) => ('price' in row ? row.price.model : row.kind)),
+    ['missing', flash.model, pro.model],
+  )
 })

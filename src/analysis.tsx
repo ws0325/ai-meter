@@ -1,6 +1,8 @@
+import { billName, usageName } from '../shared/plans'
+import { displayModel } from '../shared/modelNames'
 import { ModalActions } from './ui'
 import { Board } from './board'
-import { sessionLabels, sessionRunning, sessionShowsRate } from '../shared/types'
+import { sessionLabels, sessionRunning } from '../shared/types'
 import { sessionAt } from '../shared/sessions'
 export { sessionAt } from '../shared/sessions'
 import { tr } from './i18n'
@@ -19,7 +21,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react'
-import { type View, type Row, sum, full, compact, ranked, pct, summarize, unique, paidValue } from './core'
+import { type View, type Row, sum, full, compact, ranked, pct, summarize, unique, paidValue, sessionRate } from './core'
 import { Panel, Select, Tabs, Empty, Table, Activity, Modal, form, Field, Brand, Logo } from './ui'
 import { KPI, palette, points } from './dashboard'
 import { exportReport, observations, reportModes, reportRows } from './report'
@@ -49,7 +51,7 @@ function useFilters(v: View, project = true) {
   const rows = v.rows.filter(
     (r) =>
       list.every(([name, get]) => !filters[name] || filters[name] === get(r)) &&
-      [r.model, r.projectName, r.session, r.client, r.provider, r.vendor].some((x) =>
+      [r.model, displayModel(r.model), r.modelLabel, r.projectName, r.session, r.client, r.provider, r.vendor].some((x) =>
         x?.toLowerCase().includes(search.toLowerCase()),
       ),
   )
@@ -163,7 +165,7 @@ function Distribution({ rows, v, model = true }: { rows: Row[]; v: View; model?:
               <div key={r.name}>
                 <span>
                   {model && <Logo name={r.name} size={17} />}
-                  {r.name}
+                  <span title={r.name}>{model ? displayModel(r.name) : r.name}</span>
                 </span>
                 <div className="meter">
                   <i style={{ width: max && n ? (100 * n) / max + '%' : '0%', background: palette[i] }} />
@@ -255,7 +257,7 @@ export function Models({ v }: { v: View }) {
                     return (
                       <tr key={g.name} className="click" onClick={() => choose(g.name)}>
                         <td>
-                          <Brand name={g.name} />
+                          <span title={g.name}><Brand name={metric === '模型' ? displayModel(g.name) : g.name} /></span>
                         </td>
                         <td title={full(g.total)}>
                           <strong>{compact(g.total)}</strong>
@@ -288,7 +290,7 @@ export function Models({ v }: { v: View }) {
       />
 
       {target && (
-        <Modal title={target.name} close={() => choose('')} wide>
+        <Modal title={metric === '模型' ? displayModel(target.name) : usageName(target.name)} close={() => choose('')} wide>
           <Paging list={target.items} v={v} />
         </Modal>
       )}
@@ -460,6 +462,7 @@ function LiveCards({ v, client }: { v: View; client: string }) {
         <div className="live-cards">
           {sessions.map((s, index) => {
             const running = sessionRunning(s.state)
+            const rate = sessionRate(s)
             const seconds = Math.floor(
               s.elapsedSeconds + (running ? Math.max(0, v.now - s.updatedAt) / 1000 : 0),
             )
@@ -467,16 +470,14 @@ function LiveCards({ v, client }: { v: View; client: string }) {
               <article key={s.sessionKey ?? index} data-state={s.state} data-running={running}>
                 <Logo name={s.provider} size={24} />
                 <div className="session-name">
-                  <strong>{s.model || s.provider}</strong>
+                  <strong title={s.model}>{displayModel(s.model) || usageName(s.provider)}</strong>
                   <span>
-                    {s.model && s.provider + ' · '}
+                    {s.model && usageName(s.provider) + ' · '}
                     <b>{tr(sessionLabels[s.state])}</b>
                   </span>
                 </div>
                 <div className="session-speed">
-                  {sessionShowsRate(s.state) && (
-                    <strong>{s.tokensPerSecond == null ? '—' : s.tokensPerSecond.toFixed(1)} tok/s</strong>
-                  )}
+                  {rate && <strong>{rate}</strong>}
                   <span>
                     {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} ·{' '}
                     {compact(s.sessionTokens)} tok
@@ -644,7 +645,7 @@ export function Reports({ v }: { v: View }) {
             {v.expenses.map((e) => (
               <tr key={e.id}>
                 <td>{e.day}</td>
-                <td>{e.platform}</td>
+                <td>{e.kind === '订阅' ? billName(e) : e.platform}</td>
                 <td>{tr(e.kind)}</td>
                 <td>
                   {e.currency} {e.amount}
@@ -665,14 +666,14 @@ export function Reports({ v }: { v: View }) {
               tr('输入'),
               tr('缓存读'),
               tr('输出'),
-              tr('实际支出'),
+              tr('本期付款'),
               tr('充值'),
               tr('覆盖率'),
             ]}
           >
             {report.map((x) => (
               <tr key={x.group}>
-                <td>{x.group}</td>
+                <td title={x.group}>{mode === '模型' ? displayModel(x.group) : mode === '平台' ? usageName(x.group) : x.group}</td>
                 <td className="blue">{v.ctx.fmt(x.apiEquivalent)}</td>
                 <td>{compact(x.total)}</td>
                 <td>{full(x.requests)}</td>

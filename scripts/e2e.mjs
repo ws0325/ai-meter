@@ -24,7 +24,7 @@ echo "Current session: 71% used · resets $(/bin/date -u -v+1d '+%b %d') at 12pm
   { mode: 0o700 },
 )
 const child = spawn(process.execPath, ['dist/server.mjs'], {
-  env: { ...process.env, HOME: home, AI_METER_HOME: home },
+  env: { ...process.env, HOME: home, ARGUS_OFFLINE_PRICES: '1', AI_METER_HOME: home },
   stdio: ['ignore', 'pipe', 'inherit'],
 })
 const url = String((await once(child.stdout, 'data'))[0]).trim(),
@@ -144,15 +144,15 @@ try {
   const swatches = page.getByRole('radiogroup', { name: '界面强调色' })
   assert.equal(await swatches.getByRole('radio').count(), 6)
   const saveColor = page.waitForResponse((r) => r.url() === root + '/api/prefs')
-  await swatches.getByRole('radio', { name: 'Argus 钴蓝' }).check()
+  await swatches.getByRole('radio', { name: '钴蓝' }).check()
   assert.ok((await saveColor).ok())
   assert.deepEqual((await post('state')).prefs, { ...savedBefore, accentColor: 'cobalt' })
   await page.reload()
   await page.locator('html[data-accent=cobalt] main').waitFor()
   await nav(7)
-  assert.ok(await swatches.getByRole('radio', { name: 'Argus 钴蓝' }).isChecked())
+  assert.ok(await swatches.getByRole('radio', { name: '钴蓝' }).isChecked())
   const keyboardSave = page.waitForResponse((r) => r.url() === root + '/api/prefs')
-  await swatches.getByRole('radio', { name: 'Argus 钴蓝' }).press('ArrowRight')
+  await swatches.getByRole('radio', { name: '钴蓝' }).press('ArrowRight')
   assert.ok((await keyboardSave).ok())
   assert.ok(await swatches.getByRole('radio', { name: '星云鸢尾紫' }).isChecked())
   // A different settings form or older client can save without the new key.
@@ -171,22 +171,24 @@ try {
     await click('一个工具')
     assert.deepEqual(
       await preview.locator('.intro-wing').evaluateAll((nodes) => nodes.map((n) => n.dataset.provider)),
-      ['claude', 'gemini'],
+      ['gemini'],
     )
-    await click('一个槽位')
+    assert.deepEqual(await preview.locator('.intro-reading').allTextContents(), ['生成中'])
+    await click('1 个')
     await page.locator('.intro-island select:enabled').selectOption('gemini')
-    await preview.locator('[data-provider=gemini]').waitFor()
+    assert.equal(await preview.getAttribute('data-count'), '0')
     await click('一个工具')
     await preview.locator('[data-provider=codex]').waitFor()
     await click('空闲')
-    await preview.locator('[data-provider=gemini]').waitFor()
+    assert.equal(await preview.getAttribute('data-count'), '0')
     await mode('live').click()
     assert.equal(await page.locator('.intro-island select').count(), 0)
-    await click('两个槽位')
+    await click('2 个')
     assert.equal(await preview.getAttribute('data-count'), '2')
-    await click('一个槽位')
+    assert.deepEqual(await preview.locator('.intro-reading').allTextContents(), ['生成中', '生成中'])
+    await click('1 个')
     await mode('pinned').click()
-    await click('两个槽位')
+    await click('2 个')
     await preview.locator('[data-provider=gemini]').waitFor()
     assert.equal(
       await page.locator('.intro-island select').last().locator('option[value=gemini]').isDisabled(),
@@ -333,7 +335,9 @@ try {
   assert.equal(await page.getByRole('button', { name: '添加账单', exact: true }).count(), 1)
   await click('添加账单')
   assert.equal(await field('kind').inputValue(), '订阅')
-  await field('platform').fill('Claude Code')
+  await page.locator('dialog .expense-platform [role=combobox]').click()
+  await page.locator('dialog [role=listbox]').getByRole('option', { name: 'Claude', exact: true }).click()
+  assert.equal(await field('platform').inputValue(), 'Claude')
   await field('amount').fill('20')
   await field('plan').fill('Pro')
   await click('保存账单')
@@ -347,6 +351,11 @@ try {
   await field('platform').fill('DeepSeek')
   await field('amount').fill('100')
   await click('保存账单')
+  // 这笔充值属于另一个平台，先解除之前从 Claude Code 下钻带来的筛选。
+  await modal().waitFor({ state: 'hidden' })
+  await nav(0)
+  await page.getByLabel('筛选平台').selectOption('全部平台')
+  await nav(4)
   await wait('$100.00')
   assert.equal(await page.locator('.kpi.paid .kvalue').innerText(), '$20.00')
   await click('额度与重置')
@@ -484,7 +493,7 @@ try {
   await nav(0)
   await nav(7)
   await click('额度与重置')
-  assert.equal(await page.locator('.account-panel').getByRole('button', { name: '连接并核实' }).count(), 2)
+  assert.equal(await page.locator('.account-panel').getByRole('button', { name: '连接账号' }).count(), 2)
   await nav(0)
   await click('登录 Claude Code')
   await page.locator('main[data-settings="accounts"]').waitFor()
@@ -607,7 +616,7 @@ try {
     'codex-login',
   ])
   await click('断开')
-  await wait('已停止核实，不会退出原账号')
+  await wait('已停止刷新，不会退出原账号')
   assert.equal((await post('state')).accounts.claude, undefined)
   await nav(0)
   console.log('✓ login return, native Codex command, authenticated CLI reading, manual cadence, disconnect')

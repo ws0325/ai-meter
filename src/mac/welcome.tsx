@@ -40,9 +40,9 @@ export function MacWelcome({ v, language, close }: Props) {
   const sentences = [
     empty
       ? tr('用过 Claude Code、Codex 等工具后会自动出现，也可以自己选文件夹。')
-      : tr('Argus 只读取用量数字，不读对话内容。记录留在这台 Mac 上。'),
-    tr('在官方页面登录，Argus 不会看到你的密码。也可以以后再连。'),
-    tr('鼠标移上去看一眼，点一下展开。'),
+      : tr('QuotaWink 只读取用量数字，不读对话内容。记录留在这台 Mac 上。'),
+    tr('在官方页面登录，QuotaWink 不会看到你的密码。也可以以后再连。'),
+    tr('悬停预览，点按展开，也可从菜单栏图标打开'),
   ]
   useLayoutEffect(() => {
     const modal = dialog.current!
@@ -81,7 +81,9 @@ export function MacWelcome({ v, language, close }: Props) {
     setStep(next)
   }
   const side = (i: 0 | 1) => {
-    const label = i ? tr('右边') : tr('左边')
+    const label = v.state.islandPreferences?.islandMode === 'pinned'
+      ? i ? tr('右侧') : tr('左侧')
+      : i ? tr('右侧') + ' · ' + tr('示例') : tr('默认工具')
     return (
       <label>
         <small>{label}</small>

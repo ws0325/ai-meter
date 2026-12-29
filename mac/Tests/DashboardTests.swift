@@ -47,6 +47,7 @@ import AppKit
     precondition(DashboardPage.resolve("gateway")?.page == .sources)
     precondition(DashboardPage.expectedRoutes.count == 19)
     print("Dashboard navigation, pending destination and search OK")
+    try! testAccountLogin()
     testPlan()
   }
 
@@ -103,6 +104,14 @@ import AppKit
     let model = DashboardModel()
     var events: [String] = []
     model.deliver = { key, target in events.append(key + target) }
+    model.update(#"{"route":"0"}"#)
+    for provider in ["Claude Code", "Codex", "Gemini CLI", "Gemini · Antigravity", "Qwen Code",
+                     "Kimi Code", "ZCode", "OpenCode"] {
+      model.focusSession(provider)
+      precondition(events == ["focusSession" + provider] && model.page == .live)
+      model.update(#"{"route":"5"}"#)
+      events.removeAll()
+    }
     model.update(#"{"route":"0"}"#)
     model.openSearchResult(share!)
     guard events == ["focusActivity"] else {
@@ -177,6 +186,22 @@ import AppKit
   }
 
   static func testUpdates() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+    let start = calendar.date(from: DateComponents(year: 2026, month: 3, day: 7, hour: 8, minute: 58))!
+    var clock = DashboardSchedule()
+    precondition(clock.advance(at: start, opening: true, calendar: calendar))
+    precondition(clock.next == start.addingTimeInterval(120))
+    precondition(!clock.advance(at: start.addingTimeInterval(60), opening: false, calendar: calendar))
+    precondition(clock.advance(at: start.addingTimeInterval(120), opening: false, calendar: calendar))
+    // The next 09:00 crosses spring DST and is only 23 hours later.
+    precondition(clock.next == start.addingTimeInterval(120 + 23 * 3600))
+    precondition(!clock.advance(at: start.addingTimeInterval(125), opening: false, calendar: calendar))
+    precondition(clock.advance(at: start.addingTimeInterval(200), opening: true, calendar: calendar))
+    let wake = start.addingTimeInterval(72 * 3600)
+    precondition(clock.advance(at: wake, opening: false, calendar: calendar))
+    precondition(!clock.advance(at: wake, opening: false, calendar: calendar))
+    print("09:00, reopen, sleep catchup and DST OK")
     let info = try! PropertyListSerialization.propertyList(
       from: Data(contentsOf: URL(fileURLWithPath: "mac/Info.plist")), format: nil
     ) as! [String: Any]
@@ -216,12 +241,56 @@ import AppKit
     print("Daily update reminder, dismissal, modal priority, reopen and stale buttons OK")
   }
 
+  static func testAccountLogin() throws {
+    let file = FileManager.default
+    let home = file.temporaryDirectory.appendingPathComponent("Synthetic ' " + UUID().uuidString)
+      .resolvingSymlinksInPath()
+    let id = "abcdef123456"
+    let folder = home.appendingPathComponent("Library/Application Support/Argus AI Usage/profiles/codex/" + id)
+    try file.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    defer { try? file.removeItem(at: home) }
+    func profile(_ id: String) -> DashboardAccountLogin? {
+      DashboardAccountLogin(["provider": "codex", "slotId": id], home: home)
+    }
+    precondition(profile("default")?.directory == nil && profile("default") != nil)
+    precondition(profile("../" + id) == nil && profile(id.uppercased()) == nil && profile("") == nil)
+    precondition(DashboardAccountLogin(["provider": "codex", "path": "/tmp"], home: home) == nil)
+    let target = profile(id)!
+    precondition(target.directory?.path == folder.path)
+    let script = home.appendingPathComponent("Test ' command")
+    try Data("#!/bin/sh\n[ \"$ARGUS_PROFILE_DIR\" = \"$EXPECTED\" ]\n".utf8).write(to: script)
+    try file.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let process = Process()
+    process.executableURL = try target.launcher(for: script)
+    process.environment = ["EXPECTED": folder.path, "HOME": home.path]
+    try process.run()
+    process.waitUntilExit()
+    precondition(process.terminationStatus == 0 && !file.fileExists(atPath: process.executableURL!.path))
+    try file.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+    precondition(profile(id) == nil)
+    try file.removeItem(at: folder)
+    try file.createSymbolicLink(at: folder, withDestinationURL: home)
+    precondition(profile(id) == nil)
+    print("Controlled sign-in, quoting, cleanup, invalid and linked folders OK")
+  }
+
   static func testPlan() {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let at = now.timeIntervalSince1970 * 1000
     let limit = MeterSummary.Limit(
       name: "Codex", plan: nil, platform: "Codex", minutes: 300, percent: 87,
       origin: "账号", reset: at + 3600000, at: at)
+    var other = limit
+    other.account = "abcdef123456"
+    precondition(other.reminderKey == "Codex|abcdef123456|Codex|300")
+    precondition(ReminderSettings.validWindowKey(other.reminderKey))
+    precondition(ReminderSettings.validWindowKey(limit.reminderKey))
+    for bad in ["Codex|ABCDEF123456|Codex|300", "Codex|foo|Codex|300",
+      "Codex|abcdef123456|Codex|300|extra", "Codex|C\nodex|300"] {
+      precondition(!ReminderSettings.validWindowKey(bad))
+    }
+    other.account = "default"
+    precondition(other.reminderKey == limit.reminderKey)
     let meter = MeterSummary(
       quotaDisplay: .remaining, deviceCount: 1, busy: false, failed: false, currency: "USD",
       zone: "Asia/Kuala_Lumpur", at: at, lastClaude: nil, claudeEnabled: false, threshold: 85,
@@ -275,6 +344,13 @@ import AppKit
 
     // Tibo's post may still be unconfirmed even though a firm "by" time was extracted.
     let by = post(confirmed: true, time: deadline, by: true)
+    var combined = OneResetState.Feed(
+      enabled: true, unread: true, failed: false, checkedAt: at, nextCheckAt: nil,
+      latest: by, next: by)
+    combined.previous = post("11", confirmed: true, time: at - 3600000)
+    let pair = combined.times(at: now)
+    precondition(pair.previous?.id == "11" && pair.next?.id == "12")
+    precondition(combined.times(at: now.addingTimeInterval(7201)).previous?.id == "11")
     let forecast = sampleFeed(post(), next: by)
     let stamp = sample.clock(deadline, date: true)
     guard let notice = notices(forecast).first, notice.body.contains(tr("{0} 前", stamp)),

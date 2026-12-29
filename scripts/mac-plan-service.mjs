@@ -68,7 +68,7 @@ if(args[0]==='--help') {
     env: {
       PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
       HOME: home,
-      AI_METER_HOME: home,
+      ARGUS_OFFLINE_PRICES: '1', AI_METER_HOME: home,
       AIMETER_DESKTOP: '1',
       AIMETER_PARENT: String(process.pid),
       ARGUS_DESKTOP_PIPE: '1',

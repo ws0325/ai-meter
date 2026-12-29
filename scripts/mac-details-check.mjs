@@ -1,4 +1,5 @@
 // Called by mac-account-layout with an intercepted Mac bridge and synthetic rows only.
+import { checkMeter } from './mac-ledger-check.mjs'
 import assert from 'node:assert/strict'
 
 export async function checkDetails(page, state, locale, sizes) {
@@ -71,14 +72,37 @@ export async function checkDetails(page, state, locale, sizes) {
       rows: [...document.querySelectorAll('.m-detail .m-entry')].map((x) => x.textContent),
       unaffected: [...document.querySelectorAll('.m-top, .m-rhythm')].map((x) => x.textContent),
     }))
+  await checkMeter(page)
   const before = await snapshot()
   assert.equal(before.rows.length, 4)
   assert.ok(before.bars.length > 0 && before.numbers.length === 4)
   // The share image follows the activity grid and never includes detail searches.
   const share = async (compare) => {
+    // The GPU can round one channel of a gradient one level differently on
+    // repeat reads. Use a CPU-backed surface for this exact PNG comparison
+    // only. The meter and the regular share tests use their normal context.
+    await page.evaluate(() => {
+      const proto = HTMLCanvasElement.prototype
+      const get = proto.getContext
+      proto.getContext = function (type, options) {
+        if (type === '2d' && this.closest('.m-share')) {
+          proto.getContext = get
+          return get.call(this, type, { ...options, willReadFrequently: true })
+        }
+        return get.call(this, type, options)
+      }
+    })
     await el('.m-rhythm button').click()
     await el('.m-share [role=switch]').click()
+    // Compare the same settled, money-visible drawing on both sides of the filter.
+    await el('.m-share [role=switch][aria-checked=true]').waitFor({ timeout: 2000 })
+    await page.evaluate(async () => {
+      await document.fonts.ready
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    })
     const equal = await el('.m-share canvas').evaluate((canvas, compare) => {
+      if (!canvas.getContext('2d').getContextAttributes().willReadFrequently)
+        throw Error('Expected a readback surface for the PNG comparison')
       const data = canvas.toDataURL()
       if (!compare) window.baseShare = data
       return data === window.baseShare
@@ -91,6 +115,8 @@ export async function checkDetails(page, state, locale, sizes) {
   const after = await snapshot()
   assert.deepEqual(before.unaffected, after.unaffected)
   assert.equal(after.rows.length, 1)
+  assert.equal(await el('.m-legend > div').count(), 1, 'A single tool is a readout')
+  assert.equal(await el('.m-legend :is(button, s)').count(), 0)
   for (let i = 0; i < 4; i++) assert.notEqual(after.numbers[i], before.numbers[i])
   assert.notDeepEqual(before.bars, after.bars)
   if (locale === 'zh-Hans') await share(true)

@@ -174,7 +174,7 @@ export function Usage({
       ? [tr('输入 / 输出'), tr('缓存读取'), tr('平均耗时')]
       : page === 3
         ? [tr('会话数'), tr('工具')]
-        : [tr('请求次数'), page === 6 ? tr('实际支出') : tr('计价覆盖率')]
+        : [tr('请求次数'), page === 6 ? tr('本期付款') : tr('计价覆盖率')]
   const target = focus && data.names.includes(focus) && data.entry(focus)
   const partCost = data.parts.reduce((a, x) => a + (x.cost ?? 0), 0)
   const colors = seriesColors(data.parts.map((x) => x.name))
@@ -318,7 +318,7 @@ export function Usage({
                         open()
                       }}
                     >
-                      <b>{x.name}</b>
+                      <b>{x.display}</b>
                       <span className="bar">
                         <i style={{ width: x.share * 100 + '%' }} />
                       </span>
@@ -422,7 +422,7 @@ export function Usage({
         </Modal>
       )}
       {target && (
-        <Modal title={target.name} close={() => inspect('')} wide>
+        <Modal title={target.display} close={() => inspect('')} wide>
           {target.keys.length > 0 && (
             <div className="pad stack">
               {target.keys.map((id) => (

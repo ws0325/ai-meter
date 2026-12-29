@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   live:
-    if: github.repository == 'ws0325/argus-ai-usage'
+    if: github.repository == 'ws0325/quotawink'
     runs-on: windows-latest
     timeout-minutes: 12
     steps:

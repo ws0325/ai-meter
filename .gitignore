@@ -34,6 +34,10 @@ secrets*.json
 *.db-shm
 *.db-wal
 *.jsonl
+# Only the public MIT test corpus. User logs elsewhere remain ignored.
+!/tests/antigravity-samples/**/conversations/*/steps.jsonl
+!/tests/antigravity-samples/**/conversations/*/gen_metadata.jsonl
+!/tests/antigravity-samples/**/conversations/*/trajectory_metadata_blob.jsonl
 *.ndjson
 *.csv
 AI-Meter-*.json
@@ -53,5 +57,7 @@ AI Meter Sync/
 # Current product exports and sync folders
 Argus-AI-Usage-*.json
 argus-ai-usage-*.json
+QuotaWink-*.json
+quotawink-*.json
 /.argus-ai-usage/
 Argus AI Usage Sync/

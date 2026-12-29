@@ -176,3 +176,16 @@ export function publicTimes(items: ResetEvent[], now: number) {
   }
   return { previous, next }
 }
+
+// Accept only an official window. Statistical forecast timestamps never enter here.
+export function officialDeadline(window: unknown, announcedAt: number, mcp = false) {
+  if (!window || typeof window !== 'object') return
+  const w = window as Record<string, unknown>
+  const target =
+    mcp &&
+    (w.target_kind == null || ['deadline', 'exact', 'time', 'instant'].some((kind) => kind === w.target_kind))
+  for (const value of [target ? w.target_at : undefined, w.end_at]) {
+    const parsed = iso.safeParse(value)
+    if (parsed.success && Date.parse(parsed.data) > announcedAt) return Date.parse(parsed.data)
+  }
+}
