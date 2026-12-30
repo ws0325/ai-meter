@@ -27,6 +27,11 @@ New-Item -ItemType Directory -Path $profileRoot | Out-Null
 $env:USERPROFILE = $env:LOCALAPPDATA = $env:APPDATA = $env:HOME = $profileRoot
 function Confirm-Installation([string]$expected, [string]$variant, [string]$phase) {
   $record = Get-ItemProperty $reg
+  if ($phase -eq 'after') {
+    $programs = [Environment]::GetFolderPath('Programs')
+    if ($record.DisplayName -ne 'QuotaWink' -or !(Test-Path "$programs\QuotaWink.lnk") -or
+        (Test-Path "$programs\Argus AI Usage.lnk")) { throw 'Incomplete Start menu migration' }
+  }
   if ($record.DisplayVersion -ne $expected -or $record.InstallLocation -ne $app) { throw 'Wrong version or directory' }
   if ((Get-Content "$app\installer.txt" -Raw).Trim() -ne $variant) { throw 'Unexpected update channel' }
   foreach ($file in @('Argus AI Usage.exe', 'node.exe')) {

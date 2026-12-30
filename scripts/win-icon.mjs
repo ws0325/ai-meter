@@ -9,7 +9,8 @@ head.writeUInt16LE(sizes.length, 4)
 let offset = head.length
 const pngs = sizes.map((n, i) => {
   const file = '.build/win-icon-' + n + '.png'
-  execFileSync('sips', ['-s', 'format', 'png', '-z', String(n), String(n), 'public/mark.svg', '--out', file])
+  const source = n <= 32 ? 'design/brand/mark-small.svg' : 'public/mark.svg'
+  execFileSync('sips', ['-s', 'format', 'png', '-z', String(n), String(n), source, '--out', file])
   const png = readFileSync(file),
     base = 6 + i * 16
   head[base] = head[base + 1] = n % 256

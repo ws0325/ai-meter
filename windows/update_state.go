@@ -51,42 +51,40 @@ func newDesktopUpdates(root string, smoke bool) *desktopUpdates {
 	u.dir = filepath.Join(dir, "Argus AI Usage", "Updates")
 	_, err = os.Stat(filepath.Join(u.dir, "disabled"))
 	u.automatic = os.IsNotExist(err)
-	u.timer = time.NewTimer(15 * time.Second)
-	if !u.automatic {
-		u.timer.Stop()
-	} else if key, err := base64.StdEncoding.DecodeString(releaseKey); err == nil {
-		u.timer.Reset(u.restoreCheck(key, releaseVersion, time.Now()))
+	// The independent desktop clock handles launch, reopen and 09:00.
+	// This timer is reserved for failed checks and toggling checks back on.
+	u.timer = time.NewTimer(time.Hour)
+	u.timer.Stop()
+	if key, err := base64.StdEncoding.DecodeString(releaseKey); u.automatic && err == nil {
+		u.restoreCheck(key, releaseVersion, time.Now())
 	}
 	return u
 }
 
-// Restarting the dashboard must not restart the daily clock. Only reuse a
-// fresh, verified manifest. Never trust cached paths or an unsigned offer.
-func (u *desktopUpdates) restoreCheck(key ed25519.PublicKey, current string, now time.Time) time.Duration {
-	const startup = 15 * time.Second
+// Reuse verified metadata while offline, never to postpone the next check.
+func (u *desktopUpdates) restoreCheck(key ed25519.PublicKey, current string, now time.Time) {
 	f, err := os.Open(filepath.Join(u.dir, "daily.json"))
 	if err != nil {
-		return startup
+		return
 	}
 	defer f.Close()
 	stat, err := f.Stat()
 	if err != nil || !stat.Mode().IsRegular() || stat.Size() > manifestLimit {
-		return startup
+		return
 	}
 	age := now.Sub(stat.ModTime())
 	if age < 0 || age >= checkInterval {
-		return startup
+		return
 	}
 	data, err := io.ReadAll(io.LimitReader(f, manifestLimit+1))
 	if err != nil || len(data) > manifestLimit {
-		return startup
+		return
 	}
 	offer, err := selectUpgrade(data, key, current, u.variant)
 	if err != nil {
-		return startup
+		return
 	}
 	u.pending, u.checked, u.checkedAt = offer, true, stat.ModTime().UnixMilli()
-	return checkInterval - age
 }
 
 func (u *desktopUpdates) tick() <-chan time.Time {
@@ -173,9 +171,6 @@ func (u *desktopUpdates) restart(payload json.RawMessage, launch func(*upgrade) 
 		u.pending.Path = ""
 		u.percent = 0
 		u.lastError = true
-		if u.automatic {
-			u.timer.Reset(checkInterval)
-		}
 		return err
 	}
 	u.stop()
@@ -239,12 +234,8 @@ func (u *desktopUpdates) finish(r updateResult) {
 			u.percent = 100
 		}
 	}
-	if u.automatic && (u.pending == nil || u.pending.Path == "") {
-		delay := checkInterval
-		if !download && r.err != nil {
-			delay = time.Hour
-		}
-		u.timer.Reset(delay)
+	if u.automatic && !download && r.err != nil {
+		u.timer.Reset(time.Hour)
 	}
 }
 func (u *desktopUpdates) title() string {

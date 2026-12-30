@@ -29,6 +29,7 @@ import { launch, readBody } from './gateway'
 import { createFxRefresh } from './publicRates'
 import { hash } from './parse'
 import { statusProvider } from './status'
+import { barPreview } from './windowsBar'
 import { accountManager, visibleWindows, migrateAccounts } from './accounts'
 import { slotIdSchema, slotLabelSchema, providerSchema, slotSchema, insideProfiles } from './profiles'
 import {
@@ -106,7 +107,7 @@ if (!isMainThread) {
   }
   let activity =
     (macDesktop && process.env.AIMETER_ISLAND === '1') || (windowsDesktop && store.get('windowsLive', true))
-      ? new LocalActivity(Date.now(), true, macDesktop ? islandChanged : undefined)
+      ? new LocalActivity(Date.now(), true, islandChanged)
       : undefined
   const enabled = (key: Adapter) => store.get('src:' + key, { enabled: false }).enabled
   const fresh = process.env.AIMETER_DESKTOP === '1' && firstScan(store)
@@ -376,18 +377,25 @@ if (!isMainThread) {
     store.set(k, [x, ...prev.filter((p) => p.id !== x.id)])
   }
   let liveTimer: NodeJS.Timeout | undefined
+  let previewUntil = 0
   async function action(op: string, b: any) {
     switch (op) {
       case 'status': {
         const now = Date.now()
         const activeTools = activity?.snapshot(liveEnabled, now)
-        const data = status(now, windowsDesktop ? activeTools : undefined)
+        const data = status(
+          now,
+          windowsDesktop ? activeTools : undefined,
+          windowsDesktop ? activity?.liveSessions(liveEnabled, now) : undefined,
+        )
+        // Real activity permanently supersedes a trial. The demo must not
+        // reappear when that activity ends, nor affect the main tray totals.
+        if (data.live || !activity || previewUntil <= now) previewUntil = 0
+        const live = previewUntil ? barPreview(previewUntil, preferences(), data.quotaDisplay) : data.live
         if (windowsDesktop) {
           clearTimeout(liveTimer)
-          if (data.live) {
-            const expires = Math.min(
-              ...data.live.tools.flatMap((t) => [t.until, ...t.limits.map((w) => w.reset)]),
-            )
+          if (live) {
+            const expires = Math.min(...live.tools.flatMap((t) => [t.until, ...t.limits.map((w) => w.reset)]))
             // No polling or device exchange when the last running tool expires.
             liveTimer = setTimeout(
               () => process.stdout.write('changed\n'),
@@ -398,8 +406,8 @@ if (!isMainThread) {
         return {
           ...data,
           oneReset: resets.state(),
-          live: data.live && {
-            ...data.live,
+          live: live && {
+            ...live,
             language: language() === 'auto' ? process.env.AIMETER_LOCALE : language(),
             busy: busy || accounts.busy().length > 0,
           },
@@ -433,6 +441,7 @@ if (!isMainThread) {
             checkingSlots: accounts.busySlots(),
             oneReset: { ...resets.state(), recoveries: inbox?.list() },
             windowsLive: windowsDesktop && !!activity,
+            windowsPreviewUntil: previewUntil > Date.now() ? previewUntil : undefined,
             // Only the Mac dashboard can join samples to locally named, anonymized projects.
             liveSessions: activity?.liveSessions(liveEnabled, Date.now(), macDesktop) ?? [],
             islandPreferences,
@@ -561,12 +570,22 @@ if (!isMainThread) {
         )
         return { ok: true }
       }
+      case 'windows-live-preview': {
+        if (!windowsDesktop) throw Error('Windows only')
+        previewUntil = activity && z.boolean().parse(b.enabled) ? Date.now() + 30_000 : 0
+        islandChanged()
+        return { ok: true }
+      }
       case 'windows-live': {
         if (!windowsDesktop) throw Error('Windows only')
         const on = z.boolean().parse(b.enabled)
         store.set('windowsLive', on)
-        if (!on) activity?.stop()
-        activity = on ? (activity ?? new LocalActivity(Date.now())) : undefined
+        if (!on) {
+          clearTimeout(liveTimer)
+          previewUntil = 0
+          activity?.stop()
+        }
+        activity = on ? (activity ?? new LocalActivity(Date.now(), true, islandChanged)) : undefined
         schedule()
         return { ok: true }
       }
@@ -938,6 +957,7 @@ if (!isMainThread) {
         'state',
         'status',
         'island-preferences',
+        'windows-live-preview',
         'refresh-linked',
         'sync',
         'windows-tools',

@@ -33,7 +33,8 @@ import { AccountOverview, AccountSlot, QuotaSwitch } from './accounts'
 import { groups, groupOf, routeOf, isPane, macDetailsPage, type Pane } from './navigation'
 import { NavigationControls, PageSwitcher, Sidebar, useNavigation } from './sidebar'
 import { ClaudeConnect } from './claude'
-import { Overview } from './dashboard'
+import { Overview, MoreCharts } from './dashboard'
+import { OverviewTop, OverviewBody } from './mac/overview'
 import { Models, Projects, Live, Reports } from './analysis'
 import { Billing, Platforms, SettingsPage } from './manage'
 import './style.css'
@@ -43,6 +44,7 @@ import './desktop.css'
 import './windows-accounts.css'
 import './oneReset.css'
 import { MacApp, MacLoading, macDesktop } from './mac/app'
+import './windowsDesktop.css'
 
 document.documentElement.dataset.theme = 'dark'
 if (windowsDesktop) document.documentElement.dataset.platform = 'windows'
@@ -77,6 +79,7 @@ function App() {
   useEffect(() => {
     if (menu === 'claude' && claudeProfiles) go(7, 'accounts')
   }, [menu, claudeProfiles])
+  const [homeGroup, groupHome] = useState(2)
   const [resetOpen, openReset] = useState(false)
   useEffect(() => onOneReset(() => openReset(true)), [])
   useEffect(() => showMenu((current) => (current === 'date' ? '' : current)), [nav.route, nav.searchFocus])
@@ -431,7 +434,9 @@ function App() {
             [unchanged, failed && tr('未能获取 {0} 的价格，已保留原价。', failed)].filter(Boolean).join(' '),
           )
         }
-      } else if (op !== 'reset-ack') notify(result.message || message || tr('已保存'))
+      } else if (op !== 'reset-ack' && op !== 'windows-live-preview') {
+        notify(result.message || message || tr('已保存'))
+      }
       return true
     } catch (e) {
       notify((e as Error).message)
@@ -591,6 +596,18 @@ function App() {
         {chosen && <Detail close={() => detail(undefined)} row={chosen} v={v} />}
       </>
     )
+  const focusToday = (name: string) => {
+    chooseDevice('')
+    filter(name)
+    setPreset('今天')
+    document.getElementById('period-summary')?.scrollIntoView({ block: 'nearest' })
+  }
+  const windowsHome = windowsDesktop && page === 0
+  const openFromHome = (name: string) => {
+    if (name === 'reset') openReset(true)
+    else if (name === 'billing') go(4)
+    else if (name === 'accounts' || name === 'prices') go(7, name)
+  }
   const title = tr(pane === 'island' && state.os !== 'Mac' ? '任务栏实时用量' : groupOf(nav.route).title)
   return (
     <div className={'app ' + (nav.small ? 'collapsed ' : '') + (settings ? 'in-settings' : '')}>
@@ -649,7 +666,10 @@ function App() {
             </button>
           </div>
         </header>
-        <div className="content">
+        <div
+          className={windowsHome ? 'content win-overview m-page' : 'content'}
+          data-overview={windowsHome || undefined}
+        >
           <PageSwitcher nav={nav} v={v} />
           {pane === 'accounts' && state.oneReset && (
             <button className="reset-shortcut" type="button" onClick={() => openReset(true)}>
@@ -690,7 +710,8 @@ function App() {
               </button>
             </div>
           )}
-          {page === 0 && (
+          {windowsHome && <OverviewTop v={v} all={all} open={openFromHome} titled={false} />}
+          {page === 0 && !windowsDesktop && (
             <section className="current-quotas" aria-labelledby="current-limits">
               <div className="between">
                 <h2 id="current-limits">{tr('当前额度')}</h2>
@@ -699,12 +720,7 @@ function App() {
               <AccountOverview
                 v={{ ...v, all }}
                 open={() => go(7, 'accounts')}
-                today={(name) => {
-                  chooseDevice('')
-                  filter(name)
-                  setPreset('今天')
-                  document.getElementById('period-summary')?.scrollIntoView({ block: 'nearest' })
-                }}
+                today={focusToday}
               />
             </section>
           )}
@@ -799,7 +815,22 @@ function App() {
               </span>
             </div>
           )}
-          {page === 0 ? <Overview v={v} /> : <>{content}</>}
+          {windowsHome ? (
+            <>
+              <OverviewBody
+                v={v}
+                open={openFromHome}
+                scope={{ platform, device: selected }}
+                page={homeGroup}
+                onGroup={groupHome}
+              />
+              <MoreCharts v={v} all={all} today={focusToday} />
+            </>
+          ) : page === 0 ? (
+            <Overview v={v} />
+          ) : (
+            <>{content}</>
+          )}
         </div>
       </main>
       {resetOpen && state.oneReset && <OneReset v={v} close={() => openReset(false)} />}

@@ -1,0 +1,9 @@
+html,body { margin:0; height:100%; background:transparent; font-family:var(--font-body); }
+body { -webkit-font-smoothing:antialiased; }
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after { animation:none!important; transition:none!important; }
+}
+/* This is part of the page. Let a finger or mouse wheel continue past the screen. */
+#peek[data-embedded] .qw-panel { overscroll-behavior:auto; }
+/* Re-focusing the live desktop must not clip away its first click. */
+#peek[data-embedded] .qw-panel { animation:none; }

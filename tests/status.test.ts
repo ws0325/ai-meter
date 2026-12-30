@@ -487,3 +487,112 @@ test('Gemini on Mac requires a detected plan, Windows retains its recorded subsc
   store.set('accounts', { gemini: account([], false) })
   assert.equal(plans()[gemini], undefined)
 })
+
+test('Windows 任务栏按工具合并同轮状态，先显示待确认，腾出空位后再补位，绝不带出身份字段', (t) => {
+  const { store, status, add, prefs } = liveStore(t)
+  store.set('prefs', { ...prefs, accentColor: 'iris' })
+  add('codex', 'Codex', 800)
+  add('gemini', 'Gemini CLI', 200)
+  add('agy', 'Gemini · Antigravity', 100)
+  const window: WindowInfo = {
+    id: 'private-key',
+    platform: 'Gemini · Antigravity',
+    name: 'Gemini · Antigravity',
+    minutes: 300,
+    percent: 55,
+    reset: liveAt + 20000,
+    origin: '账号',
+    at: liveAt,
+  }
+  store.set('accounts', {
+    gemini: {
+      linked: true,
+      verified: true,
+      checked: liveAt,
+      windows: [{ ...window, name: 'private-model', percent: 90 }, window, { ...window, minutes: 120 }],
+    },
+  })
+  const task = (provider: string, state: import('../shared/types').SessionState, at = liveAt) => ({
+    provider,
+    state,
+    model: 'private-model',
+    sessionKey: 'private-key',
+    project: 'private-path',
+    tokensPerSecond: 48.25,
+    sessionTokens: 750,
+    elapsedSeconds: 2,
+    updatedAt: at,
+    activeUntil: at + 25000,
+    leaseUntil: at + 360000,
+    until: at + 25000,
+  })
+  const g = task('Gemini CLI', 'thinking')
+  const c = task('Codex', 'executing')
+  const waiting = task('Codex', 'awaiting', liveAt - 60001)
+  const read = (sessions: (typeof c)[], now = liveAt) => status(now, [], sessions).live
+  assert.equal(read([task('unknown', 'thinking'), task('Claude Code', 'waiting')]), undefined)
+  const first = read([g, c, waiting])!
+  assert.deepEqual(
+    first?.tools.map((t) => [t.platform, t.state, t.rate, t.tokens]),
+    [
+      ['Codex', 'awaiting', undefined, 800],
+      ['Gemini CLI', 'thinking', 48.25, 300],
+    ],
+  )
+  assert.equal(first.accent.primary, '#8B6EFF')
+  assert.equal(first.tools[0].until, waiting.leaseUntil)
+  assert.deepEqual(first.tools[1].limits, [{ minutes: 300, percent: 55, reset: liveAt + 20000 }])
+  assert.equal(first.tools[1].series.tokens[6], 300)
+  assert.equal(first.tools[1].rows, 2)
+  assert.doesNotMatch(JSON.stringify(first), /private-|sessionKey|model|project|account|device|plan/)
+  add('a', 'Claude Code', 2000)
+  add('g2', 'Gemini CLI', 4000)
+  const a = task('Claude Code', 'planning')
+  assert.deepEqual(
+    read([g, c, a])?.tools.map((t) => t.platform),
+    ['Codex', 'Gemini CLI'],
+  )
+  assert.deepEqual(
+    read([g, a])?.tools.map((t) => t.platform),
+    ['Gemini CLI', 'Claude Code'],
+  )
+  // A newly blocked task must be discoverable even when both slots were occupied.
+  assert.deepEqual(
+    read([g, a, waiting])?.tools.map((t) => t.platform),
+    ['Gemini CLI', 'Codex'],
+  )
+  // A completion notice must not displace a live task.
+  assert.deepEqual(
+    read([g, a, task('Codex', 'completed')])?.tools.map((t) => t.platform),
+    ['Gemini CLI', 'Claude Code'],
+  )
+  assert.equal(read([]), undefined)
+  assert.equal(read([g])?.tools[0].rate, 48.25)
+  assert.equal(read([g], liveAt + 25000), undefined)
+})
+
+test('Windows 任务栏只短暂保留刚才在工作的完成项，按真实时间结束，不靠读取续期', (t) => {
+  const { status } = liveStore(t)
+  const task = {
+    provider: 'Codex',
+    state: 'executing' as const,
+    model: '',
+    sessionKey: 'private',
+    tokensPerSecond: 15,
+    sessionTokens: 150,
+    elapsedSeconds: 10,
+    updatedAt: liveAt,
+    activeUntil: liveAt + 30000,
+    leaseUntil: liveAt + 360000,
+    until: liveAt + 30000,
+  }
+  const finished = { ...task, state: 'completed' as const, activeUntil: liveAt }
+  assert.equal(status(liveAt, [], [finished]).live, undefined)
+  assert.equal(status(liveAt, [], [task]).live?.tools[0].rate, 15)
+  const result = status(liveAt + 1, [], [finished]).live!.tools[0]
+  assert.equal(result.state, 'completed')
+  assert.equal(result.until, liveAt + 8000)
+  assert.equal(result.rate, undefined)
+  assert.equal(status(liveAt + 8000, [], [finished]).live, undefined)
+  assert.equal(status(liveAt + 8001, [], [{ ...task, state: 'stopped' }]).live, undefined)
+})

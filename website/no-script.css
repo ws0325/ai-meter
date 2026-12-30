@@ -1,0 +1,5 @@
+#try,#screen,.switcher,.dock-shell p,.locale,#watch,.chapter button,#nav-toggle,.theater .stage-tail .inline-link,.monitor iframe { display:none; }
+#mascot,.dock-app { pointer-events:none; }
+.mast .brand span { display:inline; }
+.capture { margin:auto; position:relative; }
+.theater .monitor { margin-top:var(--space-cta); }

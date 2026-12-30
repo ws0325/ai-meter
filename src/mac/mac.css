@@ -1,5 +1,6 @@
 /* Pages of the Mac app. The window behind them is a pane of glass, so every
    surface here is a shade over it and never an opaque color. */
+html[data-platform='windows'] .win-overview,
 html[data-platform='mac'] {
   --fs-meta: 11px;
   --lh-meta: 14px;
@@ -41,6 +42,7 @@ html[data-platform='mac'] {
   scrollbar-width: none;
 }
 @media (min-resolution: 2dppx) {
+  html[data-platform='windows'] .win-overview,
   html[data-platform='mac'] {
     --m-pixel: 0.5px;
   }
@@ -137,7 +139,7 @@ html[data-platform='mac'] :is(.m-page, dialog) :is(.tag, .plan-name) {
 }
 
 /* Surfaces */
-:where(html[data-platform='mac']) .m-card {
+:where(html:is([data-platform='mac'], [data-platform='windows'])) .m-card {
   position: relative;
   display: block;
   width: 100%;
@@ -147,7 +149,7 @@ html[data-platform='mac'] :is(.m-page, dialog) :is(.tag, .plan-name) {
   background: var(--shade);
 }
 /* Keep the center clear in WebKit as well as browsers using the standard mask operators. */
-html[data-platform='mac'] .m-card::before,
+html:is([data-platform='mac'], [data-platform='windows']) .m-card::before,
 html[data-platform='mac']
   .m-page:where(:not([data-overview], [data-settings='reset']))
   :is(.panel, .pref-list, .quota-account, .quota-controls, .claude-tools)::before {
@@ -167,7 +169,7 @@ html[data-platform='mac']
   -webkit-mask-composite: xor;
   mask-composite: exclude;
 }
-:where(html[data-platform='mac']) :is(.m-card, .m-quotas) > header {
+:where(html:is([data-platform='mac'], [data-platform='windows'])) :is(.m-card, .m-quotas) > header {
   position: static;
   display: flex;
   align-items: flex-start;
@@ -180,7 +182,7 @@ html[data-platform='mac']
   border: 0;
   background: none;
 }
-:where(html[data-platform='mac']) :is(.m-card, .m-quotas) > header h2 {
+:where(html:is([data-platform='mac'], [data-platform='windows'])) :is(.m-card, .m-quotas) > header h2 {
   font-size: var(--fs-head);
   line-height: var(--lh-title);
   font-weight: 600;
@@ -211,7 +213,7 @@ html[data-platform='mac']
 }
 
 /* The window already samples the desktop. Controls need only a tint and a keyline. */
-:where(html[data-platform='mac']) .m-glass {
+:where(html:is([data-platform='mac'], [data-platform='windows'])) .m-glass {
   background: rgb(255 255 255 / 0.1);
   box-shadow:
     inset 0 0.5px 0 rgb(255 255 255 / 0.42),
@@ -285,7 +287,7 @@ html[data-platform='mac']
   background: rgb(255 255 255 / 0.07);
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.08);
 }
-html[data-platform='mac'] .m-seg > i {
+html:is([data-platform='mac'], [data-platform='windows']) .m-seg > i {
   position: absolute;
   left: 0;
   top: 2px;
@@ -474,7 +476,7 @@ html[data-accent='titanium'] .m-switch[aria-checked='true'] > i {
 }
 
 /* Quotas, one row for a tool. The same reading order as the island. */
-html[data-platform='mac'] .m-quotas {
+html:is([data-platform='mac'], [data-platform='windows']) .m-quotas {
   min-width: 0;
   position: relative;
   padding: 18px 4px 8px;
@@ -636,7 +638,7 @@ html[data-platform='mac'] .m-quotas {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-html[data-platform='mac'] .m-gauge > time span + span {
+html:is([data-platform='mac'], [data-platform='windows']) .m-gauge > time span + span {
   display: none;
 }
 .m-spare {
@@ -646,7 +648,7 @@ html[data-platform='mac'] .m-gauge > time span + span {
 }
 
 /* The clock */
-:where(html[data-platform='mac']) .m-page .m-next {
+:where(html:is([data-platform='mac'], [data-platform='windows'])) .m-page .m-next {
   width: 100%;
   min-width: 0;
   background: transparent;
@@ -765,7 +767,7 @@ html[data-platform='mac'] .m-gauge > time span + span {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
 }
-:where(html[data-platform='mac']) .m-page .m-stats > :is(button, div) {
+:where(html:is([data-platform='mac'], [data-platform='windows'])) .m-page .m-stats > :is(button, div) {
   align-content: start;
   display: grid;
   justify-content: start;
@@ -778,7 +780,7 @@ html[data-platform='mac'] .m-gauge > time span + span {
 .m-page .m-stats > button:hover {
   background: rgb(255 255 255 / 0.05);
 }
-html[data-platform='mac'] .m-page .m-stats > button[aria-pressed='true'] {
+html:is([data-platform='mac'], [data-platform='windows']) .m-page .m-stats > button[aria-pressed='true'] {
   position: relative;
   background: rgb(255 255 255 / 0.08);
   box-shadow: inset 0 var(--m-pixel) 0 rgb(255 255 255 / 0.24);
@@ -833,7 +835,7 @@ html[data-platform='mac'] .m-page .m-stats > button[aria-pressed='true'] {
   color: var(--ink-2);
   line-height: var(--lh-body);
 }
-html[data-platform='mac'] .m-signal {
+html:is([data-platform='mac'], [data-platform='windows']) .m-signal {
   --gut: 52px;
   --h: 216px;
   padding-bottom: 14px;
@@ -1742,131 +1744,131 @@ html[data-platform='mac'] .m-signal {
 
 /* Narrow windows */
 /* Keep both unboxed instruments in the dark part of the same pane. */
-html[data-platform='mac'] .m-page[data-overview] :is(.m-usage, .m-pair) {
+html:is([data-platform='mac'], [data-platform='windows']) .m-page[data-overview] :is(.m-usage, .m-pair) {
   --ink-3: var(--ink-2);
   --ink-2: var(--ink);
 }
 /* At the lower edge of the window a white track stacks with Titanium's
    selection. Use the same dark track as the activity card below it. */
-html[data-platform='mac'] .m-page[data-overview] :is(.m-detail > header, .m-rhythm) :is(.m-seg, .m-btn, .search) {
+html:is([data-platform='mac'], [data-platform='windows']) .m-page[data-overview] :is(.m-detail > header, .m-rhythm) :is(.m-seg, .m-btn, .search) {
   background: rgb(0 0 0 / 0.22);
 }
 html[data-platform='mac'] .m-snapshot .m-tools .m-btn {
   background: rgb(0 0 0 / 0.22);
 }
 @media (max-height: 810px) {
-  html[data-platform='mac'] .m-page .m-top {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-page .m-top {
     margin-top: 4px;
   }
-  html[data-platform='mac'] .m-top :is(.m-quotas, .m-next) {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-top :is(.m-quotas, .m-next) {
     padding-block: 0;
     --ink-2: var(--ink);
   }
-  html[data-platform='mac'] .m-quotas .m-tool {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .m-tool {
     padding-block: 8px;
   }
 }
 @container page (max-width: 900px) {
-  html[data-platform='mac'] .m-top {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-top {
     grid-template-columns: minmax(0, 1fr) 194px;
   }
-  html[data-platform='mac'] .m-top .m-next {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-top .m-next {
     padding-inline: 4px;
   }
-  html[data-platform='mac'] .m-quotas .m-tool {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .m-tool {
     grid-template-columns: 140px minmax(0, 1fr) 14px;
     gap: 8px;
   }
-  html[data-platform='mac'] .m-quotas .gauges {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .gauges {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
-  html[data-platform='mac'] .m-quotas .gauges > :only-child {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .gauges > :only-child {
     grid-column: 1 / -1;
   }
-  html[data-platform='mac'] .m-quotas .m-gauge {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .m-gauge {
     column-gap: 4px;
   }
 }
 @container page (max-width: 740px) {
-  html[data-platform='mac'] .m-top {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-top {
     grid-template-columns: minmax(0, 1fr) 148px;
     margin-top: 8px;
     gap: 12px;
   }
-  html[data-platform='mac'] .m-top :is(.m-quotas, .m-next) {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-top :is(.m-quotas, .m-next) {
     padding-block: 0;
   }
-  html[data-platform='mac'] .m-quotas > header {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas > header {
     margin-bottom: 4px;
   }
-  html[data-platform='mac'] .m-top .m-dial {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-top .m-dial {
     width: 140px;
   }
-  html[data-platform='mac'] .m-top .when {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-top .when {
     color: #fff;
   }
-  html[data-platform='mac'] .m-quotas .m-tool {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .m-tool {
     grid-template-columns: 116px minmax(0, 1fr);
     padding-block: 6px;
     gap: 6px;
   }
-  html[data-platform='mac'] .m-quotas .who .m-mark {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .who .m-mark {
     width: 20px !important;
     height: 20px !important;
   }
-  html[data-platform='mac'] .m-quotas .who .m-mark > * {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .who .m-mark > * {
     width: calc(100% * var(--s)) !important;
     height: calc(100% * var(--s)) !important;
   }
-  html[data-platform='mac'] .m-quotas .who {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .who {
     gap: 6px;
   }
-  html[data-platform='mac'] .m-quotas .go {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .go {
     display: none;
   }
-  html[data-platform='mac'] .m-quotas .gauges {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .gauges {
     gap: 10px;
   }
-  html[data-platform='mac'] .m-quotas .m-gauge {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .m-gauge {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 2px;
   }
-  html[data-platform='mac'] .m-quotas .m-gauge > strong {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .m-gauge > strong {
     min-width: 0;
   }
-  html[data-platform='mac'] .m-quotas .m-ticks {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .m-ticks {
     gap: 1px;
     height: 16px;
   }
-  html[data-platform='mac'] .m-quotas .m-gauge > time {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .m-gauge > time {
     justify-self: end;
   }
-  html[data-platform='mac'] .m-quotas .m-gauge > time span:first-child {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .m-gauge > time span:first-child {
     display: none;
   }
-  html[data-platform='mac'] .m-quotas .m-gauge > time span + span {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .m-gauge > time span + span {
     display: inline;
   }
-  html[data-platform='mac'] .m-top .m-next {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-top .m-next {
     justify-content: flex-start;
     gap: 0;
     text-align: center;
   }
 }
 @media (max-height: 660px) {
-  html[data-platform='mac'] .m-page[data-overview] {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-page[data-overview] {
     padding-inline: 20px;
   }
-  html[data-platform='mac'] .m-page[data-overview] .m-title {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-page[data-overview] .m-title {
     display: flex;
     align-items: baseline;
     gap: 12px;
   }
-  html[data-platform='mac'] .m-page[data-overview] .m-title h1 {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-page[data-overview] .m-title h1 {
     flex-shrink: 0;
   }
-  html[data-platform='mac'] .m-quotas .m-tool {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-quotas .m-tool {
     padding-block: 4px;
   }
 }
@@ -2637,10 +2639,10 @@ html[data-platform='mac'] .m-page .m-tools .select select {
 }
 
 /* Analysis and ledger pages */
-html[data-platform='mac'] .m-detail {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail {
   scroll-margin-top: 62px;
 }
-html[data-platform='mac'] .m-detail .search {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail .search {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2651,12 +2653,12 @@ html[data-platform='mac'] .m-detail .search {
   background: var(--lift);
   color: var(--ink-2);
 }
-html[data-platform='mac'] .m-detail .search svg {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail .search svg {
   position: static;
   flex: none;
   color: inherit;
 }
-html[data-platform='mac'] .m-detail .search input {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail .search input {
   width: 100%;
   min-height: 0;
   padding: 0;
@@ -2667,29 +2669,29 @@ html[data-platform='mac'] .m-detail .search input {
   color: var(--ink);
   line-height: var(--lh-body);
 }
-html[data-platform='mac'] .m-detail .search input::placeholder {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail .search input::placeholder {
   color: var(--ink-2);
 }
-html[data-platform='mac'] .m-detail .search:focus-within {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail .search:focus-within {
   box-shadow: var(--ui-edge);
 }
-html[data-platform='mac'] .m-detail .search input:focus-visible {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail .search input:focus-visible {
   outline: 0;
 }
-html[data-platform='mac'] .m-detail .m-name .bar,
-html[data-platform='mac'] .m-detail .m-name .bar i {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail .m-name .bar,
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail .m-name .bar i {
   height: 2px;
 }
-html[data-platform='mac'] .m-detail :is(.m-calendar, #usage-filters) {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail :is(.m-calendar, #usage-filters) {
   margin-bottom: 12px;
 }
-html[data-platform='mac'] .m-detail .m-calendar {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail .m-calendar {
   justify-content: flex-end;
 }
-html[data-platform='mac'] .m-detail .m-other {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail .m-other {
   margin-top: 8px;
 }
-html[data-platform='mac'] .m-detail :is(.m-show-all, .m-breakdown) {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail :is(.m-show-all, .m-breakdown) {
   width: 100%;
   min-height: 28px;
   color: var(--ink-2);
@@ -2697,25 +2699,25 @@ html[data-platform='mac'] .m-detail :is(.m-show-all, .m-breakdown) {
   font-weight: 600;
   line-height: var(--lh-note);
 }
-html[data-platform='mac'] .m-detail :is(.m-show-all, .m-breakdown):hover {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail :is(.m-show-all, .m-breakdown):hover {
   color: var(--ink);
 }
-html[data-platform='mac'] .m-detail :is(.m-show-all, .m-breakdown)[aria-expanded='true'] svg {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail :is(.m-show-all, .m-breakdown)[aria-expanded='true'] svg {
   transform: rotate(180deg);
 }
-html[data-platform='mac'] .m-detail .m-breakdown {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail .m-breakdown {
   justify-content: flex-start;
   border-top: var(--m-pixel) solid var(--line);
   margin-top: 8px;
   padding-top: 12px;
 }
-html[data-platform='mac'] .m-detail .m-costs {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail .m-costs {
   margin-top: 12px;
 }
-html[data-platform='mac'] .m-detail .m-platform-short {
+html:is([data-platform='mac'], [data-platform='windows']) .m-detail .m-platform-short {
   display: none;
 }
-html[data-platform='mac'] .m-usage .m-filter-chip {
+html:is([data-platform='mac'], [data-platform='windows']) .m-usage .m-filter-chip {
   margin: 4px 14px 8px;
   max-width: calc(100% - 28px);
   min-height: 28px;
@@ -2723,48 +2725,48 @@ html[data-platform='mac'] .m-usage .m-filter-chip {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-html[data-platform='mac'] .m-usage .m-filter-chip span {
+html:is([data-platform='mac'], [data-platform='windows']) .m-usage .m-filter-chip span {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 @container page (width < 660px) {
-  html[data-platform='mac'] .m-detail > header {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-detail > header {
     gap: 8px;
   }
-  html[data-platform='mac'] .m-detail > header > .m-tools {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-detail > header > .m-tools {
     flex-basis: 100%;
     margin-left: 0;
   }
-  html[data-platform='mac'] .m-detail .m-seg button,
-  html[data-platform='mac'] .m-detail > header .m-btn {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-detail .m-seg button,
+  html:is([data-platform='mac'], [data-platform='windows']) .m-detail > header .m-btn {
     padding-inline: 8px;
   }
 }
 @container page (width < 460px) {
-  html[data-platform='mac'] .m-detail .m-seg button {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-detail .m-seg button {
     padding-inline: 6px;
   }
-  html[data-platform='mac'] .m-detail .m-cost-part {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-detail .m-cost-part {
     flex-wrap: wrap;
   }
 }
 @container page (width < 570px) {
-  html[data-platform='mac'] .m-detail .m-platform-full {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-detail .m-platform-full {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
   }
-  html[data-platform='mac'] .m-detail .m-platform-short {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-detail .m-platform-short {
     display: inline;
   }
-  html[data-platform='mac']:lang(ja) .m-detail > header .m-seg button {
+  html:is([data-platform='mac'], [data-platform='windows']):lang(ja) .m-detail > header .m-seg button {
     padding-inline: 6px;
   }
 }
-html[data-platform='mac'] #usage-filters select {
+html:is([data-platform='mac'], [data-platform='windows']) #usage-filters select {
   border-radius: 17px;
   max-width: 260px;
 }
@@ -3232,17 +3234,17 @@ html[data-platform='mac'] .m-suggestion > div {
   gap: 3px;
   overflow-wrap: anywhere;
 }
-html[data-platform='mac'] .m-rhythm {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm {
   container: rhythm / inline-size;
 }
-html[data-platform='mac'] .m-rhythm-body {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   font-variant-numeric: tabular-nums;
 }
-html[data-platform='mac'] .m-rhythm figure {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm figure {
   position: relative;
   display: grid;
   grid-template-columns: 22px max-content;
@@ -3254,20 +3256,20 @@ html[data-platform='mac'] .m-rhythm figure {
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
 }
-html[data-platform='mac'] :is(.m-year-months, .m-heatmap) {
+html:is([data-platform='mac'], [data-platform='windows']) :is(.m-year-months, .m-heatmap) {
   grid-column: 2;
   display: grid;
   grid-template-columns: repeat(var(--weeks), var(--cell));
   gap: 3px;
 }
-html[data-platform='mac'] .m-year-months span {
+html:is([data-platform='mac'], [data-platform='windows']) .m-year-months span {
   justify-self: start;
   white-space: nowrap;
 }
-html[data-platform='mac'] .m-year-months span[data-last] {
+html:is([data-platform='mac'], [data-platform='windows']) .m-year-months span[data-last] {
   justify-self: end;
 }
-html[data-platform='mac'] .m-year-weekdays {
+html:is([data-platform='mac'], [data-platform='windows']) .m-year-weekdays {
   display: grid;
   grid-row: 2;
   grid-template-rows: repeat(7, var(--cell));
@@ -3275,45 +3277,45 @@ html[data-platform='mac'] .m-year-weekdays {
   font-size: var(--fs-meta);
   line-height: var(--cell);
 }
-html[data-platform='mac'] .m-year-weekdays span:nth-child(2) {
+html:is([data-platform='mac'], [data-platform='windows']) .m-year-weekdays span:nth-child(2) {
   grid-row: 3;
 }
-html[data-platform='mac'] .m-year-weekdays span:nth-child(3) {
+html:is([data-platform='mac'], [data-platform='windows']) .m-year-weekdays span:nth-child(3) {
   grid-row: 5;
 }
-html[data-platform='mac'] .m-heatmap {
+html:is([data-platform='mac'], [data-platform='windows']) .m-heatmap {
   grid-row: 2;
   grid-template-rows: repeat(7, var(--cell));
   grid-auto-flow: column;
 }
-html[data-platform='mac'] .m-year-key {
+html:is([data-platform='mac'], [data-platform='windows']) .m-year-key {
   grid-column: 2;
   display: flex;
   align-items: center;
   gap: 3px;
   margin-top: 6px;
 }
-html[data-platform='mac'] .m-year-key i:first-of-type {
+html:is([data-platform='mac'], [data-platform='windows']) .m-year-key i:first-of-type {
   margin-left: 4px;
 }
-html[data-platform='mac'] .m-year-key i:last-of-type {
+html:is([data-platform='mac'], [data-platform='windows']) .m-year-key i:last-of-type {
   margin-right: 4px;
 }
-html[data-platform='mac'] :is(.m-heatmap span, .m-year-key i) {
+html:is([data-platform='mac'], [data-platform='windows']) :is(.m-heatmap span, .m-year-key i) {
   width: var(--cell);
   height: var(--cell);
   border-radius: 2.5px;
   background: color-mix(in srgb, var(--ui-accent) calc(var(--density) * 100%), transparent);
   scroll-margin-top: 110px;
 }
-html[data-platform='mac'] .m-rhythm [data-level='0'] {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm [data-level='0'] {
   background: var(--lift);
 }
-html[data-platform='mac'] .m-heatmap span[data-active] {
+html:is([data-platform='mac'], [data-platform='windows']) .m-heatmap span[data-active] {
   outline: 1px solid var(--ink-2);
   outline-offset: 1px;
 }
-html[data-platform='mac'] .m-rhythm .m-tip {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm .m-tip {
   grid-area: 2 / 2;
   top: auto;
   width: max-content;
@@ -3323,17 +3325,17 @@ html[data-platform='mac'] .m-rhythm .m-tip {
   line-height: var(--lh-body);
   transition: none;
 }
-html[data-platform='mac'] .m-rhythm :is(dl, dt, dd) {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm :is(dl, dt, dd) {
   margin: 0;
 }
-html[data-platform='mac'] .m-rhythm dl {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm dl {
   display: flex;
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
   line-height: var(--lh-head);
 }
-html[data-platform='mac'] .m-rhythm dl > div {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm dl > div {
   display: flex;
   flex: none;
   align-items: baseline;
@@ -3342,11 +3344,11 @@ html[data-platform='mac'] .m-rhythm dl > div {
   border: none;
   padding: 0;
 }
-html[data-platform='mac'] .m-rhythm dt {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm dt {
   color: var(--ink-2);
   white-space: nowrap;
 }
-html[data-platform='mac'] .m-rhythm dd {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm dd {
   display: flex;
   justify-content: end;
   align-items: baseline;
@@ -3355,73 +3357,73 @@ html[data-platform='mac'] .m-rhythm dd {
   line-height: var(--lh-head);
 }
 @container rhythm (min-width: 1000px) {
-  html[data-platform='mac'] .m-rhythm-body {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm-body {
     grid-template-columns: minmax(0, 1fr) 232px;
     gap: 32px;
   }
-  html[data-platform='mac'] .m-rhythm dl {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm dl {
     display: block;
   }
-  html[data-platform='mac'] .m-rhythm dl > div {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm dl > div {
     padding: 9px 0;
   }
-  html[data-platform='mac'] .m-rhythm dd {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm dd {
     flex-wrap: wrap;
   }
-  html[data-platform='mac'] .m-rhythm dl > div + div {
+  html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm dl > div + div {
     border-top: var(--m-pixel) solid var(--line);
   }
 }
 /* At compact widths keep three independent rows with no wrapped values. */
-html[data-platform='mac'] .m-rhythm.stacked {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm.stacked {
   padding-block: 12px 10px;
 }
-html[data-platform='mac'] .m-rhythm.stacked > header {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm.stacked > header {
   margin-bottom: 6px;
 }
-html[data-platform='mac'] .m-rhythm.stacked .m-rhythm-body {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm.stacked .m-rhythm-body {
   gap: 6px;
 }
-html[data-platform='mac'] .m-rhythm.stacked figure {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm.stacked figure {
   row-gap: 2px;
 }
-html[data-platform='mac'] .m-rhythm.stacked .m-year-key {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm.stacked .m-year-key {
   margin-top: 0;
 }
-html[data-platform='mac'] .m-rhythm.stacked dl {
+html:is([data-platform='mac'], [data-platform='windows']) .m-rhythm.stacked dl {
   display: block;
   line-height: var(--lh-body);
 }
-html[data-platform='mac'] .m-share {
+html:is([data-platform='mac'], [data-platform='windows']) .m-share {
   position: relative;
   display: grid;
   gap: 16px;
   padding: 16px 20px 20px;
   grid-template-columns: minmax(0, 1fr);
 }
-html[data-platform='mac'] .m-share canvas {
+html:is([data-platform='mac'], [data-platform='windows']) .m-share canvas {
   width: 100%;
   aspect-ratio: 16/9;
   min-width: 0;
   border-radius: 14px;
 }
-html[data-platform='mac'] :is(.m-share-options, .m-share-actions, .m-share-options > span) {
+html:is([data-platform='mac'], [data-platform='windows']) :is(.m-share-options, .m-share-actions, .m-share-options > span) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
-html[data-platform='mac'] .m-share-options {
+html:is([data-platform='mac'], [data-platform='windows']) .m-share-options {
   justify-content: space-between;
 }
-html[data-platform='mac'] .m-share-actions {
+html:is([data-platform='mac'], [data-platform='windows']) .m-share-actions {
   justify-content: flex-end;
 }
-html[data-platform='mac'] .m-share-actions small {
+html:is([data-platform='mac'], [data-platform='windows']) .m-share-actions small {
   margin-right: auto;
   color: var(--ink-2);
 }
-html[data-platform='mac'] .m-share-toast {
+html:is([data-platform='mac'], [data-platform='windows']) .m-share-toast {
   position: absolute;
   bottom: 84px;
   left: 50%;
@@ -3442,13 +3444,13 @@ html[data-platform='mac'] .m-hero .last-reset {
   font-variant-numeric: tabular-nums;
   line-height: var(--lh-note);
 }
-html[data-platform='mac'] .m-next .when {
+html:is([data-platform='mac'], [data-platform='windows']) .m-next .when {
   display: grid;
   justify-items: center;
   gap: 2px;
   font-variant-numeric: tabular-nums;
 }
-html[data-platform='mac'] .m-next .last-reset {
+html:is([data-platform='mac'], [data-platform='windows']) .m-next .last-reset {
   color: var(--ink-3);
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);

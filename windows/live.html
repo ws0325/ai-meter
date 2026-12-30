@@ -6,22 +6,25 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';base-uri 'none';form-action 'none'"
     />
-    <title>Argus AI Usage</title>
+    <title>QuotaWink</title>
     <style>
       * {
         box-sizing: border-box;
       }
       :root {
         color-scheme: dark;
-        background: #15181e;
-        --dim: #b0b9c5;
+        background: #101114;
+        --dim: #c3c5ca;
         --line: #ffffff1b;
-        --mint: #77e4be;
+        --mint: #54d793;
+        --accent: #e07a47;
+        --selection: #c8643252;
+        --rim: #f29b6e73;
       }
       body {
         height: 100vh;
         margin: 0;
-        background: #15181e;
+        background: #101114;
         color: #f7f9fb;
         overflow: hidden;
         font:
@@ -31,6 +34,7 @@
           sans-serif;
         font-variant-numeric: tabular-nums;
         user-select: none;
+        background: linear-gradient(168deg, #08090b, #1b1d22);
       }
       button {
         color: inherit;
@@ -116,27 +120,46 @@
       .fill .id {
         gap: 10px;
       }
+      main[data-mode='compact'] {
+        background: linear-gradient(#090a0c, #131417);
+      }
+      main[data-mode='compact'] .fill {
+        justify-content: center;
+        padding: 0 8px;
+      }
       .fill.dual {
         display: grid;
-        grid-template-columns: 7px minmax(0, 1fr) 1px minmax(0, 1fr);
-        padding-inline: 15px;
+        grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
+        gap: 5px;
       }
-      .dual .id {
-        gap: 6px;
+      .fill.dual .id {
         justify-content: center;
-      }
-      .dual .id b {
-        font-size: 15px;
-      }
-      .dual .id svg {
-        width: 20px;
-        height: 20px;
+        gap: 7px;
       }
       .fill b {
         white-space: nowrap;
-        letter-spacing: -0.4px;
-        font-size: 16px;
-        font-weight: 600;
+        font-size: 13px;
+        font-weight: 550;
+      }
+      .badge {
+        display: grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: #111215;
+        border: 1.5px solid var(--tone, var(--dim));
+        flex: none;
+      }
+      .id .badge svg,
+      .preview .id .badge svg {
+        width: 18px;
+        height: 18px;
+      }
+      .badge:has(#qwen),
+      .id > #qwen {
+        background: #eef2fc;
+        border-radius: 50%;
       }
       .fill .split {
         border-right: 1px solid var(--line);
@@ -174,7 +197,7 @@
         font-size: 12px;
       }
       .preview .reading {
-        gap: 12px;
+        gap: 8px;
         flex: 1;
       }
       .preview .reading + .reading {
@@ -208,12 +231,13 @@
         font-weight: 400;
       }
       .reading small {
+        white-space: nowrap;
         display: block;
         margin-top: 2px;
       }
       main[data-mode='expanded'] {
-        padding: 13px 17px 11px;
-        gap: 9px;
+        padding: 13px 15px 12px;
+        gap: 10px;
       }
       .actions {
         gap: 3px;
@@ -236,6 +260,7 @@
       }
       .tabs button {
         padding: 6px 8px;
+        border-radius: 999px;
         color: var(--dim);
         font-size: 12px;
         gap: 6px;
@@ -245,13 +270,29 @@
         width: 17px;
         height: 17px;
       }
-      .tabs button[aria-pressed='true'] {
-        background: #ffffff12;
+      .tabs button[aria-pressed='true'],
+      .icon[aria-pressed='true'],
+      .foot button {
+        background: var(--selection);
+        box-shadow: inset 0 0 0 1px var(--rim);
         color: white;
       }
       .head .tabs button {
         font-size: 13px;
         font-weight: 550;
+      }
+      .head .tabs .id svg {
+        width: 18px;
+        height: 18px;
+      }
+      .head .icon {
+        border-radius: 50%;
+      }
+      .head .icon[aria-pressed='true'] svg {
+        fill: currentColor;
+      }
+      .head .tabs .id {
+        gap: 6px;
       }
       .readout {
         gap: 12px;
@@ -295,7 +336,7 @@
       .track i {
         display: block;
         height: 100%;
-        background: var(--tool);
+        background: var(--health);
         border-radius: 3px;
       }
       .chart {
@@ -331,10 +372,10 @@
         justify-content: center;
       }
       .day i {
-        width: 54%;
+        width: min(52%, 14px);
         display: block;
-        background: var(--tool);
-        opacity: 0.45;
+        background: linear-gradient(var(--accent), color-mix(in srgb, var(--accent) 70%, transparent));
+        opacity: 0.72;
         border-radius: 4px 4px 2px 2px;
       }
       .day:last-child i,
@@ -351,12 +392,52 @@
         color: #c5cfdb;
       }
       .foot button {
-        padding: 3px;
+        padding: 6px 11px;
+        border-radius: 999px;
         font-size: 12px;
       }
+      .limitbox {
+        background: rgb(0 0 0 / 0.42);
+        padding: 11px 13px;
+        border-radius: 14px;
+        border: 1px solid #ffffff12;
+        gap: 10px;
+      }
+      .limit b {
+        color: var(--health);
+      }
       .foot .id {
-        color: var(--mint);
+        color: var(--dim);
         font-size: 12px;
+      }
+      .state {
+        color: var(--tone, var(--dim));
+      }
+      .state .dot {
+        background: currentColor;
+      }
+      .readout {
+        gap: 9px;
+      }
+      .readout .estimate {
+        margin-left: auto;
+        font-size: 12px;
+        color: var(--dim);
+      }
+      .foot .id {
+        gap: 7px;
+      }
+      .foot .id b {
+        font-weight: 550;
+      }
+      .foot .state {
+        display: inline-flex;
+        gap: 7px;
+        align-items: center;
+      }
+      .foot button:hover,
+      .tabs button[aria-pressed='true']:hover {
+        filter: brightness(1.12);
       }
       @media (prefers-reduced-motion: no-preference) {
         .enter > *,
@@ -587,7 +668,7 @@
           '刷新',
           '收起',
           '最近 7 天',
-          '暂无已核实的额度',
+          '暂无额度',
           '展开',
           'Token',
         ],
@@ -626,6 +707,95 @@
           '토큰',
         ],
       }
+      const labels = {
+        en: [
+          'Thinking',
+          'Planning',
+          'Working',
+          'Generating',
+          'Compacting',
+          'Waiting',
+          'Done',
+          'Keep open',
+          'Unpin',
+          'Avg',
+          'API equiv.',
+        ],
+        'zh-Hans': [
+          '思考中',
+          '规划中',
+          '执行中',
+          '生成中',
+          '压缩中',
+          '待确认',
+          '已完成',
+          '钉住，点别处也不收起',
+          '取消钉住',
+          '平均',
+          'API 等效',
+        ],
+        ja: [
+          '思考中',
+          '計画中',
+          '実行中',
+          '生成中',
+          '圧縮中',
+          '確認待ち',
+          '完了',
+          'パネルを固定',
+          '固定を解除',
+          '平均',
+          'API 換算',
+        ],
+        ko: [
+          '생각 중',
+          '계획 중',
+          '실행 중',
+          '생성 중',
+          '압축 중',
+          '확인 대기',
+          '완료',
+          '패널 고정',
+          '고정 해제',
+          '평균',
+          'API 환산',
+        ],
+      }
+      const demos = { 'zh-Hans': '示例', en: 'Demo', ja: 'デモ', ko: '예시' }
+      const states = ['thinking', 'planning', 'executing', 'streaming', 'compacting', 'awaiting', 'completed']
+      const tones = ['#b9b3ed', '#82cbe1', '#a5bffc', '#8fd4ff', '#b9b3ed', '#f6be69', '#54d793']
+      const stateIndex = (t) => states.indexOf(t.state)
+      const state = (t) => labels[locale][stateIndex(t)] || words[7]
+      const rate = (t) =>
+        stateIndex(t) >= 0 && stateIndex(t) < 5 && Number.isFinite(t.rate) && t.rate > 0
+          ? labels[locale][9] +
+            ' ' +
+            (t.rate < 0.1
+              ? '&lt;0.1'
+              : t.rate.toLocaleString(locale, { maximumFractionDigits: t.rate < 10 ? 1 : 0 })) +
+            ' tok/s'
+          : ''
+      const amount = (t) =>
+        !Number.isFinite(t.cost) || !['USD', 'CNY', 'MYR'].includes(data.currency)
+          ? ''
+          : '<span class="estimate">' +
+            labels[locale][10] +
+            ' ' +
+            t.cost.toLocaleString(locale, {
+              style: 'currency',
+              currency: data.currency,
+              currencyDisplay: 'narrowSymbol',
+              notation: Math.abs(t.cost) > 9999 ? 'compact' : 'standard',
+              maximumFractionDigits: 2,
+            }) +
+            '</span>'
+      const health = (w) => (w.percent >= 85 ? '#ff7272' : w.percent >= 65 ? '#f6b544' : '#3ad07e')
+      const badge = (t) =>
+        '<span class="badge" style="--tone:' +
+        (tones[stateIndex(t)] || 'var(--dim)') +
+        '">' +
+        logo(t) +
+        '</span>'
       const brands = {
         'Claude Code': ['claude', '#ff946f'],
         Codex: ['codex', '#82b6ff'],
@@ -636,6 +806,7 @@
         OpenCode: ['opencode', '#d3dae5'],
       }
       const paths = {
+        pin: 'M8 3h8M9 3v7l-4 4v1h14v-1l-4-4V3M12 15v6',
         refresh: 'M20 4v6h-6M4 20v-6h6M5 9a8 8 0 0 1 14-2l1 3M4 14l1 3a8 8 0 0 0 14-2',
         close: 'm6 9 6 6 6-6',
         open: 'M6 18 18 6M7 6h11v11',
@@ -649,6 +820,7 @@
         document.querySelector('#symbols').content.getElementById(brands[t.platform][0]).outerHTML
       let mode,
         data,
+        pinned = false,
         metric = 'tokens',
         chosen = '',
         previous = '',
@@ -657,7 +829,17 @@
         number,
         clock
       const control = (action, content, label, attrs = '') =>
-        '<button data-do="' + action + '" aria-label="' + label + '" ' + attrs + '>' + content + '</button>'
+        '<button data-do="' +
+        action +
+        '" title="' +
+        label +
+        '" aria-label="' +
+        label +
+        '" ' +
+        attrs +
+        '>' +
+        content +
+        '</button>'
       const tint = (t) => 'style="--tool:' + brands[t.platform][1] + '"'
       const filled = (list, i) => Math.min(100, Math.max(0, (list[i] / Math.max(1, ...list)) * 100))
       const mini = (t) =>
@@ -673,13 +855,17 @@
         w.minutes === 10080 ? words[5] : w.minutes % 60 === 0 ? w.minutes / 60 + words[6] : w.minutes + ' min'
       const time = (w) => clock.format(new Date(w.reset))
       const bar = (w) =>
-        '<span class="track"><i style="width:' + Math.min(100, Math.max(0, val(w))) + '%"></i></span>'
+        '<span class="track" style="--health:' +
+        health(w) +
+        '"><i style="width:' +
+        Math.min(100, Math.max(0, val(w))) +
+        '%"></i></span>'
       // Windows can clamp the native window to a very small work area at
       // high display scales. Let the chart flex first, then fit the controls.
-      const minimum = { compact: [264, 56], preview: [320, 152], expanded: [360, 310] }
+      const minimum = { compact: [272, 46], preview: [364, 158], expanded: [380, 350] }
       function fitWindow() {
         if (!mode || !innerWidth || !innerHeight) return
-        const [width, height] = minimum[mode]
+        const [width, height] = mode === 'compact' && data.tools.length === 1 ? [142, 46] : minimum[mode]
         const scale = Math.min(1, innerWidth / width, innerHeight / height)
         main.style.zoom = scale < 0.99 ? String(scale) : ''
       }
@@ -689,36 +875,38 @@
           t = ts.find((i) => i.platform === chosen) || ts[0],
           solo = ts.length === 1
         chosen = t.platform
+        const demo = data.demo === true ? demos[locale] : ''
         const word = words[data.display === 'remaining' ? 3 : 2]
         const unit = metric === 'tokens' ? words[14] : words[1]
         const current = document.activeElement?.dataset.do
         const compact = (x) => number.format(x)
         const dot = '<span class="dot"></span>'
         main.dataset.mode = mode
-        if (enter) fitWindow()
+        fitWindow()
+        const accent = data.accent
+        if (accent && [accent.primary, accent.fill, accent.rim].every((c) => /^#[a-f0-9]{6}$/i.test(c))) {
+          main.style.setProperty('--accent', accent.primary)
+          for (const [key, value, alpha] of [
+            ['--selection', accent.fill, accent.fillOpacity],
+            ['--rim', accent.rim, accent.rimOpacity],
+          ]) {
+            if (Number.isFinite(alpha) && alpha > 0 && alpha <= 1)
+              main.style.setProperty(
+                key,
+                'color-mix(in srgb, ' + value + ' ' + alpha * 100 + '%, transparent)',
+              )
+          }
+        }
         main.style.setProperty('--tool', brands[t.platform][1])
         main.className = enter ? 'enter' : chartChange ? 'switch-chart' : ''
         let html = ''
         if (mode === 'compact') {
           html = control(
             'toggle',
-            dot +
-              ts
-                .map(
-                  (x) =>
-                    '<span class="id" ' +
-                    tint(x) +
-                    '>' +
-                    logo(x) +
-                    '<b>' +
-                    compact(x.tokens) +
-                    '</b>' +
-                    (solo ? '<small>' + words[14] + '</small>' : '') +
-                    '</span>',
-                )
-                .join('<span class="split"></span>') +
-              (solo ? mini(t) : ''),
-            words[13] + ' · ' + ts.map((x) => x.platform + ' ' + x.tokens).join(', '),
+            ts
+              .map((x) => '<span class="id">' + badge(x) + '<b>' + (demo || state(x)) + '</b></span>')
+              .join('<span class="split"></span>'),
+            (demo || words[13]) + ' · ' + ts.map((x) => x.platform + ' ' + state(x)).join(', '),
             solo ? 'class="fill"' : 'class="fill dual"',
           )
         } else if (mode === 'preview') {
@@ -726,7 +914,7 @@
             'toggle',
             '<div class="row"><span class="id">' +
               dot +
-              words[7] +
+              (demo || words[7]) +
               '</span><span class="id">' +
               words[0] +
               ' · ' +
@@ -742,21 +930,32 @@
                     '" ' +
                     tint(x) +
                     '><div class="id">' +
-                    logo(x) +
+                    badge(x) +
                     '<div><strong>' +
                     x.platform +
                     '</strong>' +
-                    (w ? '<small>' + label(w) + ' · ' + word + ' ' + val(w) + '%</small>' : '') +
+                    '<small>' +
+                    state(x) +
+                    (rate(x) ? ' · ' + rate(x) : '') +
+                    '</small>' +
                     '</div></div><div class="number" style="text-align:right">' +
                     compact(x.tokens) +
-                    (w ? '<small>' + time(w) + ' ' + words[4] + '</small>' : mini(x)) +
+                    (w
+                      ? '<small>' +
+                        (w.minutes === 300 ? '5h' : label(w)) +
+                        ' · ' +
+                        word +
+                        ' ' +
+                        val(w) +
+                        '%</small>'
+                      : mini(x)) +
                     '</div>' +
                     (solo && w ? bar(w) : '') +
                     '</div>'
                   )
                 })
                 .join(''),
-            words[13],
+            demo || words[13],
             'class="fill preview"',
           )
         } else {
@@ -764,7 +963,20 @@
           const list = t.series[metric]
           const tab = (id, body, title, on) => control(id, body, title, 'aria-pressed="' + on + '"')
           const actions =
-            control('refresh', icon('refresh'), words[9], 'class="icon" ' + (data.busy ? 'disabled' : '')) +
+            control(
+              'pin',
+              icon('pin'),
+              labels[locale][pinned ? 8 : 7],
+              'class="icon" aria-pressed="' + pinned + '"',
+            ) +
+            (demo
+              ? '<small>' + demo + '</small>'
+              : control(
+                  'refresh',
+                  icon('refresh'),
+                  words[9],
+                  'class="icon" ' + (data.busy ? 'disabled' : ''),
+                )) +
             control('close', icon('close'), words[10], 'class="icon"')
           html =
             '<div class="row head"><div class="tabs">' +
@@ -786,13 +998,17 @@
             words[0] +
             ' · ' +
             unit +
-            '</small></div>'
+            '</small>' +
+            amount(t) +
+            '</div>'
           html +=
             '<div class="limitbox">' +
             (t.limits
               .map(
                 (w) =>
-                  '<div class="limit"><div class="row"><span>' +
+                  '<div class="limit" style="--health:' +
+                  health(w) +
+                  '"><div class="row"><span>' +
                   windowLabel(w) +
                   ' · ' +
                   word +
@@ -841,8 +1057,13 @@
             '</div></div>'
           html +=
             '<div class="row foot"><span class="id">' +
+            '<b class="state" style="--tone:' +
+            (tones[stateIndex(t)] || 'var(--dim)') +
+            '">' +
             dot +
-            words[7] +
+            state(t) +
+            '</b>' +
+            (rate(t) ? '<span>' + rate(t) + '</span>' : '') +
             '</span>' +
             control('open', words[8] + icon('open'), words[8]) +
             '</div>'
@@ -873,7 +1094,7 @@
         (e) => {
           if (e.key === 'Escape') {
             e.stopPropagation()
-            if (!e.repeat) bridge?.postMessage('close')
+            if (!e.repeat && !pinned) bridge?.postMessage('close')
           }
         },
         true,
@@ -886,6 +1107,7 @@
           if (next.data.tools.some((t) => !Object.hasOwn(brands, t.platform))) return
           const change = mode !== next.mode
           data = next.data
+          pinned = next.pinned === true && next.mode === 'expanded'
           mode = next.mode
           if (locale !== data.language || !number) {
             locale = Object.hasOwn(texts, data.language) ? data.language : 'en'

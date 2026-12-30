@@ -147,19 +147,19 @@ func TestLiveHostWindowLifecycle(t *testing.T) {
 			}
 		}
 		h.command("close")
-		if h.bounds != liveBounds(work, 264, 56, uint32(dpi)) {
+		if h.bounds != liveBounds(work, 142, 46, uint32(dpi)) {
 			t.Fatal(h.bounds)
 		}
 		expectPage("compact")
 		expectAnchor()
 		h.command("hover")
-		if h.bounds != liveBounds(work, 320, 152, uint32(dpi)) {
+		if h.bounds != liveBounds(work, 364, 158, uint32(dpi)) {
 			t.Fatal(h.bounds)
 		}
 		expectPage("preview")
 		expectAnchor()
 		h.command("toggle")
-		if h.bounds != liveBounds(work, 360, 344, uint32(dpi)) {
+		if h.bounds != liveBounds(work, 380, 360, uint32(dpi)) {
 			t.Fatal(h.bounds)
 		}
 		expectPage("expanded")
@@ -170,6 +170,10 @@ func TestLiveHostWindowLifecycle(t *testing.T) {
 		h.handle(h.hwnd, wmLiveUpdate, 0, 0)
 		if !h.visible || len(h.data) == 0 {
 			t.Fatal("duplicate update hid the active window")
+		}
+		h.command("pin")
+		if !h.interaction.pinned || h.mode != "expanded" {
+			t.Fatal("pinning should preserve expansion")
 		}
 		h.command("app-quit")
 		if action != "" {
@@ -182,7 +186,7 @@ func TestLiveHostWindowLifecycle(t *testing.T) {
 		action = ""
 		h.command("close")
 		pump(func() bool { return h.motion.start.IsZero() })
-		if h.mode != "compact" || h.frame != h.bounds || h.clip.diameter != liveScale(48, uint32(dpi)) {
+		if h.interaction.pinned || h.mode != "compact" || h.frame != h.bounds || h.clip.diameter != liveScale(46, uint32(dpi)) {
 			t.Fatal("collapsed geometry", h.mode, h.frame, h.clip)
 		}
 		expectPage("compact")

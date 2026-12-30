@@ -1,3 +1,5 @@
+import { accents, resolveAccent } from '../shared/accents'
+import { barPriority, barSessions, type BarTool } from './windowsBar'
 import { syncState } from './deviceSync'
 import { visibleWindows } from './accounts'
 import { displayedLinks, localId } from './profiles'
@@ -13,6 +15,7 @@ import {
   vendorOf,
   type AccountLinks,
   type Expense,
+  type LiveSession,
   type Usage,
   type WindowInfo,
 } from '../shared/types'
@@ -83,11 +86,24 @@ function addActivity(tools: Map<string, ToolActivity>, u: Usage) {
 // Only the current verified client can supply a live reading. The compact
 // surface has no model labels, so prefer the account-wide bucket per period.
 function liveLimits(links: AccountLinks, platform: string, now: number) {
-  const account = platform === 'Codex' ? links.codex : platform === 'Claude Code' ? links.claude : undefined
+  const account =
+    platform === 'Codex'
+      ? links.codex
+      : platform === 'Claude Code'
+        ? links.claude
+        : platform === adapters.gemini.name
+          ? links.gemini
+          : undefined
   if (!account?.linked || !account.verified) return []
   const periods = new Map<number, WindowInfo>()
   for (const w of account.windows) {
-    if (w.origin !== '账号' || w.platform !== platform || w.reset <= now) continue
+    if (w.origin !== '账号' || islandPlatform(w.platform) !== platform || w.reset <= now) continue
+    // Gemini's model-specific buckets are not an account-wide 5h or weekly allowance.
+    if (
+      platform === adapters.gemini.name &&
+      (w.platform !== quotaPlatforms.gemini || w.name !== w.platform || ![300, 10080].includes(w.minutes))
+    )
+      continue
     const prev = periods.get(w.minutes)
     const primary = w.name.toLowerCase() === platform.toLowerCase()
     if (!prev || (primary && prev.name.toLowerCase() !== platform.toLowerCase())) periods.set(w.minutes, w)
@@ -110,7 +126,8 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
     periods: Rollup[] = []
   const history = new Map<string, { tokens: number[]; rows: number[] }>()
   const activity = new Map<string, ToolActivity>()
-  return (now = Date.now(), active?: { platform: string; until: number }[]) => {
+  let held: string[] = []
+  return (now = Date.now(), active?: BarTool[], sessions?: readonly LiveSession[]) => {
     store.db.exec('BEGIN')
     try {
       const prefs = store.get('prefs', defaults)
@@ -190,10 +207,11 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
           if (active) {
             const index = (Date.parse(day) - firstDay) / 864e5
             if (Number.isInteger(index) && index >= 0 && index <= 6) {
-              let series = history.get(u.platform)
+              const name = islandPlatform(u.platform)
+              let series = history.get(name)
               if (!series) {
                 series = { tokens: Array(7).fill(0), rows: Array(7).fill(0) }
-                history.set(u.platform, series)
+                history.set(name, series)
               }
               series.tokens[index] += u.total
               series.rows[index]++
@@ -221,16 +239,45 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
       const current = visibleWindows(windows, links).filter((w) => w.reset > now)
       // The tray receives only the two visible tools. Never send session IDs,
       // model names or account details to the secondary window.
-      const tools = active
+      const candidates = sessions ? barSessions(sessions, held, now) : active
+      const seat = (tool: BarTool) => {
+        const i = held.indexOf(tool.platform)
+        return i < 0 ? 2 : i
+      }
+      const liveTools = candidates
         ?.filter((x) => x.until > now)
-        .map(({ platform, until }) => ({
-          platform,
-          until,
-          tokens: periods[0].groups.get(platform)?.tokens ?? 0,
-          rows: periods[0].groups.get(platform)?.rows ?? 0,
-        }))
-        .sort((a, b) => b.tokens - a.tokens || b.until - a.until || a.platform.localeCompare(b.platform))
+        .map(({ platform, until, state, rate }) => {
+          // Keep the main tray's periods in their original grouping.
+          const primary = periods[0].groups.get(platform)
+          const agy =
+            platform === adapters.gemini.name ? periods[0].groups.get(quotaPlatforms.gemini) : undefined
+          const rows = (primary?.rows ?? 0) + (agy?.rows ?? 0)
+          const priced = (primary?.priced ?? 0) + (agy?.priced ?? 0)
+          const cost = priced && priced === rows ? (primary?.amount ?? 0) + (agy?.amount ?? 0) : undefined
+          return {
+            platform,
+            until,
+            state,
+            rate,
+            rows,
+            cost,
+            tokens: (primary?.tokens ?? 0) + (agy?.tokens ?? 0),
+          }
+        })
+        .sort((a, b) => {
+          // A confirmation request may interrupt, a completion notice may not.
+          // Within one priority keep the current tools as counts change.
+          return (
+            (a.state && b.state && barPriority(b.state) - barPriority(a.state)) ||
+            (sessions && seat(a) - seat(b)) ||
+            b.tokens - a.tokens ||
+            b.until - a.until ||
+            a.platform.localeCompare(b.platform)
+          )
+        })
         .slice(0, 2)
+        // Resolve seats separately. A state change must never swap the two icons.
+        .sort((a, b) => (sessions ? seat(a) - seat(b) : 0))
         .map((tool) => {
           const points = history.get(tool.platform)
           return {
@@ -242,8 +289,18 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
             limits: liveLimits(links, tool.platform, now),
           }
         })
+      held = sessions && liveTools ? liveTools.map((t) => t.platform) : []
       return {
-        live: tools?.length ? { tools, today, zone: prefs.zone, display: store.quotaDisplay() } : undefined,
+        live: liveTools?.length
+          ? {
+              tools: liveTools,
+              today,
+              zone: prefs.zone,
+              display: store.quotaDisplay(),
+              accent: accents[resolveAccent(prefs.accentColor)],
+              currency: prefs.currency,
+            }
+          : undefined,
         usageActivity: !island
           ? undefined
           : {

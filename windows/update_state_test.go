@@ -182,13 +182,13 @@ func TestQuitConsumesOnlyVerifiedInstallerOnce(t *testing.T) {
 	}
 }
 
-func TestDailyCheckInterval(t *testing.T) {
+func TestManifestCacheLifetime(t *testing.T) {
 	if checkInterval != 24*time.Hour {
-		t.Fatalf("daily check interval is %s", checkInterval)
+		t.Fatalf("cache lifetime is %s", checkInterval)
 	}
 }
 
-func TestDailyCheckSurvivesRestart(t *testing.T) {
+func TestSignedCacheDoesNotPostponeStartup(t *testing.T) {
 	key, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -206,19 +206,23 @@ func TestDailyCheckSurvivesRestart(t *testing.T) {
 	}
 	last := stat.ModTime()
 	for _, tc := range []struct {
-		elapsed, delay time.Duration
-		version        string
-		offer          bool
+		elapsed         time.Duration
+		version         string
+		offer, verified bool
 	}{
-		{3 * time.Hour, 21 * time.Hour, "1.0.0", true},
-		{time.Minute, 24*time.Hour - time.Minute, "2.0.0", false},
-		{24 * time.Hour, 15 * time.Second, "1.0.0", false},
-		{-time.Second, 15 * time.Second, "1.0.0", false},
+		{3 * time.Hour, "1.0.0", true, true},
+		{time.Minute, "2.0.0", false, true},
+		{24 * time.Hour, "1.0.0", false, false},
+		{-time.Second, "1.0.0", false, false},
 	} {
 		next := desktopUpdates{dir: dir, variant: "x64"}
-		delay := next.restoreCheck(key, tc.version, last.Add(tc.elapsed))
-		if delay != tc.delay || (next.pending != nil) != tc.offer {
-			t.Fatal("wrong restart schedule", delay, next.pending)
+		next.restoreCheck(key, tc.version, last.Add(tc.elapsed))
+		if next.checked != tc.verified || (next.pending != nil) != tc.offer {
+			t.Fatal("wrong cache state", next.checked, next.pending)
+		}
+		var clock dailySchedule
+		if !clock.advance(last.Add(tc.elapsed), true) {
+			t.Fatal("cached offer blocked launch check")
 		}
 		if tc.offer && (next.checkedAt != u.checkedAt || next.pending.Path != "") {
 			t.Fatal("repeated or unverified download")
@@ -228,7 +232,31 @@ func TestDailyCheckSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	reloaded := desktopUpdates{dir: dir, variant: "x64"}
-	if reloaded.restoreCheck(key, "1.0.0", time.Now().Add(time.Hour)) != 15*time.Second || reloaded.pending != nil {
+	reloaded.restoreCheck(key, "1.0.0", time.Now().Add(time.Hour))
+	if reloaded.checked || reloaded.pending != nil {
 		t.Fatal("untrusted cache reused")
+	}
+}
+
+func TestDailyLocalScheduleAndReopen(t *testing.T) {
+	now := time.Date(2026, 12, 29, 8, 58, 0, 0, time.Local)
+	var clock dailySchedule
+	if !clock.advance(now, true) || clock.next.Sub(now) != 2*time.Minute {
+		t.Fatal("launch must check, then wait for 09:00")
+	}
+	if clock.advance(now.Add(time.Minute), false) {
+		t.Fatal("early wake")
+	}
+	if !clock.advance(now.Add(2*time.Minute), false) {
+		t.Fatal("missing daily check")
+	}
+	if clock.advance(now.Add(3*time.Minute), false) {
+		t.Fatal("duplicate after wake")
+	}
+	if !clock.advance(now.Add(4*time.Minute), true) || clock.next.Hour() != 9 {
+		t.Fatal("reopen did not check")
+	}
+	if !clock.advance(now.Add(72*time.Hour), false) || clock.next.Sub(now.Add(72*time.Hour)) != 2*time.Minute {
+		t.Fatal("missed days must coalesce")
 	}
 }

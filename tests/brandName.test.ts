@@ -61,6 +61,8 @@ const kept: Record<string, string[]> = {
     shortcut,
     shortcut,
   ],
+  // The site links the last released Windows x64 asset by its exact historical filename.
+  'website/release.mjs': [asset + "'+release.windows+'-Windows-x64.exe"],
   'scripts/checksums.mjs': [asset + "' + version + '-Windows-x64.exe"],
   'scripts/sign-updates.mjs': [asset + "' + version + '-'"],
   'scripts/windows.mjs': [exe, exe, exe, asset + "' + version + '-Windows-x64.exe", network + '-x64.exe'],

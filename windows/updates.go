@@ -29,7 +29,7 @@ const (
 )
 
 var releaseVersion = "dev" // set at link time
-var invalidUpdate = errors.New("invalid Argus update")
+var invalidUpdate = errors.New("invalid QuotaWink update")
 var stableVersion = regexp.MustCompile("^(0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})$")
 
 type asset struct {

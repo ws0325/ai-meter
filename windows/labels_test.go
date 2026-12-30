@@ -23,3 +23,21 @@ func TestLocales(t *testing.T) {
 		t.Fatal("System default")
 	}
 }
+
+func TestQuotaWinkTray(t *testing.T) {
+	if err := loadLabels("../i18n", 0x0409); err != nil {
+		t.Fatal(err)
+	}
+	defer selectLanguage("auto")
+	for _, tc := range []struct{ lang, open, quit string }{
+		{"zh-Hans", "打开 QuotaWink", "退出 QuotaWink"},
+		{"en", "Open QuotaWink", "Quit QuotaWink"},
+		{"ja", "QuotaWink を開く", "QuotaWink を終了"},
+		{"ko", "QuotaWink 열기", "QuotaWink 종료"},
+	} {
+		selectLanguage(tc.lang)
+		if tr("打开 QuotaWink") != tc.open || tr("退出 QuotaWink") != tc.quit {
+			t.Fatalf("%s tray labels must match the desktop name", tc.lang)
+		}
+	}
+}

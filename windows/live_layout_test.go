@@ -55,10 +55,75 @@ func TestLiveBottomLeftAcrossModesAndScales(t *testing.T) {
 	for _, work := range []liveRect{{0, 0, 1920, 1032}, {-1440, -200, 0, 700}, {60, 40, 1366, 768}, {0, 0, 640, 480}} {
 		for _, dpi := range []uint32{96, 120, 144, 168, 192, 240, 288} {
 			inset := liveScale(14, dpi)
-			for _, size := range [][2]int32{{264, 56}, {320, 152}, {360, 344}} {
+			for _, size := range [][2]int32{{142, 46}, {272, 46}, {364, 158}, {380, 360}} {
 				rect := liveBounds(work, size[0], size[1], dpi)
 				if rect.Left != work.Left+inset || rect.Bottom != work.Bottom-inset || rect.Top < work.Top+inset || rect.Right > work.Right-inset || rect.Left >= rect.Right || rect.Top >= rect.Bottom {
 					t.Fatalf("incorrect anchor or clipping at %d DPI: %v in %v", dpi, rect, work)
+				}
+			}
+		}
+	}
+}
+
+func TestLivePanelPinAndEscape(t *testing.T) {
+	var panel liveInteraction
+	queryCount := 0
+	pressed := true
+	query := func() bool { queryCount++; return pressed }
+	if !panel.togglePin("expanded") || !panel.pinned {
+		t.Fatal("pin failed")
+	}
+	if panel.shouldClose(false, true, query) || queryCount != 0 {
+		t.Fatal("editor Esc or focus switch unpinned the panel")
+	}
+	if panel.shouldClose(true, false, query) {
+		t.Fatal("held Esc triggered on entry")
+	}
+	pressed = false
+	if panel.shouldClose(true, false, query) {
+		t.Fatal("released Esc")
+	}
+	pressed = true
+	if !panel.shouldClose(true, false, query) {
+		t.Fatal("new Esc over panel missed")
+	}
+	panel.clear()
+	if panel.pinned || panel.togglePin("compact") || panel.togglePin("preview") {
+		t.Fatal("invalid pin")
+	}
+	if !panel.shouldClose(false, true, query) {
+		t.Fatal("unlocked panel should still close on app change")
+	}
+}
+
+func TestLivePollOnlyWhileInteracting(t *testing.T) {
+	var panel liveInteraction
+	if panel.pollInterval("compact", false) != 650 || panel.pollInterval("preview", true) != 80 {
+		t.Fatal("wrong idle or hover polling interval")
+	}
+	panel.togglePin("expanded")
+	if panel.pollInterval("expanded", false) != 650 || panel.pollInterval("expanded", true) != 80 {
+		t.Fatal("pinned panel should stop fast polling outside the panel")
+	}
+	panel.togglePin("expanded")
+	if panel.pollInterval("expanded", false) != 80 {
+		t.Fatal("an unpinned panel needs to collapse promptly after leave")
+	}
+}
+
+func TestLiveCornerCompactFitsActiveSlots(t *testing.T) {
+	for _, count := range []int{1, 2} {
+		w, h := liveSize("compact", count)
+		if h > 48 || w > 280 || (count == 1 && w >= 160) {
+			t.Fatalf("unexpected compact size %d %d", w, h)
+		}
+		for _, dpi := range []uint32{96, 120, 144, 192, 240} {
+			work := liveRect{60, 32, 1920, 1040}
+			for _, mode := range []string{"compact", "preview", "expanded"} {
+				width, height := liveSize(mode, count)
+				b := liveBounds(work, width, height, dpi)
+				if b.Left != work.Left+liveScale(14, dpi) || b.Bottom != work.Bottom-liveScale(14, dpi) {
+					t.Fatalf("anchor moved: %v", b)
 				}
 			}
 		}

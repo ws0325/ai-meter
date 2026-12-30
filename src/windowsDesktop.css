@@ -1,0 +1,254 @@
+/* The WebView2 document has an opaque compositor. Use one quiet background
+   with distinct surfaces; the numbers, glyphs and interactions are shared
+   with the Mac dashboard. Do not sample another window or the user's desktop. */
+html[data-platform='windows'] {
+  --win-edge: rgb(255 255 255 / 0.09);
+
+  .app {
+    background: #111215;
+    letter-spacing: normal;
+  }
+  .app > aside {
+    background: linear-gradient(175deg, #141518, #0d0e10);
+    border-right: 1px solid var(--win-edge);
+  }
+  .app > aside .nav.selected,
+  .nav-hit[aria-selected='true'] {
+    color: var(--text);
+    background: var(--ui-fill);
+    box-shadow: inset 0 0 0 1px var(--ui-rim);
+    font-weight: 600;
+  }
+  .app > aside .nav.selected svg,
+  .nav-hit[aria-selected='true'] small {
+    color: inherit;
+  }
+  .app > aside .nav,
+  .app > aside .sidebar-find,
+  .nav-hit {
+    border-radius: 12px;
+  }
+  .app > aside .sidebar-find {
+    box-shadow: inset 0 0 0 1px var(--win-edge);
+    background: rgb(255 255 255 / 0.045);
+  }
+  .app > aside .sidebar-find:focus-within {
+    box-shadow: inset 0 0 0 2px var(--ui-accent);
+  }
+  .app > main {
+    background: linear-gradient(151deg, #101114 0%, #191a1e 50%, #26272d 100%) local;
+    scroll-padding-top: 68px;
+  }
+  .app > main > header {
+    min-height: 60px;
+    color: var(--text);
+    background: #101114;
+    border-bottom: 1px solid var(--win-edge);
+  }
+  .app > main > header h1 {
+    font-size: 20px;
+    font-weight: 600;
+  }
+  main .content.win-overview {
+    font-family: inherit;
+    max-width: 1216px;
+    background: transparent;
+    color: var(--ink);
+    --bg: #15161a;
+    --shade: rgb(0 0 0 / 0.38);
+    --accent: var(--ui-accent);
+    --m-pixel: 1px;
+    padding-block: 14px 36px;
+    gap: 18px;
+    animation: none;
+    container: page / inline-size;
+  }
+  .win-overview .m-quotas .who b {
+    flex-wrap: wrap;
+    row-gap: 0;
+    white-space: nowrap;
+  }
+  .win-overview .m-quotas .who b small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  @container page (width > 740px) {
+    .win-overview .m-top .m-quotas .m-tool {
+      grid-template-columns: 158px minmax(0, 1fr) 14px;
+    }
+  }
+  @container page (width <= 740px) {
+    .win-overview .m-top .m-quotas .m-tool {
+      grid-template-columns: 142px minmax(0, 1fr);
+    }
+  }
+  .win-overview dialog {
+    margin: auto;
+    background: #17181c;
+    border-radius: 20px;
+  }
+  .win-overview dialog::backdrop {
+    background: rgb(0 0 0 / 0.55);
+  }
+  .win-overview > * + :not(dialog) {
+    margin-top: 0;
+  }
+  .win-overview .m-title p {
+    margin: 0;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .win-overview .m-top {
+    margin-top: 0;
+    gap: clamp(18px, 4cqw, 48px);
+  }
+  .win-overview .m-top .m-quotas {
+    padding: 4px 0 0;
+  }
+  .win-overview .m-quotas > header {
+    margin-bottom: 6px;
+  }
+  .win-overview :is(.m-quotas, .m-card) > header {
+    z-index: auto;
+    min-height: 28px;
+    color: var(--ink);
+  }
+  .win-overview .m-top .m-next {
+    padding-block: 4px;
+  }
+  .win-overview .m-quotas > header h2,
+  .win-overview .m-card > header h2,
+  main .win-overview .section-tools h2 {
+    color: var(--ink);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 28px;
+  }
+  .win-overview .title.section-tools {
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: -6px;
+  }
+  .win-overview .section-tools .tools {
+    gap: 6px;
+  }
+  .win-overview :is(.section-tools .tools, .win-more) :is(.btn, .select) {
+    color: var(--ink);
+    background: var(--lift);
+    border: 1px solid var(--win-edge);
+    min-height: 32px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .win-overview button:not(:disabled) {
+    cursor: pointer;
+  }
+  .win-overview .m-card {
+    border-radius: 20px;
+    outline: none;
+  }
+  .win-overview .win-more {
+    display: grid;
+    gap: 14px;
+  }
+  .win-more > button {
+    justify-self: start;
+  }
+  .win-today {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    grid-column: 1 / -1;
+    gap: 8px;
+  }
+  .win-today small {
+    color: var(--ink-2);
+  }
+  .win-charts {
+    display: grid;
+    gap: 16px;
+    align-items: start;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  }
+  @container page (width < 950px) {
+    .win-today {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      grid-column: 1 / -1;
+      gap: 8px;
+    }
+    .win-today small {
+      color: var(--ink-2);
+    }
+    .win-charts {
+      grid-template-columns: 1fr;
+    }
+  }
+  @container page (width < 540px) {
+    .win-overview .m-top {
+      grid-template-columns: 1fr;
+      gap: 6px;
+    }
+    .win-overview .m-top .m-next {
+      max-width: 100%;
+      justify-self: center;
+    }
+  }
+  main .content :is(.panel, .pref-list, .quota-account) {
+    border-radius: 18px;
+    background: rgb(12 13 16 / 0.7);
+    border-color: var(--win-edge);
+    box-shadow: inset 0 1px rgb(255 255 255 / 0.055);
+  }
+  main .content :is(.panel, .pref-list) .panel {
+    background: none;
+    border: 0;
+    box-shadow: none;
+  }
+  main .content .tabs {
+    border-radius: 999px;
+    background: rgb(0 0 0 / 0.31);
+    box-shadow: inset 0 0 0 1px var(--win-edge);
+  }
+  main .content .tabs button {
+    border-radius: 999px;
+  }
+  main .content .tabs button:is(.on, .selected, [aria-pressed='true'], [aria-selected='true']) {
+    background: var(--ui-fill);
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--ui-rim);
+  }
+  main .taskbar-preview {
+    background: linear-gradient(127deg, #333c50, #232934 50%, #14161a);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  main .taskbar-preview > div {
+    background: rgb(20 21 25 / 0.87);
+  }
+  main .taskbar-preview > span {
+    white-space: nowrap;
+    max-width: calc(100% - 28px);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .app > aside .nav,
+    .win-overview .m-stats button,
+    .app .tabs button {
+      transition:
+        background-color 150ms ease,
+        box-shadow 150ms ease;
+    }
+  }
+  @media (forced-colors: active) {
+    .app > aside .nav.selected,
+    .win-overview [aria-pressed='true'] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+    .win-overview .m-card {
+      border: 1px solid CanvasText;
+    }
+  }
+}

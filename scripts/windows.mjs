@@ -132,6 +132,7 @@ try {
     ],
     { cwd: stage },
   )
+  // Installed Windows clients construct this asset name themselves.
   const out = resolve('release', 'Argus-AI-Usage-' + version + '-Windows-x64.exe')
   renameSync(join(stage, 'ArgusAIUsage-x64.exe'), out)
   console.log('Windows x64 SHA256', digest(out))

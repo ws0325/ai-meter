@@ -46,6 +46,8 @@ var (
 // Only update can run off the dashboard's locked COM thread. The latest
 // reading replaces pending work, so a burst cannot queue stale frames.
 type liveWindow struct {
+	interaction              liveInteraction
+	slots                    int
 	fullscreen               func() bool
 	frame                    liveRect
 	clip                     liveShape
@@ -60,7 +62,7 @@ type liveWindow struct {
 	data                     json.RawMessage
 	view                     *edge.Chromium
 	creating, ready, visible bool
-	keepWarm                 bool
+	keepWarm, demo           bool
 	bounds                   liveRect
 	mode                     string
 	away                     time.Time
@@ -83,7 +85,7 @@ func newLiveWindow(_ string, onAction func(string)) (*liveWindow, error) {
 		return nil, err
 	}
 	// WS_EX_NOACTIVATE | TOOLWINDOW | TOPMOST, WS_POPUP | CLIPCHILDREN.
-	hwnd, _, err := ui.NewProc("CreateWindowExW").Call(0x08000088, uintptr(unsafe.Pointer(cls.name)), uintptr(unsafe.Pointer(wide("Argus AI Usage"))), 0x82000000, 0, 0, 264, 56, 0, 0, instance, 0)
+	hwnd, _, err := ui.NewProc("CreateWindowExW").Call(0x08000088, uintptr(unsafe.Pointer(cls.name)), uintptr(unsafe.Pointer(wide("QuotaWink"))), 0x82000000, 0, 0, 142, 46, 0, 0, instance, 0)
 	if hwnd == 0 {
 		return nil, err
 	}
@@ -140,6 +142,7 @@ func (h *liveWindow) timer(ms uintptr) {
 }
 
 func (h *liveWindow) hide(dispose bool) {
+	h.interaction.clear()
 	h.timer(0)
 	h.stopMotion()
 	liveStopTimer.Call(h.hwnd, liveHover)
@@ -205,11 +208,14 @@ func (h *liveWindow) embed() {
 			if text == "leave" {
 				if !h.inside() {
 					h.waitForLeave = false
+					h.interaction.over = false
+					h.timer(h.interaction.pollInterval(h.mode, false))
 					liveStopTimer.Call(h.hwnd, liveHover)
 				}
 				return
 			}
 			if text == "hover" {
+				h.timer(h.interaction.pollInterval(h.mode, true))
 				if h.mode == "compact" && !h.waitForLeave {
 					liveTimer.Call(h.hwnd, liveHover, 110, 0)
 				}
@@ -259,7 +265,6 @@ func (h *liveWindow) embed() {
 	e.Init(`window.addEventListener("DOMContentLoaded",()=>{
  document.documentElement.addEventListener("pointerenter",()=>chrome.webview.postMessage("hover"))
  document.documentElement.addEventListener("pointerleave",()=>chrome.webview.postMessage("leave"))
- document.addEventListener("keydown",event=>{if(event.key==="Escape")chrome.webview.postMessage("close")})
 },{once:true})`)
 	e.Navigate(liveOrigin)
 }
@@ -277,6 +282,10 @@ func (h *liveWindow) command(text string) {
 		} else {
 			h.mode = "expanded"
 		}
+	case "pin":
+		if !h.interaction.togglePin(h.mode) {
+			return
+		}
 	case "close", "open":
 		h.mode = "compact"
 	case "refresh":
@@ -284,6 +293,9 @@ func (h *liveWindow) command(text string) {
 		return
 	}
 	liveStopTimer.Call(h.hwnd, liveHover)
+	if h.mode == "compact" {
+		h.interaction.clear()
+	}
 	h.waitForLeave = h.mode == "compact" && h.inside()
 	h.away = time.Time{}
 	h.focus, _, _ = liveForeground.Call()
@@ -299,13 +311,7 @@ func (h *liveWindow) place() error {
 		return errors.New("no work area")
 	}
 	dpi, _, _ := liveDPI.Call(h.hwnd)
-	width, height := int32(264), int32(56)
-	switch h.mode {
-	case "preview":
-		width, height = 320, 152
-	case "expanded":
-		width, height = 360, 344
-	}
+	width, height := liveSize(h.mode, h.slots)
 	box := liveBounds(work, width, height, uint32(dpi))
 	if h.bounds == box {
 		return nil
@@ -315,7 +321,7 @@ func (h *liveWindow) place() error {
 	}
 	diameter := int32(36)
 	if h.mode == "compact" {
-		diameter = 48
+		diameter = 46
 	}
 	return h.transition(liveShape{box, liveScale(diameter, uint32(dpi))})
 }
@@ -363,11 +369,7 @@ func (h *liveWindow) present() {
 	if !h.ready || h.motion.shrinking {
 		return
 	}
-	if h.mode == "compact" {
-		h.timer(650)
-	} else {
-		h.timer(80)
-	}
+	h.timer(h.interaction.pollInterval(h.mode, h.inside()))
 	w, err := h.view.GetController().GetCoreWebView2()
 	if err != nil {
 		return
@@ -377,9 +379,10 @@ func (h *liveWindow) present() {
 		return
 	}
 	packet, _ := json.Marshal(struct {
-		Mode string          `json:"mode"`
-		Data json.RawMessage `json:"data"`
-	}{h.mode, h.data})
+		Mode   string          `json:"mode"`
+		Pinned bool            `json:"pinned"`
+		Data   json.RawMessage `json:"data"`
+	}{h.mode, h.interaction.pinned, h.data})
 	if w.PostWebMessageAsString(string(packet)) != nil {
 		return
 	}
@@ -402,16 +405,16 @@ func (h *liveWindow) tick() {
 		}
 		return
 	}
-	// The no-activate window doesn't normally receive keyboard messages.
-	// Sample only Escape and only while the user is interacting with the card.
-	if key, _, _ := liveEscape.Call(0x1b); key&0x8000 != 0 {
-		h.command("close")
-		return
-	}
+	inside := h.inside()
+	h.timer(h.interaction.pollInterval(h.mode, inside))
 	fg, _, _ := liveForeground.Call()
-	if fg != 0 && fg != h.hwnd && h.focus != 0 && h.focus != fg {
+	switched := fg != 0 && fg != h.hwnd && h.focus != 0 && h.focus != fg
+	if h.interaction.shouldClose(inside, switched, func() bool {
+		key, _, _ := liveEscape.Call(0x1b)
+		return key&0x8000 != 0
+	}) {
 		h.command("close")
-	} else if h.inside() {
+	} else if inside || h.interaction.pinned {
 		h.away = time.Time{}
 	} else if h.away.IsZero() {
 		h.away = time.Now()
@@ -439,6 +442,20 @@ func (h *liveWindow) handle(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 		h.data, h.pending, h.posted = h.pending, nil, false
 		h.mu.Unlock()
+		var packet struct {
+			Tools []json.RawMessage
+			Demo  bool
+		}
+		if len(h.data) > 0 && (json.Unmarshal(h.data, &packet) != nil || len(packet.Tools) == 0 || len(packet.Tools) > 2) {
+			h.data = nil
+		}
+		// Do not carry a pin from sample data into a real task.
+		if h.demo != packet.Demo {
+			h.demo = packet.Demo
+			h.interaction.clear()
+			h.mode = "compact"
+		}
+		h.slots = len(packet.Tools)
 		h.present()
 	case wmLiveReady:
 		if h.view != nil {

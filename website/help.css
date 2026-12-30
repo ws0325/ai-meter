@@ -1,0 +1,35 @@
+/* Short, readable instructions use the same navigation and metallic artwork. */
+.help-page { min-height:100svh; }
+.help-page > header,.help-page > footer,.help-page .guide-nav,.help-aside,.guide-actions { display:flex; align-items:center; }
+.help-page > header { min-height:80px; border-bottom:1px solid var(--color-rule); justify-content:space-between; gap:var(--space-lg); }
+.help-page .guide-nav,.help-aside { gap:var(--space-lg); font-size:15px; }
+.help-page nav a { color:var(--color-ink-2); }
+.help-page nav a:hover,.help-page nav a[aria-current] { color:var(--color-amber); }
+.help-page nav a { line-height:44px; }
+.help-page .doc { max-width:830px; margin:auto; padding:var(--space-chapter) var(--space-lg); }
+.help-page .kicker { margin-bottom:var(--space-inset); }
+.help-page h1 { font-size:clamp(34px,4.2vw,54px); letter-spacing:-.042em; line-height:1.18; margin-bottom:var(--space-lg); max-width:28ch; }
+.help-page h2 { font-size:var(--text-title); line-height:1.32; margin-bottom:var(--space-sm); letter-spacing:-.028em; }
+.help-page .intro { font-size:var(--text-lead); color:var(--color-ink-2); line-height:1.67; }
+.help-page .doc section { border-top:1px solid var(--color-rule); padding-block:var(--space-cta); }
+.doc section p { font-size:17px; line-height:1.82; color:var(--color-ink-2); }
+.guide-actions { flex-wrap:wrap; gap:var(--space-xs) var(--space-lg); padding-block:var(--space-row) var(--space-xl); }
+.manual { margin-top:var(--space-md); background:var(--color-paper-3); border-radius:16px; padding:var(--space-inset); display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:var(--space-sm); }
+.manual a { text-decoration:underline; }
+.manual code { display:block; order:3; width:100%; font:15px/1.6 ui-monospace, Menlo, monospace; overflow-wrap:anywhere; user-select:all; }
+.manual button { display:inline-flex; min-height:44px; align-items:center; color:var(--color-amber); }
+.help-page > footer { border-top:1px solid var(--color-rule); justify-content:space-between; gap:var(--space-md); padding-block:var(--space-lg); flex-wrap:wrap; color:var(--color-ink-2); }
+.help-page > footer nav { display:flex; align-items:center; gap:var(--space-md); flex-wrap:wrap; }
+.help-page > footer a { padding-block:var(--space-sm); }
+.help-page .button:focus-visible { outline-offset:4px; }
+@media(max-width:820px) {
+  .help-page > header { flex-direction:column; align-items:start; padding-top:var(--space-inset); padding-bottom:var(--space-xs); gap:var(--space-xs); }
+  .help-page .guide-nav { gap:0 var(--space-md); flex-wrap:wrap; }
+  .help-page .doc { padding-inline:0; }
+  .help-page .guide-nav a { display:inline-flex; align-items:center; min-height:44px; line-height:1.5; }
+  .help-page > footer { font-size:14px; }
+}
+@media(max-width:389px) {
+  .help-page .guide-nav { gap:0 var(--space-sm); font-size:14px; }
+  .help-page .doc { padding-top:var(--space-xl); }
+}

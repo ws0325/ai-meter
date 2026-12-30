@@ -9,8 +9,8 @@ if ($env:OS -ne 'Windows_NT' -or $env:RUNNER_ARCH -ne 'X64' -or $env:GITHUB_ACTI
 $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AIMeter'
 $app = Join-Path $env:RUNNER_TEMP 'Live restart\Argus AI Usage'
 $exe = Join-Path $app 'Argus AI Usage.exe'
-function Get-Argus { Get-Process -Name 'Argus AI Usage' -ErrorAction SilentlyContinue }
-if ((Test-Path $reg) -or (Test-Path $app) -or (Get-Argus)) { throw 'Expected a clean runner' }
+function Get-QuotaWinkProcess { Get-Process -Name 'Argus AI Usage' -ErrorAction SilentlyContinue }
+if ((Test-Path $reg) -or (Test-Path $app) -or (Get-QuotaWinkProcess)) { throw 'Expected a clean runner' }
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $base = 'https://github.com/ws0325/quotawink/releases'
@@ -71,8 +71,8 @@ function Confirm-NativeArchitecture {
 function Wait-Dashboard([string]$version, [int]$exclude) {
   $until = [DateTime]::UtcNow.AddSeconds(130)
   do {
-    $running = @(Get-Argus)
-    if ($running.Count -gt 1) { throw 'Multiple Argus instances' }
+    $running = @(Get-QuotaWinkProcess)
+    if ($running.Count -gt 1) { throw 'Multiple QuotaWink instances' }
     $record = Get-ItemProperty -Path $reg -ErrorAction SilentlyContinue
     if ($running.Count -eq 1 -and $running[0].Id -ne $exclude -and $record.DisplayVersion -eq $version) {
       $p = $running[0]
@@ -124,7 +124,7 @@ function Select-Action([string]$label, [int]$seconds, [string]$expectedText) {
         Invoke-Button $item
         return
       }
-      if ($label -eq 'Quit Argus AI Usage' -and $sidebar -and !$toggle -and $attempts -ge 5) {
+      if ($label -eq 'Quit QuotaWink' -and $sidebar -and !$toggle -and $attempts -ge 5) {
         Invoke-Button $sidebar
         $toggle = $true
       }
@@ -150,15 +150,15 @@ try {
   Confirm-NativeArchitecture
   if ((Get-FileHash $exe).Hash -eq $before) { throw 'Dashboard executable did not change' }
   Start-Sleep -Seconds 3
-  if (@(Get-Argus).Count -ne 1 -or $next.HasExited) { throw 'Expected a single stable updated process' }
-  Select-Action 'Quit Argus AI Usage' 50 ''
+  if (@(Get-QuotaWinkProcess).Count -ne 1 -or $next.HasExited) { throw 'Expected a single stable updated process' }
+  Select-Action 'Quit QuotaWink' 50 ''
   if (!$next.WaitForExit(25000) -or $next.ExitCode -ne 0) { throw 'Dashboard quit failed' }
   Start-Sleep -Seconds 2
-  if (Get-Argus) { throw 'Argus is still running after Quit' }
+  if (Get-QuotaWinkProcess) { throw 'QuotaWink is still running after Quit' }
   Write-Host "Verified live 1.6.0 to $target upgrade, restart and quit on $env:RUNNER_ARCH"
 } catch {
   $reason = $_
-  Get-Argus | Format-Table Id,Path,MainWindowTitle
+  Get-QuotaWinkProcess | Format-Table Id,Path,MainWindowTitle
   Get-ItemProperty $reg -ErrorAction SilentlyContinue | Format-List DisplayVersion,InstallLocation
   try {
     if ($window) {

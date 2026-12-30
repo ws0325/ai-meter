@@ -9,6 +9,8 @@ const geminiIcon =
   readFileSync('node_modules/@lobehub/icons-static-svg/icons/gemini-color.svg', 'base64')
 const bundle = await build({
   bundle: true,
+  // Shared components import CSS. Give both outputs names even with write:false.
+  outdir: '.build/windows-update-ui',
   loader: { '.svg': 'dataurl' },
   plugins: [
     {
@@ -44,7 +46,7 @@ const bundle = await build({
       const root = createRoot(document.querySelector('main'))
       const now = Date.now()
       const view = state => ({
-        ...v, now, act: windowsRequest, go: (...where)=>window.openedPage=where,
+        ...v, now, act: windowsRequest, refresh: async()=>{}, notify:console.warn, go: (...where)=>window.openedPage=where,
         ctx:{when:ms=>new Date(ms).toISOString().replace('T',' ')},
         state: {...v.state, prefs:{...v.state.prefs,threshold:85},quotaDisplay:'used',device:'this',
           events:[{source:'claude',device:'this',total:135},{source:'claude',device:'elsewhere',total:200}],
@@ -87,6 +89,14 @@ const bundle = await build({
           }
         })}/>)
       }
+      window.profileTest=(multi,provider='codex')=>{
+        applyLanguage('zh-Hans')
+        const reading={linked:true,verified:true,checked:now,windows:[{id:'m1',name:'Codex',platform:'Codex',origin:'账号',minutes:300,at:now,percent:15,reset:now+7200000}]}
+        const slots=[{id:'default',isSystem:true,label:'默认账号',primary:true,reading}]
+        if(multi) slots.push({id:'abcdef123456',label:'模拟工作',reading:{...reading,
+          message:'Codex 额度已更新', windows:[{...reading.windows[0],reset:now-1}]}})
+        root.render(<AccountSettings key={provider+multi} v={view({accounts:{[provider]:reading}, accountProfiles:{[provider]:{slots,summary:{availableCount:slots.length}}}})}/>)
+      }
       function Settings() {
         const accent = useAccent(v.state.prefs.accentColor, async () => {}, console.error)
         return <General v={{ ...v, accent }} />
@@ -122,6 +132,12 @@ try {
           result.claude = { desktop: true, source: window.clientReady ? 'bundled' : 'none' }
           result.codex = { desktop: true, source: 'bundled' }
         }
+        if (op === 'account-slot-add')
+          Object.assign(result, { provider: payload.provider, slotId: 'abcdef123456' })
+        if (op === 'account-slot-remove' && payload.provider === 'claude') {
+          window.finishRemoval = () => receive({ data: 'argus:' + JSON.stringify({ id, result }) })
+          return
+        }
         if (op === 'windows-rescan') window.clientReady = true
         if (op === 'update-check') result.checking = true
         if (op === 'update-toggle') result.automatic = payload.automatic
@@ -131,7 +147,9 @@ try {
       },
     }
   })
-  await page.addScriptTag({ content: bundle.outputFiles[0].text })
+  for (const file of bundle.outputFiles.filter((file) => file.path.endsWith('.css')))
+    await page.addStyleTag({ content: file.text })
+  await page.addScriptTag({ content: bundle.outputFiles.find((file) => file.path.endsWith('.js')).text })
   const navigations = await page.evaluate(() => {
     const clicks = []
     const send = () => window.sendHostMessage('argus:one-reset')
@@ -221,11 +239,11 @@ try {
   await click('立即重启')
   await check('有未保存的编辑，立即重启会丢失这些更改。')
   await click('稍后')
-  await click('退出 Argus AI Usage')
+  await click('退出 QuotaWink')
   await check('退出会丢失未保存的更改。')
   await click('继续编辑')
   assert.equal(await page.evaluate(() => window.historyOps.some(([op]) => op === 'app-quit')), false)
-  await click('退出 Argus AI Usage')
+  await click('退出 QuotaWink')
   await click('放弃更改并退出')
   await status({ checked: true })
   await page.locator('button.pref-jump').filter({ hasText: '软件更新' }).click()
@@ -265,9 +283,9 @@ try {
     window.openClient('claude', { events: [], claudeAuth: { state: 'signedIn', method: 'claude.ai' } }),
   )
   await check('已找到目录，暂无用量记录')
-  await check('已登录 · 等待核实')
+  await check('已登录 · 未更新')
   assert.equal(await page.getByText('本机用量已接入', { exact: false }).count(), 0)
-  await click('核实账号')
+  await click('刷新')
   await page.evaluate(() => window.openClient('codex'))
   await click('登录 Codex')
   await check('我已完成登录')
@@ -282,8 +300,8 @@ try {
     ['account-check', { provider: 'codex', disconnect: false, afterLogin: true }],
   ])
   await page.evaluate(() => window.openAccounts())
-  await check('额度已核实')
-  await check('已登录 · 等待核实')
+  await check('已更新')
+  await check('已登录 · 未更新')
   await check('Claude 无法连接额度服务，请检查网络或代理后重试')
   assert.equal(await page.getByRole('meter').count(), 1)
   assert.equal(await page.getByRole('meter').getAttribute('aria-valuenow'), '27')
@@ -311,8 +329,41 @@ try {
       'Overflow in ' + language,
     )
   }
+  await page.evaluate(() => window.profileTest(false))
+  await click('添加账号')
+  await page.getByLabel('账号备注', { exact: true }).fill('模拟工作')
+  await page.getByRole('dialog', {name:'添加账号'}).getByRole('button',{name:'前往登录'}).click()
+  await page.waitForFunction(() => window.historyOps.some(([op, p]) => op === 'windows-login' && p.slotId))
+  assert.deepEqual(
+    await page.evaluate(() => window.historyOps.filter(([op, p]) => op === 'windows-login' && p.slotId)),
+    [['windows-login', { provider: 'codex', slotId: 'abcdef123456' }]],
+  )
+  await page.evaluate(() => window.profileTest(true))
+  await check('模拟工作')
+  await check('已到重置时间，请刷新')
+  assert.equal(await page.locator('.wa-profile').last().locator('small').count(), 0)
+  await click('设为默认')
+  await page.waitForFunction(() =>
+    window.historyOps.some(([op, p]) => op === 'account-slot-primary' && p.slotId === 'abcdef123456'),
+  )
+  assert.equal(await page.locator('.account-panel').evaluate((c) => c.scrollWidth > c.clientWidth + 1), false)
+  await page.evaluate(() => window.profileTest(true, 'claude'))
+  await page.waitForFunction(() => document.querySelector('.account-panel')?.innerText.includes('Claude'))
+  const claudeProfile = page.locator('.wa-profile').last()
+  const remove = claudeProfile.getByRole('button', { name: '移除账号', exact: true })
+  await remove.click()
+  await remove.click()
+  await page.waitForFunction(() => !!window.finishRemoval)
+  const busy = claudeProfile.getByRole('button', { name: '移除中…', exact: true })
+  assert.ok(await busy.isDisabled())
+  await busy.evaluate((b) => b.click())
+  assert.deepEqual(
+    await page.evaluate(() => window.historyOps.filter(([op]) => op === 'account-slot-remove')),
+    [['account-slot-remove', { provider: 'claude', slotId: 'abcdef123456' }]],
+  )
+  await page.evaluate(() => window.finishRemoval())
   await page.evaluate(() => window.openClient('claude', { os: 'Mac' }))
-  await page.locator('.quota-account').waitFor()
+  await page.locator('.quota-account[data-provider=claude]').waitFor()
   assert.equal(await page.locator('.win-account').count(), 0)
   console.log('Windows desktop-only UI ✓ local usage, recheck, hidden optional CLI install, sign-in handoff')
 

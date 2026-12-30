@@ -133,6 +133,7 @@ export function Usage({
   view,
   set,
   scope,
+  onGroup,
   children,
 }: {
   v: View
@@ -140,6 +141,7 @@ export function Usage({
   view: Details
   set: (value: Details) => void
   scope: DetailScope
+  onGroup?: (page: number) => void
   children?: ReactNode
 }) {
   const [exporting, save] = useState('')
@@ -155,7 +157,8 @@ export function Usage({
   )
   const changeGroup = (route: number, by = '') => {
     set({ ...view, by: { ...view.by, [route]: by }, allRows: false })
-    v.go(route)
+    if (onGroup) onGroup(route)
+    else v.go(route)
   }
   const mode = modes[data.by]
   const extra = !reportModes.some((x) => x === mode)

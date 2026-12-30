@@ -9,7 +9,7 @@ import { currencies } from '../shared/types'
 import type { Pane } from './navigation'
 import { panes } from './navigation'
 import { tr } from './i18n'
-import { unique, compact, full, type View } from './core'
+import { unique, full, type View } from './core'
 import { LanguagePicker, IslandIntro } from './welcome'
 import { PreferenceIcon } from './sidebar'
 import { Logo } from './ui'
@@ -203,6 +203,7 @@ export function General({ v }: Props) {
 }
 
 export function IslandSettings({ v }: Props) {
+  const showingDemo = (v.state.windowsPreviewUntil ?? 0) > v.now
   const [busy, wait] = useState(false)
   const [settings, apply] = useState<{ menuOnly: boolean; islandEnabled: boolean }>()
   const bridge = host()?.dashboardPreferences
@@ -278,11 +279,10 @@ export function IslandSettings({ v }: Props) {
             <small>{tr('示例')}</small>
             {v.state.windowsLive !== false && (
               <span>
-                <i />
-                <Logo name="Claude Code" size={20} />
-                <b>{compact(18200)}</b>
-                <Logo name="Codex" size={20} />
-                <b>{compact(96400)}</b>
+                <Logo name="Claude Code" size={18} />
+                <b>{tr('生成中')}</b>
+                <Logo name="Codex" size={18} />
+                <b>{tr('待确认')}</b>
               </span>
             )}
             <div>
@@ -291,7 +291,7 @@ export function IslandSettings({ v }: Props) {
           </div>
           <Row
             label={tr('任务栏实时用量')}
-            hint={tr('有工具活动时在屏幕左下角、任务栏上方显示，悬停预览，点击展开。')}
+            hint={tr('工具运行时显示在屏幕左下角，紧靠任务栏上沿。悬停预览，点击展开，点图钉保持打开。')}
           >
             <input
               type="checkbox"
@@ -308,6 +308,31 @@ export function IslandSettings({ v }: Props) {
               }}
             />
           </Row>
+          {v.state.windowsLive !== false && (
+            <div className="pref-row">
+              <span className="pref-label">
+                {tr('试用实时栏')}
+                <small>{tr('示例不会计入用量。有任务运行时，优先显示实际任务。')}</small>
+              </span>
+              <button
+                className="btn"
+                type="button"
+                data-taskbar-preview=""
+                aria-pressed={showingDemo}
+                disabled={busy}
+                onClick={async () => {
+                  wait(true)
+                  try {
+                    await v.act('windows-live-preview', { enabled: !showingDemo })
+                  } finally {
+                    wait(false)
+                  }
+                }}
+              >
+                {showingDemo ? tr('结束试用') : tr('试用 30 秒')}
+              </button>
+            </div>
+          )}
         </Group>
       ) : v.state.os === 'Mac' ? (
         <>

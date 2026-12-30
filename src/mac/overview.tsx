@@ -182,9 +182,52 @@ function NextReset({ v, open }: { v: View; open: MacPage['open'] }) {
   )
 }
 
-export function Overview({ v, all, scope, open, page = 0 }: MacPage & { page?: number }) {
+export function Overview(props: MacPage & { page?: number }) {
+  return (
+    <>
+      <OverviewTop {...props} />
+      <OverviewBody {...props} />
+    </>
+  )
+}
+
+export function OverviewTop({
+  v,
+  all,
+  open,
+  titled = true,
+}: Pick<MacPage, 'v' | 'all' | 'open'> & { titled?: boolean }) {
   // Quotas, the announcement and activity are independent of the detail controls.
   const list = tools({ ...v, all })
+  return (
+    <>
+      <div className="m-title">
+        {titled && <h1>{tr('总览')}</h1>}
+        <p>{headline(v, list, Date.now())}</p>
+      </div>
+      <div className="m-top">
+        <Tools v={{ ...v, all }} list={list} open={open} />
+        <NextReset v={v} open={open} />
+      </div>
+    </>
+  )
+}
+
+// The Mac toolbar owns navigation. Windows has an independent group selector
+// inside the overview, so grouping never switches the seven sidebar sections.
+export function OverviewBody({
+  v,
+  open,
+  scope,
+  page = 0,
+  onGroup,
+}: {
+  v: View
+  open: MacPage['open']
+  scope: Pick<MacPage['scope'], 'platform' | 'device'>
+  page?: number
+  onGroup?: (page: number) => void
+}) {
   const [view, set] = useState(v.filters.overview ?? initialDetails)
   useEffect(() => {
     v.filters.overview = view
@@ -220,15 +263,6 @@ export function Overview({ v, all, scope, open, page = 0 }: MacPage & { page?: n
   const filter = useMemo(() => ({}), [scope.device, scope.platform, view.query, view.values])
   return (
     <>
-      <div className="m-title">
-        <h1>{tr('总览')}</h1>
-        <p>{headline(v, list, Date.now())}</p>
-      </div>
-      <div className="m-top">
-        <Tools v={{ ...v, all }} list={list} open={open} />
-        <NextReset v={v} open={open} />
-      </div>
-
       <UsageChart
         v={v}
         data={data}
@@ -250,7 +284,7 @@ export function Overview({ v, all, scope, open, page = 0 }: MacPage & { page?: n
         )}
       </UsageChart>
 
-      <Usage v={v} page={page || 2} view={details} set={set} scope={selected}>
+      <Usage v={v} page={page || 2} onGroup={onGroup} view={details} set={set} scope={selected}>
         {data.gaps && (
           <button type="button" className="m-hint" onClick={() => open('prices')}>
             <TriangleAlert />

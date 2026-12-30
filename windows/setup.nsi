@@ -2,9 +2,10 @@ Unicode True
 !if "${VARIANT}" != "x64"
   !error "Only Windows x64 is supported"
 !endif
-Name "Argus AI Usage"
+Name "QuotaWink"
 OutFile "ArgusAIUsage-${VARIANT}.exe"
 RequestExecutionLevel user
+; Keep the published folder and executable for existing installs and pinned shortcuts.
 InstallDir "$LOCALAPPDATA\Programs\Argus AI Usage"
 !ifdef QUICK
   SetCompressor zlib
@@ -12,7 +13,7 @@ InstallDir "$LOCALAPPDATA\Programs\Argus AI Usage"
   SetCompressor /SOLID lzma
 !endif
 ShowInstDetails show
-BrandingText "Argus AI Usage ${VERSION} · ${VARIANT}"
+BrandingText "QuotaWink ${VERSION} · ${VARIANT}"
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
@@ -40,16 +41,16 @@ ${StrStr}
 !insertmacro MUI_LANGUAGE "Japanese"
 !insertmacro MUI_LANGUAGE "Korean"
 
-LangString WelcomeTitle ${LANG_ENGLISH} "Install Argus AI Usage ${VERSION} · ${VARIANT}"
-LangString WelcomeTitle ${LANG_SIMPCHINESE} "安装 Argus AI Usage ${VERSION} · ${VARIANT}"
-LangString WelcomeTitle ${LANG_JAPANESE} "Argus AI Usage ${VERSION} · ${VARIANT} のセットアップ"
-LangString WelcomeTitle ${LANG_KOREAN} "Argus AI Usage ${VERSION} · ${VARIANT} 설치"
+LangString WelcomeTitle ${LANG_ENGLISH} "Install QuotaWink ${VERSION} · ${VARIANT}"
+LangString WelcomeTitle ${LANG_SIMPCHINESE} "安装 QuotaWink ${VERSION} · ${VARIANT}"
+LangString WelcomeTitle ${LANG_JAPANESE} "QuotaWink ${VERSION} · ${VARIANT} のセットアップ"
+LangString WelcomeTitle ${LANG_KOREAN} "QuotaWink ${VERSION} · ${VARIANT} 설치"
 LangString WelcomeBody ${LANG_ENGLISH} "Choose an installation drive and folder on the next page. Your usage data stays in your Windows profile.$\r$\n$\r$\nThe desktop app uses Microsoft WebView2. If missing, setup will install it online. First launch scans local AI usage logs. Device sync is off by default."
 LangString WelcomeBody ${LANG_SIMPCHINESE} "下一步可选择盘符和安装文件夹。账本保留在当前 Windows 用户目录中，升级不会清空记录。$\r$\n$\r$\n应用使用独立窗口。若缺少 Microsoft WebView2，安装程序会联网安装。首次启动会扫描本机 AI 用量日志，跨设备同步默认关闭。"
 LangString WelcomeBody ${LANG_JAPANESE} "次の画面でドライブとフォルダーを選択します。利用記録は Windows ユーザーフォルダーに保存されます。$\r$\n$\r$\nMicrosoft WebView2 がなければオンラインでインストールします。初回起動時に利用ログを読み取ります。端末同期は既定でオフです。"
 LangString WelcomeBody ${LANG_KOREAN} "다음 화면에서 설치 드라이브와 폴더를 선택하세요. 기록은 Windows 사용자 폴더에 보관됩니다.$\r$\n$\r$\nMicrosoft WebView2가 없으면 온라인으로 설치합니다. 처음 실행할 때 사용량 로그를 읽습니다. 기기 동기화는 기본적으로 꺼져 있습니다."
 LangString BadFolder ${LANG_ENGLISH} "Choose a writable, dedicated application folder on a local drive."
-LangString BadFolder ${LANG_SIMPCHINESE} "请在本机磁盘选择可写的应用专用文件夹，例如 D:\Apps\Argus AI Usage。"
+LangString BadFolder ${LANG_SIMPCHINESE} "请在本机磁盘选择可写的应用专用文件夹，例如 D:\Apps\QuotaWink。"
 LangString BadFolder ${LANG_JAPANESE} "ローカルドライブ上の書き込み可能な専用フォルダーを選択してください。"
 LangString BadFolder ${LANG_KOREAN} "로컬 드라이브에서 쓰기 가능한 앱 전용 폴더를 선택하세요."
 LangString RuntimeError ${LANG_ENGLISH} "Microsoft WebView2 is required. Connect to the internet, install WebView2 and try again."
@@ -60,19 +61,19 @@ LangString StopFirst ${LANG_ENGLISH} "Quit the running version from the tray and
 LangString StopFirst ${LANG_SIMPCHINESE} "请先从系统托盘退出正在运行的版本，然后重试。"
 LangString StopFirst ${LANG_JAPANESE} "タスクトレイから使用中のバージョンを終了してから、再試行してください。"
 LangString StopFirst ${LANG_KOREAN} "트레이에서 실행 중인 버전을 종료한 후 다시 시도하세요."
-LangString WrongCPU ${LANG_ENGLISH} "Argus AI Usage requires Windows on an Intel or AMD x64 processor."
-LangString WrongCPU ${LANG_SIMPCHINESE} "Argus AI Usage 仅支持使用 Intel 或 AMD x64 处理器的 Windows 电脑。"
-LangString WrongCPU ${LANG_JAPANESE} "Argus AI Usage は Intel または AMD の x64 プロセッサを搭載した Windows PC でのみ使用できます。"
-LangString WrongCPU ${LANG_KOREAN} "Argus AI Usage는 Intel 또는 AMD x64 프로세서를 사용하는 Windows PC에서만 실행됩니다."
+LangString WrongCPU ${LANG_ENGLISH} "QuotaWink requires Windows on an Intel or AMD x64 processor."
+LangString WrongCPU ${LANG_SIMPCHINESE} "QuotaWink 仅支持使用 Intel 或 AMD x64 处理器的 Windows 电脑。"
+LangString WrongCPU ${LANG_JAPANESE} "QuotaWink は Intel または AMD の x64 プロセッサを搭載した Windows PC でのみ使用できます。"
+LangString WrongCPU ${LANG_KOREAN} "QuotaWink는 Intel 또는 AMD x64 프로세서를 사용하는 Windows PC에서만 실행됩니다."
 
-LangString InstallFailed ${LANG_ENGLISH} "The update could not finish. Reopen Argus AI Usage and try again. If it cannot open, run the installer again."
-LangString InstallFailed ${LANG_SIMPCHINESE} "更新未完成，请重新打开 Argus AI Usage 后重试。若无法打开，请重新运行安装程序。"
-LangString InstallFailed ${LANG_JAPANESE} "更新が完了しませんでした。Argus AI Usage を開いて再試行してください。開けない場合はインストーラを再実行してください。"
-LangString InstallFailed ${LANG_KOREAN} "업데이트하지 못했습니다. Argus AI Usage를 다시 열고 시도하세요. 열리지 않으면 설치 프로그램을 다시 실행하세요."
-LangString RelaunchFailed ${LANG_ENGLISH} "The update is installed. Open Argus AI Usage from the Start menu."
-LangString RelaunchFailed ${LANG_SIMPCHINESE} "更新已安装。请从开始菜单重新打开 Argus AI Usage。"
-LangString RelaunchFailed ${LANG_JAPANESE} "更新が完了しました。スタートメニューから Argus AI Usage を開いてください。"
-LangString RelaunchFailed ${LANG_KOREAN} "업데이트가 설치되었습니다. 시작 메뉴에서 Argus AI Usage를 여세요."
+LangString InstallFailed ${LANG_ENGLISH} "The update could not finish. Reopen QuotaWink and try again. If it cannot open, run the installer again."
+LangString InstallFailed ${LANG_SIMPCHINESE} "更新未完成，请重新打开 QuotaWink 后重试。若无法打开，请重新运行安装程序。"
+LangString InstallFailed ${LANG_JAPANESE} "更新が完了しませんでした。QuotaWink を開いて再試行してください。開けない場合はインストーラを再実行してください。"
+LangString InstallFailed ${LANG_KOREAN} "업데이트하지 못했습니다. QuotaWink를 다시 열고 시도하세요. 열리지 않으면 설치 프로그램을 다시 실행하세요."
+LangString RelaunchFailed ${LANG_ENGLISH} "The update is installed. Open QuotaWink from the Start menu."
+LangString RelaunchFailed ${LANG_SIMPCHINESE} "更新已安装。请从开始菜单重新打开 QuotaWink。"
+LangString RelaunchFailed ${LANG_JAPANESE} "更新が完了しました。スタートメニューから QuotaWink を開いてください。"
+LangString RelaunchFailed ${LANG_KOREAN} "업데이트가 설치되었습니다. 시작 메뉴에서 QuotaWink를 여세요."
 
 LangString Recovery ${LANG_ENGLISH} "Automatic recovery failed. Your previous installation is in:$\r$\n$Previous$\r$\nRestore it to:$\r$\n$INSTDIR"
 LangString Recovery ${LANG_SIMPCHINESE} "自动恢复失败。旧版本保留在以下位置，请将该文件夹恢复到原安装路径。$\r$\n旧版本：$Previous$\r$\n原路径：$INSTDIR"
@@ -80,10 +81,10 @@ LangString Recovery ${LANG_JAPANESE} "自動復元に失敗しました。旧バ
 LangString Recovery ${LANG_KOREAN} "자동 복구에 실패했습니다. 이전 버전을 원래 위치에 복원하세요.$\r$\n이전 버전: $Previous$\r$\n원래 위치: $INSTDIR"
 
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductName" "Argus AI Usage"
-VIAddVersionKey "FileDescription" "Argus AI Usage Setup (${VARIANT})"
+VIAddVersionKey "ProductName" "QuotaWink"
+VIAddVersionKey "FileDescription" "QuotaWink Setup (${VARIANT})"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "LegalCopyright" "Argus AI Usage contributors"
+VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 ws0325 | AGPL-3.0-only"
 !macro RequireStopped
   checkRunning:
   System::Call 'kernel32::OpenEventW(i 0x100000, i 0, w "Local\AI-Meter-Open-v1") p.r0'
@@ -368,7 +369,7 @@ Section
     Abort
     ClearErrors
     ${GetParent} "$INSTDIR" $3
-    ; GetParent of D:\Argus returns D:, which is drive-relative.
+    ; GetParent of D:\QuotaWink returns D:, which is drive-relative.
     ${GetRoot} "$INSTDIR" $4
     ${If} $3 == $4
       StrCpy $3 "$3\"
@@ -424,9 +425,10 @@ Section
     Delete "$INSTDIR\AI Meter.exe"
     Delete "$SMPROGRAMS\AI Meter.lnk"
   ${EndIf}
-  CreateShortcut "$SMPROGRAMS\Argus AI Usage.lnk" "$INSTDIR\Argus AI Usage.exe" "" "$INSTDIR\app.ico"
+  Delete "$SMPROGRAMS\Argus AI Usage.lnk"
+  CreateShortcut "$SMPROGRAMS\QuotaWink.lnk" "$INSTDIR\Argus AI Usage.exe" "" "$INSTDIR\app.ico"
   WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${KEY}" "DisplayName" "Argus AI Usage"
+  WriteRegStr HKCU "${KEY}" "DisplayName" "QuotaWink"
   WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\app.ico"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -479,6 +481,7 @@ Section "Uninstall"
   ${EndIf}
   !insertmacro CheckTree "$INSTDIR"
   Delete "$SMPROGRAMS\Argus AI Usage.lnk"
+  Delete "$SMPROGRAMS\QuotaWink.lnk"
   DeleteRegKey HKCU "${KEY}"
   Delete "$INSTDIR\dist\assets\${ARGUS_JS}"
   Delete "$INSTDIR\dist\assets\${ARGUS_CSS}"

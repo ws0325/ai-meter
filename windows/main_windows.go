@@ -21,7 +21,7 @@ import (
 
 func wide(v string) *uint16 { p, _ := windows.UTF16PtrFromString(v); return p }
 func alert(message string) {
-	windows.MessageBox(0, wide(message), wide("Argus AI Usage"), windows.MB_ICONERROR)
+	windows.MessageBox(0, wide(message), wide("QuotaWink"), windows.MB_ICONERROR)
 }
 
 type summary struct {
@@ -60,13 +60,14 @@ func (s summary) quota(name string) string {
 		}
 		return fmt.Sprintf("%s · %s %s %g%% · %s", name, label, mode, n, tr("{0} 重置", time.UnixMilli(w.Reset).Format("01/02 15:04")))
 	}
-	return name + " " + tr("· 暂无已核实额度")
+	return name + " " + tr("· 暂无额度")
 }
 
 // Only launch the discovered client with its provider's fixed interactive login verb.
 func login(line, root string) {
 	var tool struct {
 		File, Provider string
+		SlotID         string `json:"slotId"`
 		Args           []string
 	}
 	if json.Unmarshal([]byte(line), &tool) != nil || !filepath.IsAbs(tool.File) {
@@ -79,7 +80,14 @@ func login(line, root string) {
 		command = "auth login"
 		entry = `@anthropic-ai\claude-code\cli.js`
 	case "codex":
+	case "gemini":
+		if len(tool.Args) != 0 {
+			return
+		}
 	case "gh":
+		if tool.SlotID != "" {
+			return
+		}
 		if len(tool.Args) != 0 {
 			return
 		}
@@ -93,6 +101,19 @@ func login(line, root string) {
 		}
 		command = syscall.EscapeArg(tool.Args[0]) + " " + command
 	} else if len(tool.Args) != 0 || !validLoginExecutable(tool.Provider, tool.File) {
+		return
+	}
+	if tool.SlotID != "" && tool.SlotID != "default" {
+		cmd := profileLoginCommand(tool.File, tool.Args, tool.Provider, tool.SlotID)
+		if cmd == nil {
+			return
+		}
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
+		if err := cmd.Start(); err != nil {
+			alert(tr("无法启动官方登录，请检查命令行安装。"))
+			return
+		}
+		_ = cmd.Wait()
 		return
 	}
 	if windows.ShellExecute(0, wide("open"), wide(tool.File), wide(command), wide(os.Getenv("USERPROFILE")), 1) != nil {
@@ -191,7 +212,7 @@ func run(smoke bool) error {
 		if err = os.WriteFile(filepath.Join(path, "old.jsonl"), []byte(line), 0600); err != nil {
 			return err
 		}
-		cmd.Env = append(cmd.Env, "USERPROFILE="+dir, "APPDATA="+dir, "LOCALAPPDATA="+dir, "AI_METER_HOME="+filepath.Join(dir, "db"))
+		cmd.Env = append(cmd.Env, "USERPROFILE="+dir, "APPDATA="+dir, "LOCALAPPDATA="+dir, "ARGUS_OFFLINE_PRICES=1", "AI_METER_HOME="+filepath.Join(dir, "db"))
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -332,8 +353,8 @@ func run(smoke bool) error {
 		return releases.runWindow(d, pumpTray, func() { d.notify(0x10) })
 	}
 	var failed atomic.Bool
-	systray.SetTooltip("Argus AI Usage")
-	show := systray.AddMenuItem(tr("打开 Argus AI Usage"), "")
+	systray.SetTooltip("QuotaWink")
+	show := systray.AddMenuItem(tr("打开 QuotaWink"), "")
 	systray.AddSeparator()
 	today := systray.AddMenuItem(tr("正在读取用量…"), "")
 	today.Disable()
@@ -347,7 +368,7 @@ func run(smoke bool) error {
 	refresh := systray.AddMenuItem(tr("立即同步"), "")
 	systray.AddSeparator()
 	check := systray.AddMenuItem(releases.title(), "")
-	automatic := systray.AddMenuItemCheckbox(tr("每天自动检查更新"), "", releases.automatic)
+	automatic := systray.AddMenuItemCheckbox(tr("打开时和每天 9:00 自动检查更新"), "", releases.automatic)
 	move := systray.AddMenuItem(tr("更改安装位置…"), "")
 	if releases.timer == nil {
 		move.Disable()
@@ -355,7 +376,7 @@ func run(smoke bool) error {
 		automatic.Disable()
 	}
 	systray.AddSeparator()
-	exit := systray.AddMenuItem(tr("退出 Argus AI Usage"), "")
+	exit := systray.AddMenuItem(tr("退出 QuotaWink"), "")
 	go func() {
 		defer releases.stop()
 		if smoke {
@@ -368,6 +389,8 @@ func run(smoke bool) error {
 		}
 		open()
 		d := dashboard.Load()
+		var checks dashboardChecks
+		defer checks.stop()
 		location := make(chan *upgrade, 1)
 		updates := make(chan *summary, 1)
 		syncing := make(chan error, 1)
@@ -416,7 +439,7 @@ func run(smoke bool) error {
 					alert(tr("更新未安装，已保留当前版本。"))
 					continue
 				}
-				ok, _ := windows.MessageBox(0, wide(tr("即将退出 Argus AI Usage 并打开安装向导。请先保存编辑内容，账本将保留在原位置。")), wide("Argus AI Usage"), windows.MB_OKCANCEL|windows.MB_ICONINFORMATION)
+				ok, _ := windows.MessageBox(0, wide(tr("即将退出 QuotaWink 并打开安装向导。请先保存编辑内容，账本将保留在原位置。")), wide("QuotaWink"), windows.MB_OKCANCEL|windows.MB_ICONINFORMATION)
 				if ok == 1 {
 					if setup.launch("/ARGUSMOVE") != nil {
 						alert(tr("更新未安装，已保留当前版本。"))
@@ -452,6 +475,11 @@ func run(smoke bool) error {
 					check.Disable()
 				}
 				releases.publish(d, true)
+			case opening := <-d.checks:
+				if checks.run(d, releases, opening) {
+					check.SetTitle(releases.title())
+					check.Disable()
+				}
 			case <-releases.tick():
 				releases.check()
 				releases.publish(d, false)
@@ -513,16 +541,16 @@ func run(smoke bool) error {
 					continue
 				}
 				if selectLanguage(s.Language) {
-					show.SetTitle(tr("打开 Argus AI Usage"))
-					exit.SetTitle(tr("退出 Argus AI Usage"))
+					show.SetTitle(tr("打开 QuotaWink"))
+					exit.SetTitle(tr("退出 QuotaWink"))
 					check.SetTitle(releases.title())
-					automatic.SetTitle(tr("每天自动检查更新"))
+					automatic.SetTitle(tr("打开时和每天 9:00 自动检查更新"))
 					move.SetTitle(tr("更改安装位置…"))
 					refresh.SetTitle(tr("立即同步"))
 				}
 				text := s.today()
 				today.SetTitle(text)
-				systray.SetTooltip("Argus AI Usage · " + text)
+				systray.SetTooltip("QuotaWink · " + text)
 				claude.SetTitle(s.quota("Claude Code"))
 				codex.SetTitle(s.quota("Codex"))
 				if title := s.OneReset.title(); title != resetTitle {
@@ -561,9 +589,9 @@ func main() {
 		if smoke {
 			fmt.Fprintln(os.Stderr, err)
 		} else if errors.Is(err, missingRuntime) {
-			alert(tr("请安装 Microsoft Edge WebView2 运行时，再打开 Argus AI Usage。"))
+			alert(tr("请安装 Microsoft Edge WebView2 运行时，再打开 QuotaWink。"))
 		} else {
-			alert(tr("启动失败或本地服务已停止。请退出 Argus AI Usage 后重新打开，或重新安装应用。"))
+			alert(tr("启动失败或本地服务已停止。请退出 QuotaWink 后重新打开，或重新安装应用。"))
 		}
 		os.Exit(1)
 	}

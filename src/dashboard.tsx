@@ -3,7 +3,7 @@ import { usageName } from '../shared/plans'
 import { displayModel } from '../shared/modelNames'
 import { Board } from './board'
 import { tr } from './i18n'
-import { useState, useRef, useEffect, type ReactNode } from 'react'
+import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import {
   Coins,
   Layers,
@@ -578,5 +578,59 @@ export function Overview({ v }: { v: View }) {
         {v.rows.some((x) => x.approx) && tr('部分记录采用近似计价。')}
       </div>
     </>
+  )
+}
+
+// Preserve the Windows trend, distribution, individual events and pricing
+// diagnostics without rendering a second copy of the four overview totals.
+export function MoreCharts({ v, all, today }: { v: View; all: View['all']; today: (name: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const daily = useMemo(() => {
+    if (!open) return []
+    return ranked(
+      all.filter((r) => r.day === v.today),
+      (r) => r.platform,
+    ).filter((r) => r.total != null)
+  }, [open, all, v.today])
+  return (
+    <section className="win-more">
+      <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {tr('趋势、分布与计价覆盖率')}
+        {open ? <ArrowDownRight size={16} /> : <ArrowUpRight size={16} />}
+      </button>
+      {open && (
+        <div className="win-charts">
+          {!!daily.length && (
+            <div className="win-today">
+              <strong>{tr('今日')}</strong>
+              {daily.map(({ name, total, equiv, coverage }) => (
+                <button
+                  className="btn"
+                  key={name}
+                  type="button"
+                  data-platform={name}
+                  onClick={() => today(name)}
+                  title={tr('今日已记录 ') + full(total) + ' Token'}
+                >
+                  <Logo name={name} size={16} />
+                  {usageName(name)} · {compact(total)} Token
+                  {coverage === 1 && equiv != null && (
+                    <small>
+                      {tr('API 等效')} {v.ctx.fmt(equiv)}
+                    </small>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+          <Trend v={v} />
+          <Donut v={v} />
+          <Panel title={tr('最新活动')} tools={<Arrow onClick={() => v.go(5)} />}>
+            <Activity v={v} rows={v.rows.slice(0, 6)} small />
+          </Panel>
+          <PriceCoverage v={v} />
+        </div>
+      )}
+    </section>
   )
 }

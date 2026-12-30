@@ -179,7 +179,9 @@ export function watchSources(
     if (mac) onWake?.()
     const delay = mac
       ? Math.max(80, 180 - (Date.now() - lastPush))
-      : Math.max(400, 3000 - (Date.now() - lastPush))
+      : // The Windows bar needs the end frame even for a sub-second task.
+        // Keep bursts bounded to one rescan per 450ms, and idle time at zero.
+        Math.max(110, 450 - (Date.now() - lastPush))
     // Use the end of the Mac coalescing window for the existing metadata
     // walk. Large trees then need not delay dispatch or bypass validation.
     if (mac)
@@ -208,7 +210,7 @@ export function watchSources(
           if (mac) schedule(now)
         }
       },
-      // Coalesce streaming writes without adding a multi-second delay to a Mac
+      // Coalesce streaming writes without adding a multi-second delay to a desktop
       // turn start/stop. This timer exists only while there are dirty sources.
       delay,
     )

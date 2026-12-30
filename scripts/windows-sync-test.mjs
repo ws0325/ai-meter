@@ -43,7 +43,7 @@ async function session(test) {
       OneDrive: drive,
       OneDriveConsumer: drive,
       AIMETER_PARENT: String(process.pid),
-      AI_METER_HOME: join(root, 'ledger'),
+      ARGUS_OFFLINE_PRICES: '1', AI_METER_HOME: join(root, 'ledger'),
       ARGUS_DESKTOP_PIPE: '1',
     },
     stdio: ['pipe', 'pipe', 'inherit'],

@@ -18,7 +18,15 @@ function Invoke-Setup([bool]$expectSuccess, [string]$destination = '') {
     throw "Unexpected x64 installer result ($($setup.ExitCode)) on $native"
   }
 }
+$programs = [Environment]::GetFolderPath('Programs')
+$shortcut = Join-Path $programs 'QuotaWink.lnk'
+$legacyLink = Join-Path $programs 'Argus AI Usage.lnk'
 function Test-Installed {
+  $record = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AIMeter'
+  if ($record.DisplayName -ne 'QuotaWink' -or $record.InstallLocation -ne $app) { throw 'Incorrect uninstall entry' }
+  if (!(Test-Path $shortcut) -or (Test-Path $legacyLink)) { throw 'Unexpected Start menu shortcuts' }
+  $shell = New-Object -ComObject WScript.Shell
+  if ($shell.CreateShortcut($shortcut).TargetPath -ne "$app\Argus AI Usage.exe") { throw 'Wrong shortcut target' }
   if ((Get-Content "$app\installer.txt" -Raw).Trim() -ne 'x64') { throw 'Wrong update variant' }
   Test-Executable "$app\Argus AI Usage.exe"
   $labels = Get-Content "$app\catalog.json" -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -54,6 +62,7 @@ function Uninstall-Meter {
   if ($remove.ExitCode -ne 0 -or (Test-Path "$app\Argus AI Usage.exe") -or (Test-Path "$app\node.exe")) {
     throw 'Uninstall failed'
   }
+  if ((Test-Path $shortcut) -or (Test-Path $legacyLink)) { throw 'Uninstall left a shortcut' }
 }
 $foreign = Join-Path $env:RUNNER_TEMP 'Unrelated files'
 New-Item -ItemType Directory -Path $foreign | Out-Null
@@ -83,7 +92,10 @@ Test-Installed
 # must wait for the tray event, replace the installation, and reject replays.
 $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AIMeter'
 if ((Get-ItemProperty $reg).DisplayVersion -ne $version) { throw "Unexpected registry version" }
-Set-ItemProperty $reg -Name DisplayVersion -Value '1.0.0'
+# Recreate the installed 1.8.3 entry and its shortcut, including a custom path.
+Set-ItemProperty $reg -Name DisplayVersion -Value '1.8.3'
+Set-ItemProperty $reg -Name DisplayName -Value 'Argus AI Usage'
+Move-Item $shortcut $legacyLink
 $event = [Threading.EventWaitHandle]::new($false, 'AutoReset', 'Local\AI-Meter-Open-v1')
 try {
   $upgrade = Start-Process $installer -ArgumentList '/S /ARGUSUPDATE' -PassThru

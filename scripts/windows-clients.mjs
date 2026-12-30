@@ -95,7 +95,7 @@ async function exercise(root) {
     AIMETER_PARENT: String(process.pid),
     AIMETER_DESKTOP: '1',
     ARGUS_DESKTOP_PIPE: '1',
-    AI_METER_HOME: join(root, 'ledger'),
+    ARGUS_OFFLINE_PRICES: '1', AI_METER_HOME: join(root, 'ledger'),
   }
   mkdirSync(env.HOME)
   // Fail closed if the host ignores the redirected home directory.

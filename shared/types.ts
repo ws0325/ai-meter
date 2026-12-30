@@ -292,6 +292,7 @@ export type State = Data & {
   previousClaude?: WindowInfo[]
   quotaMinutes?: number
   windowsLive?: boolean
+  windowsPreviewUntil?: number
   quotaDisplay: QuotaDisplay
   accountProfiles?: AccountProfilePools
   checkingSlots?: string[]

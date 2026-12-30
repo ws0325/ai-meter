@@ -74,7 +74,7 @@ func controlTemplate() []uint16 {
 	dword(0x80ca08c0)
 	dword(0)
 	words = append(words, 5, 0, 0, 275, 113, 0, 0)
-	label("Argus AI Usage")
+	label("QuotaWink")
 	words = append(words, 9)
 	label("Segoe UI")
 	item := func(id, class, x, y, width, height uint16, style uint32, text string) {
@@ -87,7 +87,7 @@ func controlTemplate() []uint16 {
 		label(text)
 		words = append(words, 0)
 	}
-	item(idHint, 0x82, 12, 10, 251, 25, 0, tr("系统托盘暂不可用。最小化此窗口后，Argus AI Usage 会继续在后台统计用量。"))
+	item(idHint, 0x82, 12, 10, 251, 25, 0, tr("系统托盘暂不可用。最小化此窗口后，QuotaWink 会继续在后台统计用量。"))
 	item(idUsage, 0x82, 12, 39, 251, 34, 0, tr("正在读取今日用量…"))
 	item(idOpen, 0x80, 12, 81, 87, 20, 0x10001, tr("打开总览(&O)"))
 	item(idSync, 0x80, 106, 81, 87, 20, 0x10000, tr("立即同步(&S)"))
@@ -197,7 +197,7 @@ func controlWindow(iconPath string, service *desktopService, open func(), stoppe
 			select {
 			case text := <-result:
 				busy = false
-				set(hwnd, idHint, tr("系统托盘暂不可用。最小化此窗口后，Argus AI Usage 会继续在后台统计用量。"))
+				set(hwnd, idHint, tr("系统托盘暂不可用。最小化此窗口后，QuotaWink 会继续在后台统计用量。"))
 				set(hwnd, idOpen, tr("打开总览(&O)"))
 				set(hwnd, idExit, tr("退出(&X)"))
 				set(hwnd, idUsage, text)

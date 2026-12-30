@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#08090b">
+  <title>QuotaWink | AI 在忙什么？抬眼就知道。</title>
+  <meta name="description" content="在 Mac 刘海里查看 Claude Code、Codex 和 Gemini 的额度、重置时间与任务进度。">
+  <link rel="icon" href="./assets/product/icon.svg">
+  <link rel="preload" as="image" href="./assets/orbit.webp">
+  <link rel="stylesheet" href="./night.css">
+  <link rel="stylesheet" href="./chapters.css">
+  <link rel="stylesheet" href="./peek.css">
+  <link rel="stylesheet" href="./reset-demo.css">
+  <link rel="stylesheet" href="./ledger-demo.css">
+  <noscript><link rel="stylesheet" href="./no-script.css"></noscript>
+  <script src="./copy.js" defer></script>
+  <script src="./wink.js" async fetchpriority="low"></script>
+  <script src="./peek.js" defer></script>
+  <script src="./ledger-demo.js" defer></script>
+  <script src="./reset-demo.js" defer></script>
+  <script src="./journey.js" defer></script>
+  <script src="./depth.js" defer></script>
+</head>
+<body id="top">
+  <!-- Apple and GitHub marks from Font Awesome Free, CC BY 4.0. Line icons from Lucide, ISC. See assets/*LICENSE.txt. -->
+  <svg aria-hidden="true" class="symbols" width="0" height="0" xmlns="http://www.w3.org/2000/svg">
+    <defs><symbol id="i-apple" viewBox="0 0 384 512"><path fill="currentColor" d="M319.1 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7-55.8 .9-115.1 44.5-115.1 133.2 0 26.2 4.8 53.3 14.4 81.2 12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zM262.5 104.5c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></symbol>
+<symbol id="i-github" viewBox="0 0 512 512"><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5l0 52C323 491.5 335.5 500 350.5 494 441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5l0-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21z"/></symbol>
+<symbol id="i-Globe" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></g></symbol>
+<symbol id="i-ChevronDown" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></g></symbol>
+<symbol id="i-Menu" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16"></path><path d="M4 12h16"></path><path d="M4 19h16"></path></g></symbol>
+<symbol id="i-MousePointer2" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.97 15.76a3 3 0 0 1 1.8-1.8l5.71-2.08a1 1 0 0 0-.1-1.8l-17-7a1 1 0 0 0-1.3 1.3l7 17a1 1 0 0 0 1.86-.04z"></path></g></symbol>
+<symbol id="i-ArrowUpRight" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></g></symbol>
+<symbol id="i-Activity" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"></path></g></symbol>
+<symbol id="i-Gauge" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"></path><path d="M3.34 19a10 10 0 1 1 17.32 0"></path></g></symbol>
+<symbol id="i-ChartNoAxesColumn" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21v-6"></path><path d="M12 21V3"></path><path d="M19 21V9"></path></g></symbol>
+<symbol id="i-Wifi" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"></path><path d="M2 8.82a15 15 0 0 1 20 0"></path><path d="M5 12.859a10 10 0 0 1 14 0"></path><path d="M8.5 16.429a5 5 0 0 1 7 0"></path></g></symbol>
+<symbol id="i-BatteryFull" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 10v4"></path><path d="M14 10v4"></path><path d="M22 14v-4"></path><path d="M6 10v4"></path><rect x="2" y="6" width="16" height="12" rx="2"></rect></g></symbol>
+<symbol id="i-CirclePlay" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z"></path><circle cx="12" cy="12" r="10"></circle></g></symbol>
+<symbol id="i-Calculator" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"></rect><line x1="8" x2="16" y1="6" y2="6"></line><line x1="16" x2="16" y1="14" y2="18"></line><path d="M16 10h.01"></path><path d="M12 10h.01"></path><path d="M8 10h.01"></path><path d="M12 14h.01"></path><path d="M8 14h.01"></path><path d="M12 18h.01"></path><path d="M8 18h.01"></path></g></symbol>
+<symbol id="i-Maximize2" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="m21 3-7 7"></path><path d="m3 21 7-7"></path><path d="M9 21H3v-6"></path></g></symbol>
+<symbol id="i-Plus" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="M12 5v14"></path></g></symbol>
+<symbol id="i-X" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></g></symbol>
+<symbol id="i-ChevronLeft" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></g></symbol>
+<symbol id="i-ChevronRight" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></g></symbol>
+<symbol id="i-Play" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"></path></g></symbol>
+<symbol id="i-Pause" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="3" width="5" height="18" rx="1"></rect><rect x="5" y="3" width="5" height="18" rx="1"></rect></g></symbol>
+<symbol id="i-Check" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></g></symbol>
+<symbol id="i-ArrowRight" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></g></symbol>
+<symbol id="i-RotateCcw" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></g></symbol>
+<symbol id="i-Clock3" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 6v6h4"></path></g></symbol>
+<symbol id="i-Zap" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z"></path></g></symbol>
+</defs>
+  </svg>
+  <a class="jump" href="#content" data-i="skip">跳到主要内容</a>
+  <div id="peek"></div>
+  <div class="horizon">
+    <header class="mast container">
+      <a class="brand" href="#top" aria-label="QuotaWink">
+        <img src="./assets/product/icon.svg" width="46" height="46" alt=""><span>QuotaWink</span>
+      </a>
+      <nav id="nav" data-label="nav" aria-label="主导航">
+        <a href="#island" data-i="island">灵动岛</a>
+        <a href="#one-reset">One Reset</a>
+        <a href="#features" data-i="analysis">用量分析</a>
+        <a href="#faq" data-i="questions">常见问题</a>
+      </nav>
+      <div class="utilities">
+        <a class="source" href="https://github.com/ws0325/quotawink" target="_blank" rel="noopener" aria-label="GitHub">
+          <svg aria-hidden="true"><use href="#i-github"/></svg><span>GitHub</span>
+        </a>
+        <div class="locale">
+          <button id="locale-toggle" class="icon-button" aria-label="选择语言" data-label="languages" aria-expanded="false" aria-controls="languages">
+            <svg aria-hidden="true"><use href="#i-Globe"/></svg><svg aria-hidden="true" class="tiny"><use href="#i-ChevronDown"/></svg>
+          </button>
+          <div class="languages" id="languages" hidden>
+            <button lang="zh-CN" aria-pressed="true">简体中文</button>
+            <button lang="en" aria-pressed="false">English</button>
+            <button lang="ja" aria-pressed="false">日本語</button>
+            <button lang="ko" aria-pressed="false">한국어</button>
+          </div>
+        </div>
+        <button id="nav-toggle" class="icon-button" data-label="menu" aria-label="菜单" aria-expanded="false" aria-controls="nav">
+          <svg aria-hidden="true"><use href="#i-Menu"/></svg>
+        </button>
+      </div>
+    </header>
+    <main id="content">
+      <section class="hero" aria-labelledby="headline">
+        <div class="first-fold container">
+          <div class="prologue">
+            <h1 id="headline"><span data-i="question">AI 在忙什么？</span><span data-i="response">抬眼就知道。</span></h1>
+            <p id="intro" data-i="pitch">把 Claude Code、Codex 和 Gemini 放进 Mac 刘海。谁在生成、谁在等你、额度还剩多少，一眼看清。</p>
+            <div class="actions">
+              <a class="button download" href="https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg">
+                <svg aria-hidden="true"><use href="#i-apple"/></svg><span data-i="download">免费下载 Mac 版</span>
+              </a>
+              <button class="button test" id="try" aria-controls="peek">
+                <svg aria-hidden="true"><use href="#i-MousePointer2"/></svg><span data-i="try">体验灵动岛</span>
+              </button>
+            </div>
+            <div class="compatibility">
+              <a href="https://github.com/ws0325/quotawink/releases/tag/v2.0.1" target="_blank" rel="noopener">v2.0.1<svg aria-hidden="true"><use href="#i-ArrowUpRight"/></svg></a>
+              <span data-i="system">macOS 14 及以上</span>
+              <span data-i="chips">Apple 芯片</span>
+            </div>
+          </div>
+          <div class="universe">
+            <div class="space">
+              <img class="orbit" width="1586" height="992" src="assets/orbit.webp" alt="" fetchpriority="high">
+              <canvas id="stardust" aria-hidden="true"></canvas>
+            </div>
+            <button id="mascot" aria-label="展开灵动岛示例" data-label="openDemo" aria-controls="peek">
+              <img class="stand-in" src="./assets/quota-wink.webp" width="998" height="998" alt="">
+              <canvas aria-hidden="true" width="1024" height="1024"></canvas>
+            </button>
+            <canvas id="drift" aria-hidden="true"></canvas>
+          </div>
+        </div>
+        <div class="dock-shell">
+          <div id="tool-info" role="status" hidden></div>
+          <div id="dock" role="group" data-label="tools" aria-label="支持的工具">
+            <button class="dock-app" data-tool="claude" aria-label="Claude Code" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/claude.svg" width="38" height="38" alt=""></span><span class="tool-name">Claude Code</span></button>
+            <button class="dock-app" data-tool="codex" aria-label="Codex" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/codex.svg" width="38" height="38" alt=""></span><span class="tool-name">Codex</span></button>
+            <button class="dock-app" data-tool="gemini" aria-label="Gemini CLI" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/gemini.svg" width="38" height="38" alt=""></span><span class="tool-name">Gemini CLI</span></button>
+            <button class="dock-app" data-tool="antigravity-color" aria-label="Antigravity" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/antigravity-color.svg" width="38" height="38" alt=""></span><span class="tool-name">Antigravity</span></button>
+            <button class="dock-app" data-tool="opencode" aria-label="OpenCode" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/opencode.svg" width="38" height="38" alt=""></span><span class="tool-name">OpenCode</span></button>
+            <button class="dock-app" data-tool="qwen-color" aria-label="Qwen Code" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/qwen-color.svg" width="38" height="38" alt=""></span><span class="tool-name">Qwen Code</span></button>
+            <button class="dock-app" data-tool="kimi-color" aria-label="Kimi Code" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/kimi-color.svg" width="38" height="38" alt=""></span><span class="tool-name">Kimi Code</span></button>
+            <button class="dock-app" data-tool="zhipu-color" aria-label="ZCode" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/zhipu-color.svg" width="38" height="38" alt=""></span><span class="tool-name">ZCode</span></button>
+          </div>
+          <p data-i="dockNote">点选工具，查看支持的功能</p>
+        </div>
+      </section>
+      <section class="chapter theater" id="island" aria-labelledby="stage-title">
+        <div class="container">
+          <div class="chapter-intro" data-enter>
+            <h2 id="stage-title" data-i="stageTitle">谁在等你确认？看一眼刘海。</h2>
+            <p id="scene-line" class="lead" data-i="taskCue" aria-live="polite">点开灵动岛，查看每个会话的状态、耗时和本轮生成速度。</p>
+          </div>
+          <div class="switcher" role="group" data-label="preview" aria-label="切换灵动岛预览">
+            <button type="button" aria-controls="screen" aria-pressed="true" data-show="sessions"><svg aria-hidden="true"><use href="#i-Activity"/></svg><span data-i="sessions">实时会话</span></button>
+            <button type="button" aria-controls="screen" aria-pressed="false" data-show="quota"><svg aria-hidden="true"><use href="#i-Gauge"/></svg><span data-i="quota">账号额度</span></button>
+            <button type="button" aria-controls="screen" aria-pressed="false" data-show="usage"><svg aria-hidden="true"><use href="#i-ChartNoAxesColumn"/></svg><span data-i="usage">用量与费用</span></button>
+          </div>
+          <div class="monitor" data-enter>
+            <div class="desktop-surface">
+              <img alt="" class="landscape" width="2098" height="749" src="./assets/summit.webp" loading="lazy">
+              <div class="desktop-bar" aria-hidden="true"><svg><use href="#i-apple"/></svg><b>QuotaWink</b><span></span><svg><use href="#i-Wifi"/></svg><svg><use href="#i-BatteryFull"/></svg><b>9:41</b></div>
+              <noscript><img class="capture" src="./assets/product/quota.png" alt="QuotaWink" width="580"></noscript>
+              <iframe id="screen" loading="eager" title="灵动岛互动演示" data-title="interactive" src="./island.html" referrerpolicy="no-referrer"></iframe>
+            </div>
+          </div>
+          <div class="stage-tail">
+            <span data-i="monitorHint">没有刘海？菜单栏和外接显示器上也能用。</span>
+            <button id="watch" class="inline-link" type="button" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-CirclePlay"/></svg><span data-i="watch">看实机画面</span></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter announcement" id="one-reset" aria-labelledby="reset-title">
+        <div class="container split">
+          <div class="chapter-intro" data-enter>
+            <h2 id="reset-title"><span class="reset-name">One Reset</span><br><span data-i="resetLine2">不用再蹲重置消息。</span></h2>
+            <p class="lead" data-i="resetCopy">Tibo 一公布 Codex 的重置期限，One Reset 就按本地时间开始倒数。公开重置确认后，再向已连接的账号核实额度。</p>
+            <button class="story-cta" id="simulate" type="button" aria-controls="reset-demo"><svg aria-hidden="true"><use href="#i-CirclePlay"/></svg><span data-i="fastForward">快进看一次重置</span></button>
+            <p class="footnote" data-i="resetNote">演示使用示例数据。个人额度以官方账号为准。</p>
+          </div>
+          <div class="timecase" data-enter>
+            <div id="reset-demo"></div><noscript><img src="./assets/product/reset.jpg" alt="One Reset" width="1280" loading="lazy"></noscript>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter activity" id="features" aria-labelledby="ledger-title">
+        <div class="container split">
+          <div class="chapter-intro" data-enter>
+            <h2 id="ledger-title"><span data-i="ledgerLine1">按 API 计价，</span><br><span data-i="ledgerLine2">这个月要花多少？</span></h2>
+            <p class="lead" data-i="ledgerPitch">按天看每个工具用了多少 Token，再用同一账期的 API 等效费用和订阅月费比一比。</p>
+            <button class="story-cta" id="calculate" aria-controls="ledger-demo" type="button"><svg aria-hidden="true"><use href="#i-Calculator"/></svg><span data-i="measure">试算订阅价值</span></button>
+            <p class="footnote" data-i="estimateNote">API 等效费用是估算值，实际支出按账单统计。</p>
+          </div>
+          <div class="insights" data-enter>
+            <div id="ledger-demo"></div><noscript><img src="./assets/product/overview.jpg" alt="QuotaWink" width="1280" loading="lazy"></noscript>
+            <button type="button" class="inline-link" data-zoom="overview" aria-haspopup="dialog"><span data-i="seeDashboard">查看完整主窗口</span><svg aria-hidden="true"><use href="#i-Maximize2"/></svg></button>
+          </div>
+        </div>
+      </section>
+      <section class="section faq" id="faq" aria-labelledby="faq-title">
+      <div class="container split">
+        <div class="faq-copy">
+          <h2 id="faq-title" data-i="questions">常见问题</h2>
+          <a class="inline-link" data-help="support" href="./support.html" data-i="support">帮助与反馈</a>
+          <a class="inline-link" data-guide href="https://github.com/ws0325/quotawink/blob/main/docs/GUIDE.zh-CN.md" target="_blank" rel="noopener">
+            <span data-i="guide">使用指南</span><svg aria-hidden="true"><use href="#i-ArrowUpRight"/></svg>
+          </a>
+        </div>
+        <div class="answers">
+          <details>
+            <summary><span data-i="q1">我的 Mac 没有刘海，也能用吗？</span><svg aria-hidden="true"><use href="#i-Plus"/></svg></summary>
+            <p data-i="a1">可以。你可以把面板放在屏幕顶部中央，也可以从菜单栏里的小眼睛打开。外接显示器同样能用。</p>
+          </details>
+          <details>
+            <summary><span data-i="q2">支持哪些 AI 工具？</span><svg aria-hidden="true"><use href="#i-Plus"/></svg></summary>
+            <p data-i="a2">支持 Claude Code、Codex、Gemini CLI、Antigravity、OpenCode、ZCode、Qwen Code 和 Kimi Code 的兼容本机记录。账号额度查询支持 Claude、Codex 和 Gemini。</p>
+          </details>
+          <details>
+            <summary><span data-i="q3">需要登录吗？我的代码会上传吗？</span><svg aria-hidden="true"><use href="#i-Plus"/></svg></summary>
+            <p data-i="a3">统计本机用量无需登录。QuotaWink 不保存你的代码或对话正文。查看个人额度时，才需要连接对应账号。跨设备同步默认关闭，开启后只同步用量数据，请使用私人目录或私有仓库。</p>
+          </details>
+          <details>
+            <summary><span data-i="q4">API 等效费用是实际扣款吗？</span><svg aria-hidden="true"><use href="#i-Plus"/></svg></summary>
+            <p data-i="a4">API 等效费用是按已记录的 Token 和模型单价算出的估值。实际支出单独按账单统计，缺少报价的用量会标出来。</p>
+          </details>
+          <details>
+            <summary><span data-i="q5">倒计时结束，额度就恢复了吗？</span><svg aria-hidden="true"><use href="#i-Plus"/></svg></summary>
+            <p data-i="a5">公开预告有时只给出最晚时间。倒计时结束不会改写你的个人额度，是否恢复以官方账号显示的额度为准。</p>
+          </details>
+          <details>
+            <summary><span data-i="q6">安装前要注意什么？</span><svg aria-hidden="true"><use href="#i-Plus"/></svg></summary>
+            <p data-i="a6">Mac 版使用本地签名，尚未经 Apple 公证。建议从官方 GitHub 发布页下载，并核对安装包的 SHA-256 校验值。</p>
+            <a data-help="install" href="./install.html" data-i="install">安装指南</a>
+            <a data-i="checksum" href="https://github.com/ws0325/quotawink/releases/download/v2.0.1/SHA256SUMS-2.0.1.txt">下载校验清单</a>
+          </details>
+        </div>
+      </div>
+    </section>
+    <section id="download" class="closing" aria-labelledby="download-title">
+      <div class="container">
+        <img src="./assets/product/icon.svg" alt="" width="100" height="100">
+        <div class="invitation">
+          <h2 data-i="closing" id="download-title">把 QuotaWink 放进菜单栏</h2>
+          <p class="requirements" data-i="mac">需 Apple 芯片和 macOS 14 或以上版本</p>
+        </div>
+        <div class="actions">
+          <a class="button download" href="https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg">
+            <svg aria-hidden="true"><use href="#i-apple"/></svg><span data-i="download">免费下载 Mac 版</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+
+    </main>
+      <footer>
+    <div class="container">
+      <a class="brand" href="#top"><img src="./assets/product/icon.svg" width="46" height="46" alt="">QuotaWink</a>
+      <div class="resources">
+        <a data-help="install" href="./install.html" data-i="install">安装指南</a>
+        <a data-help="support" href="./support.html" data-i="support">帮助与反馈</a>
+        <a data-help="privacy" href="./privacy.html" data-i="privacy">隐私说明</a>
+        <a href="https://github.com/ws0325/quotawink/releases/tag/v2.0.1" target="_blank" rel="noopener"><span data-i="release">版本记录</span> 2.0.1</a>
+        <a data-windows href="https://github.com/ws0325/quotawink/releases"><span data-i="windows">Windows 旧版</span> 1.8.3</a>
+        <a href="https://github.com/ws0325/quotawink/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0</a>
+        <a class="external" href="https://github.com/ws0325/quotawink" target="_blank" rel="noopener">GitHub<svg aria-hidden="true"><use href="#i-ArrowUpRight"/></svg></a>
+      </div>
+    </div>
+  </footer>
+  <dialog id="viewer" aria-labelledby="slide-title" aria-describedby="slide-hint">
+    <div class="viewer-top">
+      <div><img src="./assets/product/icon.svg" width="38" height="38" alt="">QuotaWink</div>
+      <button type="button" id="exit" class="icon-button" autofocus aria-label="关闭" data-label="close"><svg aria-hidden="true"><use href="#i-X"/></svg></button>
+    </div>
+    <button class="projection" type="button" aria-pressed="false" data-label="zoom" aria-label="放大截图">
+      <span class="film">
+        <img src="./assets/summit.webp" alt="" class="wallpaper" loading="lazy">
+        <img id="slide" alt="" src="./assets/product/island.png" loading="lazy">
+      </span>
+    </button>
+    <div class="player">
+      <div class="caption" aria-live="polite">
+        <div class="slide-heading"><h2 id="slide-title"></h2><span data-i="sample">示例数据</span></div>
+        <p id="slide-hint"></p>
+      </div>
+      <div class="controls">
+        <button type="button" class="icon-button" id="back" aria-label="上一张" data-label="back"><svg aria-hidden="true"><use href="#i-ChevronLeft"/></svg></button>
+        <span class="count" aria-hidden="true"></span>
+        <button type="button" class="icon-button" id="next" aria-label="下一张" data-label="next"><svg aria-hidden="true"><use href="#i-ChevronRight"/></svg></button>
+        <button type="button" class="icon-button" id="play" aria-label="播放演示" data-label="play"><svg aria-hidden="true"><use href="#i-Play"/></svg></button>
+      </div>
+    </div>
+  </dialog>
+
+  </div>
+</body>
+</html>

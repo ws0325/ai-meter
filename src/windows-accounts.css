@@ -240,3 +240,22 @@ html[data-platform='windows'] {
     }
   }
 }
+
+html[data-platform='windows'] .account-panel {
+  .wa-group {
+    grid-column: 1 / -1;
+  }
+  .wa-profile {
+    display: grid;
+    min-width: 0;
+    gap: 12px;
+    border-top: 1px solid var(--hairline);
+    padding-top: 14px;
+    overflow-wrap: anywhere;
+  }
+  .wa-profile-limits {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+    gap: 16px;
+  }
+}

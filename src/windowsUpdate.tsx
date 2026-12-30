@@ -226,7 +226,7 @@ export function WindowsUpdate() {
         createPortal(
           <Modal title={tr('软件更新')} close={close}>
             <div className="pad stack windows-update">
-              <p className="sub">Argus AI Usage · {tr('当前版本 {0}', state?.version ?? '—')}</p>
+              <p className="sub">QuotaWink · {tr('当前版本 {0}', state?.version ?? '—')}</p>
               <strong
                 className={'tools' + (downloading || checking || installing ? ' spin' : '')}
                 role="status"
@@ -273,7 +273,7 @@ export function WindowsUpdate() {
                     disabled={busy}
                     onChange={(e) => void action('update-toggle', { automatic: e.target.checked })}
                   />
-                  {tr('每天自动检查更新')}
+                  {tr('打开时和每天 9:00 自动检查更新')}
                 </label>
               )}
               <div className="tools update-actions">

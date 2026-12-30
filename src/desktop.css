@@ -192,23 +192,27 @@ html[data-platform='windows'] {
     text-align: right;
     margin: 0 16px auto;
   }
-  .taskbar-preview span {
+  .taskbar-preview > span {
     display: flex;
     align-items: center;
     gap: 8px;
     width: fit-content;
-    height: 56px;
+    height: 46px;
     margin-left: 14px;
     padding-inline: 16px;
     border-radius: 24px;
-    background: #15181e;
+    background: linear-gradient(#090a0c, #131417);
     border: 1px solid var(--hairline);
-    font-size: 15px;
+    font-size: 13px;
   }
-  .taskbar-preview i {
-    width: 7px;
-    height: 7px;
-    background: #77e4be;
+  .taskbar-preview > span > :is(svg, span, img) {
+    box-sizing: content-box;
+    border: 1.5px solid #8fd4ff;
+    border-radius: 50%;
+    padding: 4px;
+  }
+  .taskbar-preview > span > b + :is(svg, span, img) {
+    border-color: #f6be69;
   }
   .taskbar-preview b:first-of-type {
     border-right: 1px solid var(--line);

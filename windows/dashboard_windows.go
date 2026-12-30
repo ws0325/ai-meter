@@ -58,6 +58,7 @@ type desktopWindow struct {
 	mu                                                              sync.Mutex
 	replies                                                         []string
 	updates                                                         chan wireRequest
+	checks                                                          chan bool
 	ready, visible, minimized, quitOnClose, smoke, verified, failed bool
 	smokeData                                                       string
 }
@@ -78,6 +79,9 @@ func newDesktopWindow(root string, service *desktopService, smoke bool) (*deskto
 	icon, _, _ := loadImage.Call(0, uintptr(unsafe.Pointer(wide(filepath.Join(root, "app.ico")))), 1, 0, 0, 0x50)
 	cursor, _, _ := ui.NewProc("LoadCursorW").Call(0, 32512)
 	d := &desktopWindow{service: service, updates: make(chan wireRequest, 8), root: filepath.Join(root, "dist"), icon: icon, smoke: smoke}
+	if !smoke {
+		d.checks = make(chan bool, 4)
+	}
 	cls := windowClass{proc: windows.NewCallback(d.handle), instance: instance, icon: icon, smallIcon: icon, cursor: cursor, background: 6, name: wide("ArgusUsageDashboard")}
 	cls.size = uint32(unsafe.Sizeof(cls))
 	if ok, _, err := ui.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&cls))); ok == 0 {
@@ -91,7 +95,7 @@ func newDesktopWindow(root string, service *desktopService, smoke bool) (*deskto
 		dpi, _, _ = fn.Call()
 	}
 	w, h := min(sw*9/10, uintptr(liveScale(1500, uint32(dpi)))), min(sh*86/100, uintptr(liveScale(1000, uint32(dpi))))
-	hwnd, _, err := ui.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(cls.name)), uintptr(unsafe.Pointer(wide("Argus AI Usage"))), 0x02cf0000, (sw-w)/2, (sh-h)/2, w, h, 0, 0, instance, 0)
+	hwnd, _, err := ui.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(cls.name)), uintptr(unsafe.Pointer(wide("QuotaWink"))), 0x02cf0000, (sw-w)/2, (sh-h)/2, w, h, 0, 0, instance, 0)
 	if hwnd == 0 {
 		return nil, fmt.Errorf("create dashboard: %w", err)
 	}
@@ -178,6 +182,13 @@ func newDesktopWindow(root string, service *desktopService, smoke bool) (*deskto
 }
 
 func (d *desktopWindow) notify(msg uintptr) { postMessage.Call(d.hwnd, msg, 0, 0) }
+func (d *desktopWindow) scheduleCheck(opening bool) {
+	// Never block the Win32 message pump on network or IPC.
+	select {
+	case d.checks <- opening:
+	default:
+	}
+}
 func (d *desktopWindow) close() {
 	d.ready = false
 	d.view.ShuttingDown()
@@ -244,6 +255,14 @@ func (d *desktopWindow) handle(hwnd, msg, wp, lp uintptr) uintptr {
 			return paintSurface(hwnd, wp, d.surface)
 		}
 		return 0
+	case 0x001e: // WM_TIMECHANGE
+		d.scheduleCheck(false)
+		return 0
+	case 0x0218: // WM_POWERBROADCAST
+		if wp == 18 || wp == 7 { // PBT_APMRESUMEAUTOMATIC / PBT_APMRESUMESUSPEND
+			d.scheduleCheck(false)
+		}
+		return 1
 	case 0x001a, 0x031a, 0x031e: // system preferences, theme, DWM restart
 		if d.hwnd != 0 {
 			if d.followsSystem {
@@ -256,6 +275,9 @@ func (d *desktopWindow) handle(hwnd, msg, wp, lp uintptr) uintptr {
 		return ret
 	case wmOpen, wmOneReset:
 		if d.ready {
+			if msg == wmOpen || !d.visible || d.minimized {
+				d.scheduleCheck(true)
+			}
 			d.visible, d.minimized = true, false
 			_ = d.view.Show()
 			if minimized, _, _ := ui.NewProc("IsIconic").Call(hwnd); minimized != 0 {
@@ -292,6 +314,7 @@ func (d *desktopWindow) handle(hwnd, msg, wp, lp uintptr) uintptr {
 				_ = d.view.Show()
 				d.view.Resize()
 				if wasMinimized {
+					d.scheduleCheck(true)
 					// Coalesce all changes missed while minimized into one read.
 					d.send("changed")
 				}

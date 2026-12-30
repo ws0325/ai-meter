@@ -44,3 +44,54 @@ func liveBetween(a, b liveShape, ms int64) liveShape {
 	}
 	return liveShape{liveRect{b.box.Left, mix(a.box.Top, b.box.Top), mix(a.box.Right, b.box.Right), b.box.Bottom}, mix(a.diameter, b.diameter)}
 }
+
+// All sizes are device-independent. Keep the corner and the hit target still
+// through hover, resize, display scaling and a change in the number of tools.
+func liveSize(mode string, slots int) (int32, int32) {
+	switch mode {
+	case "preview":
+		return 364, 158
+	case "expanded":
+		return 380, 360
+	}
+	if slots == 1 {
+		return 142, 46
+	}
+	return 272, 46
+}
+
+// A pin belongs to this expansion alone. It never changes tool preferences or
+// captures input. Only sample Escape over this panel, on a new key-down edge.
+type liveInteraction struct {
+	pinned, over, down bool
+}
+
+func (i *liveInteraction) clear() { *i = liveInteraction{} }
+
+// A pinned panel away from the pointer only needs to check for full screen.
+// Pointer entry restores the normal cadence without waiting for a timer tick.
+func (i *liveInteraction) pollInterval(mode string, inside bool) uintptr {
+	if mode == "compact" || i.pinned && !inside {
+		return 650
+	}
+	return 80
+}
+
+func (i *liveInteraction) togglePin(mode string) bool {
+	if mode != "expanded" {
+		return false
+	}
+	i.pinned = !i.pinned
+	return true
+}
+
+func (i *liveInteraction) shouldClose(inside, switched bool, esc func() bool) bool {
+	close := switched && !i.pinned
+	if inside {
+		down := esc()
+		close = close || (i.over && !i.down && down)
+		i.down = down
+	}
+	i.over = inside
+	return close
+}

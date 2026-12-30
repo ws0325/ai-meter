@@ -1,0 +1,26 @@
+{
+  "name": "quotawink-site",
+  "description": "Interactive product site for QuotaWink",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "prepare": "node compile.mjs",
+    "build": "node build.mjs",
+    "preview": "node serve.mjs",
+    "test": "node verify.mjs",
+    "verify:links": "node verify-links.mjs ../.build/qw-site/dist --checksums",
+    "test:all": "QW_BROWSERS=chromium,webkit,firefox node verify.mjs",
+    "archive": "node archive.mjs"
+  },
+  "devDependencies": {
+    "axe-core": "4.11.1",
+    "esbuild": "0.28.2",
+    "fflate": "0.8.2",
+    "parse5": "8.0.0",
+    "playwright": "1.66.1",
+    "three": "0.172.0"
+  }
+}

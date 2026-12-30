@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -64,6 +65,41 @@ func (u *desktopUpdates) publish(d *desktopWindow, open bool) {
 	d.enqueue("update:" + string(u.view(open)))
 }
 
+// Both tray and standalone windows use the same local clock. Only the owner
+// loop touches update state. Disabling app updates does not disable FX.
+type dashboardChecks struct {
+	dailySchedule
+	timer *time.Timer
+}
+
+func (c *dashboardChecks) stop() {
+	if c.timer != nil {
+		c.timer.Stop()
+	}
+}
+
+func (c *dashboardChecks) run(d *desktopWindow, u *desktopUpdates, opening bool) bool {
+	now := time.Now()
+	due := !c.next.IsZero() && !now.Before(c.next)
+	run := c.advance(now, opening)
+	c.stop()
+	c.timer = time.AfterFunc(time.Until(c.next), func() { d.scheduleCheck(false) })
+	if !run {
+		return false
+	}
+	op := "auto-fx"
+	if due {
+		op = "daily-fx"
+	}
+	go post(d.service, op, nil)
+	if !u.automatic || u.result != nil || (u.pending != nil && u.pending.Path != "") {
+		return false
+	}
+	u.check()
+	u.publish(d, false)
+	return true
+}
+
 func (u *desktopUpdates) command(d *desktopWindow, req wireRequest) bool {
 	switch req.Op {
 	case "app-quit":
@@ -110,6 +146,8 @@ func (u *desktopUpdates) runWindow(d *desktopWindow, show func() error, closeWin
 	var serviceFailed bool
 	go func() {
 		defer close(closed)
+		var checks dashboardChecks
+		defer checks.stop()
 		stopped := d.service.stopped
 		for {
 			select {
@@ -123,6 +161,8 @@ func (u *desktopUpdates) runWindow(d *desktopWindow, show func() error, closeWin
 				if u.command(d, req) {
 					closeWindow()
 				}
+			case opening := <-d.checks:
+				checks.run(d, u, opening)
 			case <-u.tick():
 				u.check()
 				u.publish(d, false)

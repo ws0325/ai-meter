@@ -7,7 +7,7 @@ import { chromium } from 'playwright'
 const html = readFileSync('windows/live.html', 'utf8')
 const out = '.build/windows-design'
 mkdirSync(out, { recursive: true })
-const sizes = { compact: [264, 56], preview: [320, 152], expanded: [360, 344] }
+const sizes = { compact: [272, 46], preview: [364, 158], expanded: [380, 360] }
 const origin = 'https://argus-live.invalid/'
 const browser = await chromium.launch({ channel: 'chrome' })
 const issues = []
@@ -68,6 +68,9 @@ try {
   const tool = (platform, tokens, index = 0, noQuota = false) => ({
     platform,
     tokens,
+    state: index ? 'awaiting' : 'streaming',
+    rate: 48,
+    cost: 73.7,
     until: Date.now() + 600000,
     rows: 1849 - index * 415,
     series: {
@@ -84,6 +87,8 @@ try {
   const sample = (language = 'zh-Hans', n = 2, huge = false, empty = false) => ({
     language,
     zone: 'Asia/Shanghai',
+    currency: 'CNY',
+    accent: { primary: '#E07A47', fill: '#C86432', fillOpacity: 0.32, rim: '#F29B6E', rimOpacity: 0.45 },
     today: '2026-12-27',
     display: n === 1 ? 'remaining' : 'used',
     tools: [
@@ -92,6 +97,7 @@ try {
     ].slice(0, n),
   })
   async function render(mode, data, [width, height] = sizes[mode]) {
+    if (mode === 'compact' && data.tools.length === 1) width = Math.min(142, width)
     await page.setViewportSize({ width, height })
     await page.evaluate((frame) => window.sendFrame(frame), { mode, data })
     await page.locator('main[data-mode="' + mode + '"]').waitFor()
@@ -181,6 +187,9 @@ try {
   const last = async (expected) => assert.equal(await page.evaluate(() => messages.at(-1)), expected)
   const standard = sample()
   await render('compact', standard)
+  assert.match(await page.locator('main').innerText(), /生成中/)
+  assert.match(await page.locator('main').innerText(), /待确认/)
+  assert.doesNotMatch(await page.locator('main').innerText(), /tok|亿|万|48/)
   await screenshot('compact')
   await page.mouse.move(120, 30)
   await last('hover')
@@ -189,12 +198,23 @@ try {
   await click('toggle')
   await last('toggle')
   await render('expanded', standard)
+  assert.match(await page.locator('main').innerText(), /48 tok.s/)
+  assert.match(await page.locator('main').innerText(), /73.70/)
+  await click('pin')
+  await last('pin')
+  await page.evaluate((data) => window.sendFrame({ mode: 'expanded', pinned: true, data }), standard)
+  assert.equal(await page.locator('[data-do="pin"]').getAttribute('aria-pressed'), 'true')
   await screenshot('expanded')
+  await click('pin')
+  await last('pin')
+  await page.evaluate((data) => window.sendFrame({ mode: 'expanded', pinned: false, data }), standard)
   await click('rows')
   assert.equal(await page.locator('[data-do="rows"]').getAttribute('aria-pressed'), 'true')
   await page.locator('.day').last().hover()
   assert.match(await page.locator('#legend').innerText(), /12\/27/)
   await click('pick1')
+  assert.doesNotMatch(await page.locator('main').innerText(), /tok.s/)
+  assert.match(await page.locator('main').innerText(), /待确认/)
   assert.equal(await page.locator('.big').getAttribute('title'), String(standard.tools[1].rows))
   await click('tokens')
   assert.equal(await page.locator('.big').getAttribute('title'), String(standard.tools[1].tokens))
@@ -268,6 +288,72 @@ try {
         }
       }
     }
+  }
+  for (const language of ['zh-Hans', 'en', 'ja', 'ko']) {
+    for (const state of [
+      'thinking',
+      'executing',
+      'streaming',
+      'planning',
+      'compacting',
+      'awaiting',
+      'completed',
+    ]) {
+      const data = sample(language, 2, true)
+      for (const tool of data.tools) {
+        tool.state = state
+        tool.rate = 42312
+        tool.cost = 2234090533.2
+      }
+      data.tools[1].platform = 'Qwen Code'
+      for (const mode of Object.keys(sizes)) {
+        await render(mode, data)
+        await check(language + ' ' + state + ' ' + mode)
+        if (mode === 'preview')
+          assert.ok(
+            await page
+              .locator('.reading small')
+              .evaluateAll((elements) => elements.every((e) => e.scrollWidth <= e.clientWidth + 1)),
+            language + ' preview: ' + state,
+          )
+        const text = await page.locator('main').innerText()
+        if (mode === 'compact' || ['awaiting', 'completed'].includes(state))
+          assert.doesNotMatch(text, /tok\/s/)
+        else assert.match(text, /tok\/s/)
+      }
+    }
+  }
+  for (const [language, label] of Object.entries({ 'zh-Hans': '示例', en: 'Demo', ko: '예시', ja: 'デモ' })) {
+    for (const mode of Object.keys(sizes)) {
+      await render(mode, { ...sample(language, 1), demo: true })
+      await check(language + ' ' + mode + ' demo')
+      assert.ok((await page.locator('main').innerText()).includes(label))
+      if (mode === 'expanded') assert.equal(await page.locator('[data-do="refresh"]:enabled').count(), 0)
+      await render(mode, sample(language, 1))
+      assert.ok(!(await page.locator('main').innerText()).includes(label))
+    }
+  }
+  const presets = JSON.parse(readFileSync('shared/accents.json', 'utf8'))
+  for (const [id, accent] of Object.entries(presets)) {
+    const data = { ...standard, accent }
+    await render('expanded', data)
+    assert.equal(
+      await page.locator('main').evaluate((el) => getComputedStyle(el).getPropertyValue('--accent').trim()),
+      accent.primary,
+    )
+    const original = await page
+      .locator('.track i')
+      .first()
+      .evaluate((el) => getComputedStyle(el).backgroundColor)
+    await render('expanded', { ...data, display: 'remaining' })
+    assert.equal(
+      await page
+        .locator('.track i')
+        .first()
+        .evaluate((el) => getComputedStyle(el).backgroundColor),
+      original,
+      id,
+    )
   }
   assert.equal(await page.evaluate(() => document.getAnimations().length), 0)
   await page.emulateMedia({ reducedMotion: 'no-preference' })

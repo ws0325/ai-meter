@@ -38,6 +38,9 @@ func validLoginExecutable(provider, file string) bool {
 		return false
 	}
 	name := strings.ToLower(filepath.Base(file))
+	if provider == "gemini" {
+		return name == "agy.exe"
+	}
 	if name == provider+".exe" {
 		return true
 	}
