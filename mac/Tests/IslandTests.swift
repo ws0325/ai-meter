@@ -1921,7 +1921,19 @@ import SwiftUI
         trackingNumber: 0, userData: nil)!
       if inside { owner.mouseEntered(with: e) } else { owner.mouseExited(with: e) }
     }
-    func tick() { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    // A busy AppKit run loop can return after the deadline without having run
+    // the timer. Observe the sample or cancellation before changing input.
+    func waitFor(_ condition: () -> Bool, _ message: String) {
+      let deadline = CACurrentMediaTime() + 1
+      while !condition() && CACurrentMediaTime() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+      }
+      precondition(condition(), message)
+    }
+    func waitForSample() {
+      let initial = reads
+      waitFor({ reads > initial }, "Escape timer did not sample the key inside the panel")
+    }
     pin()
     precondition(!owner.watchingEscape && reads == 0)
     pointer(true)
@@ -1930,21 +1942,18 @@ import SwiftUI
     precondition(!owner.watchingEscape)
     let count = reads
     escapeDown = true // The editor, not QuotaWink, has the keyboard.
-    tick()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     precondition(model.panelPinned && !owner.watchingEscape && reads == count,
       "Escape outside should not be checked and must leave the panel pinned")
     precondition(!owner.handle(key(53)) && model.panelPinned)
     pointer(true)
-    tick()
+    waitForSample()
     precondition(owner.watchingEscape && model.panelPinned, "Ignore Escape held across entry")
     precondition(!owner.handle(key(53)) && model.panelPinned)
     escapeDown = false
-    tick()
+    waitForSample()
     escapeDown = true
-    let timeout = Date().addingTimeInterval(1)
-    while model.panelPinned && Date() < timeout {
-      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-    }
+    waitFor({ !model.panelPinned }, "A fresh Escape press did not dismiss the panel")
     precondition(model.phase == .idle && !model.panelPinned && !owner.watchingEscape)
     escapeDown = false
     pin()
@@ -1952,7 +1961,7 @@ import SwiftUI
     // Simulate a delayed mouseExited event. Check position before sampling.
     let beforeExit = reads
     location = .zero
-    tick()
+    waitFor({ !owner.watchingEscape }, "Escape timer did not stop after the pointer left")
     precondition(!owner.watchingEscape && model.panelPinned && reads == beforeExit)
     pointer(true)
     precondition(owner.handle(key(53)) && model.phase == .idle && !model.panelPinned)
