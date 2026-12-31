@@ -804,9 +804,6 @@ test('升级前已回流的明细只统计和发布一次，保留原件的支�
   const { a, b, link, sync } = pair(t)
   const dir = join(a.dir, 'old')
   mkdirSync(dir)
-  const db = new DatabaseSync(join(dir, 'usage.sqlite'))
-  db.exec(`CREATE TABLE events(rev INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL);
-    CREATE TABLE sync_edits(id TEXT PRIMARY KEY,edited INTEGER NOT NULL)`)
   const original = {
     id: 'original',
     device: a.device,
@@ -832,24 +829,35 @@ test('升级前已回流的明细只统计和发布一次，保留原件的支�
     total: 130,
     output: 30,
   }
-  const put = db.prepare('INSERT INTO events(id,source,at,body) VALUES(?,?,?,?)')
-  for (const x of [original, mirror]) put.run(x.id, x.source, x.timestamp, JSON.stringify(x))
-  db.prepare('INSERT INTO sync_edits VALUES (?,?)').run(mirror.id, Date.now() - 1000)
-  db.close()
+  const db = new DatabaseSync(join(dir, 'usage.sqlite'))
+  try {
+    db.exec(`CREATE TABLE events(rev INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL);
+      CREATE TABLE sync_edits(id TEXT PRIMARY KEY,edited INTEGER NOT NULL)`)
+    const put = db.prepare('INSERT INTO events(id,source,at,body) VALUES(?,?,?,?)')
+    for (const x of [original, mirror]) put.run(x.id, x.source, x.timestamp, JSON.stringify(x))
+    db.prepare('INSERT INTO sync_edits VALUES (?,?)').run(mirror.id, Date.now() - 1000)
+  } finally {
+    db.close()
+  }
+  // pair() registered its cleanup first. A later after-hook would keep this
+  // database open when Windows tries to remove the directory.
   const old = openStore(dir)
-  t.after(() => old.db.close())
-  assert.equal(old.db.prepare('SELECT count(*) AS n FROM events').get()?.n, 2)
-  assert.deepEqual(old.all(), [{ ...original, total: 130, output: 30 }])
-  assert.equal(statusProvider(old)(Date.parse(at)).periods[0].tokens, 130)
-  link(old)
-  link(b)
-  exchange(old, false, 'Mac')
-  sync()
-  assert.equal(syncState(b).error, undefined)
-  assert.deepEqual(
-    b.data(0, true).events.map((x) => x.total),
-    [130],
-  )
+  try {
+    assert.equal(old.db.prepare('SELECT count(*) AS n FROM events').get()?.n, 2)
+    assert.deepEqual(old.all(), [{ ...original, total: 130, output: 30 }])
+    assert.equal(statusProvider(old)(Date.parse(at)).periods[0].tokens, 130)
+    link(old)
+    link(b)
+    exchange(old, false, 'Mac')
+    sync()
+    assert.equal(syncState(b).error, undefined)
+    assert.deepEqual(
+      b.data(0, true).events.map((x) => x.total),
+      [130],
+    )
+  } finally {
+    old.db.close()
+  }
 })
 
 for (const force of [false, true]) {
