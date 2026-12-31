@@ -6,8 +6,8 @@
 <key>CFBundleIdentifier</key><string>local.aimeter.desktop</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>ja</string><string>ko</string></array>
-<key>CFBundleVersion</key><string>28</string>
-<key>CFBundleShortVersionString</key><string>2.0.1</string>
+<key>CFBundleVersion</key><string>29</string>
+<key>CFBundleShortVersionString</key><string>2.0.2</string>
 <key>CFBundleExecutable</key><string>QuotaWink</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
