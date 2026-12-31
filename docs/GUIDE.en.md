@@ -4,7 +4,7 @@
 
 [Install](#install-and-update) · [Mac island](#dynamic-island-on-mac) · [Account](#add-an-account-on-mac) · [One Reset](#one-reset) · [Spending](#spending) · [Sync](#sync-mac-and-windows) · [Backup](#import-export-and-backup)
 
-Mac 2.0.0 is now QuotaWink. Windows x64 stays on Argus AI Usage 1.8.3. The new island, multiple accounts and updated subscription calculations in this guide apply to Mac.
+QuotaWink 2.0.2 is available for Mac and Windows x64. Follow tasks in the island on Mac or the live bar above the Windows taskbar. On both platforms, clients that support separate sign-ins can show quotas for up to three accounts per provider.
 
 ## Install and update
 

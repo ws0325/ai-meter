@@ -1,7 +1,7 @@
 import { parse,serialize } from 'parse5'
 import { readFile } from 'node:fs/promises'
 import { help } from './help-copy.mjs'
-import { languages,names,filename,absolute,release,repo,download,checksums,legacy,origin } from './release.mjs'
+import { languages,names,filename,absolute,release,repo,download,checksums,windowsDownload,windowsChecksums,origin } from './release.mjs'
 const copySource=await readFile(new URL('./copy.js',import.meta.url),'utf8')
 export const copy=JSON.parse(copySource.slice(copySource.indexOf('{')))
 const escape=value=>String(value).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;')
@@ -77,8 +77,9 @@ export function homepage(template,lang){
       text.value=(text.value.startsWith('v')?'v':' ')+release.mac
     }
     if(prop(n,'data-windows')!==undefined){
-      attribute(n,'href',legacy)
-      n.childNodes.find(t=>t.nodeName==='#text'&&t.value.trim().length).value=' '+release.windows
+      attribute(n,'href',windowsDownload)
+      const text=n.childNodes.find(t=>t.nodeName==='#text'&&t.value.trim().length)
+      if(text)text.value=' '+release.windows
     }
     if(n.tagName==='img'&&lang!=='zh-CN'&&/\/(island\.png|quota\.png|reset\.jpg|overview\.jpg)$/.test(prop(n,'src')||'')){
       attribute(n,'src',prop(n,'src').replace('product/','product/'+lang+'/'))
@@ -96,11 +97,14 @@ export function support(page,lang){
   const home=localLink('home',lang)
   const actions=[]
   if(page==='install')actions.push('<a class="button download" href="'+download+'">'+w.download+' · '+release.mac+'</a>',
+    '<a class="button" data-windows href="'+windowsDownload+'">Windows x64 · '+release.windows+'</a>',
     '<a class="inline-link" href="'+repo+'/releases/tag/v'+release.mac+'">'+w.release+' ↗</a>')
   if(page==='support')actions.push('<a class="button download" href="'+repo+'/issues">'+w.issue+' ↗</a>')
   actions.push('<a class="inline-link" href="'+guide(lang)+'">'+w.guide+' ↗</a>')
-  const hash='<div class="manual"><a href="'+checksums+'">'+w.check+'</a><button type="button" hidden id="copy-hash" data-copied="'+w.copied+'" aria-live="polite">'+w.copy+'</button><code id="sha256">'+release.sha256+'</code></div>'
-  const sections=s.blocks.map(({title,body},i)=>'<section><h2>'+escape(title)+'</h2><p>'+escape(body)+'</p>'+(page==='install'&&i===1?hash:'')+'</section>')
+  const hash='<div class="manual"><a href="'+checksums+'">Mac DMG · '+w.check+'</a><button type="button" hidden id="copy-hash" data-copied="'+w.copied+'" aria-live="polite">'+w.copy+'</button><code id="sha256">'+release.sha256+'</code></div>'
+  const windowsHash='<div class="manual"><a href="'+windowsChecksums+'">Windows EXE · '+w.check+'</a></div>'
+  const sections=s.blocks.map(({title,body,installer})=>'<section><h2>'+escape(title)+'</h2><p>'+escape(body)+'</p>'+
+    (installer==='mac'?hash:installer==='windows'?windowsHash:'')+'</section>')
   const links=languages.map((l,i)=>'<a lang="'+l+'" hreflang="'+l+'" href="'+localLink(page,l)+'"'+(l===lang?' aria-current="page"':'')+'>'+names[i]+'</a>')
   return [
     '<!doctype html><html lang="'+lang+'"><head><meta charset="utf-8">',

@@ -7,7 +7,7 @@ QuotaWink 改变显示名。更新包按[平台分别命名](UPDATES.md)，以�
 | 范围 | 固定值及用途 |
 | --- | --- |
 | Mac | `local.aimeter.desktop` 关联偏好、通知和单实例检查。`AI Meter main` 与 `AIMeterMain` 保留窗口及菜单栏位置。 |
-| Windows | 默认目录 `$LOCALAPPDATA\Programs\Argus AI Usage`，原程序 `Argus AI Usage.exe`，自选目录从 `Uninstall\AIMeter` 恢复。Windows 1.8.3 保留旧名及原快捷方式。事件 `Local\AI-Meter-Open-v1` 与窗口类 `ArgusUsageDashboard`、`ArgusLiveUsage` 协调唤醒。沿用 `Argus AI Usage\WebView2` 和 `Argus AI Usage\Updates` 中的状态。 |
+| Windows | 默认目录 `$LOCALAPPDATA\Programs\Argus AI Usage`，原程序 `Argus AI Usage.exe`，自选目录从 `Uninstall\AIMeter` 恢复。Windows 版从 2.0.2 起显示 QuotaWink，保留原安装目录和可执行文件名。事件 `Local\AI-Meter-Open-v1` 与窗口类 `ArgusUsageDashboard`、`ArgusLiveUsage` 协调唤醒。沿用 `Argus AI Usage\WebView2` 和 `Argus AI Usage\Updates` 中的状态。 |
 | 账本与同步 | 查找 `Argus AI Usage`、`.argus-ai-usage`、`AI Meter`、`.ai-meter`，保留受信任的 CLI 工作目录。旧设备继续交换 `Argus AI Usage Sync`、`AI Meter Sync` 和私有仓库的 `argus-ai-usage-sync`。 |
 | 导入导出 | 备份标识 `argus-ai-usage-v1`、`ai-meter-v1` 和 `argus-ai-usage-claude.jsonl` 用于兼容旧文件。 |
 | 运行与测试 | 保留 `argus.invalid`、`argus-live.invalid`、`argus:`、`argus-native`、`argus-*` 事件、`window.argus`、`argus.update.later`、`argus-ready` 和 `argus-sidebar`。沿用包名、Go 模块、网络客户端标识、临时目录前缀、冒烟输出及 `ARGUS_*`、`AIMETER_*`、`AI_METER_HOME`。测试必须验证 `argus-ai-usage-smoke-`、`argus-ai-usage-interactive-`、`.argus-ui-fixture`，防止读取真实账本。 |
@@ -93,11 +93,11 @@ QuotaWink 改变显示名。更新包按[平台分别命名](UPDATES.md)，以�
 
 ## 账号查询与菜单栏
 
-### Mac 多账号
+### 桌面多账号
 
 [迁移](../server/accounts.ts)在一个事务中将账号结构从 v2 升到 v3。旧的已连接账号保留为系统账号，标识为 `default`。每个平台最多 3 个，含系统账号和 2 个额外账号。系统账号标识固定，用户可以另选默认账号。[本机账号数据](../server/profiles.ts)在同一事务中保存 `accountProfiles` 和默认账号的读数 `accounts[provider]`。默认账号未连接时清空对应读数。各账号分别保存更新时间、有效性、窗口和手选套餐。
 
-- 只有 Mac 账号页使用 `/api/state` 中的 `accountProfiles` 和 `checkingSlots` 展示多行。其他页面、原生状态汇总 `/api/status`、灵动岛、One Reset、提醒及账单按工具读取默认账号。备注和账号列表不进入这些展示。识别套餐只能建议填写账单，不能代替用户确认付款。
+- Mac 和 Windows 的账号管理界面使用 `/api/state` 中的 `accountProfiles` 和 `checkingSlots` 展示多行。其他页面、原生状态汇总 `/api/status`、灵动岛、One Reset、提醒及账单按工具读取默认账号。备注和账号列表不进入这些展示。识别套餐只能建议填写账单，不能代替用户确认付款。
 - `POST /api/account-slot-add` 接收平台与 1 至 24 字符备注。服务拒绝同平台重复备注、邮箱、路径等内容。成功只返回平台与本机随机 ID，不启动登录。页面收到 ID 后通过原生桥发送 `{ provider, slotId }`。登录路径由原生端独立构造。未完成登录可在原行重试或移除。
 - `account-slot-check` 传 ID 刷新一行，省略则刷新该平台所有已连接账号。登录返回附加 `afterLogin: true`。同一账号合并重叠请求，登录后可撤销旧查询。改备注、设为默认、移除与 Gemini 手选套餐分别使用 `account-slot-rename`、`account-slot-primary`、`account-slot-remove` 和 `account-slot-plan`。
 - 系统账号沿用原登录。额外账号使用 `<数据目录>/profiles/<provider>/<id>/`，ID 由 6 个随机字节生成，必须匹配 `^[a-f0-9]{12}$`。平台限定为 `codex`、`claude` 或 `gemini`。逐级使用 `lstat`、`realpath` 校验目录、所有者和权限，Unix 目录为 `0700`。拒绝符号链接和越界。创建、启动客户端和移除前都要检查。断开系统账号只停止查询。移除额外账号先取消该账号的查询，仅清除其独立目录和账号记录，不能改动官方客户端的系统登录。

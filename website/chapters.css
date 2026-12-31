@@ -102,7 +102,7 @@ h2 span { display:inline; }
 }
 .closing .invitation { display:grid; justify-items:center; gap:var(--space-md); }
 .closing h2 { text-wrap:balance; }
-.closing .actions { margin:0; }
+.closing .actions { margin:0; flex-wrap:wrap; justify-content:center; }
 .requirements { color:var(--color-ink-2); }
 .horizon > footer { border-top:1px solid var(--color-rule); padding:var(--space-xl) 0; }
 .horizon > footer .container { display:flex; justify-content:space-between; gap:var(--space-inset); align-items:center; }

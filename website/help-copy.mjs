@@ -13,15 +13,21 @@ export const help = {
     guide: '使用指南',
     sections: {
       install: {
-        headline: '在 Mac 上安装 QuotaWink',
-        intro: '在苹果菜单里打开「关于本机」，确认这台 Mac 搭载 Apple 芯片，系统为 macOS 14 或更高版本。',
+        headline: '安装 QuotaWink',
+        intro: 'Mac 版需要 Apple 芯片和 macOS 14 或更高版本。Windows 版适用于 x64 电脑。请按系统选择安装包。',
         blocks: [
           {
-            title: '下载安装包',
+            installer: 'windows',
+            title: 'Windows x64 安装',
+            body: 'EXE 为兼容旧版更新器保留了原文件名，没有 Authenticode 签名。下载下方校验清单，按文件名核对 EXE 的 SHA-256。确认一致后运行安装程序，按提示完成安装，从系统托盘打开 QuotaWink。',
+          },
+          {
+            title: '下载 Mac 磁盘映像',
             body: 'DMG 来自项目的 GitHub 发布页。应用采用本地签名，尚未经过 Apple 公证，首次打开时可能被 macOS 拦截。来源不明时，请勿安装。',
           },
           {
-            title: '手动核对文件',
+            installer: 'mac',
+            title: '手动核对 Mac 安装包',
             body: '在「终端」输入 shasum -a 256，按一下空格，把下载的 DMG 拖进窗口，再按回车。将结果与同一版本的 SHA-256 校验值逐字比对。若不一致，请勿打开文件。',
           },
           {
@@ -94,16 +100,22 @@ export const help = {
     guide: 'User guide',
     sections: {
       install: {
-        headline: 'Install QuotaWink on Mac',
+        headline: 'Install QuotaWink',
         intro:
-          'Open About This Mac from the Apple menu. You’ll need a Mac with Apple silicon running macOS 14 or later.',
+          'Choose the installer for your computer. You’ll need a Mac with Apple silicon running macOS 14 or later, or a Windows x64 PC.',
         blocks: [
           {
-            title: 'Download the disk image',
+            installer: 'windows',
+            title: 'Install on Windows x64',
+            body: 'The EXE keeps its original filename for compatibility with older updaters and has no Authenticode signature. Check its SHA-256 against the entry for that EXE in the list below. If it matches, run the installer and open QuotaWink from the system tray.',
+          },
+          {
+            title: 'Download the Mac disk image',
             body: 'The DMG comes from GitHub Releases. The app is ad hoc signed and Apple hasn’t notarized it. macOS may block the first launch. Only open files from a source you trust.',
           },
           {
-            title: 'Verify the download manually',
+            installer: 'mac',
+            title: 'Verify the Mac download manually',
             body: 'In Terminal, type shasum -a 256 and press Space. Drag the DMG into the window and press Return. If the result doesn’t match the SHA-256 checksum for that release, don’t open the file.',
           },
           {
@@ -178,16 +190,22 @@ export const help = {
     guide: '使い方',
     sections: {
       install: {
-        headline: 'Mac に QuotaWink をインストールする',
+        headline: 'QuotaWink をインストールする',
         intro:
-          'Apple シリコン搭載の Mac と macOS 14 以降が必要です。Apple メニューの「この Mac について」で確認できます。',
+          'Apple シリコン搭載の Mac（macOS 14 以降）または Windows x64 PC が必要です。お使いの環境に合うインストーラを選んでください。',
         blocks: [
           {
-            title: 'ディスクイメージをダウンロードする',
+            installer: 'windows',
+            title: 'Windows x64 にインストールする',
+            body: '旧版の更新機能との互換性を保つため、EXE は従来のファイル名を使用しています。Authenticode 署名はありません。下の一覧で同じ名前の EXE の SHA-256 と照合し、一致したらインストーラを実行してください。タスクトレイから QuotaWink を開けます。',
+          },
+          {
+            title: 'Mac のディスクイメージをダウンロードする',
             body: 'DMG は GitHub Releases で配布しています。アプリはアドホック署名で、Apple の公証を受けていないため、初回起動がブロックされる場合があります。入手元が不明な場合は開かないでください。',
           },
           {
-            title: 'ファイルを手動で確認する',
+            installer: 'mac',
+            title: 'Mac 版のファイルを手動で確認する',
             body: '「ターミナル」に shasum -a 256 と入力し、スペースを入れます。DMG をウインドウにドラッグして Return キーを押します。同じリリースの SHA-256 と一致しない場合は開かないでください。',
           },
           {
@@ -262,16 +280,22 @@ export const help = {
     guide: '사용 설명서',
     sections: {
       install: {
-        headline: 'Mac에 QuotaWink 설치하기',
+        headline: 'QuotaWink 설치하기',
         intro:
-          'Apple 메뉴에서 ‘이 Mac에 관하여’를 열고 Apple Silicon이 탑재된 Mac인지, macOS 14 이상을 사용하고 있는지 확인하세요.',
+          'Apple Silicon을 탑재하고 macOS 14 이상을 실행하는 Mac 또는 Windows x64 PC가 필요합니다. 기기에 맞는 설치 파일을 선택하세요.',
         blocks: [
           {
-            title: '디스크 이미지 다운로드',
+            installer: 'windows',
+            title: 'Windows x64에 설치하기',
+            body: 'EXE는 이전 버전의 업데이트 기능과 호환되도록 기존 파일 이름을 유지하며 Authenticode 서명은 없습니다. 아래 목록에서 같은 이름의 EXE와 SHA-256 체크섬이 일치하는지 확인하세요. 일치하면 설치 파일을 실행한 뒤 시스템 트레이에서 QuotaWink를 여세요.',
+          },
+          {
+            title: 'Mac 디스크 이미지 다운로드',
             body: 'DMG는 프로젝트의 GitHub 릴리스에서 배포합니다. 앱은 로컬 서명만 적용했고 Apple 공증을 받지 않아 macOS가 첫 실행을 차단할 수 있습니다. 출처가 불분명하면 설치하지 마세요.',
           },
           {
-            title: '파일 직접 확인하기',
+            installer: 'mac',
+            title: 'Mac 설치 파일 직접 확인하기',
             body: '터미널에 ‘shasum -a 256’을 입력하고 스페이스 바를 누르세요. DMG를 창으로 드래그한 뒤 Return 키를 누르세요. 결과가 같은 릴리스의 SHA-256 체크섬과 다르면 열지 마세요.',
           },
           {

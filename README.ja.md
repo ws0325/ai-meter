@@ -9,10 +9,10 @@
 
 <p align="center">Claude Code、Codex、Gemini の進み具合とリセットまでの時間を、Mac のノッチで確認できます。</p>
 
-<p align="center"><a href="https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg"><img src="docs/images/get-mac-ja.svg" width="218" height="44" alt="Mac 版をダウンロード"></a></p>
+<p align="center"><a href="https://github.com/ws0325/quotawink/releases/download/v2.0.2/QuotaWink-2.0.2-macOS-arm64.dmg"><img src="docs/images/get-mac-ja.svg" width="218" height="44" alt="Mac 版をダウンロード"></a></p>
 
 <p align="center"><sub>macOS 14+ · Apple silicon</sub><br>
-  <a href="https://github.com/ws0325/quotawink/releases/tag/v2.0.1">2.0.1 リリースノート</a> &nbsp;·&nbsp; <a href="docs/GUIDE.ja.md">使い方</a></p>
+  <a href="https://github.com/ws0325/quotawink/releases/tag/v2.0.2">2.0.2 リリースノート</a> &nbsp;·&nbsp; <a href="docs/GUIDE.ja.md">使い方</a></p>
 
 <p align="center"><img src="docs/images/quotawink-quota-ja.png" width="640" alt="Claude Code、Codex、Gemini の使用率と次回のリセット時刻"></p>
 
@@ -65,15 +65,15 @@ Claude Code にリファクタリング、Codex にテスト、Gemini に差分�
 
 ## インストールと更新
 
-**[QuotaWink 2.0.1 · Mac ↓](https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.1/SHA256SUMS-2.0.1.txt)
+**[QuotaWink 2.0.2 · Mac ↓](https://github.com/ws0325/quotawink/releases/download/v2.0.2/QuotaWink-2.0.2-macOS-arm64.dmg)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.2/SHA256SUMS-2.0.2.txt)
 
 アプリケーションフォルダにドラッグして起動し、メニューバーの目のアイコンをクリックします。旧版はアイコンを右クリックし、アップデートを確認してください。
 
 **Argus AI Usage からの更新**　これまでの記録、設定、同期フォルダをそのまま使えます。Finder に旧名が残る場合は[名前の変更手順](docs/GUIDE.ja.md#インストールと更新)をご覧ください。
 
-**[Argus AI Usage 1.8.3 · Windows x64 ↓](https://github.com/ws0325/quotawink/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v1.8.3/SHA256SUMS-1.8.3.txt)
+**[QuotaWink 2.0.2 · Windows x64 ↓](https://github.com/ws0325/quotawink/releases/download/v2.0.2/Argus-AI-Usage-2.0.2-Windows-x64.exe)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.2/SHA256SUMS-2.0.2.txt)
 
-従来のインストーラを引き続きご利用ください。
+Windows 版も QuotaWink に名称を変更しました。旧版から更新できるよう、インストーラーのファイル名とインストール先は従来のままです。履歴と設定も引き継がれます。
 
 <sub>アプリ内更新では署名を検証します。Mac アプリはアドホック署名で、Apple の公証を受けていません。Windows インストーラには Authenticode 署名がありません。</sub>
 

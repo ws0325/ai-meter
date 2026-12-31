@@ -29,6 +29,26 @@ export async function checkLedger(page, locale, sizes) {
       await page.evaluate(
         () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
       )
+      // The overview can still show the previous 53 columns two frames after
+      // shrinking. Wait for the new whole-week layout, then check all overflow.
+      if (route === '6') {
+        await page.waitForFunction(
+          () => {
+            const figure = document.querySelector('.m-rhythm figure')
+            if (!figure) return false
+            // Reserve 28px for weekdays. Each column has a 3px gap except the last.
+            const available = figure.getBoundingClientRect().width - 28 + 3
+            const weeks = Math.min(53, Math.floor(available / (11 + 3)))
+            const cell = Math.min(13, Math.max(11, Math.floor(available / 53) - 3))
+            return (
+              figure.style.getPropertyValue('--weeks') === String(weeks) &&
+              figure.style.getPropertyValue('--cell') === cell + 'px'
+            )
+          },
+          null,
+          { timeout: 2000 },
+        )
+      }
       const issues = await page.evaluate(() => {
         const nodes = [
           ...document.querySelectorAll(

@@ -1,5 +1,6 @@
 // Run after the site build. Only the loopback preview can receive requests.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright'
 import {
@@ -8,12 +9,14 @@ import {
   download,
   filename,
   languages,
-  legacy,
+  windowsDownload,
+  windowsChecksums,
   origin,
   release,
   repo,
 } from './release.mjs'
 import { preview } from './serve.mjs'
+import { verifyInstallers } from './verify-links.mjs'
 
 assert.deepEqual([...languages].sort(), ['en', 'ja', 'ko', 'zh-CN'])
 assert.match(release.sha256, /^[a-f0-9]{64}$/i)
@@ -133,6 +136,20 @@ async function checkLinks(page, key, lang) {
   requireLink(repo + '/blob/main/docs/GUIDE.' + lang + '.md')
   if (key === 'home' || key === 'install') {
     requireLink(download)
+    requireLink(windowsDownload)
+    const windows = page.locator('a[data-windows]')
+    assert.equal(await windows.count(), key === 'home' ? 2 : 1)
+    for (const link of await windows.all()) {
+      assert.ok(await link.isVisible())
+      assert.equal(await link.getAttribute('href'), windowsDownload)
+      assert.match(await link.innerText(), /Windows x64/)
+    }
+    assert.ok((await windows.last().innerText()).includes(release.windows))
+    if (key === 'install') {
+      requireLink(windowsChecksums)
+      assert.equal(await page.locator('.manual a', { hasText: 'Windows EXE' }).getAttribute('href'), windowsChecksums)
+      assert.equal(await page.locator('.manual a', { hasText: 'Mac DMG' }).getAttribute('href'), checksums)
+    }
     requireLink(repo + '/releases/tag/v' + release.mac)
     for (const link of links.filter((a) => a.download)) assert.equal(link.href, download)
     assert.ok(
@@ -140,15 +157,14 @@ async function checkLinks(page, key, lang) {
       'Missing release checksum link',
     )
   }
-  if (key === 'home') requireLink(legacy)
-  else {
+  if (key !== 'home') {
     requireLink(localPage('home', lang))
     for (const other of languages) requireLink(localPage(key, other))
   }
   if (key === 'support') requireLink(repo + '/issues')
   for (const { href } of links) {
     if (href.includes('/releases/download/') || /\.(dmg|exe)$/i.test(href))
-      assert.ok([download, legacy, checksums].includes(href), href)
+      assert.ok([download, windowsDownload, checksums, windowsChecksums].includes(href), href)
     if (href.includes('/releases/tag/')) assert.equal(href, repo + '/releases/tag/v' + release.mac)
   }
 }
@@ -253,8 +269,38 @@ async function checkSiteFiles(page) {
   assert.equal(new URL(back, new URL('missing/unknown.html', origin)).href, origin.href)
 }
 
+// These are in-memory fixtures. Only verify:links reads real release files.
+async function checkInstallerVerification() {
+  const digest = text => createHash('sha256').update(text).digest('hex')
+  const files = { dmg: 'mac.dmg', windowsAsset: 'windows.exe', manifest: 'sums', windowsManifest: 'sums' }
+  const mac = digest('mac') + '  mac.dmg\n'
+  const windows = digest('windows') + ' *windows.exe\r\n'
+  const payloads = { 'mac.dmg': 'mac', 'windows.exe': 'windows', sums: windows + mac }
+  const requests = []
+  function read(path, method) {
+    assert.equal(method, 'GET')
+    requests.push(path)
+    const data = payloads[path]
+    return new Response(data, { headers: { 'content-length': String(Buffer.byteLength(data)) } })
+  }
+  const verify = () => verifyInstallers(files, digest('mac'), read)
+  assert.equal((await verify()).length, 2)
+  assert.deepEqual(requests, ['sums', 'mac.dmg', 'windows.exe'])
+  payloads.sums = mac
+  await assert.rejects(verify, /one checksum for windows\.exe/)
+  files.windowsManifest = 'older-sums'
+  payloads['older-sums'] = windows
+  assert.equal((await verify()).length, 2)
+  payloads['windows.exe'] = 'changed'
+  await assert.rejects(verify, /SHA-256 mismatch: windows\.exe/)
+  payloads['older-sums'] = windows + windows
+  await assert.rejects(verify, /one checksum for windows\.exe/)
+}
+
 let browser
 try {
+  await checkInstallerVerification()
+  console.log('Mock Mac and Windows installer checksums, shared and separate releases OK')
   browser = await chromium.launch({
     ...(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' }),
     args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],

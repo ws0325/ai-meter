@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { lstat, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { legacy, release } from './release.mjs'
+import { windowsDownload, windowsChecksums, release } from './release.mjs'
 
 const repo = 'https://github.com/ws0325/quotawink'
 const guides = ['zh-CN', 'en', 'ja', 'ko'].map(lang => `/blob/main/docs/GUIDE.${lang}.md`)
@@ -56,17 +56,21 @@ function plan(links) {
   const manifest = `/releases/download/v${version}/SHA256SUMS-${version}.txt`
   const assets = new Set([dmg, manifest])
   const allowed = new Set([...pages, tag, latest])
-  const windowsAsset = legacy.slice(repo.length)
-  check(legacy.startsWith(repo + '/releases/download/v' + release.windows + '/') &&
+  const windowsAsset = windowsDownload.slice(repo.length)
+  const windowsManifest = '/releases/download/v' + release.windows + '/SHA256SUMS-' + release.windows + '.txt'
+  check(windowsDownload.startsWith(repo + '/releases/download/v' + release.windows + '/') &&
     windowsAsset.endsWith('-' + release.windows + '-Windows-x64.exe') && links.has(windowsAsset),
     'Expected the exact published Windows x64 package listed in release.mjs.')
+  check(windowsChecksums === repo + windowsManifest && links.has(windowsManifest),
+    'The site must link the matching Windows SHA256SUMS file.')
   assets.add(windowsAsset)
+  assets.add(windowsManifest)
   for (const path of links) check(allowed.has(path) || assets.has(path), 'Refused a link outside the approved QuotaWink paths.')
   check(links.has(manifest), 'The site must link the matching Mac SHA256SUMS file.')
   check(links.has(tag) || links.has(latest), 'The site must link its Mac release notes.')
   check(guides.some(path => links.has(path)), 'The site is missing a user guide link.')
   // Include dynamic language choices and public support pages as separate probes.
-  return { dmg, tag, manifest, assets, targets: new Set([...links, ...pages, tag]) }
+  return { dmg, tag, manifest, windowsAsset, windowsManifest, assets, targets: new Set([...links, ...pages, tag]) }
 }
 
 function request(url, method = 'HEAD') {
@@ -103,7 +107,7 @@ async function releaseAsset(path, method) {
 async function publishedDigest(directory, { dmg, manifest }) {
   const { release, download, checksums, languages, filename } = await import('./release.mjs')
   check(download === repo + dmg && checksums === repo + manifest, 'The build and release.mjs name different releases.')
-  check(/^[a-f0-9]{64}$/i.test(release.sha256), 'Invalid SHA-256 in release.mjs.')
+  check(/^[a-f0-9]{64}$/i.test(release.sha256) && !/^0{64}$/.test(release.sha256), 'Invalid SHA-256 in release.mjs.')
   for (const lang of languages) {
     const name = filename('install', lang)
     const file = join(directory, name)
@@ -116,29 +120,45 @@ async function publishedDigest(directory, { dmg, manifest }) {
   return release.sha256.toLowerCase()
 }
 
-async function checksum({ dmg, manifest }, published) {
-  const sums = await releaseAsset(manifest, 'GET')
+async function readChecksums(sums) {
   let text = ''
   for await (const chunk of sums.body) {
     check(text.length + chunk.length <= 65_536, 'Checksum file is too large.')
     text += Buffer.from(chunk).toString('latin1')
   }
-  const filename = dmg.split('/').at(-1)
+  return text
+}
+
+// A Mac-only update can leave Windows on a different release. Match each
+// installer by its full filename and fetch a shared manifest only once.
+export async function verifyInstallers({ dmg, manifest, windowsAsset, windowsManifest }, published, fetchAsset) {
+  const verified = []
+  const macSums = await readChecksums(await fetchAsset(manifest, 'GET'))
+  const windowsSums = windowsManifest === manifest ? macSums : await readChecksums(await fetchAsset(windowsManifest, 'GET'))
+  for (const [path, text] of [[dmg, macSums], [windowsAsset, windowsSums]]) {
+    const filename = path.split('/').at(-1)
+    const expected = checksum(text, filename)
+    if (path === dmg) check(expected === published, 'The SHA-256 in release.mjs differs from GitHub SHA256SUMS.')
+    const response = await fetchAsset(path, 'GET')
+    const hash = createHash('sha256')
+    let bytes = 0
+    for await (const chunk of response.body) {
+      bytes += chunk.length
+      hash.update(chunk)
+    }
+    check(bytes === Number(response.headers.get('content-length')), 'Incomplete download: ' + filename)
+    const actual = hash.digest('hex')
+    check(actual === expected, 'SHA-256 mismatch: ' + filename)
+    verified.push({ filename, bytes, sha256: actual })
+  }
+  return verified
+}
+
+function checksum(text, filename) {
   const matches = text.split(/\r?\n/).map(line => line.match(/^([a-f0-9]{64})\s+\*?(.+)$/i))
     .filter(match => match?.[2] === filename)
-  check(matches.length === 1, 'Expected one checksum for the exact Mac package name.')
-  check(matches[0][1].toLowerCase() === published, 'The SHA-256 in release.mjs differs from GitHub SHA256SUMS.')
-  const response = await releaseAsset(dmg, 'GET')
-  const hash = createHash('sha256')
-  let bytes = 0
-  for await (const chunk of response.body) {
-    bytes += chunk.length
-    hash.update(chunk)
-  }
-  check(bytes === Number(response.headers.get('content-length')), 'Incomplete Mac download.')
-  const actual = hash.digest('hex')
-  check(actual === published, 'Mac package SHA-256 mismatch.')
-  console.log(`SHA-256 OK  ${actual}  ${filename}  (${bytes} bytes)`)
+  check(matches.length === 1, 'Expected one checksum for ' + filename)
+  return matches[0][1].toLowerCase()
 }
 
 async function main(args) {
@@ -160,7 +180,10 @@ async function main(args) {
     check(response.status === 200, `HTTP ${response.status} for ${path || '/'}.`)
     console.log(`HTTP 200  ${repo}${path}`)
   }
-  if (published) await checksum(site, published)
+  if (published) {
+    for (const { filename, bytes, sha256 } of await verifyInstallers(site, published, releaseAsset))
+      console.log(`SHA-256 OK  ${sha256}  ${filename}  (${bytes} bytes)`)
+  }
   console.log(`Verified ${links.size} distinct external links and all four public guide destinations.`)
 }
 

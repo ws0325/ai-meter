@@ -9,10 +9,10 @@
 
 <p align="center">See what Claude Code, Codex and Gemini are doing, how much quota is left and when it resets. All in your Mac’s notch.</p>
 
-<p align="center"><a href="https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg"><img src="docs/images/get-mac-en.svg" width="192" height="44" alt="Download for Mac"></a></p>
+<p align="center"><a href="https://github.com/ws0325/quotawink/releases/download/v2.0.2/QuotaWink-2.0.2-macOS-arm64.dmg"><img src="docs/images/get-mac-en.svg" width="192" height="44" alt="Download for Mac"></a></p>
 
 <p align="center"><sub>macOS 14+ · Apple silicon</sub><br>
-  <a href="https://github.com/ws0325/quotawink/releases/tag/v2.0.1">2.0.1 Release notes</a> &nbsp;·&nbsp; <a href="docs/GUIDE.en.md">User guide</a></p>
+  <a href="https://github.com/ws0325/quotawink/releases/tag/v2.0.2">2.0.2 Release notes</a> &nbsp;·&nbsp; <a href="docs/GUIDE.en.md">User guide</a></p>
 
 <p align="center"><img src="docs/images/quotawink-quota-en.png" width="640" alt="Quota usage and reset times for Claude Code, Codex and Gemini"></p>
 
@@ -65,15 +65,15 @@ Click a bar to select a day, then choose a tool in the legend to trace the spike
 
 ## Install and update
 
-**[QuotaWink 2.0.1 · Mac ↓](https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.1/SHA256SUMS-2.0.1.txt)
+**[QuotaWink 2.0.2 · Mac ↓](https://github.com/ws0325/quotawink/releases/download/v2.0.2/QuotaWink-2.0.2-macOS-arm64.dmg)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.2/SHA256SUMS-2.0.2.txt)
 
 Drag QuotaWink to Applications. Click the eyes in the menu bar. Already installed? Right-click the icon and choose **Check for Updates…**.
 
 **Upgrading from Argus AI Usage**　Your ledger, preferences and sync folder carry over. Finder may keep the old filename after an in-app update. [Renaming instructions](docs/GUIDE.en.md#install-and-update).
 
-**[Argus AI Usage 1.8.3 · Windows x64 ↓](https://github.com/ws0325/quotawink/releases/download/v1.8.3/Argus-AI-Usage-1.8.3-Windows-x64.exe)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v1.8.3/SHA256SUMS-1.8.3.txt)
+**[QuotaWink 2.0.2 · Windows x64 ↓](https://github.com/ws0325/quotawink/releases/download/v2.0.2/Argus-AI-Usage-2.0.2-Windows-x64.exe)** &nbsp; [SHA-256](https://github.com/ws0325/quotawink/releases/download/v2.0.2/SHA256SUMS-2.0.2.txt)
 
-Windows stays on 1.8.3. If you already have it, there’s nothing to install.
+Argus AI Usage is now QuotaWink on Windows. The installer filename and installation folder keep their original names so existing installations can update. Your history and settings carry over.
 
 <sub>In-app updates are signature-verified. The Mac app is ad hoc signed and has not been notarized by Apple. The Windows installer has no Authenticode signature.</sub>
 
