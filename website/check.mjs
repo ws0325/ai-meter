@@ -9,7 +9,7 @@ const site=await preview()
 const engines=process.env.QW_BROWSERS?.split(',')||['chromium']
 const widths=[
   [320,568],[375,667],[390,844],[430,910],[520,844],[650,880],[651,880],
-  [768,1024],[840,840],[841,740],[941,700],[1024,768],[1121,790],
+  [768,1024],[769,900],[840,840],[841,740],[941,700],[1024,768],[1121,790],
   [1231,800],[1280,800],[1440,900],[1600,900],[1920,1080],
 ]
 const errors=[]
@@ -26,11 +26,12 @@ const checkPage=page=>{
   })
 }
 async function layouts(browser,engine){
-  const page=await browser.newPage({reducedMotion:'reduce',acceptDownloads:false})
+  const page=await browser.newPage({locale:'zh-CN',reducedMotion:'reduce',acceptDownloads:false})
   await checkPage(page)
   for(const lang of languages){
     await page.goto(site.url+filename('home',lang))
     await page.locator('#peek .qw-trigger').waitFor()
+    assert.equal(await page.locator('html').getAttribute('lang'),lang)
     for(const [width,height] of widths){
       await page.setViewportSize({width,height})
       const actual=await page.evaluate(async()=>{
@@ -81,7 +82,8 @@ async function steps(browser,engine,mobile){
     await click(q('#languages button[lang="'+lang+'"]'))
     assert.equal(await q('html').getAttribute('lang'),lang)
     assert.equal(new URL(page.url()).pathname,'/'+filename('home',lang))
-    assert.equal(await q('[data-help="install"]').getAttribute('href'),'./'+filename('install',lang))
+    assert.equal(await q('[data-help="install"]').getAttribute('href'),
+      './'+filename('install',lang)+(lang==='zh-CN'?'?lang=zh-CN':''))
   }
   await page.reload()
   await q('#dock').evaluate(el=>window.scrollTo({top:scrollY+el.getBoundingClientRect().top-95,behavior:'instant'}))
@@ -116,6 +118,7 @@ async function steps(browser,engine,mobile){
   for(let i=0;i<7;i++){
     const image=q('#slide')
     await image.evaluate(el=>el.decode())
+    await q('.projection[data-image=ready] #slide').waitFor()
     assert.ok((await image.getAttribute('alt')).trim().length)
     await page.keyboard.press('ArrowRight')
   }
@@ -123,6 +126,7 @@ async function steps(browser,engine,mobile){
   await q('#viewer').waitFor({state:'hidden'})
   await click(q('[data-zoom=overview]'))
   await q('#slide').evaluate(img=>img.decode())
+  await q('.projection[data-image=ready] #slide').waitFor()
   await q('.projection').press('Enter')
   const centered=await q('.projection').evaluate(e=>e.scrollWidth>e.clientWidth&&
     Math.abs(e.scrollLeft-(e.scrollWidth-e.clientWidth)/2)<2&&Math.abs(e.scrollTop-(e.scrollHeight-e.clientHeight)/2)<2)

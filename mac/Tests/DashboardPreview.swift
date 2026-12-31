@@ -517,7 +517,8 @@ struct PreviewShot: Decodable {
     options.width = Int(frame.width * 2)
     options.height = Int(frame.height * 2)
     options.showsCursor = false
-    let filter = SCContentFilter(display: display, including: own)
+    let checkFrame = (windows.first?.contentView as? Desktop)?.textPage == true
+      && windows.first?.frame == frame && windows.count == 2
     // Concurrent locale previews can briefly exhaust ScreenCaptureKit streams.
     // Back off on -3811 only. Never skip a required frame or a contrast check.
     let retries = 6
@@ -525,6 +526,7 @@ struct PreviewShot: Decodable {
       if attempt > 0 { try await Task.sleep(for: .milliseconds(250 * attempt)) }
       let image: CGImage
       do {
+        let filter = SCContentFilter(display: display, including: own)
         image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: options)
       } catch let error as NSError where attempt < retries
         && error.domain == "com.apple.ScreenCaptureKit.SCStreamErrorDomain" && error.code == -3811 {
@@ -540,6 +542,20 @@ struct PreviewShot: Decodable {
           }
         }
         if !complete { print("Retrying incomplete frame", file?.lastPathComponent ?? "contrast"); continue }
+        if checkFrame {
+          let left = Int((windows[1].frame.minX - frame.minX) * 2)
+          let top = Int((frame.maxY - windows[1].frame.maxY) * 2)
+          if !PreviewAlignment.matches(pixels, left: left, top: top) {
+            let name = file?.lastPathComponent ?? "contrast"
+            if attempt == retries {
+              throw NSError(domain: "QuotaWinkPreview", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Misaligned capture: \(name), expected window at \(left),\(top) px"
+              ])
+            }
+            print("Retrying misaligned capture", name)
+            continue
+          }
+        }
       }
       if let file {
         guard let png = pixels.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }

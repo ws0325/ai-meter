@@ -68,7 +68,7 @@ Open **Account (⌘5) → Connect account** on Mac or **Quotas & resets → Refr
 
 ### Add an account on Mac
 
-Each platform allows **three accounts in total**, including your original system account and up to two additional accounts. Additional sign-ins are kept separately on this Mac. Adding accounts and changing the default leave your normal command-line sign-in intact.
+Check quotas and reset times separately for **up to three accounts** per platform, including your original system account and up to two additional accounts. Connecting an account does not fill gaps in token history. Usage comes from local logs or records you import. This Mac keeps additional sign-ins separate. Adding accounts and changing the default leave your usual command-line sign-in intact.
 
 1. Connect the first account and choose **Add account** on its card. Choose the platform and a unique **Account name** of 1–24 characters. Avoid email addresses, links, paths and keys.
 2. Choose **Sign in** and finish signing in through Terminal and the browser. Return to QuotaWink. If necessary, choose **I’ve signed in**. Once you see the limits, finish or choose **Add another**.
@@ -79,7 +79,7 @@ Each platform allows **three accounts in total**, including your original system
 
 **Manage.** Choose **Set as default** from the row’s … menu. Only Account lists all names. The island, Overview, One Reset, reminders and plan suggestions in Bills use the default for each tool. Switching from 91% used to 6% used creates no reset, notification or history entry. Use **Rename**, then Return to save or Esc to cancel.
 
-**Remove an account.** Confirm in the … menu. The button shows **Removing…**. For an extra Claude account, QuotaWink asks Claude Code to sign out only that account and checks the result before clearing local records. If the check fails, the account stays in the list so you can retry. Reinstall Claude Code first if you removed it after connecting the account. Removing an extra Codex account deletes its local sign-in file with its folder. The system account only offers **Disconnect**, which leaves you signed in.
+**Remove an account.** Confirm in the … menu. The button shows **Removing…**. For an extra Claude account, QuotaWink asks Claude Code to sign out only that account and checks the result before deleting its separate sign-in folder. If the check fails, the account stays in the list so you can retry. Reinstall Claude Code first if you removed it after connecting the account. Removing an extra Codex or Gemini account deletes its separate folder and the sign-in files it contains. The system account only offers **Disconnect**, which leaves you signed in.
 
 **Refresh.** **Refresh** checks one row. **Refresh all** checks all connected accounts on the card. Opening Account refreshes platforms with multiple accounts. Under **Background updates**, the default follows the 5, 15 or 30 minute interval, or the next reset if earlier. Other automatic checks are at least 30 minutes apart. **Manual only** stops scheduled checks. Opening the multi-account page, returning from sign-in and confirmed public resets still trigger checks. Pending sign-ins are skipped by automatic refresh.
 
@@ -118,6 +118,8 @@ The compressed files have no extra encryption. They contain usage metadata and a
 ## Import, export and backup
 
 Use **Data → Backup** on Mac or **Import & Backup** on Windows. Preview UTF-8 JSON arrays, JSONL or CSV with headers before confirming, up to 32 MB and 100,000 entries per import. Usage needs `timestamp`, `platform` and `total_tokens` or input and output counts. Bills need `date`, `platform`, `kind`, `amount` and `currency`. Give distinct payments different `bill_id` values. Reimporting the same request skips unchanged counts and updates corrected ones.
+
+Usage with only a date (such as `2026-12-01`) stays on that day and is excluded from hourly charts. Timestamps follow the selected time zone. Platform reports include payments even without usage and count each subscription payment once. Backups replace email addresses in account fields with consistent identifiers so bills still match usage. When an older imported record has an estimate with no currency and no payment, restore keeps its tokens and drops that estimate.
 
 Export detailed usage or bills in CSV or JSON to move individual records. Summary reports cannot restore individual requests. JSON backups include local usage, prices, rates, bills, snapshots and preferences. They are unencrypted and restore by merging, up to 38 MB. Extra login directories (`profiles/`), account names and the account list are excluded from backups, device sync, drive packs and GitHub. Sign in again on the other device.
 

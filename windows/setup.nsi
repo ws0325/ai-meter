@@ -20,9 +20,7 @@ BrandingText "QuotaWink ${VERSION} · ${VARIANT}"
 !include "WordFunc.nsh"
 !include "StrFunc.nsh"
 ${StrStr}
-; The uninstaller deletes only the asset names embedded in this very build.
-!searchparse /file "common/dist/index.html" 'src="/assets/' ARGUS_JS '"'
-!searchparse /file "common/dist/index.html" 'href="/assets/' ARGUS_CSS '"'
+!include "assets.nsh"
 !define MUI_ICON "common\app.ico"
 !define MUI_UNICON "common\app.ico"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AIMeter"
@@ -99,6 +97,7 @@ Var AutoUpdate
 Var Relaunch
 Var Staged
 Var Previous
+Var Discardable
 Var GuardEvent
 Var Original
 
@@ -246,50 +245,74 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-; Old bundles have different hashes. Only remove a Vite entry explicitly
-; linked by the old product HTML. Never use the HTML itself as a path.
-!macro RemoveOldAsset EXT ATTR
-  FindFirst $4 $5 "$Previous\dist\assets\index-????????.${EXT}"
+; Match actual directory entries against the previous build's receipt. Older
+; installers have no receipt, so accept explicit links in their HTML only.
+; Never interpolate a filename read from another build into a Delete path.
+!macro RemoveOldAsset EXT
+  FindFirst $4 $5 "$Previous\dist\assets\*.${EXT}"
   ${DoWhile} $5 != ""
-    ; Windows can match '?' with fewer characters. Require all eight
-    ; Vite hash characters and an exact suffix before checking the HTML.
-    StrCpy $9 "$5" "" 14
-    ${If} $9 != ".${EXT}"
+    StrLen $9 "$5"
+    StrLen $8 ".${EXT}"
+    IntOp $9 $9 - $8
+    StrCpy $7 "$5" "" $9
+    ${If} $9 < 10
+    ${OrIf} $9 > 89
+    ${OrIf} $7 != ".${EXT}"
       FindNext $4 $5
       ${Continue}
     ${EndIf}
-    StrCpy $9 6
-    ${DoWhile} $9 < 14
+    IntOp $8 $9 - 9
+    StrCpy $7 "$5" 1 $8
+    ${If} $7 != "-"
+      FindNext $4 $5
+      ${Continue}
+    ${EndIf}
+    ${DoWhile} $9 > 0
+      IntOp $9 $9 - 1
       StrCpy $7 "$5" 1 $9
       ${StrStr} $8 "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-" "$7"
       ${If} $8 == ""
         ${ExitDo}
       ${EndIf}
-      IntOp $9 $9 + 1
     ${Loop}
-    ${If} $9 != 14
-      FindNext $4 $5
-      ${Continue}
-    ${EndIf}
-    ClearErrors
-    FileOpen $6 "$Previous\dist\index.html" r
-    ${IfNot} ${Errors}
-      ${Do}
-        FileRead $6 $7
-        ${If} ${Errors}
-          ${ExitDo}
-        ${EndIf}
-        ${StrStr} $8 $7 '${ATTR}="/assets/$5"'
-        ${If} $8 != ""
-          Delete "$Previous\dist\assets\$5"
-          ${ExitDo}
-        ${EndIf}
-      ${Loop}
-      FileClose $6
+    ${If} $8 != ""
+      ClearErrors
+      FileOpen $6 "$R5" r
+      ${IfNot} ${Errors}
+        ${Do}
+          FileRead $6 $7
+          ${If} ${Errors}
+            ${ExitDo}
+          ${EndIf}
+          ${StrStr} $8 $7 '"/assets/$5"'
+          ${If} $8 != ""
+            Delete "$Previous\dist\assets\$5"
+            ${ExitDo}
+          ${EndIf}
+        ${Loop}
+        FileClose $6
+      ${EndIf}
     ${EndIf}
     FindNext $4 $5
   ${Loop}
   FindClose $4
+  ClearErrors
+!macroend
+
+; A directory swap must not strand unrelated files in the old temp folder.
+; Rename never overwrites an existing file. Do not descend into subdirectories.
+!macro PreserveExtras SUBDIR
+  FindFirst $4 $5 "$Previous${SUBDIR}\*"
+  ${DoWhile} $5 != ""
+    ${If} $5 != "."
+    ${AndIf} $5 != ".."
+    ${AndIfNot} ${FileExists} "$INSTDIR${SUBDIR}\$5"
+      Rename "$Previous${SUBDIR}\$5" "$INSTDIR${SUBDIR}\$5"
+    ${EndIf}
+    FindNext $4 $5
+  ${Loop}
+  FindClose $4
+  RMDir "$Previous${SUBDIR}"
   ClearErrors
 !macroend
 
@@ -302,6 +325,7 @@ FunctionEnd
   Delete "${DIR}\THIRD_PARTY.md"
   Delete "${DIR}\Node-LICENSE.txt"
   Delete "${DIR}\LICENSE.txt"
+  Delete "${DIR}\dist\assets.list"
   Delete "${DIR}\dist\index.html"
   Delete "${DIR}\dist\mark.svg"
   Delete "${DIR}\dist\server.mjs"
@@ -367,6 +391,11 @@ Section
     ${EndIf}
     IfFileExists "$INSTDIR\Argus AI Usage.exe" +2
     Abort
+  ${EndIf}
+  ; Also stage a manual upgrade of a registered installation. This keeps
+  ; the old asset receipt and HTML intact until extraction has succeeded.
+  ${If} $AutoUpdate == "yes"
+  ${OrIf} $Original == "$INSTDIR"
     ClearErrors
     ${GetParent} "$INSTDIR" $3
     ; GetParent of D:\QuotaWink returns D:, which is drive-relative.
@@ -384,6 +413,9 @@ Section
     IfErrors 0 +2
     Abort
   ${EndIf}
+  ; At this point we own only a new staging directory or a checked, empty
+  ; installation directory. Remember this through any extraction failure.
+  StrCpy $Discardable "yes"
   ClearErrors
   SetOutPath "$Staged"
   File "x64\*"
@@ -395,16 +427,10 @@ Section
   ${If} ${Errors}
     Abort
   ${EndIf}
-  ${If} $AutoUpdate == "yes"
+  ${If} $Staged != "$INSTDIR"
     SetOutPath "$TEMP"
     !insertmacro RetryRename "$INSTDIR" "$Previous"
     ${If} ${Errors}
-      ; A busy install folder must not leak a full second copy on each retry.
-      ; This is the private, just-extracted staging directory, never $INSTDIR.
-      !insertmacro CheckTree "$Staged"
-      Delete "$Staged\dist\assets\${ARGUS_JS}"
-      Delete "$Staged\dist\assets\${ARGUS_CSS}"
-      !insertmacro RemoveProgram "$Staged"
       Abort
     ${EndIf}
     !insertmacro RetryRename "$Staged" "$INSTDIR"
@@ -416,10 +442,22 @@ Section
       ${EndIf}
       Abort
     ${EndIf}
-    ; Delete only the known application files, never an arbitrary directory tree.
-    !insertmacro RemoveOldAsset js src
-    !insertmacro RemoveOldAsset css href
+    StrCpy $Discardable ""
+    !insertmacro CheckTree "$Previous"
+    StrCpy $R5 "$Previous\dist\assets.list"
+    ${IfNot} ${FileExists} "$R5"
+      StrCpy $R5 "$Previous\dist\index.html"
+    ${EndIf}
+    !insertmacro RemoveOldAsset js
+    !insertmacro RemoveOldAsset css
+    !insertmacro RemoveOldAsset svg
+    !insertmacro RemoveOldAsset woff2
     !insertmacro RemoveProgram "$Previous"
+    !insertmacro PreserveExtras "\dist\assets"
+    !insertmacro PreserveExtras "\dist"
+    !insertmacro PreserveExtras ""
+  ${Else}
+    StrCpy $Discardable ""
   ${EndIf}
   ${If} $INSTDIR == "$LOCALAPPDATA\Programs\AI Meter"
     Delete "$INSTDIR\AI Meter.exe"
@@ -452,6 +490,14 @@ Function .onInstSuccess
 FunctionEnd
 
 Function .onInstFailed
+  ; Covers extraction errors, both failed swaps and rollback. Never touch the
+  ; previous installation or any files that were not part of this build.
+  ${If} $Discardable == "yes"
+    SetOutPath "$TEMP"
+    !insertmacro CheckTree "$Staged"
+    !insertmacro RemoveBuildAssets "$Staged"
+    !insertmacro RemoveProgram "$Staged"
+  ${EndIf}
   ${If} $Relaunch == "yes"
     ${If} $GuardEvent != ""
     ${AndIf} $GuardEvent != 0
@@ -483,7 +529,6 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Argus AI Usage.lnk"
   Delete "$SMPROGRAMS\QuotaWink.lnk"
   DeleteRegKey HKCU "${KEY}"
-  Delete "$INSTDIR\dist\assets\${ARGUS_JS}"
-  Delete "$INSTDIR\dist\assets\${ARGUS_CSS}"
+  !insertmacro RemoveBuildAssets "$INSTDIR"
   !insertmacro RemoveProgram "$INSTDIR"
 SectionEnd

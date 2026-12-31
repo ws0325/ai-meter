@@ -3,6 +3,7 @@ import { barPriority, barSessions, type BarTool } from './windowsBar'
 import { syncState } from './deviceSync'
 import { visibleWindows } from './accounts'
 import { displayedLinks, localId } from './profiles'
+import { publicLabel, withPortableAccount } from './privacy'
 import type { Store } from './store'
 import { defaults } from './store'
 import { planAccumulator } from '../shared/planValue'
@@ -190,7 +191,8 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
           prefs.currency,
         )
         if (reset) {
-          subscriptions = planAccumulator(expenseData ? JSON.parse(expenseData) : [], today, (x) =>
+          const bills: Expense[] = expenseData ? JSON.parse(expenseData) : []
+          subscriptions = planAccumulator(bills.map(withPortableAccount), today, (x) =>
             cost.convert(x.amount, x.currency, x.day),
           )
         }
@@ -204,10 +206,11 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
         for (const u of store.visible(rev, cutoff)) {
           const day = u.recordedDay || fmt.format(u.timestamp)
           if (day > today) continue
+          const tool = publicLabel(u.platform) ?? '其他'
           if (active) {
             const index = (Date.parse(day) - firstDay) / 864e5
             if (Number.isInteger(index) && index >= 0 && index <= 6) {
-              const name = islandPlatform(u.platform)
+              const name = islandPlatform(tool)
               let series = history.get(name)
               if (!series) {
                 series = { tokens: Array(7).fill(0), rows: Array(7).fill(0) }
@@ -220,16 +223,17 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
             addActivity(activity, u)
           }
           const amount = cost.quote(u)?.value
-          subscriptions?.add(u, day, amount)
+          subscriptions?.add(withPortableAccount(u), day, amount)
           // Merge only the Mac island rollups. Billing and the ledger keep both sources.
-          const platform = island ? islandPlatform(u.platform) : u.platform
-          const key = JSON.stringify([platform, u.model])
+          const platform = island ? islandPlatform(tool) : tool
+          const model = publicLabel(u.model)
+          const key = JSON.stringify([platform, model])
           for (const p of periods)
             if (day >= p.from) {
               add(p.summary, u, amount)
               if (!p.groups.has(platform)) p.groups.set(platform, blank(platform))
               add(p.groups.get(platform)!, u, amount)
-              if (!p.models.has(key)) p.models.set(key, { ...blank(platform), model: u.model })
+              if (!p.models.has(key)) p.models.set(key, { ...blank(platform), model })
               add(p.models.get(key)!, u, amount)
             }
         }
@@ -322,7 +326,7 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
             message: a?.verified ? undefined : a?.message,
             plan:
               a?.linked && !(includeIsland && p === 'gemini') && !a.windows.some((w) => w.plan)
-                ? recordedPlan(store.get<Expense[]>('expenses', []), p, today)
+                ? publicLabel(recordedPlan(store.get<Expense[]>('expenses', []), p, today))
                 : undefined,
           }
         }),
@@ -347,9 +351,9 @@ export function statusProvider(store: Store, includeIsland = process.platform ==
         })),
         windows: current.map(({ platform, percent, reset, minutes, at, origin, name, plan, account }) => ({
           ...(origin === '账号' && account && localId.test(account) ? { account } : {}),
-          name,
-          plan,
-          platform,
+          name: publicLabel(name) ?? publicLabel(platform) ?? '其他',
+          plan: publicLabel(plan),
+          platform: publicLabel(platform) ?? '其他',
           percent,
           reset,
           minutes,

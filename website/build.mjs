@@ -16,7 +16,7 @@ const dest=join(base,'dist')
 const write=(file,text)=>writeFile(join(stage,file),text)
 const read=file=>readFile(join(root,file),'utf8')
 const styles=['base','chapters','mineral','night','no-script','peek','island','ledger-demo','reset-demo','help']
-const scripts=['copy','depth','journey','peek','island','ledger-demo','reset-demo','help']
+const scripts=['copy','depth','journey','locale','peek','island','ledger-demo','reset-demo','help']
 const stamp='QuotaWink static site'
 try {
   const template=await read('index.html')
@@ -61,7 +61,8 @@ try {
   for (const file of (await readdir(stage)).filter(f=>f.endsWith('.html'))){
     const html=await readFile(join(stage,file),'utf8')
     for (const [,url] of html.matchAll(/\s(?:href|src)="(?!https:|#|\/)([^"]+)"/g)) {
-      if(!(await stat(join(stage,url.split('#')[0]))).isFile())throw Error(file+' has a broken path '+url)
+      // Ignore cache keys and fragments only when resolving the on-disk file.
+      if(!(await stat(join(stage,url.split(/[?#]/,1)[0]))).isFile())throw Error(file+' has a broken path '+url)
     }
   }
   const previous=await readFile(join(dest,'CREDITS.txt'),'utf8').catch(e=>e.code==='ENOENT'?null:Promise.reject(e))

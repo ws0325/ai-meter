@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#08090b">
-  <title>QuotaWink | AI 在忙什么？抬眼就知道。</title>
+  <title>QuotaWink | AI 在忙，还是在等你？抬眼就知道</title>
   <meta name="description" content="在 Mac 刘海里查看 Claude Code、Codex 和 Gemini 的额度、重置时间与任务进度。">
   <link rel="icon" href="./assets/product/icon.svg">
   <link rel="preload" as="image" href="./assets/orbit.webp">
@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="./reset-demo.css">
   <link rel="stylesheet" href="./ledger-demo.css">
   <noscript><link rel="stylesheet" href="./no-script.css"></noscript>
+  <script src="./locale.js" defer></script>
   <script src="./copy.js" defer></script>
   <script src="./wink.js" async fetchpriority="low"></script>
   <script src="./peek.js" defer></script>
@@ -91,7 +92,7 @@
       <section class="hero" aria-labelledby="headline">
         <div class="first-fold container">
           <div class="prologue">
-            <h1 id="headline"><span data-i="question">AI 在忙什么？</span><span data-i="response">抬眼就知道。</span></h1>
+            <h1 id="headline"><span data-i="question">AI 在忙，还是在等你？</span><span data-i="response">抬眼就知道</span></h1>
             <p id="intro" data-i="pitch">把 Claude Code、Codex 和 Gemini 放进 Mac 刘海。谁在生成、谁在等你、额度还剩多少，一眼看清。</p>
             <div class="actions">
               <a class="button download" href="https://github.com/ws0325/quotawink/releases/download/v2.0.1/QuotaWink-2.0.1-macOS-arm64.dmg">
@@ -106,6 +107,7 @@
               <span data-i="system">macOS 14 及以上</span>
               <span data-i="chips">Apple 芯片</span>
             </div>
+            <p class="trust" data-i="trust">开源免费 · 不保存代码或对话正文</p>
           </div>
           <div class="universe">
             <div class="space">
@@ -128,7 +130,7 @@
             <button class="dock-app" data-tool="antigravity-color" aria-label="Antigravity" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/antigravity-color.svg" width="38" height="38" alt=""></span><span class="tool-name">Antigravity</span></button>
             <button class="dock-app" data-tool="opencode" aria-label="OpenCode" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/opencode.svg" width="38" height="38" alt=""></span><span class="tool-name">OpenCode</span></button>
             <button class="dock-app" data-tool="qwen-color" aria-label="Qwen Code" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/qwen-color.svg" width="38" height="38" alt=""></span><span class="tool-name">Qwen Code</span></button>
-            <button class="dock-app" data-tool="kimi-color" aria-label="Kimi Code" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/kimi-color.svg" width="38" height="38" alt=""></span><span class="tool-name">Kimi Code</span></button>
+            <button class="dock-app" data-tool="kimi-color" aria-label="Kimi Code" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/kimi-color.svg?dark" width="38" height="38" alt=""></span><span class="tool-name">Kimi Code</span></button>
             <button class="dock-app" data-tool="zhipu-color" aria-label="ZCode" aria-controls="tool-info" aria-expanded="false"><span class="tile"><img src="./assets/product/zhipu-color.svg" width="38" height="38" alt=""></span><span class="tool-name">ZCode</span></button>
           </div>
           <p data-i="dockNote">点选工具，查看支持的功能</p>
@@ -164,7 +166,7 @@
         <div class="container split">
           <div class="chapter-intro" data-enter>
             <h2 id="reset-title"><span class="reset-name">One Reset</span><br><span data-i="resetLine2">不用再蹲重置消息。</span></h2>
-            <p class="lead" data-i="resetCopy">Tibo 一公布 Codex 的重置期限，One Reset 就按本地时间开始倒数。公开重置确认后，再向已连接的账号核实额度。</p>
+            <p class="lead" data-i="resetCopy">OpenAI 的 Tibo 一公布 Codex 临时重置期限，One Reset 就按你的本地时间倒计时。公开重置确认后，自动刷新已连接账号的额度。</p>
             <button class="story-cta" id="simulate" type="button" aria-controls="reset-demo"><svg aria-hidden="true"><use href="#i-CirclePlay"/></svg><span data-i="fastForward">快进看一次重置</span></button>
             <p class="footnote" data-i="resetNote">演示使用示例数据。个人额度以官方账号为准。</p>
           </div>
@@ -178,7 +180,7 @@
         <div class="container split">
           <div class="chapter-intro" data-enter>
             <h2 id="ledger-title"><span data-i="ledgerLine1">按 API 计价，</span><br><span data-i="ledgerLine2">这个月要花多少？</span></h2>
-            <p class="lead" data-i="ledgerPitch">按天看每个工具用了多少 Token，再用同一账期的 API 等效费用和订阅月费比一比。</p>
+            <p class="lead" data-i="ledgerPitch">按天看每个工具用了多少 Token，再把同一账期的 API 等效费用和订阅月费比一比。每个平台最多可查看 3 个账号的额度，原有客户端的登录保持不变。</p>
             <button class="story-cta" id="calculate" aria-controls="ledger-demo" type="button"><svg aria-hidden="true"><use href="#i-Calculator"/></svg><span data-i="measure">试算订阅价值</span></button>
             <p class="footnote" data-i="estimateNote">API 等效费用是估算值，实际支出按账单统计。</p>
           </div>
@@ -265,8 +267,9 @@
     </div>
     <button class="projection" type="button" aria-pressed="false" data-label="zoom" aria-label="放大截图">
       <span class="film">
-        <img src="./assets/summit.webp" alt="" class="wallpaper" loading="lazy">
-        <img id="slide" alt="" src="./assets/product/island.png" loading="lazy">
+        <span class="wallpaper" aria-hidden="true"></span>
+        <img id="slide" alt="" src="./assets/product/island.png" fetchpriority="low" decoding="async">
+        <span class="slide-error" role="status"></span>
       </span>
     </button>
     <div class="player">

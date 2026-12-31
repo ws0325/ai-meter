@@ -21,6 +21,20 @@ function Invoke-Setup([bool]$expectSuccess, [string]$destination = '') {
 $programs = [Environment]::GetFolderPath('Programs')
 $shortcut = Join-Path $programs 'QuotaWink.lnk'
 $legacyLink = Join-Path $programs 'Argus AI Usage.lnk'
+function Get-InstalledAssets {
+  $files = @(Get-Content "$app\dist\assets.list" | ForEach-Object {
+    if ($_ -cmatch '^"/assets/([A-Za-z0-9_-]+-[A-Za-z0-9_-]{8}\.(js|css|svg|woff2))"$') {
+      $Matches[1]
+    } else { throw "Invalid asset receipt entry $_" }
+  })
+  if (!$files.Count) { throw 'Empty dashboard asset receipt' }
+  return $files
+}
+function Test-Assets([string[]]$extra = @()) {
+  $actual = @(Get-ChildItem "$app\dist\assets" -Name -Force)
+  $expected = @(Get-InstalledAssets) + $extra
+  if (Compare-Object $expected $actual -CaseSensitive) { throw "Unexpected installed assets: $actual" }
+}
 function Test-Installed {
   $record = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AIMeter'
   if ($record.DisplayName -ne 'QuotaWink' -or $record.InstallLocation -ne $app) { throw 'Incorrect uninstall entry' }
@@ -58,11 +72,16 @@ function Test-Installed {
   if ($LASTEXITCODE -ne 0) { throw "Two-device test failed for x64" }
 }
 function Uninstall-Meter {
+  $files = @(Get-InstalledAssets)
   $remove = Start-Process -FilePath "$app\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
   if ($remove.ExitCode -ne 0 -or (Test-Path "$app\Argus AI Usage.exe") -or (Test-Path "$app\node.exe")) {
     throw 'Uninstall failed'
   }
   if ((Test-Path $shortcut) -or (Test-Path $legacyLink)) { throw 'Uninstall left a shortcut' }
+  if (Test-Path "$app\dist\assets.list") { throw 'Uninstall left the asset receipt' }
+  foreach ($name in $files) {
+    if (Test-Path "$app\dist\assets\$name") { throw "Uninstall left $name" }
+  }
 }
 $foreign = Join-Path $env:RUNNER_TEMP 'Unrelated files'
 New-Item -ItemType Directory -Path $foreign | Out-Null
@@ -70,6 +89,7 @@ Set-Content "$foreign\LICENSE.txt" 'keep'
 Invoke-Setup $false $foreign
 if ((Get-Content "$foreign\LICENSE.txt") -ne 'keep' -or (Test-Path "$foreign\node.exe")) { throw 'Non-empty destination modified' }
 Invoke-Setup $true
+Test-Assets
 # 1.5.1 recorded UninstallString but had no InstallLocation. Exercise the
 # same registry layout with a disposable installation on x64.
 $legacyKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AIMeter'
@@ -81,9 +101,15 @@ if ($legacy.ExitCode -ne 0 -or (Get-ItemProperty $legacyKey).InstallLocation -ne
   throw 'Failed to migrate legacy default installation'
 }
 Test-Installed
+Test-Assets
 # A running instance must prevent an update, even when installing silently.
 $event = [Threading.EventWaitHandle]::new($false, 'AutoReset', 'Local\AI-Meter-Open-v1')
 try { Invoke-Setup $false } finally { $event.Dispose() }
+Uninstall-Meter
+if (Test-Path "$app\dist") { throw 'Unexpected files after clean uninstall' }
+# Reinstall to the original directory. CheckDirectory rejects any leftovers.
+Invoke-Setup $true
+Test-Assets
 Uninstall-Meter
 $app = Join-Path $env:RUNNER_TEMP 'Argus Custom\Argus AI Usage'
 Invoke-Setup $true $app
@@ -96,6 +122,39 @@ if ((Get-ItemProperty $reg).DisplayVersion -ne $version) { throw "Unexpected reg
 Set-ItemProperty $reg -Name DisplayVersion -Value '1.8.3'
 Set-ItemProperty $reg -Name DisplayName -Value 'Argus AI Usage'
 Move-Item $shortcut $legacyLink
+# Reproduce an old split chunk and an indirectly referenced SVG. Only the
+# previous receipt establishes ownership, even for a Vite-shaped filename.
+$extras = @('other.js', 'index-Zz123456.js')
+foreach ($file in $extras) { Set-Content "$app\dist\assets\$file" 'keep' }
+Set-Content "$app\notes.txt" 'keep'
+foreach ($file in @('translations-old00001.js','mark-old00002.svg','index-old00003.css')) {
+  Set-Content "$app\dist\assets\$file" 'old'
+  Add-Content "$app\dist\assets.list" ('"/assets/' + $file + '"')
+}
+Test-Assets $extras
+# Deny FILE_SHARE_DELETE on the directory itself. Setup must leave the old
+# installation intact and discard all extracted files when the swap fails.
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class BusyDirectory {
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  public static extern SafeFileHandle CreateFile(string path, uint access, uint share,
+    System.IntPtr security, uint creation, uint flags, System.IntPtr template);
+}
+'@
+$parent = Split-Path $app
+$before = @(Get-ChildItem $parent -Name -Force)
+$busy = [BusyDirectory]::CreateFile($app, 1, 3, [IntPtr]::Zero, 3, 0x02000000, [IntPtr]::Zero)
+if ($busy.IsInvalid) { throw 'Failed to hold the test directory open' }
+try {
+  $blocked = Start-Process $installer -ArgumentList '/S /ARGUSUPDATE' -PassThru -Wait
+  if ($blocked.ExitCode -eq 0 -or (Get-ItemProperty $reg).DisplayVersion -ne '1.8.3') {
+    throw 'Installer replaced a busy installation'
+  }
+} finally { $busy.Dispose() }
+Test-Assets $extras
+if (Compare-Object $before @(Get-ChildItem $parent -Name -Force)) { throw 'Failed update leaked staging files' }
 $event = [Threading.EventWaitHandle]::new($false, 'AutoReset', 'Local\AI-Meter-Open-v1')
 try {
   $upgrade = Start-Process $installer -ArgumentList '/S /ARGUSUPDATE' -PassThru
@@ -103,16 +162,20 @@ try {
 } finally { $event.Dispose() }
 if (!$upgrade.WaitForExit(90000) -or $upgrade.ExitCode -ne 0) { throw "On-quit installation failed" }
 if ((Get-ItemProperty $reg).DisplayVersion -ne $version) { throw "Update did not finish" }
+Test-Assets $extras
+if (Compare-Object $before @(Get-ChildItem $parent -Name -Force)) { throw 'Update left an old installation' }
 $replay = Start-Process $installer -ArgumentList '/S /ARGUSUPDATE' -PassThru -Wait
 if ((Get-ItemProperty $reg).InstallLocation -ne $app) { throw "Custom install location was lost" }
 if ($replay.ExitCode -eq 0) { throw "Update replay was accepted" }
 Test-Installed
 Write-Host 'Verified on-quit installation and replay protection'
-Set-Content "$app\dist\assets\other.js" 'keep'
 Copy-Item "$app\Uninstall.exe" "$foreign\Uninstall.exe"
 $foreignRemoval = Start-Process "$foreign\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
 if ((Get-Content "$foreign\LICENSE.txt") -ne 'keep' -or !(Test-Path "$app\node.exe") -or !(Test-Path $reg)) {
   throw 'Foreign uninstaller damaged files or registry'
 }
 Uninstall-Meter
-if ((Get-Content "$app\dist\assets\other.js") -ne 'keep') { throw 'Uninstall deleted an unrelated file' }
+foreach ($file in $extras) {
+  if ((Get-Content "$app\dist\assets\$file") -ne 'keep') { throw "Unrelated asset changed: $file" }
+}
+if ((Get-Content "$app\notes.txt") -ne 'keep') { throw 'Unrelated file changed' }

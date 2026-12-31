@@ -15,6 +15,8 @@ await run('build.mjs')
 const site=await preview()
 try{
   await run('interaction-check.mjs')
+  await run('language-check.mjs')
+  await run('walkthrough-check.mjs')
   await run('motion-check.mjs',[site.url])
   await run('touch-check.mjs',[site.url])
   await run('support-check.mjs')

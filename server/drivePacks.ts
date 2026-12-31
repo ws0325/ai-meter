@@ -6,7 +6,7 @@ import { z } from 'zod'
 import type { Store } from './store'
 import { overlapsProfiles } from './profiles'
 import type { DeviceSync } from '../shared/types'
-import { row, exportRow, peerUsage, atomicPublish, type Session } from './syncRows'
+import { row, exportRow, peerUsage, atomicPublish, syncProjection, type Session } from './syncRows'
 
 // OneDrive can deliver files in any order. The live file is both a small
 // rolling batch and the commit record for the immutable history it references.
@@ -31,6 +31,7 @@ const page = z.array(row).min(1).max(capacity)
 type Entry = { stamp: string; seq: number; device: string; os: string; digest?: string }
 export type Files = Record<string, Entry>
 type Published = {
+  projection?: number
   epoch: string
   version: number
   through: number
@@ -123,6 +124,7 @@ export function publishPacks(
   const liveIntact = intact('live', prior?.live)
   const canAppend =
     prior &&
+    prior.projection === syncProjection &&
     prior.epoch === epoch &&
     version >= prior.version &&
     prior.history.every((digest, i) => intact(i, digest))
@@ -131,7 +133,7 @@ export function publishPacks(
     return { parts: [...prior.history, prior.live], seq: prior.seq }
   }
   const query = s.db.prepare(
-    'SELECT e.rev,e.body,c.edited FROM events e LEFT JOIN sync_edits c ON e.id=c.id WHERE e.rev>? AND e.rev<=? ORDER BY e.rev LIMIT ?',
+    'SELECT e.rev,e.body,c.edited FROM local_events e LEFT JOIN sync_edits c ON e.id=c.id WHERE e.rev>? AND e.rev<=? ORDER BY e.rev LIMIT ?',
   )
   function batch(after: number, limit: number) {
     run.check()
@@ -182,7 +184,19 @@ export function publishPacks(
   run.commit(() => s.set('deviceSequence', seq))
   atomicPublish(path('live'), bytes, run)
   stamps.live = stamp(path('live'), maxHead)
-  run.commit(() => s.set('drivePack', { epoch, version, through, history, seq, live, stamps, sealed }))
+  run.commit(() =>
+    s.set('drivePack', {
+      projection: syncProjection,
+      epoch,
+      version,
+      through,
+      history,
+      seq,
+      live,
+      stamps,
+      sealed,
+    }),
+  )
   return { parts: [...history, live], seq }
 }
 

@@ -1,5 +1,5 @@
 import { displayModel } from '../shared/modelNames'
-import { billName, usageName } from '../shared/plans'
+import { billName, paidUsage, usageName } from '../shared/plans'
 import { tr } from './i18n'
 import {
   type Row,
@@ -48,15 +48,33 @@ export function reportRows(v: View, mode: string, groupBy?: (r: Row) => string) 
             ? r.projectName
             : (r.session ?? tr('未标明会话'))
   const data = ranked(v.rows, groupBy ?? pick)
-  const keys = time
-    ? unique([...data.map((x) => x.name), ...v.expenses.map((e) => period(e.day))]).reverse()
-    : data.map((x) => x.name)
   const lookup = new Map(data.map((x) => [x.name, x]))
+  // A subscription can cover multiple tools, but a payment belongs to just
+  // one report row. Honour the selected scope and explicit billing link.
+  const payments = new Map<string, View['expenses']>()
+  if (time || mode === '平台') {
+    for (const bill of v.expenses) {
+      let name: string
+      if (time) name = period(bill.day)
+      else {
+        const covered = paidUsage(bill)
+        name =
+          (v.platform && covered.includes(v.platform) && v.platform) ||
+          (bill.client && lookup.has(bill.client) && bill.client) ||
+          covered.find((id) => lookup.has(id)) ||
+          bill.client ||
+          covered[0]
+      }
+      if (!payments.has(name)) payments.set(name, [])
+      payments.get(name)!.push(bill)
+    }
+  }
+  const keys = time
+    ? unique([...lookup.keys(), ...payments.keys()]).reverse()
+    : [...new Set([...lookup.keys(), ...payments.keys()])]
   return keys.map((name) => {
     const s = lookup.get(name) ?? summarize([])
-    const ex = v.expenses.filter((x) =>
-      time ? period(x.day) === name : mode === '平台' && x.platform === name,
-    )
+    const ex = payments.get(name) ?? []
     const ledger = sum(ex.filter(costKind), (x) => paidValue(x, v.ctx))
     return {
       group: name,

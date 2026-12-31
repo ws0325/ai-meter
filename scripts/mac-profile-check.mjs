@@ -115,7 +115,19 @@ export async function checkProfiles(page, state, locale, audit) {
   const dialog = page.locator('dialog.m-add[open]')
   const stage = (value) => dialog.locator('[data-step="' + value + '"]').waitFor({ timeout: 2500 })
   const logins = () => page.evaluate(() => window.logins)
-  const wake = () => page.evaluate(() => window.dispatchEvent(new Event('meter-active')))
+  // Returning from login schedules a check and a state refresh. Do not open a
+  // second popover on a row that the refresh is still replacing or moving.
+  const wake = async (target) => {
+    const checked = page.waitForResponse((response) => {
+      if (!response.url().endsWith('/api/account-slot-check')) return false
+      const args = response.request().postDataJSON()
+      return args.afterLogin && args.provider === target.provider && args.slotId === target.slotId
+    })
+    const refreshed = checked.then(() => page.waitForResponse('**/api/state'))
+    await page.evaluate(() => window.dispatchEvent(new Event('meter-active')))
+    assert.ok((await checked).ok())
+    assert.equal(await (await refreshed).finished(), null)
+  }
   await page.evaluate(() => {
     window.logins = []
     window.webkit.messageHandlers.accountLogin = { postMessage: (detail) => window.logins.push(detail) }
@@ -160,7 +172,7 @@ export async function checkProfiles(page, state, locale, audit) {
   await menu.getByText(tr('重新登录')).click()
   const target = { provider: 'codex', slotId: 'a1b2c3d4e5f6' }
   assert.deepEqual(await logins(), [target])
-  await wake()
+  await wake(target)
   await open(work)
   await menu.getByText(tr('设为默认')).click()
   await codex.locator('.m-slot').first().getByText(privateLabel).waitFor()
@@ -271,7 +283,7 @@ export async function checkProfiles(page, state, locale, audit) {
   await page.waitForFunction((n) => window.logins.length > n, initial.length, { timeout: 3000 })
   assert.deepEqual(loginChecks, [newID, newID, newID])
   assert.deepEqual(await logins(), [...initial, newID])
-  await wake()
+  await wake(newID)
   await open(profile('claude').locator('.m-slot').last())
   await menu.locator('[data-danger]').click()
   await button(menu, '移除').click()

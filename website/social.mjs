@@ -19,6 +19,7 @@ export async function makeShares(dir) {
       .label{position:absolute;left:82px;top:85px}
       h1{margin:64px 0 40px;font-size:72px;font-weight:680;line-height:1.16;letter-spacing:-.053em}
       h1:lang(ja),h1:lang(ko){font-size:58px}h1:lang(en){font-size:68px}
+      h1:lang(zh-CN) span:first-child{font-size:56px}
       h1 span{display:block}h1 span+span{color:var(--color-amber);margin-top:10px}
       p{font-size:24px;line-height:1.4;color:var(--color-ink-2);letter-spacing:-.045em}
       .ring,.wink{position:absolute;max-width:none}

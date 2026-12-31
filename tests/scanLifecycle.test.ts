@@ -994,3 +994,34 @@ test('Codex 手动核对碰到同毫秒追加的审批或结束帧，只发送�
   assert.equal(sessions(at + 100)[0].state, 'stopped')
   assert.deepEqual(scan(), [])
 })
+
+test('Codex 跨扫描并发审批只由对应的响应、执行或工具结果解除', (t) => {
+  const { at, append, scan, sessions } = fixture(t, 'codex', 30000)
+  function step(ms: number, event: string, call_id?: string) {
+    const type = event.startsWith('function_') ? 'response_item' : 'event_msg'
+    append({ timestamp: at + ms, type, payload: { type: event, call_id, name: 'exec_command' } })
+    scan()
+    return sessions(at + ms)[0]
+  }
+  step(0, 'task_started')
+  step(300, 'function_call', 'private-a')
+  step(450, 'function_call', 'private-b')
+  const waiting = step(1000, 'exec_approval_request', 'private-a')
+  assert.equal(waiting.state, 'awaiting')
+  step(3500, 'function_call_output', 'private-b')
+  const later = sessions(at + 9000)[0]
+  assert.deepEqual([later.state, later.elapsedSeconds], ['awaiting', waiting.elapsedSeconds])
+  assert.equal(step(9100, 'exec_approval_response', 'private-b').state, 'awaiting')
+  assert.equal(step(9200, 'exec_command_begin', 'private-a').state, 'executing')
+  assert.equal(step(9500, 'exec_command_end', 'private-a').state, 'thinking')
+  step(10000, 'function_call', 'private-c')
+  step(10100, 'apply_patch_approval_request', 'private-c')
+  step(10200, 'exec_approval_request', 'private-d')
+  assert.equal(step(10300, 'apply_patch_approval_response', 'private-c').state, 'awaiting')
+  assert.equal(step(10400, 'function_call_output', 'private-c').state, 'awaiting')
+  assert.equal(step(10500, 'exec_approval_response', 'private-d').state, 'thinking')
+  step(11000, 'function_call', 'private-e')
+  step(11100, 'exec_approval_request', 'private-e')
+  assert.equal(step(11300, 'function_call_output', 'private-e').state, 'thinking')
+  assert.equal(step(11400, 'task_complete').state, 'completed')
+})

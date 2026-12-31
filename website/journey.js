@@ -136,6 +136,7 @@
     if (!Object.hasOwn(copy,key)) key = 'zh-CN'
     const changed=language!==key
     language=key
+    if(!viewer.open && slide.getAttribute('src')!==src('island')) slide.src=src('island')
     document.documentElement.lang=key
     document.title=words('title')
     $('meta[name="description"]').content=words('summary')
@@ -144,7 +145,8 @@
     all('[data-title]').forEach(el=>el.setAttribute('title',words(el.dataset.title)))
     all('[data-guide]').forEach(el=>el.href='https://github.com/ws0325/quotawink/blob/main/docs/GUIDE.'+key+'.md')
     all('#languages button').forEach(button=>button.setAttribute('aria-pressed',String(button.lang===key)))
-    all('[data-help]').forEach(el=>el.href='./'+el.dataset.help+(key==='zh-CN'?'':'.'+key)+'.html')
+    const guideSuffix=key==='zh-CN'?'.html?lang=zh-CN':'.'+key+'.html'
+    all('[data-help]').forEach(el=>el.href='./'+el.dataset.help+guideSuffix)
     if(changed){
       window.QWPeek.setLanguage(key)
       window.QWLedger.setLanguage(key)
@@ -171,20 +173,20 @@
     if(!scheduled){scheduled=true;requestAnimationFrame(updatePosition)}
   },{passive:true})
   updatePosition()
-  function toggleMenu(isOpen) {
+  function toggleMenu(isOpen, keyboard = false) {
     menuToggle.setAttribute('aria-expanded',String(isOpen));
     menuToggle.querySelector('use').setAttribute('href', isOpen ? '#i-X' : '#i-Menu');
     menu.classList.toggle('open',isOpen);
-    if (isOpen) menu.querySelector('a').focus({preventScroll:true});
+    if (isOpen && keyboard) menu.querySelector('a').focus({preventScroll:true});
   }
   function toggleLanguages(isOpen) {
     languages.hidden = !isOpen;
     languageToggle.setAttribute('aria-expanded',String(isOpen));
     if (isOpen) languages.querySelector('button').focus({preventScroll:true});
   }
-  menuToggle.addEventListener('click', () => {
+  menuToggle.addEventListener('click', event => {
     toggleLanguages(false);
-    toggleMenu(!menu.classList.contains('open'));
+    toggleMenu(!menu.classList.contains('open'), event.detail === 0);
   });
   languageToggle.addEventListener('click', () => {
     toggleMenu(false);
@@ -214,12 +216,14 @@
   matchMedia('(max-width:1120px)').addEventListener('change',()=>toggleMenu(false));
   all('#languages button').forEach(button => button.addEventListener('click',() => {
     setLanguage(button.lang);
+    const remembered=window.QWLocale?.remember(language)
     toggleLanguages(false);
     languageToggle.focus();
     const url = new URL(location.href);
     if(document.documentElement.hasAttribute('data-production')){
       url.pathname=url.pathname.slice(0,url.pathname.lastIndexOf('/')+1)+(language==='zh-CN'?'index':language)+'.html'
-      url.searchParams.delete('lang')
+      if(!remembered && language==='zh-CN')url.searchParams.set('lang',language)
+      else url.searchParams.delete('lang')
       const match=$('link[hreflang="'+language+'"]')
       if(match)$('link[rel=canonical]').href=match.href
     } else url.searchParams.set('lang',language)
@@ -236,13 +240,14 @@
   }
   $('.switcher').addEventListener('keydown',e => moveFocus(switchButtons,e,true));
   languages.addEventListener('keydown',e => moveFocus(all('#languages button'),e));
-  // The guided tour uses the same localized captures as the page. No media requests or timers when closed.
+  // Warm just the localized first frame. The tour timer runs only while a frame is visible.
   const play = $('#play');
   const slide = $('#slide');
   const projection = $('.projection');
+  let slideRequest = 0;
   function schedule() {
     clearTimeout(timer);
-    if (!isPlaying || !viewer.open || document.hidden) return;
+    if (!isPlaying || !viewer.open || document.hidden || projection.dataset.image !== 'ready') return;
     timer = setTimeout(() => {
       if (slideIndex === slides.length-1) playback(false);
       else showSlide(slideIndex + 1);
@@ -256,18 +261,50 @@
     schedule();
   }
   function showSlide(index) {
+    slideRequest++;
+    clearTimeout(timer);
     slideIndex = (index + slides.length) % slides.length;
     const name = slides[slideIndex];
+    projection.dataset.image = 'loading';
+    projection.setAttribute('aria-busy','true');
+    projection.setAttribute('aria-label',words('zoom'));
+    $('.slide-error').textContent = '';
     projection.dataset.view = name;
     projection.classList.toggle('desktop',isWindow(name));
     projection.classList.remove('magnified');
     projection.setAttribute('aria-pressed','false');
-    slide.loading = "eager";
-    slide.src = src(name);
     slide.alt = words(name+'Alt');
     $('#slide-title').textContent = name === 'reset' ? 'One Reset' : words(name);
     $('#slide-hint').textContent = words(hints[name]);
     $('.count').textContent = (slideIndex+1)+' / '+slides.length;
+    if (slide.getAttribute('src') !== src(name) || (slide.complete && !slide.naturalWidth)) {
+      slide.src = src(name);
+    } else if (slide.complete) {
+      revealSlide();
+    }
+  }
+  // Firefox can reject decode() while it is still switching image requests.
+  // Decode after load, including the already-cached first frame on reopen.
+  slide.addEventListener('load',revealSlide);
+  slide.addEventListener('error',revealSlide);
+  async function revealSlide() {
+    if (!viewer.open || !slide.complete || projection.dataset.image !== 'loading') return;
+    const request = slideRequest;
+    // A late decode (or a cancelled request) must never replace the current frame.
+    try {
+      await slide.decode();
+    } catch {
+      if (request !== slideRequest || !viewer.open) return;
+      projection.dataset.image = 'error';
+      projection.setAttribute('aria-busy','false');
+      projection.setAttribute('aria-label',words('slideError'));
+      $('.slide-error').textContent = words('slideError');
+      playback(false);
+      return;
+    }
+    if (request !== slideRequest || !viewer.open) return;
+    projection.dataset.image = 'ready';
+    projection.setAttribute('aria-busy','false');
     if (!reduced.matches) slide.animate([{opacity:.2,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:280,easing:'ease-out'});
     schedule();
   }
@@ -314,6 +351,8 @@
   projection.addEventListener('pointercancel',()=>{startPoint=null})
   projection.addEventListener('click',event=>{
     if(swiped&&event.detail){swiped=false;return}
+    if(projection.dataset.image==='error') return showSlide(slideIndex);
+    if(projection.dataset.image!=='ready') return;
     playback(false);
     const on = projection.classList.toggle('magnified');
     projection.setAttribute('aria-pressed',String(on));
@@ -324,8 +363,7 @@
   });
   document.addEventListener('visibilitychange',schedule);
   reduced.addEventListener('change',()=>{ if (reduced.matches) playback(false); });
-  const param=new URL(location.href).searchParams.get('lang')
-  language=Object.hasOwn(copy,param)?param:document.documentElement.lang
+  language=window.QWLocale?.lang ?? document.documentElement.lang
   window.QWPeek.initialize($('#peek'),language)
   window.QWReset.initialize(reset,language)
   window.QWLedger.initialize(ledger,language)

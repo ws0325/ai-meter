@@ -1,4 +1,5 @@
 import { eventKey } from './combined'
+import { portableAccount } from './privacy'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { accentIDs } from '../shared/accents'
@@ -127,11 +128,29 @@ const cloud = z.object({
   usage: z.array(z.object({ day, model: t, input: opt, output: opt, read: opt, requests: opt, project: t })),
 })
 export const budget = z.object({ id: text, currency: c, amount: money.positive() })
+// A previous token-only correction could copy the estimate without its
+// currency. Recover the usage without guessing a currency or relaxing the
+// checks on payments, malformed amounts or ordinary imports.
+const restoredUsage = z.preprocess((value) => {
+  if (value && typeof value === 'object') {
+    const row = value as Partial<Usage>
+    if (
+      row.source === 'import' &&
+      row.confidence === '导入' &&
+      row.actual === undefined &&
+      row.currency === undefined &&
+      row.estimate !== undefined &&
+      money.safeParse(row.estimate).success
+    )
+      return { ...row, estimate: undefined }
+  }
+  return value
+}, usage)
 export const backup = z.object({
   format: z.enum(['ai-meter-v1', 'argus-ai-usage-v1']),
   prefs,
   budgets: z.array(budget).default([]),
-  events: z.array(usage),
+  events: z.array(restoredUsage),
   prices: z.array(price),
   fx: z.array(fx),
   expenses: z.array(expense),
@@ -160,6 +179,18 @@ function safeNumber(v: any) {
   if (v == null || v === '') return
   const str = String(v).trim().replace(/^[¥$]/, '').replaceAll(',', '')
   return str ? Number(str) : undefined
+}
+// Date.parse rolls some impossible dates forward. Validate the original
+// calendar components before applying any offset, and keep pure dates civil.
+function importTime(raw: unknown) {
+  const value = typeof raw === 'string' ? raw.trim() : raw
+  const match = typeof value === 'string' && /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?=$|[Tt ])/.exec(value)
+  const civil =
+    match && day.parse(match[1] + '-' + match[2].padStart(2, '0') + '-' + match[3].padStart(2, '0'))
+  const recordedDay = match && match[0] === value && civil ? civil : undefined
+  const timestamp = stamp(recordedDay ?? value)
+  if (!timestamp) throw Error()
+  return { timestamp, recordedDay }
 }
 // Map exported labels to the original storage keys before deriving deduplication IDs.
 const kindNames = [
@@ -202,8 +233,7 @@ function imported(r: any, device: string) {
     '日期',
     '时间',
   )
-  const timestamp = stamp(date)
-  if (!timestamp) throw Error()
+  const { timestamp, recordedDay } = importTime(date)
   const platform =
     str('platform', '平台', 'service', '服务') ??
     (cursor ? 'Cursor' : openCost ? 'OpenAI' : str('client', 'provider'))
@@ -227,7 +257,9 @@ function imported(r: any, device: string) {
     const x = {
       platform,
       currency,
-      day: openCost ? new Date(timestamp).toISOString().slice(0, 10) : String(date).slice(0, 10),
+      day:
+        recordedDay ??
+        (openCost ? new Date(timestamp).toISOString().slice(0, 10) : String(date).slice(0, 10)),
       kind: kind ?? ((rawAmount ?? 0) < 0 ? '抵扣' : 'API 消费'),
       amount,
       account,
@@ -281,6 +313,7 @@ function imported(r: any, device: string) {
     actual,
     currency,
     timestamp,
+    recordedDay,
     cached: read,
     id: hash(
       'import',
@@ -307,7 +340,9 @@ function fromExport(r: Record<string, unknown>) {
   const obj: Record<string, unknown> = Object.fromEntries(
     Object.entries(r).filter(([, v]) => v !== '' && v != null),
   )
-  obj.timestamp = stamp(obj.timestamp)
+  const { timestamp, recordedDay } = importTime(obj.timestamp)
+  obj.timestamp = timestamp
+  if (recordedDay) obj.recordedDay = recordedDay
   for (const k of [
     'input',
     'output',
@@ -342,7 +377,10 @@ export function changedTokens(a: Usage, b: Usage) {
 
 export function corrected(old: Usage, next: Usage): Usage {
   const precise = old.source === 'orcaClaude' && next.source === 'claude-import' && !next.recordedDay
-  return {
+  // A row has only one currency. Preserve any payment (including zero);
+  // discard a conflicting estimate instead of silently re-denominating it.
+  const currency = old.actual != null || next.estimate == null ? old.currency : next.currency
+  return usage.parse({
     ...old,
     ...(precise ? { source: next.source, timestamp: next.timestamp, recordedDay: undefined } : {}),
     input: next.input,
@@ -356,8 +394,9 @@ export function corrected(old: Usage, next: Usage): Usage {
     model: next.model ?? old.model,
     modelLabel: next.modelLabel ?? (next.model && next.model !== old.model ? undefined : old.modelLabel),
     vendor: next.model ? vendorOf(next.model) : old.vendor,
-    estimate: next.estimate,
-  }
+    currency,
+    estimate: next.currency === currency ? next.estimate : undefined,
+  })
 }
 
 export function importFile(s: Store, content: string, format: string, commit: boolean) {
@@ -401,12 +440,7 @@ export function importFile(s: Store, content: string, format: string, commit: bo
         if (payments.has(item.id)) duplicates++
         else payments.set(item.id, item)
       } else {
-        const key =
-          item.request &&
-          item.platform === 'Claude Code' &&
-          ['claude', 'claude-import', 'orcaClaude'].includes(item.source)
-            ? 'claude:' + item.request
-            : 'id:' + item.id
+        const key = eventKey(item)
         if (candidates.has(key)) duplicates++
         candidates.set(key, item)
       }
@@ -427,10 +461,10 @@ export function importFile(s: Store, content: string, format: string, commit: bo
       updated = 0,
       tokenDelta = 0,
       skipped = duplicates
-    for (const item of candidates.values()) {
-      const key = s.resolveId(item)
+    for (const [syncKey, item] of candidates) {
+      const key = s.resolveId(item, syncKey)
       const raw = get.get(key)
-      const peer = getPeer.get(eventKey(item))
+      const peer = getPeer.get(syncKey)
       const remote = peer ? (JSON.parse(String(peer.body)) as Usage) : undefined
       if (!raw) {
         if (!remote) {
@@ -455,9 +489,15 @@ export function importFile(s: Store, content: string, format: string, commit: bo
           ? remote
           : local
       const old = local
+      // Reports from a peer carry the stable sync key but no local account.
+      // Only an exact key match can stand in for that missing field.
+      const portable =
+        ((item.source === 'device-sync' && !item.account) ||
+          (old.source === 'device-sync' && !old.account)) &&
+        eventKey(old) === syncKey
       if (
         item.platform !== old.platform ||
-        item.account !== old.account ||
+        (!portable && portableAccount(item.account) !== portableAccount(old.account)) ||
         (item.request && old.request && item.request !== old.request) ||
         !changedTokens(seen, item)
       ) {

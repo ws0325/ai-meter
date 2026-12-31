@@ -40,7 +40,7 @@ export const help = {
         blocks: [
           {
             title: '浏览这个网站',
-            body: '本站不使用跟踪器，也不保存用户数据。网站托管服务商可能保留访问日志。',
+            body: '本站不使用跟踪器。浏览器只在本机保存你手动选择的语言。禁用本地存储后，仍可在本次访问中切换语言。网站托管服务商可能保留访问日志。',
           },
           {
             title: '统计本机用量',
@@ -123,7 +123,7 @@ export const help = {
         blocks: [
           {
             title: 'Visiting this site',
-            body: 'This site uses no trackers and stores no user data. The hosting provider may keep access logs.',
+            body: 'This site uses no trackers. Your browser saves only the language you choose on this device. If you block local storage, you can still switch languages for this visit. The hosting provider may keep access logs.',
           },
           {
             title: 'Reading local usage',
@@ -207,7 +207,7 @@ export const help = {
         blocks: [
           {
             title: 'このサイトを閲覧するとき',
-            body: 'このサイトではトラッカーを使わず、利用者のデータも保存しません。ホスティング事業者がアクセスログを保管する場合があります。',
+            body: 'このサイトではトラッカーを使いません。ブラウザがこの端末に保存するのは、手動で選んだ言語だけです。ローカルストレージを無効にしても、閲覧中は言語を切り替えられます。ホスティング事業者がアクセスログを保管する場合があります。',
           },
           {
             title: 'Mac で使用量を集計するとき',
@@ -291,7 +291,7 @@ export const help = {
         blocks: [
           {
             title: '웹사이트를 방문할 때',
-            body: '이 사이트는 추적 도구를 사용하지 않으며 사용자 데이터를 저장하지 않습니다. 호스팅 업체는 접속 로그를 보관할 수 있습니다.',
+            body: '이 사이트는 추적 도구를 사용하지 않습니다. 브라우저는 직접 선택한 언어만 이 기기에 저장합니다. 로컬 저장소를 차단해도 이번 방문 중에는 언어를 바꿀 수 있습니다. 호스팅 업체는 접속 로그를 보관할 수 있습니다.',
           },
           {
             title: '기기 사용량을 집계할 때',

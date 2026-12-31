@@ -1,6 +1,7 @@
 import { antigravitySource, windowsLogSource } from './windowsLogs'
 import { combinedView, eventKey } from './combined'
 import { changedTokens, corrected } from './import'
+import { portableLedger, withPortableAccount } from './privacy'
 import { sourceDir } from './desktop'
 import { insideProfiles, sourceLedger } from './profiles'
 import { windowsTool } from './windowsTools'
@@ -46,7 +47,7 @@ export function openStore(dir = root) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(join(dir, 'usage.sqlite'))
   db.exec(`PRAGMA busy_timeout=5000;PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
- CREATE TABLE IF NOT EXISTS events(rev INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS events(rev INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL, sync_key TEXT);
  CREATE INDEX IF NOT EXISTS bytime ON events(at);
  CREATE INDEX IF NOT EXISTS byClaudeTime ON events(at)
    WHERE source IN ('claude','claude-import');
@@ -79,6 +80,42 @@ export function openStore(dir = root) {
     set('device', randomUUID().slice(0, 12))
     set('epoch', randomUUID())
   }
+  // Older versions store only the original ID. A portable report has only the
+  // public ID, so index it once, including rows written by a downgraded client.
+  const hasKey = () => db.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name='sync_key'").get()
+  if (!hasKey())
+    tx(() => {
+      if (!hasKey()) db.exec('ALTER TABLE events ADD COLUMN sync_key TEXT')
+    })
+  db.exec(`CREATE INDEX IF NOT EXISTS bySyncKey ON events(sync_key);
+    CREATE TEMP VIEW local_events AS SELECT e.* FROM events e
+      WHERE e.source <> 'device-sync' OR NOT EXISTS (
+        SELECT 1 FROM events original WHERE original.sync_key=e.id AND original.source <> 'device-sync'
+      )`)
+  const device = get('device', '')
+  const { updated, visible, viewEpoch } = combinedView(db, device, get, set)
+  if (db.prepare('SELECT 1 FROM events WHERE sync_key IS NULL LIMIT 1').get()) {
+    db.function('usage_sync_key', (body) => eventKey(JSON.parse(String(body))))
+    tx(() => {
+      db.exec('UPDATE events SET sync_key=usage_sync_key(body) WHERE sync_key IS NULL')
+      // Keep both physical records for recovery. Only shadow exact returned
+      // copies. A later explicit correction still belongs to the original.
+      const duplicates = db.prepare(`SELECT o.body, m.body AS mirror, mc.edited FROM events m
+        JOIN events o ON o.sync_key=m.id AND o.source <> 'device-sync'
+        JOIN sync_edits mc ON mc.id=m.id LEFT JOIN sync_edits oc ON oc.id=o.id
+        WHERE m.source='device-sync' AND mc.edited>coalesce(oc.edited,0)`)
+      const replace = db.prepare('UPDATE events SET body=? WHERE id=?')
+      const edit = db.prepare('INSERT OR REPLACE INTO sync_edits VALUES(?,?)')
+      for (const hit of duplicates.all()) {
+        const old: Usage = JSON.parse(String(hit.body))
+        const mirror: Usage = JSON.parse(String(hit.mirror))
+        if (mirror.platform !== old.platform || !changedTokens(old, mirror)) continue
+        replace.run(JSON.stringify(corrected(old, mirror)), old.id)
+        edit.run(old.id, hit.edited)
+      }
+      set('epoch', randomUUID())
+    })
+  }
   // Persist repaired defaults on upgrade. A worker opening the same ledger
   // must not replace a price list just edited on the main connection.
   const storedPrices = rawValue('prices')
@@ -87,8 +124,6 @@ export function openStore(dir = root) {
     if (repaired !== storedPrices)
       db.prepare("UPDATE kv SET v=? WHERE k='prices' AND v=?").run(repaired, storedPrices)
   }
-  const device = get('device', '')
-  const { updated, visible, viewEpoch } = combinedView(db, device, get, set)
   const sources = (): Source[] => {
     const ledger = dir
     const detected = new Map<string, boolean>()
@@ -150,21 +185,13 @@ export function openStore(dir = root) {
       w.previous = old.percent === w.percent ? old.previous : { at: old.at, percent: old.percent }
     set('windows', [w, ...rows.filter((x) => x.id !== w.id)])
   }
-  // Claude exports may omit or regenerate a message ID. Reuse the stored key
-  // when a request unambiguously identifies one of our Claude records.
-  const byClaudeRequest = db.prepare(`SELECT id FROM events
-    WHERE source IN ('claude','claude-import','orcaClaude') AND json_extract(body,'$.request')=? LIMIT 2`)
-  function resolveId(u: Usage) {
-    if (
-      !u.request ||
-      u.platform !== 'Claude Code' ||
-      !['claude', 'claude-import', 'orcaClaude'].includes(u.source)
-    )
-      return u.id
-    const hits = byClaudeRequest.all(u.request)
+  // This also covers Claude exports which omit or regenerate a message ID.
+  const bySyncKey = db.prepare('SELECT id FROM local_events WHERE sync_key=? LIMIT 2')
+  function resolveId(u: Usage, syncKey = eventKey(u)) {
+    const hits = bySyncKey.all(syncKey)
     return hits.length === 1 ? String(hits[0].id) : u.id
   }
-  const put = db.prepare('INSERT OR IGNORE INTO events(id,source,at,body) VALUES(?,?,?,?)')
+  const put = db.prepare('INSERT OR IGNORE INTO events(id,source,at,body,sync_key) VALUES(?,?,?,?,?)')
   const gemini = db.prepare(`SELECT e.body, c.edited,
     (SELECT max(edited) FROM peer_events WHERE id=?) AS peerEdit
     FROM events e LEFT JOIN sync_edits c ON c.id=e.id WHERE e.id=? AND e.source=?`)
@@ -220,10 +247,11 @@ export function openStore(dir = root) {
   }
   const refine = db.prepare("UPDATE events SET source=?,at=?,body=? WHERE id=? AND source='orcaClaude'")
   const write = (u: Usage) => {
-    const key = resolveId(u)
+    const syncKey = eventKey(u)
+    const key = resolveId(u, syncKey)
     if (key !== u.id) u = { ...u, id: key }
     const body = JSON.stringify(u)
-    const added = Number(put.run(u.id, u.source, u.timestamp, body).changes)
+    const added = Number(put.run(u.id, u.source, u.timestamp, body, syncKey).changes)
     // Prefer precise timestamps from a later local log over a day-only cached entry.
     if (
       !added &&
@@ -232,20 +260,20 @@ export function openStore(dir = root) {
       refine.run(u.source, u.timestamp, body, u.id).changes
     )
       set('epoch', randomUUID())
-    if (added) updated(u)
+    if (added) updated(syncKey)
     return added
   }
   const all = (after = 0): Usage[] =>
     db
-      .prepare('SELECT body FROM events WHERE rev>? ORDER BY rev')
+      .prepare('SELECT body FROM local_events WHERE rev>? ORDER BY rev')
       .all(after)
       .map((x) => JSON.parse(String(x.body)))
   const data = (after = 0, combined = false): Data => ({
-    events: combined ? Array.from(visible(after)) : all(after),
+    events: combined ? Array.from(visible(after), withPortableAccount) : all(after).map(withPortableAccount),
     budgets: get('budgets', []),
     prices: withBuiltPrices(get('prices', builtPrices)),
     fx: get('fx', builtFX),
-    expenses: get('expenses', []),
+    expenses: get<Data['expenses']>('expenses', []).map(withPortableAccount),
     cloud: get('cloud', []),
     windows: windows(),
     names: get('names', {}),
@@ -253,9 +281,7 @@ export function openStore(dir = root) {
   // Positive list only. No KV dump, data directory walk, client state or
   // restored copies of account windows are part of the portable ledger.
   function backupData(): Data {
-    const backup = data()
-    backup.windows = backup.windows.filter((window) => window.origin !== '账号')
-    return backup
+    return portableLedger(data())
   }
   const lastClaudeStmt = db.prepare(
     `SELECT max(at) AS latest FROM events WHERE source IN ('claude','claude-import')`,

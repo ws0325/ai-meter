@@ -9,7 +9,7 @@ const browser=await chromium.launch(existsSync(chromium.executablePath())?{}:{ch
 try{
   const results=[]
   for(const [file,open] of [['',''],['','#try'],['','#watch'],['','#calculate'],['install.html',''],['support.en.html',''],['privacy.ko.html','']]){
-    const page=await browser.newPage({viewport:{width:1280,height:880},reducedMotion:'reduce',acceptDownloads:false,bypassCSP:true})
+    const page=await browser.newPage({locale:'zh-CN',viewport:{width:1280,height:880},reducedMotion:'reduce',acceptDownloads:false,bypassCSP:true})
     await page.route('**/*',r=>r.request().url().startsWith(site.url)?r.continue():r.abort())
     await page.goto(site.url+file)
     if(open)await page.locator(open).first().click()

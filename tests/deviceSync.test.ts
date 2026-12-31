@@ -14,7 +14,12 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { gunzipSync } from 'node:zlib'
+import { gzipSync, gunzipSync } from 'node:zlib'
+import { createHash } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import Papa from 'papaparse'
+import { hash } from '../server/parse'
+import { row as syncRow } from '../server/syncRows'
 import { importFile } from '../server/import'
 import { openStore, type Store } from '../server/store'
 import { statusProvider } from '../server/status'
@@ -669,3 +674,224 @@ test('补上 Antigravity 显示标签前后，实际同步文件和对端读回�
     }
   }
 })
+
+for (const packed of [false, true]) {
+  const mode = packed ? 'OneDrive' : '普通目录'
+  test(mode + ' 的 JSON 和 CSV 明细回流匹配原件，更正保留本机支付、账号和原始主键', (t) => {
+    const { a, b, link, sync, add } = pair(t)
+    for (const s of [a, b]) {
+      link(s)
+      if (packed) s.set('deviceSync', { ...syncState(s), service: 'onedrive' })
+    }
+    const csv = [
+      'timestamp,platform,request_id,account,input_tokens,output_tokens,actual_cost,currency',
+      at + ',Codex,one,local-account,100,10,7,CNY',
+    ].join('\n')
+    assert.equal(importFile(a, csv, 'csv', true).events, 1)
+    const original = a.all()[0]
+    const status = statusProvider(a)
+    const total = () => status(Date.parse(at)).periods[0].tokens
+    const version = a.version()
+    assert.equal(total(), 110)
+    sync()
+    const row = b.data(0, true).events[0]
+    assert.equal(row.source, 'device-sync')
+    assert.notEqual(row.id, original.id)
+    assert.equal(row.account, undefined)
+    for (const format of ['json', 'csv']) {
+      const body = (output: number) => {
+        const data = [{ ...row, timestamp: at, output, total: output + 100 }]
+        return format === 'csv' ? Papa.unparse(data) : JSON.stringify(data)
+      }
+      for (const commit of [false, true]) {
+        const repeat = importFile(a, body(10), format, commit)
+        assert.deepEqual([repeat.events, repeat.updated, repeat.duplicates], [0, 0, 1])
+        assert.equal(total(), 110)
+      }
+    }
+    const changed = JSON.stringify([{ ...row, output: 30, total: 130 }])
+    const preview = importFile(a, changed, 'json', false)
+    assert.deepEqual([preview.events, preview.updated, preview.tokenDelta], [0, 1, 20])
+    assert.equal(total(), 110)
+    assert.deepEqual(importFile(a, changed, 'json', true), preview)
+    assert.equal(total(), 130)
+    assert.equal(a.version(), version)
+    assert.deepEqual(a.all(), [{ ...original, output: 30, total: 130 }])
+    add(a, 'later', 20)
+    sync()
+    assert.equal(syncState(b).error, undefined)
+    assert.deepEqual(
+      b
+        .data(0, true)
+        .events.map((x) => x.total)
+        .sort((x, y) => x - y),
+      [23, 130],
+    )
+  })
+
+  test(mode + ' 中 Claude 同编号的原生日志、不同服务商和不同账号各自独立', (t) => {
+    const { a, b, link, sync, add } = pair(t)
+    for (const s of [a, b]) {
+      link(s)
+      if (packed) s.set('deviceSync', { ...syncState(s), service: 'onedrive' })
+    }
+    const csv = [
+      'timestamp,platform,provider,account,request_id,input_tokens,output_tokens',
+      at + ',Claude Code,A,x,private-same,100,10',
+      at + ',Claude Code,B,x,private-same,100,50',
+      at + ',Codex,C,z,private-same,100,30',
+    ].join('\n')
+    assert.equal(importFile(a, csv, 'csv', true).events, 3)
+    const totals = () =>
+      b
+        .data(0, true)
+        .events.map((x) => x.total)
+        .sort((x, y) => x - y)
+    sync()
+    assert.equal(syncState(b).error, undefined)
+    assert.deepEqual(totals(), [110, 130, 150])
+    assert.equal(importFile(a, csv, 'csv', true).duplicates, 3)
+    add(a, 'same', 20)
+    add(b, 'same', 20)
+    const other = csv.split('\n').slice(0, 2).join('\n').replace(',A,x,', ',A,y,')
+    assert.equal(importFile(a, other, 'csv', true).events, 1)
+    sync()
+    assert.equal(syncState(b).error, undefined)
+    assert.deepEqual(totals(), [23, 110, 110, 130, 150])
+    assert.equal(a.data(0, true).events.length, 5)
+  })
+
+  test(mode + ' 升级后即使账本未变化，也会清理旧分片里的路径且下一次不重写', (t) => {
+    const { a, b, shared, link, sync } = pair(t)
+    for (const s of [a, b]) {
+      link(s)
+      if (packed) s.set('deviceSync', { ...syncState(s), service: 'onedrive' })
+    }
+    const model = 'local:/Users/Example/Models/sample'
+    const csv = 'timestamp,platform,request_id,model,total_tokens\n' + at + ',Codex,one,' + model + ',110'
+    importFile(a, csv, 'csv', true)
+    exchange(a, false, 'Mac')
+    const path = join(shared, a.device + (packed ? '.live.aim2.gz' : '.0.aim.gz'))
+    const stateKey = packed ? 'drivePack' : 'exported'
+    const prior = a.get<Record<string, unknown>>(stateKey, {})
+    // Restore an old publication cache and the exact bytes it describes.
+    const snapshot = JSON.parse(gunzipSync(readFileSync(path)).toString())
+    snapshot.rows[0] = syncRow.parse({ ...snapshot.rows[0], model })
+    const bytes = gzipSync(JSON.stringify(snapshot))
+    writeFileSync(path, bytes)
+    const digest = createHash('sha256')
+      .update(packed ? bytes : JSON.stringify(snapshot.rows))
+      .digest('hex')
+    a.set(stateKey, {
+      ...prior,
+      projection: undefined,
+      stamps: undefined,
+      sequences: undefined,
+      ...(packed ? { live: digest } : { sums: { 0: digest } }),
+    })
+    sync()
+    assert.equal(syncState(a).error, undefined)
+    assert.equal(syncState(b).error, undefined)
+    const clean = readFileSync(path)
+    assert.doesNotMatch(gunzipSync(clean).toString(), /Users|Example/)
+    assert.equal(b.data(0, true).events[0].total, 110)
+    sync()
+    assert.deepEqual(readFileSync(path), clean)
+  })
+}
+
+test('升级前已回流的明细只统计和发布一次，保留原件的支付与回流副本中较新的更正', (t) => {
+  const { a, b, link, sync } = pair(t)
+  const dir = join(a.dir, 'old')
+  mkdirSync(dir)
+  const db = new DatabaseSync(join(dir, 'usage.sqlite'))
+  db.exec(`CREATE TABLE events(rev INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL);
+    CREATE TABLE sync_edits(id TEXT PRIMARY KEY,edited INTEGER NOT NULL)`)
+  const original = {
+    id: 'original',
+    device: a.device,
+    source: 'import',
+    platform: 'Codex',
+    client: 'Codex',
+    timestamp: Date.parse(at),
+    total: 110,
+    input: 100,
+    output: 10,
+    confidence: '导入',
+    account: 'local',
+    actual: 7,
+    currency: 'USD',
+  }
+  const mirror = {
+    ...original,
+    id: hash('event', original.id),
+    source: 'device-sync',
+    account: undefined,
+    actual: undefined,
+    currency: undefined,
+    total: 130,
+    output: 30,
+  }
+  const put = db.prepare('INSERT INTO events(id,source,at,body) VALUES(?,?,?,?)')
+  for (const x of [original, mirror]) put.run(x.id, x.source, x.timestamp, JSON.stringify(x))
+  db.prepare('INSERT INTO sync_edits VALUES (?,?)').run(mirror.id, Date.now() - 1000)
+  db.close()
+  const old = openStore(dir)
+  t.after(() => old.db.close())
+  assert.equal(old.db.prepare('SELECT count(*) AS n FROM events').get()?.n, 2)
+  assert.deepEqual(old.all(), [{ ...original, total: 130, output: 30 }])
+  assert.equal(statusProvider(old)(Date.parse(at)).periods[0].tokens, 130)
+  link(old)
+  link(b)
+  exchange(old, false, 'Mac')
+  sync()
+  assert.equal(syncState(b).error, undefined)
+  assert.deepEqual(
+    b.data(0, true).events.map((x) => x.total),
+    [130],
+  )
+})
+
+for (const force of [false, true]) {
+  test((force ? '手动' : '定时') + '刷新修复普通目录旧分片，并保护比本机更新的文件', (t) => {
+    const { a, b, shared, link, add } = pair(t)
+    link(a)
+    link(b)
+    add(a, 'one', 107)
+    exchange(a, false, 'Mac')
+    const path = join(shared, a.device + '.0.aim.gz')
+    const old = readFileSync(path)
+    assert.equal(add(a, 'one', 127).updated, 1)
+    exchange(a, false, 'Mac')
+    writeFileSync(path, old)
+    utimesSync(path, 1, 1)
+    if (force) {
+      // A manual pass also has to detect a replay with identical metadata.
+      const info = statSync(path)
+      const cached = a.get<Record<string, unknown>>('exported', {})
+      a.set('exported', {
+        ...cached,
+        stamps: { 0: [info.size, info.mtimeMs, info.ctimeMs, info.ino].join('/') },
+      })
+    }
+    exchange(a, force, 'Mac')
+    exchange(b, false, 'Windows')
+    assert.equal(syncState(a).error, undefined)
+    assert.equal(syncState(b).error, undefined)
+    assert.deepEqual(
+      b.data(0, true).events.map((x) => x.total),
+      [130],
+    )
+    const previous = a.get('exported', null)
+    const seq = a.get('deviceSequence', 0)
+    add(a, 'two', 5)
+    exchange(a, false, 'Mac')
+    const newer = readFileSync(path)
+    a.set('exported', previous)
+    a.set('deviceSequence', seq)
+    add(a, 'three', 7)
+    exchange(a, force, 'Mac')
+    assert.match(syncState(a).error ?? '', /已暂停写入/)
+    assert.deepEqual(readFileSync(path), newer)
+  })
+}

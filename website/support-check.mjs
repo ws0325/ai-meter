@@ -18,16 +18,23 @@ import { preview } from './serve.mjs'
 assert.deepEqual([...languages].sort(), ['en', 'ja', 'ko', 'zh-CN'])
 assert.match(release.sha256, /^[a-f0-9]{64}$/i)
 const sections = ['install', 'privacy', 'support']
+const languagePrivacy = {
+  'zh-CN': /本机保存你手动选择的语言.*禁用本地存储/,
+  en: /browser saves only the language.*block local storage/,
+  ja: /この端末に保存.*手動で選んだ言語.*ローカルストレージを無効/,
+  ko: /직접 선택한 언어만 이 기기에 저장.*로컬 저장소를 차단/,
+}
 const pages = languages.flatMap((lang) => ['home', ...sections].map((key) => ({ key, lang })))
 const variants = (key) => Object.fromEntries(languages.map((lang) => [lang, absolute(key, lang)]))
 const cards = new Map()
 const errors = []
 const site = await preview()
 const local = (path) => new URL(path, site.url).href
-const localPage = (key, lang) => local(filename(key, lang))
+const localPage = (key, lang) => local(filename(key, lang) + (lang === 'zh-CN' ? '?lang=zh-CN' : ''))
 
 async function openContext(browser, width, javaScriptEnabled) {
   const context = await browser.newContext({
+    locale: 'zh-CN',
     viewport: { width, height: width === 320 ? 640 : 900 },
     reducedMotion: 'reduce',
     serviceWorkers: 'block',
@@ -262,11 +269,12 @@ try {
     try {
       for (const { key, lang } of pages) {
         try {
-          const path = key === 'home' && lang === 'zh-CN' && width === 320 ? site.url : localPage(key, lang)
+          const path = key === 'home' && lang === 'zh-CN' && width === 320 ? site.url : local(filename(key, lang))
           const response = await page.goto(path)
           assert.equal(response.status(), 200)
           await checkMeta(page, key, lang)
           await checkLinks(page, key, lang)
+          if (key === 'privacy') assert.match(await page.locator('main').textContent(), languagePrivacy[lang])
           if (key === 'home' && !enabled) await checkFallback(page, lang)
           if (key === 'install') await checkCopy(page, enabled)
           await checkLayout(page, width)

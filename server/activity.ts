@@ -271,18 +271,26 @@ export class LocalActivity {
       msg &&
       /^(?:exec_approval_request|apply_patch_approval_request|request_user_input)$/.test(event)
     ) {
-      this.record({ ...common, state: 'awaiting' })
+      const { call } = callSignal(false, p.call_id)
+      this.record({ ...common, state: 'awaiting', call, approval: call ? 'begin' : undefined })
     } else if (
       msg &&
       /^(?:exec_approval_response|apply_patch_approval_response|request_user_input_response)$/.test(event)
     ) {
-      this.record({ ...common, state: 'thinking', progress: true })
+      const { call } = callSignal(false, p.call_id)
+      this.record({ ...common, state: 'thinking', progress: true, call, approval: call ? 'end' : undefined })
     } else if (
       (item && /^(?:function|custom_tool)_call(?:_output)?$/.test(event)) ||
       (msg && /^exec_command_(?:begin|end)$/.test(event))
     ) {
       const begin = !(event.endsWith('_output') || event.endsWith('_end'))
-      this.record({ ...common, progress: true, ...callSignal(begin, p.call_id, p.name) })
+      const signal = callSignal(begin, p.call_id, p.name)
+      this.record({
+        ...common,
+        progress: true,
+        ...signal,
+        approval: signal.call && event === 'exec_command_begin' ? 'end' : undefined,
+      })
     } else if (item && (event === 'reasoning' || (event === 'message' && p.role === 'assistant'))) {
       this.record({
         ...common,
@@ -634,10 +642,10 @@ export class LocalActivity {
     }
     if (edge.approval === 'begin') {
       if (!edge.call || !current.approvals.includes(edge.call)) current.approvals.push(edge.call)
-    } else if (edge.approval === 'end') {
+    } else if (edge.approval === 'end' || (key === 'codex' && edge.tool === 'end' && edge.call)) {
       const match = edge.call ? current.approvals.indexOf(edge.call) : 0
-      if (match < 0 || !current.approvals.length) return
-      current.approvals.splice(match, 1)
+      if (match >= 0 && match < current.approvals.length) current.approvals.splice(match, 1)
+      else if (!edge.tool) return
     }
     if (edge.state === 'compacting' && current.state !== 'compacting') current.resumeCompact = !!continuous
     if (state === 'completed' && (current.plan || current.state === 'awaiting')) state = 'awaiting'

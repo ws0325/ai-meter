@@ -46,10 +46,22 @@ function Confirm-Installation([string]$expected, [string]$variant, [string]$phas
 $install = Start-Process $old -ArgumentList "/S /D=$app" -PassThru -Wait
 if ($install.ExitCode -ne 0) { throw '1.5.6 installation failed' }
 Confirm-Installation '1.5.6' 'Universal' 'before'
+# Legacy builds have no asset receipt. Simulate a later release with split
+# chunks linked from its old HTML, plus a similar unrelated file.
+Set-Content "$app\dist\assets\ui-runtime-legacy01.js" 'old'
+Add-Content "$app\dist\index.html" '<link rel="modulepreload" href="/assets/ui-runtime-legacy01.js">'
+Set-Content "$app\dist\assets\ui-runtime-foreign1.js" 'keep'
+$parent = Split-Path $app
+$before = @(Get-ChildItem $parent -Name -Force)
 # No /D or /ARGUSUPDATE. The new installer must recover the custom location.
 $upgrade = Start-Process $current -ArgumentList '/S' -PassThru -Wait
 if ($upgrade.ExitCode -ne 0) { throw 'In-place migration failed' }
 Confirm-Installation $version 'x64' 'after'
+$expected = @(Get-Content "$app\dist\assets.list" | ForEach-Object { $_.Split('/')[-1].Trim('"') })
+$actual = @(Get-ChildItem "$app\dist\assets" -Name -Force)
+if (Compare-Object ($expected + 'ui-runtime-foreign1.js') $actual) { throw "Legacy assets left: $actual" }
+if ((Get-Content "$app\dist\assets\ui-runtime-foreign1.js") -ne 'keep') { throw 'Foreign file changed' }
+if (Compare-Object $before @(Get-ChildItem $parent -Name -Force)) { throw 'Manual upgrade left the old folder' }
 $log = Join-Path $env:RUNNER_TEMP 'migrated-dashboard.log'
 $dashboard = Start-Process "$app\Argus AI Usage.exe" -ArgumentList '--smoke-test --dashboard' -PassThru -RedirectStandardOutput $log
 if (!$dashboard.WaitForExit(60000)) { $dashboard.Kill($true); throw 'Dashboard timed out after migration' }

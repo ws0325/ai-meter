@@ -8,6 +8,9 @@ const escape=value=>String(value).replaceAll('&','&amp;').replaceAll('"','&quot;
 const description=(page,lang)=>page==='home'?copy[lang].summary:help[lang].sections[page].intro
 const heading=(page,lang)=>page==='home'?copy[lang].title:help[lang][page]+' · QuotaWink'
 const guide=lang=>repo+'/blob/main/docs/GUIDE.'+lang+'.md'
+// A bare Chinese filename is the language-detecting entry point. Keep
+// internal links explicit without changing canonical URLs or saved choices.
+const localLink=(page,lang)=>'./'+filename(page,lang)+(lang==='zh-CN'?'?lang=zh-CN':'')
 export const topics=['install','privacy','support']
 
 function discovery(page,lang){
@@ -63,7 +66,7 @@ export function homepage(template,lang){
     if(prop(n,'data-label'))attribute(n,'aria-label',word(prop(n,'data-label')))
     if(prop(n,'data-title'))attribute(n,'title',word(prop(n,'data-title')))
     if(n.tagName==='button'&&prop(n,'lang'))attribute(n,'aria-pressed',String(prop(n,'lang')===lang))
-    if(prop(n,'data-help'))attribute(n,'href','./'+filename(prop(n,'data-help'),lang))
+    if(prop(n,'data-help'))attribute(n,'href',localLink(prop(n,'data-help'),lang))
     if(prop(n,'data-guide')!==undefined)attribute(n,'href',guide(lang))
     const href=prop(n,'href')||''
     if(href.endsWith('.dmg'))attribute(n,'href',download)
@@ -77,7 +80,7 @@ export function homepage(template,lang){
       attribute(n,'href',legacy)
       n.childNodes.find(t=>t.nodeName==='#text'&&t.value.trim().length).value=' '+release.windows
     }
-    if(n.tagName==='img'&&lang!=='zh-CN'&&/\/(quota.png|reset.jpg|overview.jpg)$/.test(prop(n,'src')||'')){
+    if(n.tagName==='img'&&lang!=='zh-CN'&&/\/(island\.png|quota\.png|reset\.jpg|overview\.jpg)$/.test(prop(n,'src')||'')){
       attribute(n,'src',prop(n,'src').replace('product/','product/'+lang+'/'))
     }
     for(const child of n.childNodes||[])localize(child)
@@ -86,11 +89,11 @@ export function homepage(template,lang){
   return serialize(tree)
 }
 function internal(page,lang,label,active){
-  return '<a href="./'+filename(page,lang)+'"'+(active?' aria-current="page"':'')+'>'+escape(label)+'</a>'
+  return '<a href="'+localLink(page,lang)+'"'+(active?' aria-current="page"':'')+'>'+escape(label)+'</a>'
 }
 export function support(page,lang){
   const w=help[lang], s=w.sections[page]
-  const home='./'+filename('home',lang)
+  const home=localLink('home',lang)
   const actions=[]
   if(page==='install')actions.push('<a class="button download" href="'+download+'">'+w.download+' · '+release.mac+'</a>',
     '<a class="inline-link" href="'+repo+'/releases/tag/v'+release.mac+'">'+w.release+' ↗</a>')
@@ -98,12 +101,13 @@ export function support(page,lang){
   actions.push('<a class="inline-link" href="'+guide(lang)+'">'+w.guide+' ↗</a>')
   const hash='<div class="manual"><a href="'+checksums+'">'+w.check+'</a><button type="button" hidden id="copy-hash" data-copied="'+w.copied+'" aria-live="polite">'+w.copy+'</button><code id="sha256">'+release.sha256+'</code></div>'
   const sections=s.blocks.map(({title,body},i)=>'<section><h2>'+escape(title)+'</h2><p>'+escape(body)+'</p>'+(page==='install'&&i===1?hash:'')+'</section>')
-  const links=languages.map((l,i)=>'<a lang="'+l+'" hreflang="'+l+'" href="./'+filename(page,l)+'"'+(l===lang?' aria-current="page"':'')+'>'+names[i]+'</a>')
+  const links=languages.map((l,i)=>'<a lang="'+l+'" hreflang="'+l+'" href="'+localLink(page,l)+'"'+(l===lang?' aria-current="page"':'')+'>'+names[i]+'</a>')
   return [
     '<!doctype html><html lang="'+lang+'"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<meta name="theme-color" content="#08090b"><meta name="referrer" content="no-referrer">',
     '<title>'+escape(heading(page,lang))+'</title><meta name="description" content="'+escape(description(page,lang))+'">',
+    '<script src="./locale.js" data-topic="'+page+'"></script>',
     discovery(page,lang),'<link rel="icon" href="./assets/product/icon.svg">',
     '<link rel="stylesheet" href="./night.css"><link rel="stylesheet" href="./chapters.css"><link rel="stylesheet" href="./help.css">',
     page==='install'?'<script src="./help.js" defer></script>':'',

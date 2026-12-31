@@ -26,7 +26,7 @@ PLIST
 cp i18n/catalog.json shared/accents.json shared/officialNames.json "$app/Resources"
 swiftc -warnings-as-errors -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macos14.4" \
  mac/Dashboard{Theme,Window,Data,Model,Pages}.swift mac/Dashboard.swift mac/Localization.swift \
- mac/Tests/DashboardPreview.swift -o "$app/MacOS/Preview"
+ mac/Tests/{PreviewAlignment,DashboardPreview}.swift -o "$app/MacOS/Preview"
 failed=0
 jobs=()
 for locale in zh-Hans en ja ko; do

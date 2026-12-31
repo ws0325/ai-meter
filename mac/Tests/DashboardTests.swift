@@ -1,10 +1,25 @@
 import AppKit
 
+@MainActor private final class ReminderQueue: ReminderCenter {
+  private(set) var pending: [ReminderPlan.Item] = []
+  private(set) var sent: [ReminderPlan.Item] = []
+  func permission() async -> DashboardReminders.Permission { .allowed }
+  func ask() async -> Bool { true }
+  func replace(_ items: [ReminderPlan.Item]) async { pending = items }
+  func deliver(_ item: ReminderPlan.Item) async { sent.append(item) }
+  func advance(to time: Date) {
+    func due(_ item: ReminderPlan.Item) -> Bool { (item.at ?? time) <= time }
+    sent += pending.filter(due)
+    pending.removeAll(where: due)
+  }
+}
+
 // Synthetic data only. No notification center, running service, profile or network.
 @main @MainActor struct DashboardTests {
-  static func main() {
+  static func main() async {
     testDestinations()
     testShare()
+    testCaptureAlignment()
     testUpdates()
     let model = DashboardModel()
     var destinations: [String] = []
@@ -48,7 +63,96 @@ import AppKit
     precondition(DashboardPage.expectedRoutes.count == 19)
     print("Dashboard navigation, pending destination and search OK")
     try! testAccountLogin()
+    await testReminderQueue()
     testPlan()
+  }
+
+  static func testCaptureAlignment() {
+    // Replay the 16-pixel shift seen with parallel 1024 x 740 previews.
+    // No gear is needed: a dark or missing icon must still reach the contrast test.
+    let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 400,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    for (x, y) in [(92, 80), (76, 80), (108, 80), (92, 64), (92, 96)] {
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: image)
+      NSColor.white.setFill()
+      NSRect(x: 0, y: 0, width: 400, height: 400).fill()
+      NSColor.black.setFill()
+      NSRect(x: x, y: 0, width: 400 - x, height: 400 - y).fill()
+      NSGraphicsContext.restoreGraphicsState()
+      precondition(PreviewAlignment.matches(image, left: 92, top: 80) == (x == 92 && y == 80))
+    }
+    print("Verified preview alignment independent of control contrast")
+  }
+
+  static func testReminderQueue() async {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let at = start.timeIntervalSince1970 * 1000
+    let limit = MeterSummary.Limit(
+      name: "Codex", plan: nil, platform: "Codex", minutes: 300, percent: 72,
+      origin: "账号", reset: at + 3_600_000, at: at)
+    func snapshot(_ windows: [MeterSummary.Limit], linked: Bool = true) -> MeterSummary {
+      MeterSummary(
+        quotaDisplay: .remaining, deviceCount: 1, busy: false, failed: false, currency: "USD",
+        zone: "UTC", at: at, lastClaude: nil, claudeEnabled: false, threshold: 85,
+        periods: [], windows: windows, checking: false,
+        accounts: [.init(platform: limit.platform, linked: linked, checked: at, verified: linked, message: nil)])
+    }
+    for scenario in ["control", "refresh", "off", "mute", "disconnect"] {
+      let queue = ReminderQueue()
+      let reminders = DashboardReminders(defaults: nil, center: queue)
+      let current = snapshot([limit])
+      _ = await reminders.change(current, now: start) { $0.reset = true }
+      let before = start.addingTimeInterval(3599)
+      await reminders.update(current, now: before)
+      queue.advance(to: before)
+      precondition(queue.sent.isEmpty && queue.pending.count == 1)
+      switch scenario {
+      case "off": _ = await reminders.change(current, now: before) { $0.reset = false }
+      case "mute": _ = await reminders.change(current, now: before) { $0.muted.insert(limit.reminderKey) }
+      case "disconnect": await reminders.update(snapshot([], linked: false), now: before)
+      default: break
+      }
+      if scenario == "refresh" {
+        for second in [3601, 3602, 3603] {
+          let time = start.addingTimeInterval(Double(second))
+          queue.advance(to: time)
+          await reminders.update(snapshot([]), now: time)
+        }
+      }
+      queue.advance(to: start.addingTimeInterval(3606))
+      let expected = ["control", "refresh"].contains(scenario) ? 1 : 0
+      guard queue.sent.count == expected, queue.pending.isEmpty else {
+        print("FAILED reminder queue", scenario, "expected", expected, "sent", queue.sent.count)
+        exit(1)
+      }
+    }
+    let queue = ReminderQueue()
+    let reminders = DashboardReminders(defaults: nil, center: queue)
+    func account(_ percent: Double, _ id: String?) -> MeterSummary {
+      snapshot([.init(
+        name: limit.name, plan: nil, platform: limit.platform, minutes: limit.minutes,
+        percent: percent, origin: "账号", reset: limit.reset, at: at, account: id)])
+    }
+    let second = "123456abcdef"
+    _ = await reminders.change(account(5, second), now: start) { $0.threshold = true }
+    for value in [account(87, nil), account(87, nil), account(6, second)] {
+      await reminders.update(value, now: start)
+    }
+    guard queue.sent.isEmpty else {
+      print("FAILED default account switch triggered a threshold notification")
+      exit(1)
+    }
+    await reminders.update(account(91, second), now: start)
+    await reminders.update(account(93, second), now: start)
+    precondition(queue.sent.count == 1)
+    let first = ReminderQueue()
+    let fresh = DashboardReminders(defaults: nil, center: first)
+    _ = await fresh.change(snapshot([], linked: false), now: start) { $0.threshold = true }
+    await fresh.update(account(93, nil), now: start)
+    precondition(first.sent.count == 1)
+    print("Verified one delivery across expiry refreshes and cancellation on disable, mute or disconnect")
   }
 
   static func testDestinations() {
@@ -298,7 +402,7 @@ import AppKit
       accounts: [.init(platform: "Codex", linked: true, checked: at, verified: true, message: nil)], activeTools: [])
     var settings = ReminderSettings(reset: true, early: 10, threshold: true)
     let plan = ReminderPlan.make(meter, settings: settings, delivered: [], at: now)
-    precondition(plan.scheduled.compactMap { $0.at?.timeIntervalSince(now) }.sorted() == [3000, 3605])
+    precondition(plan.scheduled.compactMap { $0.at?.timeIntervalSince(now) }.sorted() == [3000, 3600])
     precondition(plan.immediate.count == 1)
     let baseline = ReminderPlan.baseline(meter, at: now)
     precondition(ReminderPlan.make(meter, settings: settings, delivered: baseline, at: now).immediate.isEmpty)

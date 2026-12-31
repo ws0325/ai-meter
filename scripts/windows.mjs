@@ -4,7 +4,6 @@ import {
   existsSync,
   writeFileSync,
   copyFileSync,
-  cpSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -12,6 +11,7 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { embedWindowsIcon } from './windows-icon.mjs'
+import { stageDashboard } from './windows-assets.ts'
 import { digest, runtime } from './runtimes.mjs'
 
 const win = process.platform === 'win32'
@@ -112,7 +112,7 @@ try {
   }
   if (digest(cached) !== sha) throw Error('WebView2 bootstrapper digest mismatch')
   copyFileSync(cached, join(stage, installer))
-  cpSync('dist', join(common, 'dist'), { recursive: true })
+  stageDashboard('dist', stage)
   copyFileSync('LICENSE', join(common, 'LICENSE.txt'))
   copyFileSync('i18n/catalog.json', join(common, 'catalog.json'))
   copyFileSync('windows/app.ico', join(common, 'app.ico'))

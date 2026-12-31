@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { type DeviceSync, type Usage, type GitHubIdentity } from '../shared/types'
 import type { Store } from './store'
 import { systemName } from './desktop'
-import { row, exportRow, session, type Session, peerUsage, atomicPublish } from './syncRows'
+import { row, exportRow, session, type Session, peerUsage, atomicPublish, syncProjection } from './syncRows'
 import {
   publishPacks,
   receivePacks,
@@ -32,6 +32,7 @@ const file = z.strictObject({
   rows: z.array(row).max(size),
 })
 type Exported = {
+  projection?: number
   epoch: string
   version: number
   parts: number[]
@@ -40,6 +41,8 @@ type Exported = {
   // stable, but fill new chunks by actual row count, not AUTOINCREMENT values.
   ends?: number[]
   sums?: Record<number, string>
+  stamps?: Record<number, string>
+  sequences?: Record<number, number>
 }
 export const syncState = (s: Store) => s.get<DeviceSync>('deviceSync', { enabled: false, peers: [] })
 export function presets(home = homedir(), win = process.platform === 'win32', env = process.env) {
@@ -161,28 +164,77 @@ function replaceSync(s: Store, config: DeviceSync) {
     }
   }
 }
-function publish(s: Store, dir: string, files: string[], os: string, run: Session) {
+function partStamp(path: string) {
+  const info = lstatSync(path)
+  if (!info.isFile() || !info.size || info.size > maxBytes) throw Error('Invalid sync file')
+  return [info.size, info.mtimeMs, info.ctimeMs, info.ino].join('/')
+}
+function readPart(path: string) {
+  return file.parse(JSON.parse(gunzipSync(readFileSync(path), { maxOutputLength: maxBytes }).toString()))
+}
+const rowSum = (rows: z.infer<typeof row>[]) =>
+  createHash('sha256').update(JSON.stringify(rows)).digest('hex')
+
+function publish(s: Store, dir: string, files: string[], os: string, run: Session, force: boolean) {
   const before = s.get<Exported | null>('exported', null)
   const epoch = s.get('epoch', ''),
     version = s.version(),
     existing = new Set(files)
   const filename = (p: number) => s.device + '.' + p + '.aim.gz'
-  const full = !before || before.epoch !== epoch || version < before.version
-  const parts =
-    before?.parts.slice() ??
-    files.flatMap((name) => {
-      const m = namePattern.exec(name)
-      return m?.[1] === s.device ? [Number(m[2])] : []
-    })
+  const owned = new Set(before?.parts)
+  for (const name of files) {
+    const match = namePattern.exec(name)
+    if (match?.[1] === s.device) owned.add(Number(match[2]))
+  }
+  const parts = [...owned]
+  const repartition = !before || parts.length !== before.parts.length
+  const full =
+    repartition || before.projection !== syncProjection || before.epoch !== epoch || version < before.version
   parts.sort((a, b) => a - b)
   if (!parts.length) parts.push(0)
-  const ends =
-    before?.ends?.slice() ?? (before ? parts.map((p) => Math.min((p + 1) * size, before.version)) : [])
+  const ends = repartition
+    ? []
+    : (before.ends?.slice() ?? parts.map((p) => Math.min((p + 1) * size, before.version)))
   const sums = { ...before?.sums }
-  if (!full && before.version === version && parts.every((p) => existing.has(filename(p)))) return before
-  const seq = Math.max(Date.now(), s.get('deviceSequence', 0) + 1)
+  const stamps = { ...before?.stamps }
+  const sequences = { ...before?.sequences }
+  const sequence = s.get('deviceSequence', 0)
+  const repair = new Set<number>()
+  let refreshed = false
+  // Check every owned file before replacing any of them. A restored ledger
+  // must not clobber a newer shard, even one absent from its cached part list.
+  for (const part of parts) {
+    if (!existing.has(filename(part))) {
+      repair.add(part)
+      continue
+    }
+    const path = join(dir, filename(part))
+    const stamp = partStamp(path)
+    if (!force && stamp === stamps[part]) continue
+    run.check()
+    const data = readPart(path)
+    const sum = rowSum(data.rows)
+    if (
+      data.device !== s.device ||
+      data.part !== part ||
+      data.seq > sequence ||
+      (data.seq === sequences[part] && sum !== sums[part])
+    ) {
+      run.commit(() => s.set('driveConflictAt', Date.now()))
+      throw new PackConflict(packConflictText)
+    }
+    if (data.seq < sequences[part] || sum !== sums[part]) repair.add(part)
+    if (stamp !== stamps[part]) refreshed = true
+    stamps[part] = stamp
+    sequences[part] = data.seq
+  }
+  if (!full && before.version === version && !repair.size) {
+    if (refreshed) run.commit(() => s.set('exported', { ...before, stamps, sequences }))
+    return before
+  }
+  const seq = Math.max(Date.now(), sequence + 1)
   const get = s.db.prepare(
-    'SELECT e.rev,e.body,c.edited FROM events e LEFT JOIN sync_edits c ON e.id=c.id WHERE e.rev>? AND e.rev<=? ORDER BY e.rev',
+    'SELECT e.rev,e.body,c.edited FROM local_events e LEFT JOIN sync_edits c ON e.id=c.id WHERE e.rev>? AND e.rev<=? ORDER BY e.rev',
   )
   let written = false
   function save(index: number, through: number, rows: ReturnType<typeof exportRow>[]) {
@@ -192,8 +244,8 @@ function publish(s: Store, dir: string, files: string[], os: string, run: Sessio
     ends[index] = through
     const name = filename(part),
       path = join(dir, name)
-    const sum = createHash('sha256').update(JSON.stringify(rows)).digest('hex')
-    if (existing.has(name) && sums[part] === sum) return
+    const sum = rowSum(rows)
+    if (!repair.has(part) && sums[part] === sum) return
     const payload = gzipSync(JSON.stringify({ format: 1, device: s.device, os, part, seq, rows }), {
       level: 4,
     })
@@ -202,6 +254,8 @@ function publish(s: Store, dir: string, files: string[], os: string, run: Sessio
     if (!written) run.commit(() => s.set('deviceSequence', seq))
     atomicPublish(path, payload, run)
     sums[part] = sum
+    sequences[part] = seq
+    stamps[part] = partStamp(path)
     written = true
   }
   // Reuse even the sparse part numbers of an older installation. Never
@@ -210,7 +264,7 @@ function publish(s: Store, dir: string, files: string[], os: string, run: Sessio
     index = 0
   for (; index < ends.length - 1; index++) {
     const end = ends[index]
-    if (full || !existing.has(filename(parts[index]))) {
+    if (full || repair.has(parts[index])) {
       const rows = []
       for (const r of get.iterate(start, Math.min(version, end))) {
         const u: Usage = JSON.parse(String(r.body))
@@ -236,7 +290,17 @@ function publish(s: Store, dir: string, files: string[], os: string, run: Sessio
   // A fresh re-link may encounter more old files than are needed. Empty
   // obsolete parts invalidate stale rows on older clients without deleting files.
   while (index < parts.length) save(index++, Math.max(version, start), [])
-  const saved = { epoch, version, parts, ends, sums, seq: written ? seq : (before?.seq ?? seq) }
+  const saved = {
+    projection: syncProjection,
+    epoch,
+    version,
+    parts,
+    ends,
+    sums,
+    stamps,
+    sequences,
+    seq: written ? seq : (before?.seq ?? seq),
+  }
   run.commit(() => s.set('exported', saved))
   return saved
 }
@@ -252,15 +316,11 @@ function receive(s: Store, dir: string, files: string[], config: DeviceSync, for
     const match = namePattern.exec(name)
     if (!match || match[1] === s.device || packed.devices.has(match[1])) continue
     try {
-      const path = join(dir, name),
-        info = lstatSync(path)
-      if (!info.isFile() || info.size > maxBytes) throw Error()
-      const stamp = [info.size, info.mtimeMs, info.ctimeMs, info.ino].join('/')
+      const path = join(dir, name)
+      const stamp = partStamp(path)
       const old = cache[name]
       if (old?.stamp === stamp && !force) continue
-      const data = file.parse(
-        JSON.parse(gunzipSync(readFileSync(path), { maxOutputLength: maxBytes }).toString()),
-      )
+      const data = readPart(path)
       if (
         data.device !== match[1] ||
         data.part !== +match[2] ||
@@ -333,14 +393,16 @@ export function exchange(s: Store, force = false, os: string = systemName) {
     const files = readdirSync(dir)
     const packed = useDrivePacks(s, config, dir, files)
     try {
-      const saved = packed ? publishPacks(s, dir, files, os, run, force) : publish(s, dir, files, os, run)
+      const saved = packed
+        ? publishPacks(s, dir, files, os, run, force)
+        : publish(s, dir, files, os, run, force)
       config.localFiles = saved.parts.length
       config.savedAt = saved.seq
     } catch (error) {
       // A blocked local OneDrive upload must not strand valid peer updates.
       // Keep the publication error visible and retry it on the next pass.
       run.check()
-      if (packed && !(error instanceof PackConflict)) receive(s, dir, files, config, force, run)
+      if (!(error instanceof PackConflict)) receive(s, dir, files, config, force, run)
       throw error
     }
     receive(s, dir, files, config, force, run)
@@ -376,7 +438,7 @@ export async function exchangeDesktop(s: Store, force = false, os: string = syst
         throw Error()
     }
     check()
-    publish(s, dir, readdirSync(dir), os, run)
+    publish(s, dir, readdirSync(dir), os, run, force)
     const local = readdirSync(dir).filter((name) => namePattern.exec(name)?.[1] === s.device)
     const files = await transferGithub(config.github, dir, s.device, local, namePattern, request, check)
     check()

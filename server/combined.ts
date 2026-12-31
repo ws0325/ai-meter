@@ -6,7 +6,13 @@ import { hash } from './parse'
 // A provider request has a stable identity even when a later export changes the message id.
 export function eventKey(u: Usage) {
   if (u.source === 'device-sync' && /^[a-f0-9]{24}$/.test(u.id)) return u.id
-  return u.platform === 'Claude Code' && u.request ? hash('claude-request', u.request) : hash('event', u.id)
+  // CSV request numbers can be reused across providers and accounts. Only the
+  // native Claude sources share one namespace across logs and message exports.
+  return u.platform === 'Claude Code' &&
+    u.request &&
+    ['claude', 'claude-import', 'orcaClaude'].includes(u.source)
+    ? hash('claude-request', u.request)
+    : hash('event', u.id)
 }
 
 export function combinedView(
@@ -23,11 +29,11 @@ export function combinedView(
  CREATE INDEX IF NOT EXISTS peer_time ON peer_events(at);`)
   const hit = db.prepare('SELECT 1 FROM peer_events WHERE id=? LIMIT 1')
   const hasPeers = db.prepare('SELECT 1 FROM peer_events LIMIT 1')
-  const updated = (u: Usage) => {
-    if (hasPeers.get() && hit.get(eventKey(u))) set('peerEpoch', randomUUID())
+  const updated = (syncKey: string) => {
+    if (hasPeers.get() && hit.get(syncKey)) set('peerEpoch', randomUUID())
   }
   const viewEpoch = () => get('epoch', '') + '|' + get('peerEpoch', '')
-  const local = db.prepare('SELECT body FROM events WHERE rev>? AND at>=? ORDER BY rev')
+  const local = db.prepare('SELECT body,sync_key FROM local_events WHERE rev>? AND at>=? ORDER BY rev')
   const peers = db.prepare('SELECT id,body,edited FROM peer_events WHERE at>=?')
   function* visible(after = 0, cutoff = 0): Generator<Usage> {
     // Peer updates or a local collision invalidate the view. Normal appends stay incremental.
@@ -52,7 +58,7 @@ export function combinedView(
     }
     for (const r of local.iterate(0, cutoff)) {
       const row: Usage = JSON.parse(String(r.body)),
-        key = eventKey(row),
+        key = String(r.sync_key),
         other = chosen.get(key)
       if (!other) {
         yield row

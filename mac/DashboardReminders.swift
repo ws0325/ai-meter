@@ -29,6 +29,7 @@ struct ReminderSettings: Codable, Equatable {
 extension MeterSummary.Limit {
   /// Names one quota window, whichever cycle it is in.
   var reminderKey: String { accountKey + "|" + name + "|" + String(minutes) }
+  var reminderCycle: String { reminderKey + "|" + String(Int(reset / 60_000)) }
   /// How far the window has come, from its last reset to the next one.
   func progress(at time: Date) -> Double {
     let length = Double(minutes) * 60_000
@@ -68,15 +69,16 @@ struct ReminderPlan: Equatable {
     let windows = data.upcoming(at: now).filter { !settings.muted.contains($0.reminderKey) }
     for window in windows {
       let end = Date(timeIntervalSince1970: window.reset / 1000)
-      let cycle = window.reminderKey + "|" + String(Int(window.reset / 60_000))
+      let cycle = window.reminderCycle
       let name = (IslandNames.shared?.quota[window.platform] ?? window.platform) + " · " + window.label
       let left = String(format: "%g%%", max(0, 100 - window.percent))
       if settings.reset {
-        // A few seconds late, so the reminder never precedes the reset itself.
+        // The next status snapshot drops the window at this instant. A later
+        // trigger could be cancelled by that snapshot before it ever fires.
         plan.scheduled.append(
           Item(
             id: "reset|" + cycle, title: tr("{0} 到重置时间了", name),
-            body: tr("可以开始新一轮额度。打开 QuotaWink 刷新额度。"), at: end.addingTimeInterval(5)))
+            body: tr("可以开始新一轮额度。打开 QuotaWink 刷新额度。"), at: end))
       }
       let early = end.addingTimeInterval(-Double(settings.early) * 60)
       if settings.early > 0, early > now {
@@ -164,6 +166,7 @@ struct ReminderPlan: Equatable {
   private let center: (any ReminderCenter)?
   private var delivered: [String]
   private var planned: [ReminderPlan.Item]?
+  private var selectedAccounts: [String: String] = [:]
   private static let settingsKey = "quotaReminders"
   private static let deliveredKey = "quotaRemindersDelivered"
   var available: Bool { center != nil }
@@ -211,6 +214,20 @@ struct ReminderPlan: Equatable {
 
   func update(_ summary: MeterSummary, now: Date = Date()) async {
     guard let center else { return }
+    // Switching the default account changes the reading without any usage.
+    // Establish a quiet baseline for that account's already-high windows only.
+    // A first connection and a later crossing still notify as usual.
+    let linked = Set(summary.accounts.filter(\.linked).map(\.platform))
+    selectedAccounts = selectedAccounts.filter { linked.contains($0.key) }
+    let windows = summary.upcoming(at: now)
+    if settings.threshold {
+      remember(windows.compactMap { window in
+        guard let prior = selectedAccounts[window.platform], prior != window.accountKey,
+          window.percent >= summary.threshold else { return nil }
+        return "threshold|" + window.reminderCycle
+      })
+    }
+    for window in windows { selectedAccounts[window.platform] = window.accountKey }
     guard settings.active else {
       if planned?.isEmpty == false || planned == nil {
         planned = []
@@ -230,6 +247,7 @@ struct ReminderPlan: Equatable {
     }
   }
   private func remember(_ ids: some Collection<String>) {
+    guard !ids.isEmpty else { return }
     let known = Set(delivered)
     delivered = Array((delivered + ids.filter { !known.contains($0) }).suffix(200))
     defaults?.set(delivered, forKey: Self.deliveredKey)
@@ -275,10 +293,10 @@ struct ReminderPlan: Equatable {
       .filter { id in Self.prefixes.contains { id.hasPrefix($0) } }
     center.removePendingNotificationRequests(withIdentifiers: old)
     for item in items {
-      guard let at = item.at, at.timeIntervalSinceNow > 0 else { continue }
-      let parts = Calendar(identifier: .gregorian).dateComponents(
-        [.year, .month, .day, .hour, .minute, .second], from: at)
-      await add(item, UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))
+      // Use the absolute deadline without truncating milliseconds or
+      // reinterpreting a wall-clock date when the system time zone changes.
+      guard let delay = item.at?.timeIntervalSinceNow, delay > 0 else { continue }
+      await add(item, UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false))
     }
   }
   func deliver(_ item: ReminderPlan.Item) async { await add(item, nil) }

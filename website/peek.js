@@ -7,6 +7,7 @@
       demo: '示例数据', show: '展开灵动岛示例', close: '收起', pin: '钉住', unpin: '取消钉住',
       refresh: '刷新', busy: '刷新中', updated: '已更新', quota: '额度', usage: '用量与费用',
       sessions: '实时会话', used: '已用', left: '剩余', thinking: '思考中', writing: '生成中',
+      confirm: '待确认', tokens: 'Token',
       done: '已完成', running: '运行中', avg: '平均', today: '今日', week: '本周', month: '本月',
       rate: 'API 等效', estimate: '按 API 单价估算，不计入实际支出', five: '5 小时', weekly: '每周',
       reset: t => t + '后重置', units: ['天', '时', '分'], ticks: '刻度', bar: '进度条', ring: '圆环',
@@ -15,6 +16,7 @@
       demo: 'Demo data', show: 'Open the island demo', close: 'Collapse', pin: 'Pin', unpin: 'Unpin',
       refresh: 'Refresh', busy: 'Refreshing', updated: 'Updated', quota: 'Quota', usage: 'Usage & cost',
       sessions: 'Live Sessions', used: 'Used', left: 'Left', thinking: 'Thinking', writing: 'Writing',
+      confirm: 'Confirm', tokens: 'Tokens',
       done: 'Completed', running: 'Running', avg: 'Avg', today: 'Today', week: 'This week', month: 'This month',
       rate: 'API value', estimate: 'Estimated at API rates, separate from actual spend', five: '5h', weekly: 'Weekly',
       reset: t => 'Resets in ' + t, units: ['d', 'h', 'm'], ticks: 'Ticks', bar: 'Bar', ring: 'Ring',
@@ -23,6 +25,7 @@
       demo: 'サンプル', show: 'アイランドのデモを開く', close: '閉じる', pin: '固定', unpin: '固定を解除',
       refresh: '更新', busy: '更新中', updated: '更新済み', quota: '使用枠', usage: '使用量と費用',
       sessions: 'リアルタイム', used: '使用済み', left: '残り', thinking: '思考中', writing: '生成中',
+      confirm: '確認待ち', tokens: 'Token',
       done: '完了', running: '実行中', avg: '平均', today: '今日', week: '今週', month: '今月',
       rate: 'API 換算', estimate: 'API 単価での概算。実際の支出には含まれません', five: '5 時間', weekly: '週別',
       reset: t => t + '後にリセット', units: ['日', '時間', '分'], ticks: '目盛り', bar: 'バー', ring: 'リング',
@@ -31,6 +34,7 @@
       demo: '예시 데이터', show: '아일랜드 미리 보기', close: '접기', pin: '고정', unpin: '고정 해제',
       refresh: '새로 고침', busy: '새로 고치는 중', updated: '업데이트됨', quota: '한도', usage: '사용량 및 비용',
       sessions: '실시간 세션', used: '사용', left: '잔여', thinking: '사고 중', writing: '생성 중',
+      confirm: '확인 대기', tokens: 'Token',
       done: '완료', running: '실행 중', avg: '평균', today: '오늘', week: '이번 주', month: '이번 달',
       rate: 'API 환산', estimate: 'API 단가로 추정한 금액으로 실제 지출과 별개입니다', five: '5시간', weekly: '주별',
       reset: t => t + ' 후 초기화', units: ['일', '시간', '분'], ticks: '눈금', bar: '막대', ring: '링',
@@ -56,30 +60,39 @@
     check: 'M5 12l5 5 9-11',
   }
   const svg = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`
-  const logo = id => `<span class="qw-logo qw-${id}"><img src="./assets/product/${id}.svg" alt="" draggable="false"></span>`
+  const logo = id => `<span class="qw-logo qw-${id}" aria-hidden="true"></span>`
   const pad = value => String(value).padStart(2, '0')
   const clock = seconds => pad(Math.floor(seconds / 60)) + ':' + pad(seconds % 60)
   let root, text, formatter, listeners, returnTo
   let mode = 'used', chart = 'ticks', view = 'quota', state = 'closed', pinned = false
   let hoverTimer, timer, refreshTimer, feedbackTimer, refreshState = ''
-  let elapsed = 0, started = 0, lastUpdate = 0, awake = false
+  let elapsed = 0, started = 0, awake = false
   const find = selector => root.querySelector(selector)
   const all = selector => root.querySelectorAll(selector)
   const embedded = () => root.hasAttribute('data-embedded')
   const seconds = () => Math.floor((elapsed + (awake ? performance.now() - started : 0)) / 1000)
   const reading = (id, column = 0) => mode === 'left' ? 100 - tools[id].used[column] : tools[id].used[column]
   const signal = (id, column = 0) => tools[id].used[column] >= 85 ? 'qw-danger' : 'qw-good'
-  const time = () => clock((11 * 60 + 33 + Math.floor(lastUpdate / 60)) % 1440)
+  const demoTime = '9:41'
   const money = value => '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   const put = (selector, value) => {
     const node = find(selector)
     if (node.textContent !== value) node.textContent = value
   }
 
+  // Pause both the duration and the token count while the demo waits for approval.
+  const cycle = 32, ask = 6, resume = 12
+  function workSeconds(id, tick) {
+    if (!tools[id].speed) return 0
+    if (id !== 'codex') return tick
+    const waiting = Math.floor(tick / cycle) * (resume - ask) + Math.max(0, Math.min(tick % cycle, resume) - ask)
+    return tick - waiting
+  }
   function status(id, tick) {
     if (!tools[id].speed) return 'done'
-    const writing = id === 'codex' ? tick % 32 >= 12 : tick % 32 < 21 || tick % 32 >= 27
-    return writing ? 'writing' : 'thinking'
+    const t = tick % cycle
+    if (id === 'codex') return t < ask ? 'thinking' : t < resume ? 'confirm' : 'writing'
+    return t < 21 || t >= 27 ? 'writing' : 'thinking'
   }
 
   function resets(minutes) {
@@ -119,7 +132,7 @@
   }
 
   function usageTable() {
-    return `<table class="qw-table"><thead><tr><th>Token / ${text.rate}</th>
+    return `<table class="qw-table"><thead><tr><th>${text.tokens} / ${text.rate}</th>
       <th>${text.today}</th><th>${text.week}</th><th>${text.month}</th></tr></thead>
       <tbody>${ids.map(id => `<tr data-tool="${id}">
         <th scope="row">${logo(id)} <span>${tools[id].name}</span></th>
@@ -141,7 +154,7 @@
       </button>
       <div class="qw-panel" id="qw-panel" role="region" aria-label="QuotaWink ${text.demo}" hidden>
         <div class="qw-top">
-          <strong><img src="./assets/product/icon.svg" alt="">QuotaWink</strong>
+          <strong>QuotaWink</strong>
           <span class="qw-demo">${text.demo}</span>
           ${iconButton('pin')}${iconButton('refresh')}${iconButton('close')}
         </div>
@@ -201,7 +214,7 @@
     let total = 0, expense = 0
     for (const id of ids) {
       const tool = tools[id]
-      const extra = tick * tool.speed
+      const extra = workSeconds(id, tick) * tool.speed
       const cost = Math.round(extra * tool.cost[0] / tool.volume[0] * 100) / 100
       total += tool.volume[0] + extra
       expense += tool.cost[0] + cost
@@ -211,7 +224,7 @@
         put(`${row} td:nth-child(${i + 2}) span`, money(tool.cost[i] + cost))
       })
     }
-    put('.qw-summary', `${text.today}  ${formatter.format(total)} Token  ${money(expense)}`)
+    put('.qw-summary', `${text.today}  ${formatter.format(total)} ${text.tokens}  ${money(expense)}`)
   }
 
   function update() {
@@ -227,19 +240,24 @@
       })
       if (state !== 'open' || view !== 'sessions') continue
       const tool = tools[id]
-      const delta = tool.speed ? tick : 0
+      const delta = workSeconds(id, tick)
       const row = `.qw-session[data-tool="${id}"]`
       put(row + ' time', clock(tool.elapsed + delta))
       put(row + ' strong', formatter.format(tool.tokens + delta * tool.speed) + ' tok')
     }
-    const summary = `${text.show}, Codex ${text[status('codex', tick)]}, Claude Code ${text[status('claude', tick)]}`
+    const codex = status('codex', tick)
+    if (view === 'sessions') {
+      const working = codex === 'confirm' ? `1　${text.confirm} 1` : '2'
+      put('.qw-note', `${text.running} ${working}　${text.done} 1`)
+    }
+    const summary = `${text.show}, Codex ${text[codex]}, Claude Code ${text[status('claude', tick)]}`
     const trigger = find('.qw-trigger')
     if (trigger.getAttribute('aria-label') !== summary) trigger.setAttribute('aria-label', summary)
     if (state === 'open' && view === 'usage') updateUsage(tick)
     if (!awake) return
     // Only the visible counters need a one-second cadence. The notch sleeps between phase changes.
-    const boundary = [12, 21, 27, 32].find(n => n > tick % 32)
-    const interval = state === 'open' && view !== 'quota' ? 1 : boundary - tick % 32
+    const boundary = [ask, resume, 21, 27, cycle].find(n => n > tick % cycle)
+    const interval = state === 'open' && view !== 'quota' ? 1 : boundary - tick % cycle
     timer = setTimeout(update, interval * 1000 - (elapsed + performance.now() - started) % 1000 + 10)
   }
 
@@ -256,7 +274,7 @@
     find('.qw-ratios').hidden = view !== 'sessions'
     find('.qw-summary').hidden = view !== 'usage'
     find('.qw-charts').hidden = view !== 'quota'
-    put('.qw-note', view === 'sessions' ? `${text.running} 2　${text.done} 1` : view === 'usage' ? text.estimate : text[chart])
+    if (view !== 'sessions') put('.qw-note', view === 'usage' ? text.estimate : text[chart])
     displayReadings()
     update()
   }
@@ -268,8 +286,8 @@
     button.setAttribute('aria-busy', busy)
     button.setAttribute('aria-disabled', busy)
     button.innerHTML = svg(refreshState === 'updated' ? 'check' : 'refresh')
-    put('.qw-update', busy ? text.busy + '…' : text.updated + ' ' + time())
-    all('.qw-identity time').forEach(el => { el.textContent = time() })
+    put('.qw-update', busy ? text.busy + '…' : text.updated + ' ' + demoTime)
+    all('.qw-identity time').forEach(el => { el.textContent = demoTime })
   }
 
   function refresh() {
@@ -278,7 +296,6 @@
     refreshState = 'busy'
     showRefresh()
     refreshTimer = setTimeout(() => {
-      lastUpdate = seconds()
       refreshState = 'updated'
       showRefresh()
       update()
@@ -366,7 +383,7 @@
     view = 'quota'
     pinned = false
     refreshState = ''
-    elapsed = lastUpdate = 0
+    elapsed = 0
     awake = false
     root.classList.add('qw-paused')
     setLanguage(lang)

@@ -85,6 +85,8 @@ jobs:
         run: |
           $env:MAKENSIS = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path $env:MAKENSIS)) { choco install nsis -y --no-progress }
+          npx tsx --test tests/windowsAssets.test.ts
+          if ($LASTEXITCODE) { throw 'Installer asset list check failed' }
           $env:ARGUS_QUICK_PACK = '1'
           npm run windows
       - name: Disconnect during blocked OneDrive refresh over private IPC

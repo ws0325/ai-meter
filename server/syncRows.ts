@@ -4,6 +4,11 @@ import { lstatSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { vendorOf, type DeviceSync, type Usage } from '../shared/types'
 import type { Store } from './store'
 import { eventKey } from './combined'
+import { publicLabel } from './privacy'
+
+// Local publication cache only. Bump when stable IDs or the portable-field
+// allowlist change so unchanged ledgers also refresh their existing files.
+export const syncProjection = 2
 
 const number = z.int().nonnegative()
 const optional = number.optional()
@@ -32,17 +37,13 @@ export const row = z.strictObject({
 // Build a new record explicitly. Never serialize the source object, original
 // request, local paths, account, project, session or billing metadata.
 export function exportRow(u: Usage, edited: number) {
-  const safe = (v?: string) =>
-    v && label.safeParse(v).success && !/^(sk-|api[_-]?key|[a-z]:[\\/]|\/)/i.test(v) && !v.includes('@')
-      ? v
-      : undefined
   return row.parse({
     id: eventKey(u),
     timestamp: u.timestamp,
     recordedDay: u.recordedDay,
     edited,
-    platform: safe(u.platform) || '其他',
-    model: safe(u.model),
+    platform: publicLabel(u.platform) ?? '其他',
+    model: publicLabel(u.model),
     total: u.total,
     input: u.input,
     output: u.output,
